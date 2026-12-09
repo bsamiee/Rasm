@@ -49,10 +49,10 @@ internal static class ReferenceFrame {
 [ValueObject<Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<DarkroomReason>>]
 internal sealed partial class Hold {
-    private static readonly Duration Shortest = Duration.FromMilliseconds(1);
-    private static readonly Duration Longest = Duration.FromSeconds(8);
+    private static readonly Duration s_shortest = Duration.FromMilliseconds(1);
+    private static readonly Duration s_longest = Duration.FromSeconds(8);
 
-    public static Hold MinValue { get; } = new(Shortest);
+    public static Hold MinValue { get; } = new(s_shortest);
 
     public uint Period(Duration clock) => uint.CreateTruncating(Periods(clock));
 
@@ -64,7 +64,7 @@ internal sealed partial class Hold {
         };
 
     static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value) =>
-        validationError = value >= Shortest && value <= Longest ? null
+        validationError = value >= s_shortest && value <= s_longest ? null
             : Fault.Of(DarkroomReason.HoldRange, value);
 }
 

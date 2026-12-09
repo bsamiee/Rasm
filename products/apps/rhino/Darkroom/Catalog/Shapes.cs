@@ -53,7 +53,7 @@ internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, 
 }
 
 internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
-    private static readonly NoiseSourceParameters Gate =
+    private static readonly NoiseSourceParameters s_gate =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
 
     public Option<Unicolour> Fill { get; init; }
@@ -72,7 +72,7 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
         RampTables.Table(RampTables.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
             new PixelKernel<ShapeLayer>(new ShapeLayer {
-                Frame = frame, Gate = Gate, Seed = seed.Parameters, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
+                Frame = frame, Gate = s_gate, Seed = seed.Parameters, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
                 OutlineOffset = OutlineOffset.Share, OutlineWidth = OutlineWidth.Share, Roughness = Roughness.Share, Inverted = Inverted.Flag,
             }),
             [distances, colors], context.Extent));

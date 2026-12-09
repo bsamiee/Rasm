@@ -83,15 +83,15 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Listeners<T> {
-    private readonly Atom<HashSet<Func<T, IO<Unit>>>> registered = Atom(HashSet<Func<T, IO<Unit>>>());
+    private readonly Atom<HashSet<Func<T, IO<Unit>>>> _registered = Atom(HashSet<Func<T, IO<Unit>>>());
 
     public IO<Unit> Listen(Func<T, IO<Unit>> heard) =>
-        from added in registered.SwapIO(held => held.TryAdd(heard))
-        from removal in Products.Released(() => registered.Swap(held => held.Remove(heard)))
+        from added in _registered.SwapIO(held => held.TryAdd(heard))
+        from removal in Products.Released(() => _registered.Swap(held => held.Remove(heard)))
         select unit;
 
     public IO<Unit> Raise(T value) =>
-        registered.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(value)))).Map(unit);
+        _registered.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(value)))).Map(unit);
 }
 
 public sealed record RowScope {

@@ -20,9 +20,9 @@ public static class DocumentEdits {
 
     // --- [HISTORY]
 
-    public static IO<A> Commit<A>(Document document, VerbNoun name, Func<ActionList, IO<A>> body) =>
+    public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body) =>
         from actions in IO.lift(static () => ActionList.Empty)
-        from value in body(actions).Catch(error => Closed(document, actions, name, record => record.Undo(document)) >> IO.fail<A>(error)).As()
+        from value in body(actions).Catch(error => Closed(document, actions, name, record => record.Undo(document)) >> IO.fail<T>(error)).As()
         from closed in Closed(document, actions, name, record => {
             document.Undo.Do(record);
             toSeq(actions.Actions.OfType<ObjectAction>())

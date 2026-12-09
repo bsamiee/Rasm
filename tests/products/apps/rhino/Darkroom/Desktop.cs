@@ -23,26 +23,26 @@ internal sealed class Desktop : IDisposable {
         (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
         (deny process-exec (literal "/usr/bin/osascript"))
         """;
-    private static readonly string Application = Configured("RhinoApplication");
-    private static readonly Version SdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
-    private static readonly string HostFamily = string.Create(CultureInfo.InvariantCulture, $"{SdkBuild.Major}.0");
-    private readonly FileStream lease;
-    private readonly DirectoryInfo scratch;
+    private static readonly string s_application = Configured("RhinoApplication");
+    private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
+    private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
+    private readonly FileStream _lease;
+    private readonly DirectoryInfo _scratch;
 
     public Desktop() {
-        lease = new FileStream(Path.Combine(Path.GetTempPath(), "rasm-rhino-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        _lease = new FileStream(Path.Combine(Path.GetTempPath(), "rasm-rhino-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try {
             AssertClosed();
-            scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
+            _scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
         } catch {
-            lease.Dispose();
+            _lease.Dispose();
             throw;
         }
     }
 
-    public string Root => scratch.FullName;
+    public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
-    private static string Executable => Path.Combine(Application, "Contents", "MacOS", "Rhinoceros");
+    private static string Executable => Path.Combine(s_application, "Contents", "MacOS", "Rhinoceros");
 
     public Task PrepareAsync(CancellationToken cancellation) {
         Assert.True(File.Exists(Executable), $"Rhino is not installed at {Executable}");
@@ -69,7 +69,7 @@ internal sealed class Desktop : IDisposable {
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
         Directory.CreateDirectory(support);
         string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string profile = Path.Combine("McNeel", "Rhinoceros", HostFamily);
+        string profile = Path.Combine("McNeel", "Rhinoceros", s_hostFamily);
         string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(profile, "License Manager"), Path.Combine(profile, "keypairs")];
         foreach (string relative in seeds.Select(seed => Path.Combine(owner, seed))
                      .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])) {
@@ -78,8 +78,8 @@ internal sealed class Desktop : IDisposable {
             File.Copy(relative, target);
         }
 
-        string yak = Path.Combine(Application, "Contents", "Resources", "bin", "yak");
-        string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", HostFamily);
+        string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
+        string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
         List<string> shells = [];
         foreach (string name in new[] { "Arches", "Darkroom" }) {
             string archive = Distribution(name, hostBuild);
@@ -119,9 +119,9 @@ internal sealed class Desktop : IDisposable {
 
     public void Dispose() {
         try {
-            scratch.Delete(recursive: true);
+            _scratch.Delete(recursive: true);
         } finally {
-            lease.Dispose();
+            _lease.Dispose();
         }
     }
 
@@ -129,10 +129,10 @@ internal sealed class Desktop : IDisposable {
 
     public async Task<string> RenderAsync(string mode, bool darkroomFirst, string? job, CancellationToken cancellation) {
         AssertClosed();
-        ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", Path.Combine(Application, "Contents", "Info.plist")], Root);
+        ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", Path.Combine(s_application, "Contents", "Info.plist")], Root);
         Version hostBuild = Version.Parse((await CheckedAsync(plist, cancellation).ConfigureAwait(false)).Trim());
-        Assert.True(hostBuild.Major == SdkBuild.Major && hostBuild >= SdkBuild,
-            string.Create(CultureInfo.InvariantCulture, $"Rhino {hostBuild} at {Application} is incompatible with RhinoCommon {SdkBuild}. Tests require Rhino {SdkBuild.Major} at or above {SdkBuild}."));
+        Assert.True(hostBuild.Major == s_sdkBuild.Major && hostBuild >= s_sdkBuild,
+            string.Create(CultureInfo.InvariantCulture, $"Rhino {hostBuild} at {s_application} is incompatible with RhinoCommon {s_sdkBuild}. Tests require Rhino {s_sdkBuild.Major} at or above {s_sdkBuild}."));
         string home = Directory.CreateDirectory(Path.Combine(Root, mode + "-home")).FullName;
         string support = Path.Combine(home, "Library", "Application Support");
         string[] shells = await InstallAsync(home, support, hostBuild, cancellation).ConfigureAwait(false);
@@ -146,7 +146,7 @@ internal sealed class Desktop : IDisposable {
         ], home);
         start.Environment["RASM_DARKROOM_TEST_ROOT"] = Root;
         start.Environment["RASM_DARKROOM_TEST_MODE"] = mode;
-        start.Environment["RASM_DARKROOM_TEST_SDK_BUILD"] = SdkBuild.ToString();
+        start.Environment["RASM_DARKROOM_TEST_SDK_BUILD"] = s_sdkBuild.ToString();
         start.Environment["RASM_DARKROOM_TEST_FIRST_SHELL"] = first;
         start.Environment["RASM_DARKROOM_TEST_SECOND_SHELL"] = second;
         start.Environment["RASM_DARKROOM_TEST_DEFERRED"] = held;
@@ -210,8 +210,8 @@ internal sealed class Desktop : IDisposable {
     }
 
     private static string ProfileReceipts(string mode, string output, Guid[] sessions, bool seed) {
-        const string camera = "integrator_init_from_camera";
-        const string intersection = "integrator_intersect_closest";
+        const string Camera = "integrator_init_from_camera";
+        const string Intersection = "integrator_intersect_closest";
         string[] expected = [.. seed ? new[] { Scene.CyclesSeed } : [], .. sessions.Select(static session => session.ToString("D", CultureInfo.InvariantCulture))];
         (string device, string render) = Scene.ReadDeviceReceipt(output);
         string[] closed = [.. render.Split('\n', StringSplitOptions.TrimEntries)
@@ -220,9 +220,9 @@ internal sealed class Desktop : IDisposable {
         Assert.Equal(expected, closed, StringComparer.Ordinal);
         string[][] tables = [.. render.Split("\nMetal dispatch stats:", StringSplitOptions.None).Skip(1)
             .Select(Kernels)
-            .Where(static rows => rows.Any(static row => Row(row, camera)))];
+            .Where(static rows => rows.Any(static row => Row(row, Camera)))];
         Assert.Equal(closed.Length, tables.Length);
-        (long Camera, long Intersection)[] dispatches = [.. tables.Select(static rows => (Dispatches(rows, camera), Dispatches(rows, intersection)))];
+        (long Camera, long Intersection)[] dispatches = [.. tables.Select(static rows => (Dispatches(rows, Camera), Dispatches(rows, Intersection)))];
         return string.Create(CultureInfo.InvariantCulture, $"{mode} Rhino Render Cycles Metal on {device}: {tables.Length} path-tracing queues, {sessions.Length} completed/saved frames{(seed ? " plus seed" : "")}; process totals: {dispatches.Sum(static row => row.Camera)} camera and {dispatches.Sum(static row => row.Intersection)} closest-hit dispatches");
 
         static string[] Kernels(string table) {

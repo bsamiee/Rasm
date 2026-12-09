@@ -18,9 +18,9 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
     // --- [SCHEMA]
 
-    internal static readonly JsonTypeInfo<QueueJob> Info = ArchivableDictionaries.Info<QueueJob>();
+    internal static readonly JsonTypeInfo<QueueJob> s_info = ArchivableDictionaries.Info<QueueJob>();
 
-    private static readonly JsonTypeInfo<JsonObject> Stored = ArchivableDictionaries.Info<JsonObject>();
+    private static readonly JsonTypeInfo<JsonObject> s_stored = ArchivableDictionaries.Info<JsonObject>();
 
     internal sealed record Entry(QueuedEntry Queued, string Folder, NamePart Stem, bool Overwrite, Seq<Output> Outputs);
 
@@ -62,12 +62,12 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
         select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path) =>
-        from found in FilePublication.Read(path, Stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
+        from found in FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
             foreach (JsonObject target in toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
                 .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
                 .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject)))
                 OutputTarget.Upgrade(target);
-            return stored.Deserialize(Info);
+            return stored.Deserialize(s_info);
         }))
         from job in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path)))
         select job;
@@ -75,21 +75,21 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 internal sealed partial class PackageFile {
-    private static readonly JsonTypeInfo<JsonNode> Node = ArchivableDictionaries.Info<JsonNode>();
+    private static readonly JsonTypeInfo<JsonNode> s_node = ArchivableDictionaries.Info<JsonNode>();
 
     public static readonly PackageFile Copy = new(FileExtension.Create(".3dm"), None, static (doc, _, path, _) =>
         Exchange.WriteFile(doc, path, static options => (options.IncludeBitmapTable, options.IncludeRenderMeshes) = (true, true)));
     public static readonly PackageFile Job = new(FileExtension.Create(".json"), None, static (_, batch, path, copy) =>
-        FilePublication.Write(path, QueueJob.Of(batch, copy), QueueJob.Info));
+        FilePublication.Write(path, QueueJob.Of(batch, copy), QueueJob.s_info));
     public static readonly PackageFile Schema = new(FileExtension.Create(".json"), Some(NamePart.Create(nameof(Schema))), static (_, _, path, _) =>
-        FilePublication.Write(path, QueueJob.Info.GetJsonSchemaAsNode(), Node));
+        FilePublication.Write(path, QueueJob.s_info.GetJsonSchemaAsNode(), s_node));
 
     public FileExtension Extension { get; }
 
-    private readonly Option<NamePart> part;
+    private readonly Option<NamePart> _part;
 
     [UseDelegateFromConstructor]
     public partial IO<Unit> Write(RhinoDoc doc, RenderBatch batch, OutputPath path, OutputPath copy);
 
-    public OutputName Name(NamePart stamp) => new(Seq(stamp), new OutputVersioning.Unversioned(), part.ToSeq(), None, Extension);
+    public OutputName Name(NamePart stamp) => new(Seq(stamp), new OutputVersioning.Unversioned(), _part.ToSeq(), None, Extension);
 }

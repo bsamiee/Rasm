@@ -100,7 +100,7 @@ public static class Placements {
 
     // --- [COMMANDS]
 
-    private static readonly Seq<(SnappingRule Rule, ObjectPlacement.Align Align)> Edges = Seq(
+    private static readonly Seq<(SnappingRule Rule, ObjectPlacement.Align Align)> s_edges = Seq(
         (SnappingRule.AlignLeftEdges, new ObjectPlacement.Align(Orientation.Horizontal, 0f)),
         (SnappingRule.AlignMiddles, new ObjectPlacement.Align(Orientation.Horizontal, 0.5f)),
         (SnappingRule.AlignRightEdges, new ObjectPlacement.Align(Orientation.Horizontal, 1f)),
@@ -108,7 +108,7 @@ public static class Placements {
         (SnappingRule.AlignBottomEdges, new ObjectPlacement.Align(Orientation.Vertical, 1f)));
 
     public static Seq<Command> Commands =>
-        (Edges.Map(static edge => (Func<SnappingSettings, ObjectPlacement>)(_ => edge.Align))
+        (s_edges.Map(static edge => (Func<SnappingSettings, ObjectPlacement>)(_ => edge.Align))
          + toSeq(LayoutAxis.Items).Bind(static axis => Seq<Func<SnappingSettings, ObjectPlacement>>(
              _ => new ObjectPlacement.Space(axis.Key, None),
              settings => new ObjectPlacement.Space(axis.Key, Some(axis.Gap(settings)))))
@@ -278,7 +278,7 @@ public static class Placements {
             };
 
         private Option<float> Nearest(IDocumentObject a, IDocumentObject b) =>
-            Edges
+            s_edges
                 .Filter(edge => edge.Align.Axis == Axis.Key && Settings.Rules.HasFlag(edge.Rule))
                 .Map(edge => (Fraction: edge.Align.Edge, Delta: Math.Abs(Edge(a, edge.Align.Edge) - Edge(b, edge.Align.Edge))))
                 .Filter(candidate => candidate.Delta <= Settings.EdgeRadius)

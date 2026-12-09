@@ -72,7 +72,7 @@ public sealed partial class EdgeOperator {
 
     // --- [DETECTION]
 
-    private static readonly ColorTransform HueMagnitude = ColorTransform.Of([
+    private static readonly ColorTransform s_hueMagnitude = ColorTransform.Of([
         new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
         new ColorTransform.Affine(Matrix4x4.Create(new Vector4(Vector3.One, 0f), new Vector4(Vector3.One, 0f), Vector4.Zero, Vector4.UnitW)),
         new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
@@ -81,7 +81,7 @@ public sealed partial class EdgeOperator {
     public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
         PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
         PixelPass response = new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this));
-        return source is EdgeSource.Hue ? new PixelPass.Point(response, HueMagnitude) : response;
+        return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
     }
 }
 

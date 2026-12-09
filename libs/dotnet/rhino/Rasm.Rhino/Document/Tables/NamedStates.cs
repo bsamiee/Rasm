@@ -52,13 +52,13 @@ public sealed class NamedChange {
 
     // --- [CHANGES]
 
-    private readonly bool redraws;
-    private readonly Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected;
-    private readonly Func<RhinoDoc, IO<NamedWrite>> run;
+    private readonly bool _redraws;
+    private readonly Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> _projected;
+    private readonly Func<RhinoDoc, IO<NamedWrite>> _run;
 
     private NamedChange(
         NamedTable table, string subject, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run, bool redraws = false, [CallerMemberName] string action = "") =>
-        (Table, Label, this.projected, this.run, this.redraws) = (table, $"{action} {subject}", projected, run, redraws);
+        (Table, Label, this._projected, this._run, this._redraws) = (table, $"{action} {subject}", projected, run, redraws);
 
     public NamedTable Table { get; }
 
@@ -105,7 +105,7 @@ public sealed class NamedChange {
 
     public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes) =>
         from held in NamedTable.Read(doc, tables)
-        from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change.projected)))
+        from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change._projected)))
         from journal in atomIO(new NamedJournal([], []))
         from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Table.Batches || !previous.Table.Batches))
             .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()
@@ -118,12 +118,12 @@ public sealed class NamedChange {
 
     private static IO<Committed<Seq<NamedEvent>>> Applied(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> segment, Atom<NamedJournal> journal) =>
         from before in NamedTable.Read(doc, tables)
-        let ran = segment.TraverseM(change => change.run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As()
+        let ran = segment.TraverseM(change => change._run(doc).Bind(write => IO.lift(() => journal.Swap(held => held with { Writes = held.Writes.Add(write) })))).As()
         from record in segment.ForAll(static change => change.Table.Batches)
             ? Commits.Commit(
                     doc,
                     string.Join(", ", segment.Map(static change => change.Label)),
-                    segment.Exists(static change => change.redraws) ? new RedrawPolicy.AllViews(Deferred: true) : new RedrawPolicy.Silent(),
+                    segment.Exists(static change => change._redraws) ? new RedrawPolicy.AllViews(Deferred: true) : new RedrawPolicy.Silent(),
                     ran)
                 .Map(static committed => committed.Record)
             : Commanded(doc, ran)

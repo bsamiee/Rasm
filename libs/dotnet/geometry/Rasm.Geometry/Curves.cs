@@ -101,13 +101,13 @@ public abstract partial record AnalyticCurve {
     }
 
     public sealed record Intrinsic : AnalyticCurve {
-        private readonly Polynomial curvature;
+        private readonly Polynomial _curvature;
         public Intrinsic(Polynomial curvature, ParameterSpan length) : base(Seq(length.Start, length.End)) {
-            this.curvature = Copied(curvature);
+            this._curvature = Copied(curvature);
             Length = length;
-            Turning = this.curvature.Integrate();
+            Turning = this._curvature.Integrate();
         }
-        public Polynomial Curvature => Copied(curvature);
+        public Polynomial Curvature => Copied(_curvature);
         public ParameterSpan Length { get; }
         private Polynomial Turning { get; }
         public override Vector3D<double> At(double t) => Planar(ContourIntegrate.GaussKronrod(u => Complex.FromPolarCoordinates(1d, Turning.Evaluate(u)), 0d, t));

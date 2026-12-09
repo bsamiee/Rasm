@@ -54,32 +54,32 @@ public sealed partial class LineCap {
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [ValidationError<Fault<DraftingReason>>]
 public sealed partial class LineType {
-    private static readonly QuantityValue Dot = QuantityValue.FromTerms(1, 2);
-    private static readonly QuantityValue Gap = -3;
-    private static readonly QuantityValue ShortDash = 6;
-    private static readonly QuantityValue Dash = 12;
-    private static readonly QuantityValue LongDash = 24;
-    private static readonly QuantityValue Space = -18;
+    private static readonly QuantityValue s_dot = QuantityValue.FromTerms(1, 2);
+    private static readonly QuantityValue s_gap = -3;
+    private static readonly QuantityValue s_shortDash = 6;
+    private static readonly QuantityValue s_dash = 12;
+    private static readonly QuantityValue s_longDash = 24;
+    private static readonly QuantityValue s_space = -18;
 
-    public static readonly LineType Continuous = new("01", IterableNE.singleton(Dash));
-    public static readonly LineType Dashed = new("02", IterableNE.create(Dash, Gap));
-    public static readonly LineType DashedSpaced = new("03", IterableNE.create(Dash, Space));
-    public static readonly LineType LongDashedDotted = new("04", IterableNE.create(LongDash, Gap, Dot, Gap));
-    public static readonly LineType LongDashedDoubleDotted = new("05", IterableNE.create(LongDash, Gap, Dot, Gap, Dot, Gap));
-    public static readonly LineType LongDashedTriplicateDotted = new("06", IterableNE.create(LongDash, Gap, Dot, Gap, Dot, Gap, Dot, Gap));
-    public static readonly LineType Dotted = new("07", IterableNE.create(Dot, Gap));
-    public static readonly LineType LongDashedShortDashed = new("08", IterableNE.create(LongDash, Gap, ShortDash, Gap));
-    public static readonly LineType LongDashedDoubleShortDashed = new("09", IterableNE.create(LongDash, Gap, ShortDash, Gap, ShortDash, Gap));
-    public static readonly LineType DashedDotted = new("10", IterableNE.create(Dash, Gap, Dot, Gap));
-    public static readonly LineType DoubleDashedDotted = new("11", IterableNE.create(Dash, Gap, Dash, Gap, Dot, Gap));
-    public static readonly LineType DashedDoubleDotted = new("12", IterableNE.create(Dash, Gap, Dot, Gap, Dot, Gap));
-    public static readonly LineType DoubleDashedDoubleDotted = new("13", IterableNE.create(Dash, Gap, Dash, Gap, Dot, Gap, Dot, Gap));
-    public static readonly LineType DashedTriplicateDotted = new("14", IterableNE.create(Dash, Gap, Dot, Gap, Dot, Gap, Dot, Gap));
-    public static readonly LineType DoubleDashedTriplicateDotted = new("15", IterableNE.create(Dash, Gap, Dash, Gap, Dot, Gap, Dot, Gap, Dot, Gap));
+    public static readonly LineType Continuous = new("01", IterableNE.singleton(s_dash));
+    public static readonly LineType Dashed = new("02", IterableNE.create(s_dash, s_gap));
+    public static readonly LineType DashedSpaced = new("03", IterableNE.create(s_dash, s_space));
+    public static readonly LineType LongDashedDotted = new("04", IterableNE.create(s_longDash, s_gap, s_dot, s_gap));
+    public static readonly LineType LongDashedDoubleDotted = new("05", IterableNE.create(s_longDash, s_gap, s_dot, s_gap, s_dot, s_gap));
+    public static readonly LineType LongDashedTriplicateDotted = new("06", IterableNE.create(s_longDash, s_gap, s_dot, s_gap, s_dot, s_gap, s_dot, s_gap));
+    public static readonly LineType Dotted = new("07", IterableNE.create(s_dot, s_gap));
+    public static readonly LineType LongDashedShortDashed = new("08", IterableNE.create(s_longDash, s_gap, s_shortDash, s_gap));
+    public static readonly LineType LongDashedDoubleShortDashed = new("09", IterableNE.create(s_longDash, s_gap, s_shortDash, s_gap, s_shortDash, s_gap));
+    public static readonly LineType DashedDotted = new("10", IterableNE.create(s_dash, s_gap, s_dot, s_gap));
+    public static readonly LineType DoubleDashedDotted = new("11", IterableNE.create(s_dash, s_gap, s_dash, s_gap, s_dot, s_gap));
+    public static readonly LineType DashedDoubleDotted = new("12", IterableNE.create(s_dash, s_gap, s_dot, s_gap, s_dot, s_gap));
+    public static readonly LineType DoubleDashedDoubleDotted = new("13", IterableNE.create(s_dash, s_gap, s_dash, s_gap, s_dot, s_gap, s_dot, s_gap));
+    public static readonly LineType DashedTriplicateDotted = new("14", IterableNE.create(s_dash, s_gap, s_dot, s_gap, s_dot, s_gap, s_dot, s_gap));
+    public static readonly LineType DoubleDashedTriplicateDotted = new("15", IterableNE.create(s_dash, s_gap, s_dash, s_gap, s_dot, s_gap, s_dot, s_gap, s_dot, s_gap));
 
-    private readonly IterableNE<QuantityValue> pattern;
+    private readonly IterableNE<QuantityValue> _pattern;
 
-    public IterableNE<Length> Pattern(LineWidth width, LineCap cap) => pattern.Map(multiple => width.Width * cap.Drawn(multiple));
+    public IterableNE<Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

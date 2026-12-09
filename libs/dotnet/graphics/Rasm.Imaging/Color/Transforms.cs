@@ -13,16 +13,16 @@ namespace Rasm.Imaging.Color;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class Lut1D {
-    private readonly ReadOnlyMemory2D<float> planes;
+    private readonly ReadOnlyMemory2D<float> _planes;
 
     private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) {
         Memory2D<float> planar = new(GC.AllocateUninitializedArray<float>(rows.Length), 3, rows.Length / 3);
         for (int channel = 0; channel < planar.Height; channel++)
             rows.AsSpan2D(planar.Width, planar.Height).GetColumn(channel).CopyTo(planar.Span.GetRowSpan(channel));
-        (planes, DomainMinimum, DomainMaximum, HalfDomain) = (planar, domainMinimum, domainMaximum, halfDomain);
+        (_planes, DomainMinimum, DomainMaximum, HalfDomain) = (planar, domainMinimum, domainMaximum, halfDomain);
     }
 
-    public int Length => planes.Width;
+    public int Length => _planes.Width;
     public Vector3 DomainMinimum { get; }
     public Vector3 DomainMaximum { get; }
     public bool HalfDomain { get; }
@@ -32,7 +32,7 @@ public sealed class Lut1D {
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
-    public ReadOnlySpan<float> Channel(int channel) => planes.Span.GetRowSpan(channel);
+    public ReadOnlySpan<float> Channel(int channel) => _planes.Span.GetRowSpan(channel);
 }
 
 public sealed record MonotonicSpan(bool Rising, int Start, int End);

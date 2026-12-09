@@ -14,8 +14,8 @@ public record Property(Measure Measure, uint First, string Caption) {
     public Property Slice(int first, int count) => new(Measure with { Components = Measure.Components.Skip(first).Take(count) }, First + (uint)first, Caption);
 }
 
-public sealed record Property<A>(Measure<A> Of, uint First, string Caption) : Property(Of, First, Caption) {
-    public Scalar Is(A item) {
+public sealed record Property<T>(Measure<T> Of, uint First, string Caption) : Property(Of, First, Caption) {
+    public Scalar Is(T item) {
         double[] values = new double[Of.Components.Count];
         Of.Write(item, values);
         return values.Select((value, component) => this[component].Is(value)).Aggregate(static (all, next) => all * next);
@@ -139,43 +139,43 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scalars {
-    extension<A>(Property<A>) where A : System.Numerics.INumberBase<A> {
-        public static Scalar operator +(Property<A> left, Scalar right) => left[0] + right;
+    extension<T>(Property<T>) where T : System.Numerics.INumberBase<T> {
+        public static Scalar operator +(Property<T> left, Scalar right) => left[0] + right;
 
-        public static Scalar operator +(Scalar left, Property<A> right) => left + right[0];
+        public static Scalar operator +(Scalar left, Property<T> right) => left + right[0];
 
-        public static Scalar operator +(Property<A> left, Property<A> right) => left[0] + right[0];
+        public static Scalar operator +(Property<T> left, Property<T> right) => left[0] + right[0];
 
-        public static Scalar operator -(Property<A> left, Scalar right) => left[0] - right;
+        public static Scalar operator -(Property<T> left, Scalar right) => left[0] - right;
 
-        public static Scalar operator -(Scalar left, Property<A> right) => left - right[0];
+        public static Scalar operator -(Scalar left, Property<T> right) => left - right[0];
 
-        public static Scalar operator -(Property<A> left, Property<A> right) => left[0] - right[0];
+        public static Scalar operator -(Property<T> left, Property<T> right) => left[0] - right[0];
 
-        public static Scalar operator -(Property<A> value) => -value[0];
+        public static Scalar operator -(Property<T> value) => -value[0];
 
-        public static Scalar operator *(Property<A> left, Scalar right) => left[0] * right;
+        public static Scalar operator *(Property<T> left, Scalar right) => left[0] * right;
 
-        public static Scalar operator *(Scalar left, Property<A> right) => left * right[0];
+        public static Scalar operator *(Scalar left, Property<T> right) => left * right[0];
 
-        public static Scalar operator *(Property<A> left, Property<A> right) => left[0] * right[0];
+        public static Scalar operator *(Property<T> left, Property<T> right) => left[0] * right[0];
 
-        public static Scalar operator /(Property<A> left, Scalar right) => left[0] / right;
+        public static Scalar operator /(Property<T> left, Scalar right) => left[0] / right;
 
-        public static Scalar operator /(Scalar left, Property<A> right) => left / right[0];
+        public static Scalar operator /(Scalar left, Property<T> right) => left / right[0];
 
-        public static Scalar operator /(Property<A> left, Property<A> right) => left[0] / right[0];
+        public static Scalar operator /(Property<T> left, Property<T> right) => left[0] / right[0];
 
-        public static Scalar operator <(Property<A> left, Scalar right) => left[0] < right;
+        public static Scalar operator <(Property<T> left, Scalar right) => left[0] < right;
 
-        public static Scalar operator <(Scalar left, Property<A> right) => left < right[0];
+        public static Scalar operator <(Scalar left, Property<T> right) => left < right[0];
 
-        public static Scalar operator <(Property<A> left, Property<A> right) => left[0] < right[0];
+        public static Scalar operator <(Property<T> left, Property<T> right) => left[0] < right[0];
 
-        public static Scalar operator >(Property<A> left, Scalar right) => left[0] > right;
+        public static Scalar operator >(Property<T> left, Scalar right) => left[0] > right;
 
-        public static Scalar operator >(Scalar left, Property<A> right) => left > right[0];
+        public static Scalar operator >(Scalar left, Property<T> right) => left > right[0];
 
-        public static Scalar operator >(Property<A> left, Property<A> right) => left[0] > right[0];
+        public static Scalar operator >(Property<T> left, Property<T> right) => left[0] > right[0];
     }
 }

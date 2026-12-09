@@ -30,10 +30,10 @@ public sealed record ModeKey(Option<string> Section, string Name) {
 
     // --- [MODES]
 
-    internal static readonly ModeKey EnglishName = new(None, nameof(Name));
-    internal static readonly ModeKey Order = new(None, nameof(Order));
-    internal static readonly ModeKey DerivedFrom = new(None, nameof(DerivedFrom));
-    internal static readonly ModeKey AddToMenu = new(None, nameof(AddToMenu));
+    internal static readonly ModeKey s_englishName = new(None, nameof(Name));
+    internal static readonly ModeKey s_order = new(None, nameof(s_order));
+    internal static readonly ModeKey s_derivedFrom = new(None, nameof(s_derivedFrom));
+    internal static readonly ModeKey s_addToMenu = new(None, nameof(s_addToMenu));
 
     // --- [TECHNICAL]
 
@@ -126,7 +126,7 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [TEXT]
 
-    private static readonly IniParserConfiguration Configuration = new() {
+    private static readonly IniParserConfiguration s_configuration = new() {
         AllowDuplicateKeys = true,
         AllowDuplicateSections = true,
         OverrideDuplicateKeys = true,
@@ -143,7 +143,7 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     private static partial Regex EmptyTextures { get; }
 
     internal static ModeTable Parse(string text) =>
-        new IniDataParser(Configuration).Parse(text) switch {
+        new IniDataParser(s_configuration).Parse(text) switch {
             var data => new(HashMap<ModeKey, string>().AddOrUpdateRange(
                 data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
                     .Concat(from section in data.Sections
@@ -153,7 +153,7 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
         };
 
     internal string Rendered(Guid id) {
-        IniData data = new() { Configuration = Configuration };
+        IniData data = new() { Configuration = s_configuration };
         toSeq(toSeq<(ModeKey Key, string Value)>(Rows)
                 .Map(row => (Section: string.Join('\\', ["DisplayMode", id.ToString("D"), .. row.Key.Section.ToSeq()]), row.Key.Name, row.Value))
                 .OrderBy(static row => row.Section, StringComparer.Ordinal).ThenBy(static row => row.Name, StringComparer.Ordinal))
@@ -175,9 +175,9 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [OWNERSHIP]
 
-    internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
+    internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.s_order && key != ModeKey.s_derivedFrom));
 
-    internal ModeTable Since(ModeTable before) => new(Owned.Rows.Filter((key, text) => key != ModeKey.EnglishName && before.Rows.Find(key) != Some(text)));
+    internal ModeTable Since(ModeTable before) => new(Owned.Rows.Filter((key, text) => key != ModeKey.s_englishName && before.Rows.Find(key) != Some(text)));
 
     internal bool Covers(ModeTable recorded) => !recorded.Rows.IsEmpty && recorded.Rows.ForAll((key, text) => Rows.Find(key) == Some(text));
 

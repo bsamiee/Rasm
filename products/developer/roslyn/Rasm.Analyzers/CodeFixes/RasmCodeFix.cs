@@ -17,7 +17,7 @@ public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGene
 
     // --- [RULES]
 
-    private readonly ImmutableDictionary<string, Func<SyntaxNode, SyntaxGenerator, string>> titles = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Title, StringComparer.Ordinal);
+    private readonly ImmutableDictionary<string, Func<SyntaxNode, SyntaxGenerator, string>> _titles = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Title, StringComparer.Ordinal);
 
     // --- [REGISTRATION]
 
@@ -32,7 +32,7 @@ public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGene
         SyntaxNode root = (await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false))!;
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(context.Document);
         foreach (Diagnostic diagnostic in context.Diagnostics)
-            context.RegisterCodeFix(CodeAction.Create(titles[diagnostic.Id](Site(root, diagnostic.Location), generator), token => FixedAsync(context.Document, [diagnostic], token), diagnostic.Id), diagnostic);
+            context.RegisterCodeFix(CodeAction.Create(_titles[diagnostic.Id](Site(root, diagnostic.Location), generator), token => FixedAsync(context.Document, [diagnostic], token), diagnostic.Id), diagnostic);
     }
 
     // --- [SYNTAX]
@@ -105,7 +105,7 @@ public abstract class DocumentEditorCodeFix(params (string Id, Func<SyntaxNode, 
 
     // --- [RULES]
 
-    private readonly ImmutableDictionary<string, Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken>> edits = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Edit, StringComparer.Ordinal);
+    private readonly ImmutableDictionary<string, Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken>> _edits = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Edit, StringComparer.Ordinal);
 
     // --- [EDITS]
 
@@ -113,7 +113,7 @@ public abstract class DocumentEditorCodeFix(params (string Id, Func<SyntaxNode, 
         DocumentEditor editor = await DocumentEditor.CreateAsync(document, cancellation).ConfigureAwait(false);
         foreach (Diagnostic diagnostic in diagnostics.OrderBy(static diagnostic => diagnostic.Location.SourceSpan.End).ThenBy(static diagnostic => diagnostic.Location.SourceSpan.Length)) {
             cancellation.ThrowIfCancellationRequested();
-            edits[diagnostic.Id](editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation);
+            _edits[diagnostic.Id](editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation);
         }
         return editor.GetChangedDocument();
     }

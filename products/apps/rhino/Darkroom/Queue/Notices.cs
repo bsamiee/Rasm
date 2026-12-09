@@ -52,22 +52,22 @@ internal sealed partial class NoticeSender : IDisposable {
 
     // --- [STATE]
 
-    private readonly HttpClient client = new() { Timeout = Duration.FromSeconds(10).ToTimeSpan() };
-    private readonly IO<NoticeSettings> settings;
-    private readonly TimeProvider clock;
+    private readonly HttpClient _client = new() { Timeout = Duration.FromSeconds(10).ToTimeSpan() };
+    private readonly IO<NoticeSettings> _settings;
+    private readonly TimeProvider _clock;
 
     // --- [ACQUISITION]
 
-    private NoticeSender(IO<NoticeSettings> settings, TimeProvider clock) => (this.settings, this.clock) = (settings, clock);
+    private NoticeSender(IO<NoticeSettings> settings, TimeProvider clock) => (this._settings, this._clock) = (settings, clock);
 
     public static IO<NoticeSender> Acquire(IO<NoticeSettings> settings, TimeProvider clock) => use(() => new NoticeSender(settings, clock));
 
     // --- [DELIVERY]
 
     public IO<Unit> Notify(QueueEvent queued) =>
-        (from description in IO.lift(() => queued.Description(clock.ToZonedClock().Zone))
+        (from description in IO.lift(() => queued.Description(_clock.ToZonedClock().Zone))
          from logged in IO.lift(() => Noticed(Session.Logger, queued.Title, description))
-         from held in settings
+         from held in _settings
          from sent in held.Topic.Traverse(topic => Sent(held.Server, topic, queued, description)).As()
          select unit)
             | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
@@ -75,7 +75,7 @@ internal sealed partial class NoticeSender : IDisposable {
     private IO<Unit> Sent(Uri server, string topic, QueueEvent queued, string description) =>
         IO.liftAsync(async environment => {
             using JsonContent content = JsonContent.Create(new NtfyMessage { Topic = topic, Title = queued.Title, Body = description, Priority = queued.Priority, Tags = [.. queued.Tag.ToSeq()] });
-            using HttpResponseMessage response = await client.PostAsync(server, content, environment.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await _client.PostAsync(server, content, environment.Token).ConfigureAwait(false);
             return response.StatusCode is HttpStatusCode.OK ? Fin.Succ(unit) : Fault.Of(DarkroomReason.Refused, (server, response.StatusCode));
         }).Bind(IO.lift)
         | @catch(static error => error.HasException<HttpRequestException>(), error => IO.fail<Unit>(Fault.Of(DarkroomReason.Request, server, inner: error)))
@@ -86,5 +86,5 @@ internal sealed partial class NoticeSender : IDisposable {
 
     // --- [RELEASE]
 
-    public void Dispose() => client.Dispose();
+    public void Dispose() => _client.Dispose();
 }

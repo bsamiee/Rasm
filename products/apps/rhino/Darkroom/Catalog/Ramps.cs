@@ -11,7 +11,7 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record RampStop(Unicolour Color, float Position) {
-    private static readonly CubicSpline Ease = CubicSpline.InterpolateHermiteSorted([0d, 1d], [0d, 1d], [0d, 0d]);
+    private static readonly CubicSpline s_ease = CubicSpline.InterpolateHermiteSorted([0d, 1d], [0d, 1d], [0d, 0d]);
 
     public bool Eased { get; init; }
 
@@ -20,7 +20,7 @@ internal sealed record RampStop(Unicolour Color, float Position) {
         from high in ramp.Find(stop => stop.Position >= position) | ramp.Last
         select high.Position > low.Position
             ? ((position - low.Position) / (high.Position - low.Position)) switch {
-                var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? Ease.Interpolate(progress) : progress),
+                var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? s_ease.Interpolate(progress) : progress),
             }
             : low.Color;
 }

@@ -16,7 +16,7 @@ public sealed class GraphTests {
 
     [Fact]
     public Task WireGraphMatchesReachabilityForRanksCyclesShortcutsAndLayers() =>
-        Wiring.SampleAsync(static async wiring => {
+        s_wiring.SampleAsync(static async wiring => {
             Seq<(int From, int To)> wires = toSeq(
                 from source in Enumerable.Range(0, wiring.Count)
                 from target in Enumerable.Range(0, wiring.Count)
@@ -50,7 +50,7 @@ public sealed class GraphTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<(int Count, bool[,] Edges)> Wiring =
+    private static readonly Gen<(int Count, bool[,] Edges)> s_wiring =
         from count in Gen.Int[2, 6]
         from edges in Gen.Bool.Array2D[count, count]
         select (count, edges);

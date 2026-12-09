@@ -23,12 +23,12 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     // --- [SLOTS]
 
-    private static readonly Atom<Option<DefinedLightManager<TSelf>>> Constructed = Atom(Option<DefinedLightManager<TSelf>>.None);
+    private static readonly Atom<Option<DefinedLightManager<TSelf>>> s_constructed = Atom(Option<DefinedLightManager<TSelf>>.None);
 
-    protected DefinedLightManager() => Constructed.Swap(_ => Some(this));
+    protected DefinedLightManager() => s_constructed.Swap(_ => Some(this));
 
     public static IO<DefinedLightManager<TSelf>> Present =>
-        IO.lift(static () => Constructed.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TSelf).Name)));
+        IO.lift(static () => s_constructed.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TSelf).Name)));
 
     // --- [IDENTITY]
 

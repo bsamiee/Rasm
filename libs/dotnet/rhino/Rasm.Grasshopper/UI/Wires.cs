@@ -27,31 +27,31 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
 
     // --- [STATE]
 
-    private readonly Polyline line;
-    private readonly float opacity;
+    private readonly Polyline _line;
+    private readonly float _opacity;
 
     public RoutedWire(PointF source, PointF target) : base(source, target) {
-        line = Rounded(TRoute.Route(source, target), TRoute.Radius);
+        _line = Rounded(TRoute.Route(source, target), TRoute.Radius);
         Memo<Option<(IParameter Source, IParameter Target)>> ends = memo(() =>
             from objects in Optional((Canvas.CurrentlyDrawingCanvas ?? Editor.Instance?.Canvas)?.Document?.Objects)
             from start in Optional(objects.FindByOutlet(source))
             from end in Optional(objects.FindByInlet(target))
             select (start, end));
-        opacity = TRoute.Opacity(() => ends.Value, (float)line.Length);
+        _opacity = TRoute.Opacity(() => ends.Value, (float)_line.Length);
     }
 
     // --- [GEOMETRY]
 
-    public override RectangleF Bounds => line.BoundingBox switch {
+    public override RectangleF Bounds => _line.BoundingBox switch {
         var box => RectangleF.FromSides((float)box.Min.X, (float)box.Min.Y, (float)box.Max.X, (float)box.Max.Y),
     };
 
-    public override PointF Project(PointF point) => line.ClosestPoint(point.To3d()).ToPointF();
+    public override PointF Project(PointF point) => _line.ClosestPoint(point.To3d()).ToPointF();
 
-    public override float DistanceTo(PointF point) => opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
+    public override float DistanceTo(PointF point) => _opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
 
     public override bool Intersects(RectangleF box) =>
-        opacity > 0f && (box.Contains(Source) || toSeq(line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
+        _opacity > 0f && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
 
     private static Polyline Rounded(Polyline route, float radius) =>
         toSeq(route).Map(static point => point.ToPointF()).Strict() switch {
@@ -73,14 +73,14 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     // --- [DRAWING]
 
     public override void Draw(Graphics graphics, Pen edge) {
-        if (opacity <= 0f) return;
-        using Pen? faded = opacity < 1f && edge.Brush is SolidBrush solid
-            ? new(solid.Color.WithA(solid.Color.A * opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
+        if (_opacity <= 0f) return;
+        using Pen? faded = _opacity < 1f && edge.Brush is SolidBrush solid
+            ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
             : null;
-        double middle = line.ParameterAtLength(line.Length / 2.0);
+        double middle = _line.ParameterAtLength(_line.Length / 2.0);
         Seq<Seq<Point3d>> runs = edge.DashStyle is { IsSolid: false }
-            ? Seq(toSeq(line.Trim(0.0, middle)), toSeq(line.Trim(middle, line.Count - 1)).Rev())
-            : Seq(toSeq(line));
+            ? Seq(toSeq(_line.Trim(0.0, middle)), toSeq(_line.Trim(middle, _line.Count - 1)).Rev())
+            : Seq(toSeq(_line));
         runs.Iter(run => graphics.DrawLines(faded ?? edge, run.Map(static point => point.ToPointF())));
     }
 }
@@ -112,14 +112,14 @@ public static class Wires {
 
     // --- [ROUTES]
 
-    private static readonly IO<Unit> Redrawn = IO.lift(static () => Optional(Editor.Instance).Iter(static editor => editor.Canvas.ScheduleRedraw()));
+    private static readonly IO<Unit> s_redrawn = IO.lift(static () => Optional(Editor.Instance).Iter(static editor => editor.Canvas.ScheduleRedraw()));
 
     public static IO<Unit> Route<TRoute>() where TRoute : IWireRoute =>
         from free in IO.lift(static () => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
         from routed in use(IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire<TRoute>)), static held => IO.lift(() => {
             if (WireShape.ShapeType == held) WireShape.ShapeType = null;
-        }) >> Redrawn)
-        from redrawn in Redrawn
+        }) >> s_redrawn)
+        from redrawn in s_redrawn
         select unit;
 
     // --- [HIGHLIGHTS]

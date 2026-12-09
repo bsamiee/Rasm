@@ -163,16 +163,16 @@ internal sealed class OverlayConduit(Action<DrawEventArgs> draw) : DisplayCondui
 }
 
 internal sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : DisplayConduit {
-    private byte[] frame = [];
+    private byte[] _frame = [];
 
     protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) {
         Size size = e.FrameBufferSize;
         int stride = size.Width * 4;
         int length = stride * size.Height;
-        if (length > frame.Length)
-            frame = GC.AllocateUninitializedArray<byte>(length, pinned: true);
-        if (length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(frame, 0), stride, length))
-            read(size, frame.AsSpan(0, length));
+        if (length > _frame.Length)
+            _frame = GC.AllocateUninitializedArray<byte>(length, pinned: true);
+        if (length > 0 && e.TryCopyFrameBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(_frame, 0), stride, length))
+            read(size, _frame.AsSpan(0, length));
     }
 }
 

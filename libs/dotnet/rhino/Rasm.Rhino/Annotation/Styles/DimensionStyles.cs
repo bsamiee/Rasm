@@ -25,7 +25,7 @@ public static class DimensionStyles {
     public static TableKind<DimensionStyle> Kind { get; } = TableKinds.DimensionStyles with {
         Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) => SameFont(live.Font, staged.Font) && StyleTables.Same(live, staged, static style => (
             style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow, UserStrings.Of(style.GetUserStrings()),
-            Fields.Map(field => (
+            s_fields.Map(field => (
                 style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetString(style, field), GetGuid(style, field), GetColor(style, field).ToArgb()))
             .Strict()))),
     };
@@ -51,15 +51,15 @@ public static class DimensionStyles {
 
     // --- [FIELDS]
 
-    private static readonly Seq<DimensionStyle.Field> Fields =
+    private static readonly Seq<DimensionStyle.Field> s_fields =
         toSeq(Enum.GetValues<DimensionStyle.Field>()).Filter(static field => field is not (DimensionStyle.Field.Unset or DimensionStyle.Field.Count)).Strict();
 
     extension(DimensionStyle style) {
-        public Seq<DimensionStyle.Field> Overridden => Fields.Filter(style.IsFieldOverriden).Strict();
+        public Seq<DimensionStyle.Field> Overridden => s_fields.Filter(style.IsFieldOverriden).Strict();
     }
 
     extension(AnnotationBase annotation) {
-        public Seq<DimensionStyle.Field> Overridden => Fields.Filter(annotation.IsPropertyOverridden).Strict();
+        public Seq<DimensionStyle.Field> Overridden => s_fields.Filter(annotation.IsPropertyOverridden).Strict();
     }
 
     private static bool SameFont(Font left, Font right) =>

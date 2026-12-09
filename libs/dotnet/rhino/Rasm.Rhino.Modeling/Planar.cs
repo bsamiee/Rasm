@@ -91,7 +91,7 @@ public static class Planar {
             plane,
             () => IO.lift(Products.Each(points, (point, index) => Local(tolerances, plane, point, index))),
             coordinates => criterion.Switch(
-                (Plane: plane, Points: Factory.CreateMultiPointFromCoords([.. coordinates]), HolesAllowed: holesAllowed),
+                (Plane: plane, Points: s_factory.CreateMultiPointFromCoords([.. coordinates]), HolesAllowed: holesAllowed),
                 maximumEdgeLength: static (at, of) => Fault.Unless(double.IsFinite(of.Length) && of.Length >= 0d, RhinoReason.OutOfRange, of)
                     .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLength(at.Points, of.Length, at.HolesAllowed))),
                 maximumEdgeLengthRatio: static (at, of) => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.OutOfRange, of)
@@ -110,7 +110,7 @@ public static class Planar {
         from diagram in IO.lift(() => {
             VoronoiDiagramBuilder builder = new() { ClipEnvelope = envelope, Tolerance = tolerances.Absolute };
             builder.SetSites([.. coordinates]);
-            return builder.GetDiagram(Factory);
+            return builder.GetDiagram(s_factory);
         })
         from cells in IO.lift(Products.Each(toSeq(diagram.Geometries), (cell, index) => cell switch {
             Polygon { UserData: Coordinate site } polygon => Fin.Succ((Site: World(frame.Plane, site), Cell: Ring(frame.Plane, polygon.Shell))),
@@ -120,7 +120,7 @@ public static class Planar {
 
     // --- [BOUNDARY]
 
-    private static readonly GeometryFactory Factory = NtsGeometryServices.Instance.CreateGeometryFactory();
+    private static readonly GeometryFactory s_factory = NtsGeometryServices.Instance.CreateGeometryFactory();
 
     private static IO<T> Analyzed<TInput, T>(Plane plane, Func<IO<TInput>> read, Func<TInput, Fin<T>> analysis) =>
         from valid in IO.lift(() => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
@@ -128,18 +128,18 @@ public static class Planar {
         select answer;
 
     private static IO<GeometryCollection> Collection(Tolerances tolerances, Plane plane, PlanarGeometry geometry) =>
-        from points in IO.lift(() => Products.Each(geometry.Points, (point, index) => Local(tolerances, plane, point, index).Map(static at => Factory.CreatePoint(at))))
-        from curves in Products.Each(geometry.Curves.Map((curve, index) => Vertices(tolerances, plane, curve, index).Map(static vertices => Factory.CreateLineString([.. vertices]))))
+        from points in IO.lift(() => Products.Each(geometry.Points, (point, index) => Local(tolerances, plane, point, index).Map(static at => s_factory.CreatePoint(at))))
+        from curves in Products.Each(geometry.Curves.Map((curve, index) => Vertices(tolerances, plane, curve, index).Map(static vertices => s_factory.CreateLineString([.. vertices]))))
         from regions in Products.Each(geometry.Regions.Map((region, index) => Shape(tolerances, plane, region, index)))
-        select Factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
+        select s_factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
 
     private static IO<MultiPolygon> Polygonal(Tolerances tolerances, Plane plane, Seq<PlanarRegion> regions) =>
-        Products.Each(regions.Map((region, index) => Shape(tolerances, plane, region, index))).Map(static shapes => Factory.CreateMultiPolygon([.. shapes]));
+        Products.Each(regions.Map((region, index) => Shape(tolerances, plane, region, index))).Map(static shapes => s_factory.CreateMultiPolygon([.. shapes]));
 
     private static IO<Polygon> Shape(Tolerances tolerances, Plane plane, PlanarRegion region, int index) =>
         from shell in Vertices(tolerances, plane, region.Boundary, index)
         from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, plane, hole, index)))
-        select Factory.CreatePolygon(Factory.CreateLinearRing([.. shell]), [.. holes.Map(static hole => Factory.CreateLinearRing([.. hole]))]);
+        select s_factory.CreatePolygon(s_factory.CreateLinearRing([.. shell]), [.. holes.Map(static hole => s_factory.CreateLinearRing([.. hole]))]);
 
     private static IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Plane plane, Curve curve, int index) =>
         from lines in Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0, 0))

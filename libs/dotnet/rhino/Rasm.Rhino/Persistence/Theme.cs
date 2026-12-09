@@ -127,10 +127,10 @@ public abstract partial record ColorModifier {
     private const double ContrastAccuracy = 1e-4;
     private const int ContrastIterations = 64;
 
-    private static readonly Unicolour White = new(ColourSpace.Oklch, 1d, 0d, 0d);
-    private static readonly Unicolour Black = new(ColourSpace.Oklch, 0d, 0d, 0d);
+    private static readonly Unicolour s_white = new(ColourSpace.Oklch, 1d, 0d, 0d);
+    private static readonly Unicolour s_black = new(ColourSpace.Oklch, 0d, 0d, 0d);
 
-    internal static bool IsDark(Unicolour ground) => ground.Contrast(White) > ground.Contrast(Black);
+    internal static bool IsDark(Unicolour ground) => ground.Contrast(s_white) > ground.Contrast(s_black);
 
     internal Seq<ThemeKey> Sources =>
         Switch(
@@ -216,7 +216,7 @@ public sealed record RhinoTheme(string Name) {
         from held in Preferences.Swap(swaps).Bind(Products.Released).Catch(error => Restored(latest) >> IO.fail<Unit>(error))
         from released in Products.Released(Restored(latest) >> Flush)
         from flushed in Flush
-        from followed in ThemeChanged.Attach(_ => Switched(latest))
+        from followed in s_themeChanged.Attach(_ => Switched(latest))
         select unit;
 
     private IO<(bool Dark, IO<Unit> Restore)> Colored =>
@@ -244,12 +244,12 @@ public sealed record RhinoTheme(string Name) {
             entry: static (color, key) => Keyed(key).Swap(Some(color)),
             paint: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetPaintColor(key.Member), held => AppearanceSettings.SetPaintColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
             widget: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetWidgetColor(key.Member), held => AppearanceSettings.SetWidgetColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
-            setting: static (color, key) => Moded(key, SettingColors.Find(member => member.Owner == key.Owner && string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
+            setting: static (color, key) => Moded(key, s_settingColors.Find(member => member.Owner == key.Owner && string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
                 Some: member => Preferences.Property(member.Read, member.Write).Swap(color),
                 None: () => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key)))),
             ground: static (_, key) => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, key))));
 
-    private static readonly Seq<(Type Owner, string Name, Func<Color> Read, Action<Color> Write)> SettingColors =
+    private static readonly Seq<(Type Owner, string Name, Func<Color> Read, Action<Color> Write)> s_settingColors =
         toSeq(typeof(AppearanceSettings).Assembly.GetExportedTypes())
             .Filter(static type => type is { IsAbstract: true, IsSealed: true } && string.Equals(type.Namespace, typeof(AppearanceSettings).Namespace, StringComparison.Ordinal))
             .Bind(static type => toSeq(type.GetProperties(BindingFlags.Public | BindingFlags.Static)))
@@ -261,7 +261,7 @@ public sealed record RhinoTheme(string Name) {
     private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap) =>
         swap.Map(restore => Running.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
 
-    private static readonly SettingsNode Keys = SettingsNode.Application.Child("UI").Child("ThemeSettings");
+    private static readonly SettingsNode s_keys = SettingsNode.Application.Child("UI").Child("ThemeSettings");
 
     private static IO<bool> Running => IO.lift(static () => HostUtils.RunningInDarkMode);
 
@@ -269,14 +269,14 @@ public sealed record RhinoTheme(string Name) {
         IO.lift(() => Combine(owner: null, SettingId(key.Zone.Live()), key.Id)) switch {
             var setting => Preferences.Of(
                 from name in setting
-                from found in Keys.Existing
+                from found in s_keys.Existing
                 select found.Bind(node => Conversions.Present(node.TryGetColor(name, out Color held), held)),
                 color =>
                     from name in setting
-                    from node in Keys.Created
+                    from node in s_keys.Created
                     from written in IO.lift(() => node.SetColor(name, color.ToNullable()))
                     select written,
-                Some(ThemeChanged)),
+                Some(s_themeChanged)),
         };
 
     // --- [PALETTE]
@@ -298,7 +298,7 @@ public sealed record RhinoTheme(string Name) {
             .Map(static member => (Member: member, Hooked: GetPaintColorHook(owner: null, member) is not null, Color: AppearanceSettings.GetPaintColor(member))).Strict())
         from widgets in IO.lift(() => toSeq(Enum.GetValues<WidgetColor>())
             .Map(member => (Key: (ThemeKey)new ThemeKey.Widget(member) { Dark = Some(dark) }, Color: AppearanceSettings.GetWidgetColor(member))).Strict())
-        from settings in IO.lift(() => SettingColors
+        from settings in IO.lift(() => s_settingColors
             .Map(member => (Key: (ThemeKey)new ThemeKey.Setting(member.Owner, member.Name) { Dark = Some(dark) }, Color: member.Read())).Strict())
         select (
             toHashMap(entries + paints.Map(paint => (Key: (ThemeKey)new ThemeKey.Paint(paint.Member) { Dark = Some(dark) }, paint.Color)) + widgets + settings),
@@ -355,7 +355,7 @@ public sealed record RhinoTheme(string Name) {
 
     // --- [SIGNALS]
 
-    internal static readonly HostEvent<Unit> ThemeChanged =
+    internal static readonly HostEvent<Unit> s_themeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => ThemeSettings.ThemeChanged += h, static h => ThemeSettings.ThemeChanged -= h, static handler => handler.Invoke).Choose(static _ => Some(unit));
 
     public static IO<Unit> Changed(Func<bool, IO<Unit>> react) => HostTheme.Changed.Attach(_ => Running.Bind(react));

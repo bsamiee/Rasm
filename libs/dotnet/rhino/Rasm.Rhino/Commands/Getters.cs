@@ -136,17 +136,17 @@ public abstract partial record StageStep<TStage, TValue> {
             retry: static (at, retry) => IO.lift(() => RhinoApp.WriteLine(retry.Rejection.Messages())).Map(_ => Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>(at)),
             done: static (_, done) => IO.pure(Next.Done<(TStage Current, Seq<TStage> Earlier), TValue>(done.Value))));
 
-    private static readonly Func<Error, IO<StageStep<TStage, TValue>>> Retried = static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error));
+    private static readonly Func<Error, IO<StageStep<TStage, TValue>>> s_retried = static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error));
 
     private static StageTransitions<TStage, TValue> Transitions((TStage Current, Seq<TStage> Earlier) trail) =>
         new(
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: true)),
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: false)),
-            Retried,
+            s_retried,
             static value => IO.pure<StageStep<TStage, TValue>>(new Done(value)),
             new Accepts<StageStep<TStage, TValue>> {
                 Undo = trail.Earlier.Head.Map(earlier => IO.pure<StageStep<TStage, TValue>>(new Back(earlier, trail.Earlier.Tail))),
-                Refused = Some(Retried),
+                Refused = Some(s_retried),
             });
 
     public sealed record Advance(TStage Stage, bool Undoable) : StageStep<TStage, TValue>;
@@ -173,9 +173,9 @@ internal sealed class CallbackGetTransform(RhinoDoc document, Func<RhinoViewport
 
 [SupportedOSPlatform("macos27.0")]
 internal sealed unsafe class EdgeSlider : IDisposable {
-    private EdgeSlider(nint created) => slider = created;
+    private EdgeSlider(nint created) => _slider = created;
 
-    private nint slider;
+    private nint _slider;
 
     public static IO<EdgeSlider> Of(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength) =>
         from sorted in IO.lift(
@@ -197,14 +197,14 @@ internal sealed unsafe class EdgeSlider : IDisposable {
         })
         select new EdgeSlider(created);
 
-    public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)Interlocked.Exchange(ref slider, 0));
+    public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)Interlocked.Exchange(ref _slider, 0));
 
     public IO<Option<(Point3d At, EdgeSlide Slide)>> Pick(EdgeSlide slide, Point3d point) =>
-        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
+        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)_slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
             .Map(found => found.Map(pick => (At: pick.point, Slide: slide with { Amount = pick.amount })));
 
     public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
+        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)_slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -12,7 +12,7 @@ public abstract partial record Material {
 
     // --- [FACTS]
 
-    private static readonly SKSamplingOptions Sampling = new(SKFilterMode.Linear);
+    private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
 
     internal virtual Option<ColorValue> BaseColor => None;
 
@@ -48,26 +48,26 @@ public abstract partial record Material {
     }
 
     public sealed record Drawn : Material {
-        private readonly RuntimeEffect effect;
+        private readonly RuntimeEffect _effect;
 
-        private Drawn(RuntimeEffect effect) => this.effect = effect;
+        private Drawn(RuntimeEffect effect) => this._effect = effect;
 
-        internal override bool Timed => effect.Timed;
+        internal override bool Timed => _effect.Timed;
 
-        internal override bool Pointing => effect.Pointing;
+        internal override bool Pointing => _effect.Pointing;
 
-        internal override Seq<GlyphSource> Arts => effect.Arts;
+        internal override Seq<GlyphSource> Arts => _effect.Arts;
 
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default) =>
             RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, floats, children).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target) =>
-            effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
+            _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
                 (program, uniforms, children) => program.ToShader(uniforms, children, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
     }
 
     public sealed record Glass(bool Clear, Seq<Filter> Backdrop) : Material {
-        private static readonly Material Window = new Solid(new ColorValue.Host(Token.Canvas));
+        private static readonly Material s_window = new Solid(new ColorValue.Host(Token.Canvas));
 
         public Option<float> Refraction { get; init; }
 
@@ -75,7 +75,7 @@ public abstract partial record Material {
 
         internal override bool Pointing => Backdrop.Exists(static filter => filter.Pointing);
 
-        internal override Material Opaque => Window;
+        internal override Material Opaque => s_window;
 
         internal override Seq<GlyphSource> Arts => Backdrop.Bind(static filter => filter.Arts);
 
@@ -102,7 +102,7 @@ public abstract partial record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, Sampling, Placed(target.Frame, new SKSize(Source.Width, Source.Height), Transform));
+        internal override Option<SKShader> Shader(PaintTarget target) => Source.ToShader(Tile, Tile, s_sampling, Placed(target.Frame, new SKSize(Source.Width, Source.Height), Transform));
     }
 
     public sealed record Art(GlyphSource Glyph) : Material {

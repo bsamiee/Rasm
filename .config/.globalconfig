@@ -3,6 +3,7 @@ is_global = true
 # --- [DIAGNOSTIC_SEVERITY] --------------------------------------------------------------
 
 dotnet_analyzer_diagnostic.severity = error
+dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
 dotnet_diagnostic.CS8524.severity = none # `RASM3002` and `RASM3004` reject catch-all arms for unnamed enum values
 dotnet_diagnostic.CS9236.severity = error
 

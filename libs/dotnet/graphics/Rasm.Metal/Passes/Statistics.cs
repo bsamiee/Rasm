@@ -47,9 +47,9 @@ internal static class Statistics {
     private const uint MinimumMpsHistogramEntries = 256;
     private const int RegionCount = 8;
 
-    private static readonly int Steepest = RegionCount + LuminanceBand.Items.Count + 2;
-    private static readonly ImageFilter Across = new ImageFilter.Convolution(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
-    private static readonly ImageFilter Down = new ImageFilter.Convolution(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
+    private static readonly int s_steepest = RegionCount + LuminanceBand.Items.Count + 2;
+    private static readonly ImageFilter s_across = new ImageFilter.Convolution(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
+    private static readonly ImageFilter s_down = new ImageFilter.Convolution(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
 
     // --- [EXTENT]
 
@@ -61,7 +61,7 @@ internal static class Statistics {
             scope: static (extent, scope) => Plot(scope.Kind, extent),
             clipping: static (_, _) => Bounds,
             palette: static (_, palette) => Strip(Clusters(palette.Size), 2),
-            lighting: static (_, lighting) => Strip(int.Max(Steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
+            lighting: static (_, lighting) => Strip(int.Max(s_steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
             patches: static (_, patches) => Strip(patches.Placement.Chart.D50.Count, 1),
             comparison: static (extent, _) => Strip(extent.Width, extent.Height + 1),
             temperature: static (_, _) => Texel);
@@ -286,8 +286,8 @@ internal static class Statistics {
             from resampled in Filters.Encode(target.Scope, new ImageFilter.Scale(bound, Sampling.Linear), colors, scaled)
             from straightened in target.Scope.Dispatch(new ColorSamples { Region = Region(bound), Stored = true.Flag }, sample, [scaled])
             from leveled in target.Scope.Dispatch(new LightingLevels { Weights = lighting.Working.Luminance, Floor = FrameStatistic.Floor }, levels, [sample])
-            from horizontal in Filters.Encode(target.Scope, Across, levels, across)
-            from vertical in Filters.Encode(target.Scope, Down, levels, down)
+            from horizontal in Filters.Encode(target.Scope, s_across, levels, across)
+            from vertical in Filters.Encode(target.Scope, s_down, levels, down)
             from turned in target.Scope.Dispatch(new LightingGradients(), moments, [levels, across, down])
             from sloped in target.Scope.Dispatch(new LightingGradients { Steepest = true.Flag }, slopes, [levels, across, down])
             from ranked in Rank(whole, Luminance(Region(regions.Subject), lighting.Working), LuminanceBand.Ranks)
@@ -298,8 +298,8 @@ internal static class Statistics {
                 [(moments, regions.Subject), .. areas.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)],
                 target.Destination)
             from extreme in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { ClipRectSource = Clipped(regions.Subject) }, slopes, steepest)
-            from first in target.Scope.Copy(steepest, target.Destination, new Rectangle(1, 0, 1, 1), new Point(Steepest, 0))
-            from second in target.Scope.Copy(ranks, target.Destination, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(Steepest + 1, 0))
+            from first in target.Scope.Copy(steepest, target.Destination, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0))
+            from second in target.Scope.Copy(ranks, target.Destination, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0))
             from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
             from third in target.Scope.Copy(palette, target.Destination, new Rectangle(0, 0, clusters, 2), new Point(0, 1))
             select unit).Bracket();
@@ -396,11 +396,11 @@ internal static class Statistics {
         });
 
     private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters) =>
-        Counted(texels.Span[0, Steepest + 1], working).Map(MeasuredValue (_) => {
-            Seq<Vector4> sums = toSeq(texels.Span.GetRowSpan(0)[..Steepest].ToArray());
+        Counted(texels.Span[0, s_steepest + 1], working).Map(MeasuredValue (_) => {
+            Seq<Vector4> sums = toSeq(texels.Span.GetRowSpan(0)[..s_steepest].ToArray());
             Seq<Vector4> regions = sums.Skip(1).Take(RegionCount);
             HashMap<LuminanceBand, Vector4> bands = toHashMap(LuminanceBand.Items.Zip(sums.Skip(1 + RegionCount).Take(LuminanceBand.Items.Count)).Map(static entry => (entry.First, Centered(entry.Second))));
-            Func<float, float> level = rank => float.Max(texels.Span[0, Steepest + 1 + LuminanceBand.Places[rank]].X, FrameStatistic.Floor);
+            Func<float, float> level = rank => float.Max(texels.Span[0, s_steepest + 1 + LuminanceBand.Places[rank]].X, FrameStatistic.Floor);
             Func<Vector3, float> luma = color => float.Max(Vector3.Dot(working.Luminance, color), FrameStatistic.Floor);
             Vector2 asymmetry = Saturated(new Vector2(Asymmetry(regions[4], regions[5]), Asymmetry(regions[6], regions[7])));
             Vector2 turn = sums[0].Z > 0f ? sums[0].AsVector2() / sums[0].Z : Vector2.Zero;
@@ -411,7 +411,7 @@ internal static class Statistics {
             bool backlit =
                 (from inside in Mean(regions[2]) from border in Mean(regions[0] - regions[2]) select border > inside * 1.35d && inside <= overall * 1.08d).Exists(identity)
                 || Mean(regions[1] - regions[3]).Exists(edge => edge > subject * 1.25d && subject < overall * 1.05d);
-            (float range, float steepest) = (float.Log2(level(0.95f)) - float.Log2(level(0.05f)), texels.Span[0, Steepest].X);
+            (float range, float steepest) = (float.Log2(level(0.95f)) - float.Log2(level(0.05f)), texels.Span[0, s_steepest].X);
             float scale = steepest + (level(0.9f) - level(0.1f));
             return new MeasuredValue.Lighting(
                 key, fill, bands[LuminanceBand.Ambient].AsVector3(), float.Log2(luma(key)) - float.Log2(luma(fill)), range,

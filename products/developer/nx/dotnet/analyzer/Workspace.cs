@@ -68,9 +68,9 @@ internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<st
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Probing : MSBuildFileSystemBase {
-    private readonly ConcurrentDictionary<string, Unit> probed = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Unit> _probed = new(StringComparer.Ordinal);
 
-    public Seq<string> Probed => toSeq(probed.Keys).Strict();
+    public Seq<string> Probed => toSeq(_probed.Keys).Strict();
 
     public override bool FileExists(string path) => Probe(path, base.FileExists(path));
 
@@ -79,15 +79,15 @@ internal sealed class Probing : MSBuildFileSystemBase {
     public override bool FileOrDirectoryExists(string path) => Probe(path, base.FileOrDirectoryExists(path));
 
     private bool Probe(string path, bool exists) {
-        probed.TryAdd(Path.GetFullPath(path), unit);
+        _probed.TryAdd(Path.GetFullPath(path), unit);
         return exists;
     }
 }
 
 internal sealed class Reads : ILogger {
-    private readonly ConcurrentDictionary<string, Unit> read = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Unit> _read = new(StringComparer.OrdinalIgnoreCase);
 
-    public Seq<string> Read => toSeq(read.Keys).Strict();
+    public Seq<string> Read => toSeq(_read.Keys).Strict();
 
     LoggerVerbosity ILogger.Verbosity { get => LoggerVerbosity.Diagnostic; set { } }
 
@@ -98,7 +98,7 @@ internal sealed class Reads : ILogger {
             EnvironmentVariableReadEventArgs environment => environment.EnvironmentVariableName,
             UninitializedPropertyReadEventArgs uninitialized => uninitialized.PropertyName,
             _ => null,
-        }).Iter(name => read.TryAdd(name, unit));
+        }).Iter(name => _read.TryAdd(name, unit));
 
     public void Shutdown() { }
 }
@@ -109,8 +109,8 @@ internal static partial class Workspace {
     public static readonly ImmutableDictionary<string, string> Defaults = Seq("EnableDefaultEmbeddedResourceItems", "EnableDefaultNoneItems", "EnableDefaultContentItems")
         .Fold(ImmutableDictionary.Create<string, string>(StringComparer.OrdinalIgnoreCase), static (held, name) => held.SetItem(name, "false"));
 
-    private static readonly FrozenSet<string> Projects = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ".csproj", ".fsproj", ".vbproj");
-    private static readonly FrozenSet<string> Solutions = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ".sln", ".slnx");
+    private static readonly FrozenSet<string> s_projects = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ".csproj", ".fsproj", ".vbproj");
+    private static readonly FrozenSet<string> s_solutions = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ".sln", ".slnx");
 
     [GeneratedRegex("""--file-name[=:\s]\s*"?(?<name>[^\s"]+)"?""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex FileName { get; }
@@ -120,8 +120,8 @@ internal static partial class Workspace {
         Reads reads = new();
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, probing);
         using ProjectCollection collection = new(globalProperties: null, loggers: [reads], ToolsetDefinitionLocations.Default);
-        Seq<string> projects = files.Filter(static file => Projects.Contains(Path.GetExtension(file)));
-        Seq<string> solutions = files.Filter(static file => Solutions.Contains(Path.GetExtension(file)));
+        Seq<string> projects = files.Filter(static file => s_projects.Contains(Path.GetExtension(file)));
+        Seq<string> solutions = files.Filter(static file => s_solutions.Contains(Path.GetExtension(file)));
         Seq<string> folders = (projects + solutions).Choose(file => Optional(Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, file))))).Distinct();
         FrozenDictionary<string, Seq<string>> listed = folders.Bind(folder => Ancestors(root, folder)).Distinct().AsEnumerable().ToFrozenDictionary(static at => at, static at => toSeq(Directory.EnumerateFiles(at)).Strict());
         using SettingsLoadingContext loading = new();

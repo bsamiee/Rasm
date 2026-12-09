@@ -19,19 +19,19 @@ internal abstract partial record Drag {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Surface<TState> : Drawable where TState : notnull {
-    private readonly Atom<TState> state;
-    private readonly Action<Graphics, RectangleF, TState, ThemeZone> paint;
+    private readonly Atom<TState> _state;
+    private readonly Action<Graphics, RectangleF, TState, ThemeZone> _paint;
 
-    public Surface(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) => (state, this.paint) = (Atom(initial), paint);
+    public Surface(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) => (_state, this._paint) = (Atom(initial), paint);
 
-    public TState State => state.Value;
+    public TState State => _state.Value;
 
-    public IO<Unit> Show(TState next) => state.SwapIO(_ => next).Bind(_ => IO.lift(() => Invalidate()));
+    public IO<Unit> Show(TState next) => _state.SwapIO(_ => next).Bind(_ => IO.lift(() => Invalidate()));
 
     internal bool Stepped(Duration now, Func<Duration, TState, Option<TState>> step) =>
-        step(now, state.Value).Match(
+        step(now, _state.Value).Match(
             Some: next => {
-                state.Swap(_ => next);
+                _state.Swap(_ => next);
                 Invalidate();
                 return true;
             },
@@ -39,7 +39,7 @@ public sealed class Surface<TState> : Drawable where TState : notnull {
 
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
-        paint(e.Graphics, new RectangleF(PointF.Empty, Size), state.Value, ThemeSettings.Content);
+        _paint(e.Graphics, new RectangleF(PointF.Empty, Size), _state.Value, ThemeSettings.Content);
     }
 }
 

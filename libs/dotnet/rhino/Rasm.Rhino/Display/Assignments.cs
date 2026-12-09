@@ -47,12 +47,12 @@ public static class DisplayModeRules {
 
     // --- [MARKS]
 
-    private static readonly DictionaryCodec<HashMap<Guid, Guid>> Mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRules), 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRules), 1);
 
     private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes) =>
         IO.lift(() => attributes.HasUserData).Bind(held => held
             ? (from copy in use(() => attributes.Duplicate())
-               from mark in ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(copy)), Mark)
+               from mark in ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(copy)), s_mark)
                select mark.IfNone(HashMap<Guid, Guid>())).Bracket()
             : IO.pure(HashMap<Guid, Guid>()));
 
@@ -89,7 +89,7 @@ public static class DisplayModeRules {
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
             None: () => when(write.Slot != Guid.Empty, IO.lift(() => staged.RemoveDisplayModeOverride(write.Slot))).As())))
         let owner = DictionaryOwner.Of(IO.pure(staged))
-        from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, Mark) : ArchivableDictionaries.Write(owner, Mark, row.Mark)
+        from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, s_mark) : ArchivableDictionaries.Write(owner, s_mark, row.Mark)
         select unit;
 
     // --- [REGISTRATION]

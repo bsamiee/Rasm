@@ -122,19 +122,19 @@ public static class EffectList {
 
     // --- [EXECUTION]
 
-    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)> Running =
+    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)> s_running =
         AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)>();
 
     internal static IO<Unit> Following =>
         Documents.PropertiesChanged.Attach(static args => Synced(args.Document));
 
     internal static Unit Held(PostEffect effect, Func<string, bool> holds, Func<string, bool> accepts) =>
-        Running.AddOrUpdate(effect.SerialNumber, (effect, holds, accepts));
+        s_running.AddOrUpdate(effect.SerialNumber, (effect, holds, accepts));
 
-    internal static Unit Released(PostEffect effect) => Running.Remove(effect.SerialNumber);
+    internal static Unit Released(PostEffect effect) => s_running.Remove(effect.SerialNumber);
 
     private static IO<Unit> Synced(RhinoDoc changed) =>
-        from running in IO.lift(static () => toSeq(Running.Values).Strict())
+        from running in IO.lift(static () => toSeq(s_running.Values).Strict())
         from tuned in when(!running.IsEmpty,
             from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
                 RenderSettingsSources.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
@@ -169,7 +169,7 @@ public static class EffectList {
     private static Seq<PostEffect> Listed(EtoPostEffectCollapsibleSection host) =>
         toSeq(Enum.GetValues<PostEffectType>()).Bind(type => toSeq(host.GetPostEffects(type))).Strict();
 
-    private static IO<A> Within<A>(RenderSettings settings, Func<PostEffectCollection, Seq<PostEffectData>, IO<A>> body) =>
+    private static IO<T> Within<T>(RenderSettings settings, Func<PostEffectCollection, Seq<PostEffectData>, IO<T>> body) =>
         (from effects in use(Products.Of(() => settings.PostEffects))
          from held in Products.Many(() => effects, required: false).Bind(static rows => rows.TraverseM(static row => use(IO.pure(row))).As())
          from value in body(effects, held)

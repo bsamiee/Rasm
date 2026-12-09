@@ -24,11 +24,11 @@ internal static class Marks {
     internal const int Steps = byte.MaxValue + 1;
     private const int CellsPerMesh = ushort.MaxValue / 4;
 
-    private static readonly int[] Quad = [0, 1, 2, 0, 2, 3];
-    private static readonly float[] Coverage = [0f, 0f, 0f, 1f];
-    private static readonly float[] Luma = [FilterFunction.Luma.X, FilterFunction.Luma.Y, FilterFunction.Luma.Z, 0f];
+    private static readonly int[] s_quad = [0, 1, 2, 0, 2, 3];
+    private static readonly float[] s_coverage = [0f, 0f, 0f, 1f];
+    private static readonly float[] s_luma = [FilterFunction.s_luma.X, FilterFunction.s_luma.Y, FilterFunction.s_luma.Z, 0f];
 
-    private static readonly SKRuntimeShaderBuilder Lookup = SKRuntimeEffect.BuildShader($$"""
+    private static readonly SKRuntimeShaderBuilder s_lookup = SKRuntimeEffect.BuildShader($$"""
         uniform shader values;
         uniform shader ramp;
         uniform float4 weights;
@@ -153,7 +153,7 @@ internal static class Marks {
         TensorPrimitives.ConvertToHalf(fractions, cells);
         using SKImage values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
         using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest), frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
-        using SKShader shader = Looked(raw, colors, Coverage);
+        using SKShader shader = Looked(raw, colors, s_coverage);
         return new SKPaint { IsAntialias = true, Shader = shader };
     }
 
@@ -162,14 +162,14 @@ internal static class Marks {
             using SKImage owned = ramp;
             using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
-            using SKShader shader = Looked(raw, colors, alphaOnly ? Coverage : Luma);
+            using SKShader shader = Looked(raw, colors, alphaOnly ? s_coverage : s_luma);
             return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
         });
 
     private static SKShader Looked(SKShader values, SKShader colors, float[] weights) {
-        using SKRuntimeEffectUniforms uniforms = new(Lookup.Effect) { ["weights"] = weights };
-        using SKRuntimeEffectChildren children = new(Lookup.Effect) { ["values"] = values, ["ramp"] = colors };
-        return Lookup.Effect.ToShader(uniforms, children);
+        using SKRuntimeEffectUniforms uniforms = new(s_lookup.Effect) { ["weights"] = weights };
+        using SKRuntimeEffectChildren children = new(s_lookup.Effect) { ["values"] = values, ["ramp"] = colors };
+        return s_lookup.Effect.ToShader(uniforms, children);
     }
 
     private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) =>
@@ -190,7 +190,7 @@ internal static class Marks {
             [.. frame.Projected(toSeq(cells.SelectMany(cell => Vertices(field, cell))))],
             [.. cells.SelectMany(cell => Enumerable.Repeat(new SKPoint((fractions[cell] * (Steps - 1)) + 0.5f, 0.5f), 4))],
             colors: null,
-            [.. from cell in Enumerable.Range(0, cells.Length) from corner in Quad select (ushort)((cell * 4) + corner)])).Strict();
+            [.. from cell in Enumerable.Range(0, cells.Length) from corner in s_quad select (ushort)((cell * 4) + corner)])).Strict();
     }
 
     private static Seq<Vector2> Vertices(Figure.Field field, int cell) {

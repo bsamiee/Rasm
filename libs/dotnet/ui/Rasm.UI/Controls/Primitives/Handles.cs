@@ -102,8 +102,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     // --- [STATE]
 
-    private static readonly Key Background = new Key.Named("background");
-    private static readonly Key Layer = new Key.Named("handles");
+    private static readonly Key s_background = new Key.Named("background");
+    private static readonly Key s_layer = new Key.Named("handles");
 
     public Selection Selection { get; init; } = Selection.Empty;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
@@ -120,8 +120,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         bool modified = Edit.Restoring(Rest, Some(Value)).IsSome;
         Option<PlaneAxis> track = plane.Dimensions is [var only] ? Some(only) : None;
         return new View.Overlay(
-            new View.Plot(plane, background.Map(node => Modified(node, modified))) { Key = Background }.Grown,
-            [new View.Plot(plane, Points.Read(Value).Map(point => HandleNode(Modified(Handle(point.Key, point.At), modified), point, plane, track))) { Key = Layer }.Grown]) {
+            new View.Plot(plane, background.Map(node => Modified(node, modified))) { Key = s_background }.Grown,
+            [new View.Plot(plane, Points.Read(Value).Map(point => HandleNode(Modified(Handle(point.Key, point.At), modified), point, plane, track))) { Key = s_layer }.Grown]) {
             Part = this,
         };
     }
@@ -282,23 +282,23 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     // --- [READS]
 
-    internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Selection.Lead.Map(lead => layout.Path.Add(Layer).Add(lead));
+    internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Selection.Lead.Map(lead => layout.Path.Add(s_layer).Add(lead));
 
-    internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || path.Init == owner.Path.Add(Layer);
+    internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || path.Init == owner.Path.Add(s_layer);
 
     private static HashMap<Metric, float> Metrics(LayoutNode layout, Key key) =>
-        (from plot in Child(layout, Layer)
+        (from plot in Child(layout, s_layer)
          from drawn in Child(plot, key)
          select drawn.Style.Metrics)
         .IfNone(() => layout.Styled(StyleRole.Handle).Metrics);
 
     private static Option<PlotFrame> Framed(LayoutNode layout, SKRect bounds) =>
-        from plot in Child(layout, Layer)
+        from plot in Child(layout, s_layer)
         from frame in plot.Plotted(bounds.Location + plot.Frame.Location)
         select frame;
 
     private static Option<Key> HitKey(HitTarget aim) =>
-        aim.Owner.Layout.Path.Add(Layer) switch { var layer => aim.Hit.StartsWith(layer) ? aim.Hit.At(layer.Count) : None };
+        aim.Owner.Layout.Path.Add(s_layer) switch { var layer => aim.Hit.StartsWith(layer) ? aim.Hit.At(layer.Count) : None };
 
     private static CursorShape DragCursor(PlotFrame frame) => frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
 

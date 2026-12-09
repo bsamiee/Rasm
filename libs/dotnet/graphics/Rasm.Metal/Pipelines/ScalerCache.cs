@@ -35,11 +35,11 @@ internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposa
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
-    private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> spatial =
+    private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
         new ConcurrentLruBuilder<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>().WithCapacity(16).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private readonly IScopedCache<TemporalKey, LockedScaler<IMTLFXTemporalScaler>> temporal =
+    private readonly IScopedCache<TemporalKey, LockedScaler<IMTLFXTemporalScaler>> _temporal =
         new ConcurrentLruBuilder<TemporalKey, LockedScaler<IMTLFXTemporalScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private readonly IScopedCache<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>> temporalDenoised =
+    private readonly IScopedCache<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>> _temporalDenoised =
         new ConcurrentLruBuilder<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
@@ -47,14 +47,14 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     // --- [SCALERS]
 
     internal IO<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) =>
-        use(IO.lift(() => PipelineCache.Cached(spatial, key, () =>
+        use(IO.lift(() => PipelineCache.Cached(_spatial, key, () =>
             from supported in Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from descriptor in PipelineCache.Refused(Runtime.GetNSObject<MTLFXSpatialScalerDescriptor>((nint)NativeMethods.rasm_metal_fx_spatial_descriptor_create(), owns: true), error: null, key)
             from scaler in CreatedSpatial(descriptor, key)
             select scaler)));
 
     internal IO<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(TemporalKey key) =>
-        use(IO.lift(() => PipelineCache.Cached(temporal, key, () =>
+        use(IO.lift(() => PipelineCache.Cached(_temporal, key, () =>
             from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
             from descriptor in PipelineCache.Refused(Runtime.GetNSObject<MTLFXTemporalScalerDescriptor>((nint)NativeMethods.rasm_metal_fx_temporal_descriptor_create(), owns: true), error: null, key)
@@ -62,7 +62,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             select scaler)));
 
     internal IO<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(TemporalDenoisedKey key) =>
-        use(IO.lift(() => PipelineCache.Cached(temporalDenoised, key, () =>
+        use(IO.lift(() => PipelineCache.Cached(_temporalDenoised, key, () =>
             from supported in Fault.Unless(MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(
                 key.Base.Input, key.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
@@ -150,9 +150,9 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        spatial.Clear();
-        temporal.Clear();
-        temporalDenoised.Clear();
+        _spatial.Clear();
+        _temporal.Clear();
+        _temporalDenoised.Clear();
     }
 }
 

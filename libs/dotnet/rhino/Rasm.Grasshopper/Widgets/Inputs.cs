@@ -15,13 +15,13 @@ public sealed class WidgetInput<TState> {
         Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read,
         Func<TState, TState, bool> same,
         Action<HashMap<WidgetAddress, TState>> write) =>
-        (Parameter, this.driven, Read, Same, Write) = (parameter, driven, read, same, write);
+        (Parameter, this._driven, Read, Same, Write) = (parameter, driven, read, same, write);
 
-    private readonly Func<bool> driven;
+    private readonly Func<bool> _driven;
 
     internal IParameter Parameter { get; }
 
-    internal bool Driven => driven();
+    internal bool Driven => _driven();
 
     internal Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> Read { get; }
 

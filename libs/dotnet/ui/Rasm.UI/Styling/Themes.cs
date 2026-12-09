@@ -23,10 +23,10 @@ public sealed record Token(StyleRole Role, Channel Channel) {
     public static readonly Token ButtonBorder = new(StyleRole.Button, Channel.Stroke);
     public static readonly Token Field = new(StyleRole.Field, Channel.Fill);
     public static readonly Token FieldText = new(StyleRole.Field, Channel.Text);
-    internal static readonly Token GrayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
+    internal static readonly Token s_grayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
 
-    internal static readonly HashMap<string, Token> SystemColors = HashMap(
-        (nameof(Canvas), Canvas), ("Window", Canvas), (nameof(CanvasText), CanvasText), ("WindowText", CanvasText), (nameof(GrayText), GrayText),
+    internal static readonly HashMap<string, Token> s_systemColors = HashMap(
+        (nameof(Canvas), Canvas), ("Window", Canvas), (nameof(CanvasText), CanvasText), ("WindowText", CanvasText), (nameof(s_grayText), s_grayText),
         (nameof(AccentColor), AccentColor), ("LinkText", AccentColor), (nameof(AccentColorText), AccentColorText),
         (nameof(Highlight), Highlight), ("SelectedItem", Highlight), (nameof(HighlightText), HighlightText), ("SelectedItemText", HighlightText),
         (nameof(ButtonFace), ButtonFace), (nameof(ButtonText), ButtonText), (nameof(ButtonBorder), ButtonBorder), (nameof(Field), Field), (nameof(FieldText), FieldText));
@@ -84,10 +84,10 @@ internal sealed partial class Tone {
     public static readonly Tone Warning = Signal(new Unicolour(ColourSpace.Oklch, 0.77d, 0.17d, 64d));
     public static readonly Tone Faulted = Signal(new Unicolour(ColourSpace.Oklch, 0.63d, 0.24d, 29d));
 
-    private readonly double standard;
-    private readonly double increased;
+    private readonly double _standard;
+    private readonly double _increased;
 
-    internal double Floor(bool raised) => raised ? increased : standard;
+    internal double Floor(bool raised) => raised ? _increased : _standard;
 
     [UseDelegateFromConstructor]
     internal partial Unicolour Derived(Seeds seeds, Func<Tone, Unicolour> tone);
@@ -113,7 +113,7 @@ public sealed partial class Theme {
 
     // --- [THEME]
 
-    private static readonly HashMap<Token, Tone> Painted = toHashMap(Seq<(Tone Tone, Seq<Token> Tokens)>(
+    private static readonly HashMap<Token, Tone> s_painted = toHashMap(Seq<(Tone Tone, Seq<Token> Tokens)>(
         (Tone.Ground, [Token.Canvas]),
         (Tone.Raised, Token.Field.Cons(Rows(Channel.Fill, [StyleRole.Card, StyleRole.Dialog, StyleRole.Sheet, StyleRole.Popover, StyleRole.Menu, StyleRole.Tooltip, StyleRole.Hud, StyleRole.Toggle]))),
         (Tone.Subtle, Rows(Channel.Fill, [StyleRole.Panel, StyleRole.Toolbar, StyleRole.Header, StyleRole.Gutter, StyleRole.TabList])),
@@ -134,7 +134,7 @@ public sealed partial class Theme {
         (Tone.Tint, Token.Highlight.Cons(Rows(Channel.Fill, [StyleRole.Chip, StyleRole.ListRow, StyleRole.Cell], [StyleState.Selected])) + Rows(Channel.Fill, [StyleRole.ListRow], [StyleState.Selected], [Interaction.Hover])),
         (Tone.OnSolid, Token.AccentColorText.Cons(Rows(Channel.Text, [StyleRole.Button], [StyleState.Default]) + Rows(Channel.Text, [StyleRole.Toggle], [StyleState.Selected, StyleState.Mixed]))),
         (Tone.Clear, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.ListRow, StyleRole.Cell, StyleRole.Lane, StyleRole.Line]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Borderless])),
-        (Tone.Muted, [Token.GrayText]),
+        (Tone.Muted, [Token.s_grayText]),
         (Tone.Success, Rows(Channel.Text, [StyleRole.Window], [StyleState.Success])),
         (Tone.Warning, Rows(Channel.Text, [StyleRole.Window], [StyleState.Warning])),
         (Tone.Faulted, Rows(Channel.Text, [StyleRole.Window], [StyleState.Faulted])))
@@ -178,8 +178,8 @@ public sealed partial class Theme {
     private static HashMap<Token, SKColorF> Derived(Seeds seeds, bool increased, Configuration gamut) {
         SKColorF ground = seeds.Background.Mapped(gamut);
         HashMap<Tone, SKColorF> ramp = toSeq(Tone.Items).Fold(HashMap<Tone, SKColorF>(), (held, tone) =>
-            held.Add(tone, Lifted((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased), gamut))));
-        return Painted.Map(tone => ramp[tone]);
+            held.Add(tone, s_lifted((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased), gamut))));
+        return s_painted.Map(tone => ramp[tone]);
     }
 
     private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<StyleState>> states = default, Seq<Option<Interaction>> interactions = default) =>
@@ -193,7 +193,7 @@ public sealed partial class Theme {
     internal float DisabledOpacity(SKColorSpace target) {
         Vector3 text = Offset(Chrome[Token.CanvasText], Chrome[Token.Canvas], target);
         float span = Vector3.Dot(text, text);
-        return span > 0f ? float.Clamp(Vector3.Dot(text, Offset(Chrome[Token.GrayText], Chrome[Token.Canvas], target)) / span, 0f, 1f) : 1f;
+        return span > 0f ? float.Clamp(Vector3.Dot(text, Offset(Chrome[Token.s_grayText], Chrome[Token.Canvas], target)) / span, 0f, 1f) : 1f;
     }
 
     private static Vector3 Offset(SKColorF color, SKColorF background, SKColorSpace target) => (Channels(color, target) - Channels(background, target)) * color.Alpha;
@@ -205,12 +205,12 @@ public sealed partial class Theme {
 
     // --- [COLORS]
 
-    private static readonly Func<(Unicolour Color, Configuration Gamut), SKColorF> Gamuted = memo<(Unicolour Color, Configuration Gamut), SKColorF>(static held => held.Color.Mapped(held.Gamut));
+    private static readonly Func<(Unicolour Color, Configuration Gamut), SKColorF> s_gamuted = memo<(Unicolour Color, Configuration Gamut), SKColorF>(static held => held.Color.Mapped(held.Gamut));
 
     internal Option<SKColorF> Color(ColorValue value, RoleStyle style, Option<DataSeries> series = default) =>
         (value.Switch(
                 (Theme: this, Style: style, Series: series),
-                @fixed: static (held, @fixed) => Some(Gamuted((@fixed.Color, held.Theme.Configuration))),
+                @fixed: static (held, @fixed) => Some(s_gamuted((@fixed.Color, held.Theme.Configuration))),
                 host: static (held, host) => held.Theme.Chrome.Find(host.Token),
                 current: static (held, current) => held.Theme.RoleColor(current, held.Style, current.Interaction)
                     || (current.Channel.Inherited ? held.Style.Enclosing.Bind(enclosing => held.Theme.Color(enclosing.Text, enclosing, held.Series)) : None),
@@ -250,7 +250,7 @@ public sealed partial class Theme {
 
     // --- [SERIES]
 
-    private static readonly Seq<Unicolour> Categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
+    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
 
     private Option<SKColorF> SeriesColor(DataSeries series, RoleStyle style) =>
         series.Color.Bind(color => Color(color, style)) || series.Value.Match(
@@ -259,19 +259,19 @@ public sealed partial class Theme {
 
     private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style) =>
         style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
-        || Some(Gamuted((Categorical[(int)(series.Ordinal % (uint)Categorical.Count)], Configuration)));
+        || Some(s_gamuted((s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)], Configuration)));
 
     // --- [LEGIBILITY]
 
     private const double Accuracy = 1e-6;
 
-    private static readonly Func<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> Lifted =
+    private static readonly Func<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> s_lifted =
         memo<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF>(Lift);
 
     internal double Floor(bool text) => (text ? Tone.Text : Tone.Border).Floor(States.Contains(StyleState.IncreaseContrast));
 
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, bool text) =>
-        style.States.Contains(StyleState.Disabled) ? color : Lifted((color, under, Floor(text), Configuration));
+        style.States.Contains(StyleState.Disabled) ? color : s_lifted((color, under, Floor(text), Configuration));
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) {
         if (held.Color.Contrast(held.Ground) >= held.Ratio) return held.Color;

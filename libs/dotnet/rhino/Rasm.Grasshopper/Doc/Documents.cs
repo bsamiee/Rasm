@@ -31,7 +31,7 @@ public static class Solutions {
          from finished in IO.lift(Finished(document, solution, faults.Value.Find(solution.Id), token))
          select finished).Bracket();
 
-    public static IO<A> Paused<A>(Seq<Document> documents, IO<A> body) =>
+    public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body) =>
         (from prior in use(static () => SolutionServer.EnableSolutions, prior => {
             SolutionServer.EnableSolutions = prior;
             if (prior) documents.Iter(static document => _ = document.Solution.Start());

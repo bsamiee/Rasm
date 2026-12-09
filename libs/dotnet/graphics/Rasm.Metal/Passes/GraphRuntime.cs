@@ -48,12 +48,12 @@ internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Ma
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class GraphCache(IMTLDevice device) : IDisposable {
-    private readonly MPSGraphDevice target = MPSGraphDevice.Create(device);
-    private readonly IScopedCache<GraphPass, Executable> cache = new ConcurrentLruBuilder<GraphPass, Executable>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly MPSGraphDevice _target = MPSGraphDevice.Create(device);
+    private readonly IScopedCache<GraphPass, Executable> _cache = new ConcurrentLruBuilder<GraphPass, Executable>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     // --- [CACHE]
 
-    internal Fin<Lifetime<Executable>> Cached(GraphPass pass) => PipelineCache.Cached(cache, pass, () => Compile(pass));
+    internal Fin<Lifetime<Executable>> Cached(GraphPass pass) => PipelineCache.Cached(_cache, pass, () => Compile(pass));
 
     // --- [COMPILATION]
 
@@ -63,7 +63,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
         using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = new([.. feeds], [.. pass.Feeds.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))]);
         using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
-        MPSGraphExecutable compiled = graph.Compile(target, shapes, [.. targets], targetOperations: null, descriptor);
+        MPSGraphExecutable compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
         return (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((inputs, outputs) => new Executable(compiled, inputs, outputs)).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass));
@@ -81,8 +81,8 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        cache.Clear();
-        target.Dispose();
+        _cache.Clear();
+        _target.Dispose();
     }
 }
 

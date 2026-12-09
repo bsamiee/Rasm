@@ -168,15 +168,15 @@ public sealed partial class Child {
 }
 
 public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
-    private static readonly Atom<Option<ViewCatalog>> Loaded = Atom(Option<ViewCatalog>.None);
+    private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
 
     internal static ViewCatalog Current =>
-        Loaded.Value.IfNone(static () => throw new InvalidOperationException($"{typeof(ViewCatalog).Assembly.GetName().Name} holds no loaded view catalog"));
+        s_loaded.Value.IfNone(static () => throw new InvalidOperationException($"{typeof(ViewCatalog).Assembly.GetName().Name} holds no loaded view catalog"));
 
     public static SettingsNode Settings => new(new SettingsRoot.PlugInNode(Session.PlugIn.Id));
 
     internal static IO<Unit> Load(ViewCatalog catalog) =>
-        from published in IO.lift(() => Loaded.Swap(_ => Some(catalog)))
+        from published in IO.lift(() => s_loaded.Swap(_ => Some(catalog)))
         from registered in unless(RhinoApp.IsRunningHeadless, Products.Each(Seq(
             ViewRegistration.RegisterPanels(),
             when(catalog.Rows.Exists(static view => view is View.ContentSection),

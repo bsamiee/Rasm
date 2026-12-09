@@ -27,15 +27,15 @@ public sealed class Edit : Traversable<Edit> {
 
     public static Edit<T> Cancel<T>() => new(EditPhase.Cancel, None);
 
-    public static K<Edit, B> Map<A, B>(Func<A, B> f, K<Edit, A> ma) => ma.As() switch { var edit => new Edit<B>(edit.Phase, edit.Value.Map(f)) };
+    public static K<Edit, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Edit, TSource> ma) => ma.As() switch { var edit => new Edit<TResult>(edit.Phase, edit.Value.Map(f)) };
 
-    public static K<F, K<Edit, B>> Traverse<F, A, B>(Func<A, K<F, B>> f, K<Edit, A> ta) where F : Applicative<F> =>
-        ta.As() switch { var edit => edit.Value.Traverse(f).Map(value => (K<Edit, B>)new Edit<B>(edit.Phase, value)) };
+    public static K<TApplicative, K<Edit, TResult>> Traverse<TApplicative, TSource, TResult>(Func<TSource, K<TApplicative, TResult>> f, K<Edit, TSource> ta) where TApplicative : Applicative<TApplicative> =>
+        ta.As() switch { var edit => edit.Value.Traverse(f).Map(value => (K<Edit, TResult>)new Edit<TResult>(edit.Phase, value)) };
 
-    public static Fold<A, S> FoldStep<A, S>(K<Edit, A> ta, S initialState) =>
-        ta.As().Value.Match(Some: value => Fold.Loop(initialState, value, Fold.Done<A, S>), None: () => Fold.Done<A, S>(initialState));
+    public static Fold<TSource, TState> FoldStep<TSource, TState>(K<Edit, TSource> ta, TState initialState) =>
+        ta.As().Value.Match(Some: value => Fold.Loop(initialState, value, Fold.Done<TSource, TState>), None: () => Fold.Done<TSource, TState>(initialState));
 
-    public static Fold<A, S> FoldStepBack<A, S>(K<Edit, A> ta, S initialState) => FoldStep(ta, initialState);
+    public static Fold<TSource, TState> FoldStepBack<TSource, TState>(K<Edit, TSource> ta, TState initialState) => FoldStep(ta, initialState);
 
     internal static Option<T> Restoring<T>(Option<T> rest, Option<T> value) => rest.Filter(held => Some(held) != value);
 

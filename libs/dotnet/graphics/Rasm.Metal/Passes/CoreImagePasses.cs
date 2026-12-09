@@ -18,7 +18,7 @@ namespace Rasm.Metal.Passes;
 internal static class CoreImagePasses {
     private const int ClusterPasses = 20;
 
-    private static readonly Fin<int> Clusters =
+    private static readonly Fin<int> s_clusters =
         from count in Optional(new CIKMeans().Attributes[CIFilterInputKey.Count] as NSDictionary).ToFin(Fault.Of(MetalReason.Missing, CIFilterInputKey.Count))
         from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
         select most.Int32Value;
@@ -63,7 +63,7 @@ internal static class CoreImagePasses {
         select written;
 
     internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
-        from most in IO.lift(Clusters)
+        from most in IO.lift(s_clusters)
         from clustered in count <= most ? Clustered(scope, colors, extent, seeds, count, means) : Iterated(scope, colors, extent, seeds, count, means)
         select clustered;
 
@@ -122,20 +122,20 @@ internal static class CoreImagePasses {
 
     // --- [RENDERING]
 
-    private static readonly Fin<CGColorSpace> Working =
+    private static readonly Fin<CGColorSpace> s_working =
         Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(MetalReason.Missing, nameof(CGColorSpaceNames.ExtendedLinearSrgb)));
 
-    private static readonly Fin<NSDictionary<NSString, NSObject>> Tags =
-        Working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
+    private static readonly Fin<NSDictionary<NSString, NSObject>> s_tags =
+        s_working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
             .Map(static tags => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count));
 
     internal static Fin<CIContext> Context(IMTLDevice device) =>
-        Working.Map(space => CIContext.FromMetalDevice(device, new CIContextOptions {
+        s_working.Map(space => CIContext.FromMetalDevice(device, new CIContextOptions {
             WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
         }));
 
     private static IO<CIImage> Textured(MPSImage image) =>
-        use(IO.lift(() => Tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
+        use(IO.lift(() => s_tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 

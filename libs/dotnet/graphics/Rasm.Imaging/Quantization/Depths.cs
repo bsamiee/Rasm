@@ -38,7 +38,7 @@ public sealed partial class OutputDepth {
 
     public Option<Quantizer> Levels { get; }
 
-    private readonly Action<ReadOnlySpan<float>, Span<byte>> store;
+    private readonly Action<ReadOnlySpan<float>, Span<byte>> _store;
 
     internal int SampleBytes => (Bits + 7) / 8;
 
@@ -46,7 +46,7 @@ public sealed partial class OutputDepth {
         using SpanOwner<float> codes = SpanOwner<float>.Allocate(Levels.IsSome ? samples.Length : 0);
         foreach (Quantizer levels in Levels.ToSpan())
             levels.Coded(samples, codes.Span);
-        store(Levels.IsSome ? codes.Span : samples, destination);
+        _store(Levels.IsSome ? codes.Span : samples, destination);
     }
 
     internal void ToBigEndian(Span<byte> words) {

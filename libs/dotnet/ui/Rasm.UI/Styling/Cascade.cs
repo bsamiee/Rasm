@@ -11,12 +11,12 @@ internal sealed record RoleStyle {
 
     // --- [DEFAULTS]
 
-    private static readonly HashMap<Metric, float> Defaulted = toHashMap(Metric.Items.Select(static metric => (metric, metric.Default)));
-    private static readonly Seq<Material> NativeFills = [new Material.Solid(new ColorValue.Current(Channel.Fill))];
-    private static readonly Seq<Stroke> NativeStrokes = [new Stroke(new ColorValue.Current(Channel.Stroke))];
-    private static readonly ColorValue NativeText = new ColorValue.Current(Channel.Text);
-    private static readonly TimingCurve Instant = new TimingCurve.Instant();
-    private static readonly Shape RoundedShape = new Shape.Rounded();
+    private static readonly HashMap<Metric, float> s_defaulted = toHashMap(Metric.Items.Select(static metric => (metric, metric.Default)));
+    private static readonly Seq<Material> s_nativeFills = [new Material.Solid(new ColorValue.Current(Channel.Fill))];
+    private static readonly Seq<Stroke> s_nativeStrokes = [new Stroke(new ColorValue.Current(Channel.Stroke))];
+    private static readonly ColorValue s_nativeText = new ColorValue.Current(Channel.Text);
+    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
+    private static readonly Shape s_roundedShape = new Shape.Rounded();
 
     // --- [CONSTRUCTION]
 
@@ -30,14 +30,14 @@ internal sealed record RoleStyle {
         ViewStyle cascaded = states.Contains(StyleState.ReduceTransparency) ? combined with { Fills = combined.Fills.Map(static fills => fills.Map(static fill => fill.Opaque)) } : combined;
         (Role, Enclosing, States, Shown, Cascaded) = (role, enclosing, states, shown, cascaded);
         float compact = states.Contains(StyleState.Compact) ? 0.8f : 1f;
-        HashMap<Metric, float> scaled = Defaulted.Union(cascaded.Metrics, Merge: static (_, _, over) => over).Map((metric, value) =>
+        HashMap<Metric, float> scaled = s_defaulted.Union(cascaded.Metrics, Merge: static (_, _, over) => over).Map((metric, value) =>
             metric.Inherited && !cascaded.Metrics.ContainsKey(metric) ? enclosing.Map(held => held.Metrics[metric]).IfNone(value * metric.Scale(theme, compact)) : value * metric.Scale(theme, compact));
         Metrics = cascaded.Shape.Exists(static shape => shape is Shape.Icon) && !cascaded.Metrics.ContainsKey(Metric.Extent) ? scaled.SetItem(Metric.Extent, scaled[Metric.Icon]) : scaled;
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(cascaded.Face);
-        Transition = cascaded.Transition.IfNone(Instant);
+        Transition = cascaded.Transition.IfNone(s_instant);
         Dimmed = dimmed;
         UnderGlass = enclosing.Exists(static held => held.UnderGlass || held.Glass.IsSome);
-        Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.Outset(Shadows)) + Filter.Outset(Filters);
+        Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.s_outset(Shadows)) + Filter.s_outset(Filters);
     }
 
     // --- [RESOLVED]
@@ -57,11 +57,11 @@ internal sealed record RoleStyle {
     // --- [CHANNELS]
 
     internal Seq<Material> Fills => UnderGlass ? Painted.Filter(static fill => fill is not Material.Glass) : Painted;
-    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone(NativeStrokes);
-    internal ColorValue Text => Cascaded.Text.IfNone(NativeText);
+    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone(s_nativeStrokes);
+    internal ColorValue Text => Cascaded.Text.IfNone(s_nativeText);
     internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
     internal Seq<Filter> Filters => Cascaded.Filters.IfNone([]);
-    internal Shape Shape => Cascaded.Shape.IfNone(RoundedShape);
+    internal Shape Shape => Cascaded.Shape.IfNone(s_roundedShape);
     internal Option<ColorValue> Solid => Fills.Choose(static fill => fill.BaseColor).Head;
 
     internal Option<Material.Glass> Glass => Fills.Choose(static fill => fill is Material.Glass glass ? Some(glass) : None).Head;
@@ -72,7 +72,7 @@ internal sealed record RoleStyle {
 
     internal float HalfStroke => Strokes.IsEmpty ? 0f : Metrics[Metric.Stroke] / 2f;
 
-    private Seq<Material> Painted => Cascaded.Fills.IfNone(NativeFills);
+    private Seq<Material> Painted => Cascaded.Fills.IfNone(s_nativeFills);
 }
 
 internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {

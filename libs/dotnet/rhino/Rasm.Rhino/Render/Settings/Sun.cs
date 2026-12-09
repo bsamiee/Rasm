@@ -14,9 +14,9 @@ public sealed record SunSite {
 
     // --- [SITES]
 
-    private static readonly Offset MinStandard = Offset.FromHours(-12);
-    private static readonly Offset MaxStandard = Offset.FromHours(13);
-    private static readonly Duration MaxSaving = Duration.FromMinutes(120);
+    private static readonly Offset s_minStandard = Offset.FromHours(-12);
+    private static readonly Offset s_maxStandard = Offset.FromHours(13);
+    private static readonly Duration s_maxSaving = Duration.FromMinutes(120);
 
     private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving) => (Place, North, Standard, Saving) = (place, north, standard, saving);
 
@@ -55,8 +55,8 @@ public sealed record SunSite {
         select site;
 
     private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving) =>
-        (Fault.Unless(standard >= MinStandard && standard <= MaxStandard, RhinoReason.OutOfRange, standard),
-         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= MaxSaving), RhinoReason.OutOfRange, saving))
+        (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
+         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= s_maxSaving), RhinoReason.OutOfRange, saving))
             .Apply((_, _) => (Standard: standard, Saving: saving))
             .As();
 
@@ -96,7 +96,7 @@ public sealed record SunSite {
          select value).Bracket();
 
     internal static Fin<DateTime> Universal(Instant at) =>
-        Fault.Unless(Dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
+        Fault.Unless(s_dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
 
     // --- [DAYS]
 
@@ -104,10 +104,10 @@ public sealed record SunSite {
     private const double HourAccuracy = 1e-6d;
     private const int RootIterations = 100;
 
-    private static readonly DateInterval Dated = new(new LocalDate(1971, 1, 1), new LocalDate(2105, 12, 31));
+    private static readonly DateInterval s_dated = new(new LocalDate(1971, 1, 1), new LocalDate(2105, 12, 31));
 
     public Fin<SunDay> Day(LocalDate date) =>
-        from dated in Fault.Unless(Dated.Contains(date), RhinoReason.OutOfRange, date)
+        from dated in Fault.Unless(s_dated.Contains(date), RhinoReason.OutOfRange, date)
         let altitude = fun((double hour) => Sun.AltitudeFromValues(
             Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
         let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)

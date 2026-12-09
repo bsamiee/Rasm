@@ -252,8 +252,8 @@ public sealed record Inspector(Seq<Field> Fields) {
 
     // --- [STATE]
 
-    private static readonly PlotPlane.Track Divider = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
-    private static readonly Key Unpinned = new Key.Ordinal(1);
+    private static readonly PlotPlane.Track s_divider = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
+    private static readonly Key s_unpinned = new Key.Ordinal(1);
 
     public Option<TextField> Filter { get; init; }
     public HashSet<Key> Pinned { get; init; }
@@ -273,12 +273,12 @@ public sealed record Inspector(Seq<Field> Fields) {
                 new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Pin, States = [StyleState.Selected] }]) { Role = StyleRole.Header, Width = Sizing.Grow.Unit },
                 Grid(pinned, query, culture),
             ]) { Width = Sizing.Grow.Unit }))
-            + Seq<View>(Grid(kept, query, culture) with { Key = Unpinned })) {
+            + Seq<View>(Grid(kept, query, culture) with { Key = s_unpinned })) {
             Width = Sizing.Grow.Unit,
         };
         return new View.Flex(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(Resized.Match(
-            Some: resized => Split.Divided(new Handles<float>((float)LabelWidth, Points<float>.Scalar(Divider, Lens.identity<float>()),
-                edit => resized(edit.Choose(static at => Fraction.Validated(at).ToOption()))), Divider, body),
+            Some: resized => Split.Divided(new Handles<float>((float)LabelWidth, Points<float>.Scalar(s_divider, Lens.identity<float>()),
+                edit => resized(edit.Choose(static at => Fraction.Validated(at).ToOption()))), s_divider, body),
             None: () => body))) {
             Role = StyleRole.Section,
             Width = Sizing.Grow.Unit,

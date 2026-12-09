@@ -56,11 +56,11 @@ public static class ContentFields {
     // --- [VARIANTS]
 
     private const string VariantName = "Rhino.Render.Variant, RhinoCommon";
-    private static readonly Type VariantType = Type.GetType(VariantName, throwOnError: true) ?? throw new UnreachableException($"{VariantName} resolves or throws");
+    private static readonly Type s_variantType = Type.GetType(VariantName, throwOnError: true) ?? throw new UnreachableException($"{VariantName} resolves or throws");
 
     internal static IO<Option<T>> Unwrapped<T>(Func<object?> read, string name) where T : notnull =>
         (from held in Products.Maybe(read)
-         from variant in Products.Acquired(IO.pure(held.Filter(VariantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
+         from variant in Products.Acquired(IO.pure(held.Filter(s_variantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
          from value in IO.lift(variant.Match(Some: static lent => Optional(AsObject(lent)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
          select value).Bracket();
 

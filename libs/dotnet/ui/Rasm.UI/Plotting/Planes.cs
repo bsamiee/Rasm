@@ -195,18 +195,18 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
     }
 
     public sealed record Mapped : PlotPlane {
-        private readonly Action<Span<double>, Span<double>> forward;
-        private readonly Action<Span<double>, Span<double>> inverse;
-        private readonly Func<AxisRange, AxisRange, SKRect> bounds;
-        private readonly SKRect world;
+        private readonly Action<Span<double>, Span<double>> _forward;
+        private readonly Action<Span<double>, Span<double>> _inverse;
+        private readonly Func<AxisRange, AxisRange, SKRect> _bounds;
+        private readonly SKRect _world;
 
         private Mapped(Axis x, Axis y, Action<Span<double>, Span<double>> forward, Action<Span<double>, Span<double>> inverse, Func<AxisRange, AxisRange, SKRect> bounds, SKRect world) =>
-            (X, Y, this.forward, this.inverse, this.bounds, this.world) = (x, y, forward, inverse, bounds, world);
+            (X, Y, this._forward, this._inverse, this._bounds, this._world) = (x, y, forward, inverse, bounds, world);
 
         public Axis X { get; }
         public Axis Y { get; }
 
-        public override Option<Factor> Aspect => Factor.Validated(world.Width / world.Height).ToOption();
+        public override Option<Factor> Aspect => Factor.Validated(_world.Width / _world.Height).ToOption();
 
         public override Option<Axis> Dimension(PhysicalAxis along) => Some(along.Map(horizontal: X, vertical: Y));
 
@@ -224,19 +224,19 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             Span<double> placedX = across.Span;
             Span<double> placedY = down.Span;
             for (int index = 0; index < x.Length; index++) (placedX[index], placedY[index]) = (X.Value(x[index]), Y.Value(y[index]));
-            forward(placedX, placedY);
+            _forward(placedX, placedY);
             TensorPrimitives.ConvertTruncating(placedX, x);
             TensorPrimitives.ConvertTruncating(placedY, y);
-            TensorPrimitives.Subtract(x, world.Left, x);
-            TensorPrimitives.Divide(x, world.Width, x);
-            TensorPrimitives.Subtract(y, world.Top, y);
-            TensorPrimitives.Divide(y, world.Height, y);
+            TensorPrimitives.Subtract(x, _world.Left, x);
+            TensorPrimitives.Divide(x, _world.Width, x);
+            TensorPrimitives.Subtract(y, _world.Top, y);
+            TensorPrimitives.Divide(y, _world.Height, y);
         }
 
         internal override Vector2 Unprojected(SKPoint square) {
-            Span<double> x = [world.Left + (square.X * world.Width)];
-            Span<double> y = [world.Top + (square.Y * world.Height)];
-            inverse(x, y);
+            Span<double> x = [_world.Left + (square.X * _world.Width)];
+            Span<double> y = [_world.Top + (square.Y * _world.Height)];
+            _inverse(x, y);
             return new Vector2(X.Fraction((float)x[0]), Y.Fraction((float)y[0]));
         }
 
@@ -252,7 +252,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
         private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map) =>
             from x in map(PhysicalAxis.Horizontal, X)
             from y in map(PhysicalAxis.Vertical, Y)
-            from mapped in Bounded(x, y, forward, inverse, bounds).ToOption()
+            from mapped in Bounded(x, y, _forward, _inverse, _bounds).ToOption()
             select (PlotPlane)mapped;
 
         private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<double>, Span<double>> forward, Action<Span<double>, Span<double>> inverse, Func<AxisRange, AxisRange, SKRect> bounds) =>
@@ -269,12 +269,12 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 }
 
 public sealed record PlotFrame {
-    private readonly Option<SKMatrix> inverse;
+    private readonly Option<SKMatrix> _inverse;
 
     internal PlotFrame(PlotPlane plane, SKMatrix matrix) => (Plane, Matrix) = (plane, matrix);
 
     public PlotPlane Plane { get; init; }
-    public SKMatrix Matrix { get; init { field = value; inverse = value.Inverse; } }
+    public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
 
     public SKPoint Point(Vector2 value) => Projected(Plane.Fraction(value));
 
@@ -327,7 +327,7 @@ public sealed record PlotFrame {
     internal Seq<SKPoint> Walked(Seq<Vector2> fractions, bool closed, Pen pen) =>
         Projected(Plane.Separable || fractions.IsEmpty ? fractions : PlotPlane.Densified(fractions, closed, Density(pen)));
 
-    internal Option<Vector2> Valued(SKPoint local) => inverse.Map(held => Plane.Value(held.MapPoint(local)));
+    internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(held => Plane.Value(held.MapPoint(local)));
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up) =>
         Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));

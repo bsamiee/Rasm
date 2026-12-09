@@ -45,7 +45,7 @@ public abstract partial record ZoneCurve {
 public sealed record ToneZone(ZoneCurve Red, ZoneCurve Green, ZoneCurve Blue, ZoneCurve Master);
 
 public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
-    private static readonly ZoneCurve Identity = new ZoneCurve.Identity();
+    private static readonly ZoneCurve s_identity = new ZoneCurve.Identity();
 
     public static GradingTone Neutral(GradingStyle style) => style.Map(
         log: new GradingTone(new(0.4f, 0.4f), new(0.5f, 0f), new(0.4f, 0.6f), new(0.3f, 1f), new(0.4f, 0.5f)),
@@ -89,7 +89,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
                 CurveKnots knots = Knots((black0, black1 - (gain * (black1 - black0)), slope), [(black1, 1f)]);
                 return value >= 1f ? Forward(knots) : new ZoneCurve.Inverse(knots, black1, gain);
             }),
-            new(Identity, Identity, Identity, Forward(Knots((style.Pivot - (lower * far), style.Pivot - (lower * (1f - (end * (1f - far)))), end), [
+            new(s_identity, s_identity, s_identity, Forward(Knots((style.Pivot - (lower * far), style.Pivot - (lower * (1f - (end * (1f - far)))), end), [
                 (style.Pivot - (lower * near), contrast), (style.Pivot + (upper * near), contrast), (style.Pivot + (upper * far), end)])))];
         return zones.Filter(static zone => zone is not { Red: ZoneCurve.Identity, Green: ZoneCurve.Identity, Blue: ZoneCurve.Identity, Master: ZoneCurve.Identity }) switch {
             [] => None,
@@ -99,7 +99,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
 
     private static ToneZone Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) => new(curve(zone.Red), curve(zone.Green), curve(zone.Blue), curve(zone.Master));
 
-    private static ZoneCurve Forward(CurveKnots knots) => knots.Slopes.All(static slope => slope is 1f) ? Identity : new ZoneCurve.Forward(knots);
+    private static ZoneCurve Forward(CurveKnots knots) => knots.Slopes.All(static slope => slope is 1f) ? s_identity : new ZoneCurve.Forward(knots);
 
     private static float Slope(float value) => float.Max(float.Min(value, 2f - value), 0.01f);
 

@@ -93,13 +93,13 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     private HostEvent<PersistentSettingsSavedEventArgs> Saves =>
         OwnedByRhino
-            ? RhinoSaves
+            ? s_rhinoSaves
             : new($"{Root}.{nameof(PlugIn.SettingsSaved)}", deliver =>
                 IO.lift(() => Root.Owner).Bind(found => found.Match(
                     Some: plugIn => Subscriptions.On<PersistentSettingsSavedEventArgs>(h => plugIn.SettingsSaved += h, h => plugIn.SettingsSaved -= h).Attach(deliver),
                     None: static () => IO.pure(unit))));
 
-    private static readonly HostEvent<PersistentSettingsSavedEventArgs> RhinoSaves =
+    private static readonly HostEvent<PersistentSettingsSavedEventArgs> s_rhinoSaves =
         Subscriptions.On<PersistentSettingsSavedEventArgs>(static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler));
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
@@ -128,15 +128,15 @@ internal static class SettingOverloads<T> where T : notnull {
 
     // --- [OVERLOADS]
 
-    private static readonly Option<SettingRead<T>> Reader = Bound<SettingRead<T>>(static name =>
+    private static readonly Option<SettingRead<T>> s_reader = Bound<SettingRead<T>>(static name =>
         name is not (nameof(PersistentSettings.TryGetDefault) or nameof(PersistentSettings.TryGetSettingIsReadOnly) or nameof(PersistentSettings.TryGetSettingIsHiddenFromUserInterface)));
 
-    private static readonly Option<SettingRead<T>> DefaultReader = Bound<SettingRead<T>>(static name => name is nameof(PersistentSettings.TryGetDefault));
+    private static readonly Option<SettingRead<T>> s_defaultReader = Bound<SettingRead<T>>(static name => name is nameof(PersistentSettings.TryGetDefault));
 
-    private static readonly Option<Action<PersistentSettings, string, T>> Writer =
+    private static readonly Option<Action<PersistentSettings, string, T>> s_writer =
         Bound<Action<PersistentSettings, string, T>>(static name => name is not nameof(PersistentSettings.SetDefault));
 
-    private static readonly Option<Action<PersistentSettings, string, T>> DefaultWriter =
+    private static readonly Option<Action<PersistentSettings, string, T>> s_defaultWriter =
         Bound<Action<PersistentSettings, string, T>>(static name => name is nameof(PersistentSettings.SetDefault))
         || Bound<Func<PersistentSettings, string, T, T>>(static _ => true)
             .Map(static Action<PersistentSettings, string, T> (read) => (settings, key, fallback) => read(settings, key, fallback));
@@ -153,19 +153,19 @@ internal static class SettingOverloads<T> where T : notnull {
 
     // --- [VALUES]
 
-    internal static Fin<Unit> Supported => Fault.Unless(Reader.IsSome && Writer.IsSome, RhinoReason.Unsupported, typeof(T));
+    internal static Fin<Unit> Supported => Fault.Unless(s_reader.IsSome && s_writer.IsSome, RhinoReason.Unsupported, typeof(T));
 
-    internal static Option<T> Read(PersistentSettings settings, string key) => Reader.Bind(read => Present(read, settings, key));
+    internal static Option<T> Read(PersistentSettings settings, string key) => s_reader.Bind(read => Present(read, settings, key));
 
     internal static Option<T> Default(PersistentSettings settings, string key) =>
         typeof(T).IsEnum
             ? Conversions.Present(settings.TryGetDefault(key, out int stored), stored).Map(static held => (T)Enum.ToObject(typeof(T), held))
-            : DefaultReader.Bind(read => Present(read, settings, key));
+            : s_defaultReader.Bind(read => Present(read, settings, key));
 
-    internal static Unit Write(PersistentSettings settings, string key, T value) => Writer.Iter(write => write(settings, key, value));
+    internal static Unit Write(PersistentSettings settings, string key, T value) => s_writer.Iter(write => write(settings, key, value));
 
     internal static Unit Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule) {
-        DefaultWriter.Iter(write => write(settings, key, fallback));
+        s_defaultWriter.Iter(write => write(settings, key, fallback));
         return rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
     }
 

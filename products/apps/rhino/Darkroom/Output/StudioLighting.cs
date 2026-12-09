@@ -164,10 +164,10 @@ internal sealed partial class ReferencePreset {
 
 [SmartEnum<string>]
 internal sealed partial class ReferenceDistribution {
-    private static readonly Seq<(Vector3 Color, Vector2 Slot)> VividGels = [
+    private static readonly Seq<(Vector3 Color, Vector2 Slot)> s_vividGels = [
         (new(1.4f, 0.12f, 0.85f), new(-0.62f, 0.18f)), (new(0.15f, 0.75f, 1.35f), new(0.62f, 0.18f)), (new(1.35f, 0.55f, 0.05f), new(0f, 0.58f)),
         (new(0.25f, 1.05f, 0.35f), new(-0.38f, -0.42f)), (new(0.75f, 0.25f, 1.35f), new(0.38f, -0.42f))];
-    private static readonly Seq<Seq<Seq<int>>> VividSets = [[[0, 1, 3], [0, 1, 4], [0, 2, 4], [1, 2, 4]], [[0, 1, 2, 3], [0, 1, 3, 4], [0, 2, 3, 4]], [[0, 1, 2, 3, 4]]];
+    private static readonly Seq<Seq<Seq<int>>> s_vividSets = [[[0, 1, 3], [0, 1, 4], [0, 2, 4], [1, 2, 4]], [[0, 1, 2, 3], [0, 1, 3, 4], [0, 2, 3, 4]], [[0, 1, 2, 3, 4]]];
 
     public static readonly ReferenceDistribution Balanced = new("balanced", static random => new() {
         Highlights = toSeq(Range(0, random.Count(1, 3))).Map(_ => new Highlight(
@@ -181,8 +181,8 @@ internal sealed partial class ReferenceDistribution {
         Dapples = random.Pick([0, 0, 0, 12]),
     });
     public static readonly ReferenceDistribution Vivid = new("vivid", static random => new() {
-        Highlights = random.Pick(random.Pick(VividSets)).Map(gel => new Highlight(
-            VividGels[gel].Slot + new Vector2(random.Uniform(-0.08d, 0.08d), random.Uniform(-0.08d, 0.08d)), random.Uniform(1.3d, 2.1d), random.Uniform(0.85d, 1.45d), VividGels[gel].Color))
+        Highlights = random.Pick(random.Pick(s_vividSets)).Map(gel => new Highlight(
+            s_vividGels[gel].Slot + new Vector2(random.Uniform(-0.08d, 0.08d), random.Uniform(-0.08d, 0.08d)), random.Uniform(1.3d, 2.1d), random.Uniform(0.85d, 1.45d), s_vividGels[gel].Color))
             .Strict(),
         Level = random.Uniform(0.03d, 0.1d),
         Gradient = new(random.Uniform(0d, 0.15d), random.Uniform(0d, 0.15d)),

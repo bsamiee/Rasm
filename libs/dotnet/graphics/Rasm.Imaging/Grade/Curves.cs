@@ -38,25 +38,25 @@ public sealed partial class HueCurveKind {
     public static readonly HueCurveKind SatLum = Saturation("sat-lum", 0f, 1f);
     public static readonly HueCurveKind HueFx = Hue("hue-fx", 0f, 0f);
 
-    private readonly bool periodic;
-    private readonly Func<GradingStyle, Seq<float>> inputs;
-    private readonly float slope;
-    private readonly float level;
+    private readonly bool _periodic;
+    private readonly Func<GradingStyle, Seq<float>> _inputs;
+    private readonly float _slope;
+    private readonly float _level;
 
-    internal PointCurve Neutral(GradingStyle style) => new(inputs(style).Map(x => new Vector2(x, (slope * x) + level)));
+    internal PointCurve Neutral(GradingStyle style) => new(_inputs(style).Map(x => new Vector2(x, (_slope * x) + _level)));
 
-    internal bool IsIdentity(PointCurve curve) => curve.Points.ForAll(point => point.Y == (slope * point.X) + level);
+    internal bool IsIdentity(PointCurve curve) => curve.Points.ForAll(point => point.Y == (_slope * point.X) + _level);
 
     internal CurveKnots Fit(PointCurve curve) {
-        double Turns(double x) => periodic ? double.Floor(x) : 0d;
+        double Turns(double x) => _periodic ? double.Floor(x) : 0d;
         Seq<(double X, double Y)> points = toSeq(curve.Points
-            .Map(point => (X: point.X - Turns(point.X), Y: point.Y - (slope * Turns(point.X))))
+            .Map(point => (X: point.X - Turns(point.X), Y: point.Y - (_slope * Turns(point.X))))
             .DistinctBy(static point => point.X)
             .OrderBy(static point => point.X));
-        Seq<(double X, double Y)> knots = periodic ? [(points[^1].X - 1d, points[^1].Y - slope), .. points, (points[0].X + 1d, points[0].Y + slope)] : points;
+        Seq<(double X, double Y)> knots = _periodic ? [(points[^1].X - 1d, points[^1].Y - _slope), .. points, (points[0].X + 1d, points[0].Y + _slope)] : points;
         (double[] xs, double[] ys) = ([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)]);
         IInterpolation spline = xs.Length > 2 ? CubicSpline.InterpolatePchipSorted(xs, ys) : LinearSpline.InterpolateSorted(xs, ys);
-        return new([.. xs.Select(static x => (float)x)], [.. ys.Select(static y => (float)y)], [.. xs.Select(x => (float)spline.Differentiate(x - Turns(x)))], periodic ? Some(slope) : None);
+        return new([.. xs.Select(static x => (float)x)], [.. ys.Select(static y => (float)y)], [.. xs.Select(x => (float)spline.Differentiate(x - Turns(x)))], _periodic ? Some(_slope) : None);
     }
 
     private static HueCurveKind Hue(string key, float slope, float level) => new(key, periodic: true, static _ => toSeq(Range(0, 6)).Map(static sixth => sixth / 6f), slope, level);

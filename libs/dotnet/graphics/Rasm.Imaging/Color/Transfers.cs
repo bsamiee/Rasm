@@ -38,7 +38,7 @@ public abstract partial record Transfer : IConvertible<string> {
     private const string PqForm = "pq";
     private const string HlgForm = "hlg";
 
-    private static readonly FrozenDictionary<string, Transfer> Named =
+    private static readonly FrozenDictionary<string, Transfer> s_named =
         ((Seq<Transfer>)[new Linear(), Gamma.Srgb, Gamma.Rec709, new AcesCc(), .. Log.Known]).ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
     public string ToValue() => Switch(
@@ -52,7 +52,7 @@ public abstract partial record Transfer : IConvertible<string> {
         log: static log => log.Key);
 
     public static Fin<Transfer> Read(string value) =>
-        Named.TryGetValue(value, out Transfer? named) ? named
+        s_named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
                 [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
@@ -162,7 +162,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [CICP]
 
-    private static readonly Seq<(CicpTransferCharacteristics Code, Transfer Function)> Characteristics = [
+    private static readonly Seq<(CicpTransferCharacteristics Code, Transfer Function)> s_characteristics = [
         (CicpTransferCharacteristics.Linear, new Transfer.Linear()),
         (CicpTransferCharacteristics.Iec61966_2_1, Transfer.Gamma.Srgb),
         (CicpTransferCharacteristics.ItuRBt709_6, Transfer.Gamma.Rec709),
@@ -181,7 +181,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     ];
 
     public Option<CicpProfile> Cicp =>
-        (Gamut.Cicp, Characteristics.Find(row => (row.Function, Transfer) is (Transfer.Pq, Transfer.Pq) or (Transfer.Hlg, Transfer.Hlg) || row.Function == Transfer).Map(static row => row.Code))
+        (Gamut.Cicp, s_characteristics.Find(row => (row.Function, Transfer) is (Transfer.Pq, Transfer.Pq) or (Transfer.Hlg, Transfer.Hlg) || row.Function == Transfer).Map(static row => row.Code))
             .Apply(static (primaries, transfer) => new CicpProfile {
                 ColorPrimaries = primaries, TransferCharacteristics = transfer, MatrixCoefficients = CicpMatrixCoefficients.Identity, FullRange = true,
             }).As();
@@ -189,7 +189,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     public static Fin<ColorEncoding> Of(CicpProfile cicp) =>
         (Fault.Unless(cicp is { MatrixCoefficients: CicpMatrixCoefficients.Identity, FullRange: true }, ImagingReason.Unsupported, (cicp.MatrixCoefficients, cicp.FullRange)),
          Gamut.Known.Find(gamut => gamut.Cicp == Some(cicp.ColorPrimaries)).ToFin(Fault.Of(ImagingReason.Missing, cicp.ColorPrimaries)),
-         Characteristics.Find(row => row.Code == cicp.TransferCharacteristics).ToFin(Fault.Of(ImagingReason.Missing, cicp.TransferCharacteristics)))
+         s_characteristics.Find(row => row.Code == cicp.TransferCharacteristics).ToFin(Fault.Of(ImagingReason.Missing, cicp.TransferCharacteristics)))
             .Apply(static (_, gamut, row) => new ColorEncoding(gamut, row.Function)).As();
 
     // --- [TRANSFORMS]
@@ -203,7 +203,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [ICC]
 
-    private static readonly Configuration Pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
+    private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
 
     public Option<IccProfile> Icc(Option<DateTimeOffset> created = default) =>
         Transfer.Switch(
@@ -234,8 +234,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),
         ];
 
-        Matrix4x4 colorants = Gamut.Columns(Gamut.Configuration, ColourSpace.RgbLinear, Pcs, ColourSpace.Xyz);
-        Matrix4x4 adaptation = Matrix4x4.Transpose(Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(Gamut.Configuration.Rgb.WhitePoint)), ColourSpace.Xyz, Pcs, ColourSpace.Xyz));
+        Matrix4x4 colorants = Gamut.Columns(Gamut.Configuration, ColourSpace.RgbLinear, s_pcs, ColourSpace.Xyz);
+        Matrix4x4 adaptation = Matrix4x4.Transpose(Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(Gamut.Configuration.Rgb.WhitePoint)), ColourSpace.Xyz, s_pcs, ColourSpace.Xyz));
         Seq<uint> illuminant = XyzNumber(new Vector3(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z));
         Seq<(Seq<IccProfileTag> Tags, byte[] Data)> elements = [
             ([IccProfileTag.ProfileDescription], MultiLocalizedUnicode(string.Join(' ', Gamut.Configuration.Rgb.Name, Transfer.ToValue()))),

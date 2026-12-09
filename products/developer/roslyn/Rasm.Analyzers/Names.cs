@@ -12,7 +12,7 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
 
-    private static readonly DiagnosticDescriptor Shadowed = new(
+    private static readonly DiagnosticDescriptor s_shadowed = new(
         "RASM3009",
         "Qualified name around a project declaration, rename the declaration",
         "`{0}` is qualified around project declaration `{1}`, rename `{1}` and import `{2}`",
@@ -22,7 +22,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         "Rename each project type, member, parameter, or local shadowing a package or statically imported name, then import its owner.",
         Link());
 
-    private static readonly DiagnosticDescriptor Qualified = new(
+    private static readonly DiagnosticDescriptor s_qualified = new(
         "RASM3010",
         "Qualified name with no clash, import and write the simple name",
         "`{0}` clashes with nothing in scope, import `{1}` and write `{2}`",
@@ -32,7 +32,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         "Import package namespaces and write simple names when no namespace type clashes with project declarations or file simple names.",
         Link());
 
-    private static readonly DiagnosticDescriptor Renamed = new(
+    private static readonly DiagnosticDescriptor s_renamed = new(
         "RASM3014",
         "Using alias renames a type or namespace, write its name at each use",
         "`{0}` renames a {1}, write the {1} at each use",
@@ -42,7 +42,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         "Write types, delegates, and namespaces by their own names, which an alias choosing between two imported types of one name keeps. A tuple alias stays where more than one use reads its shape.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Shadowed, Qualified, Renamed];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_shadowed, s_qualified, s_renamed];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -56,7 +56,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
                             .Where(used => string.Equals(used.Identifier.ValueText, alias.Name, StringComparison.Ordinal)
                                 && SymbolEqualityComparer.Default.Equals(node.SemanticModel.GetAliasInfo(used, node.CancellationToken), alias)).Skip(1).Any()
                         : !string.Equals(alias.Name, target.Name, StringComparison.Ordinal)))
-                    node.ReportDiagnostic(Diagnostic.Create(Renamed, directive.GetLocation(), alias.Name, target switch {
+                    node.ReportDiagnostic(Diagnostic.Create(s_renamed, directive.GetLocation(), alias.Name, target switch {
                         INamespaceSymbol => "namespace",
                         INamedTypeSymbol { IsTupleType: true } => "tuple",
                         INamedTypeSymbol { TypeKind: TypeKind.Delegate } => "delegate",
@@ -113,11 +113,11 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
                         used[member.Name].Any(held => held.Arity == member.Arity && model.GetAliasInfo(held, token) is null
                             && model.GetSymbolInfo(held, token).Symbol is INamedTypeSymbol { ContainingType: null } bound && !Same(bound, member));
                     if (visible.FirstOrDefault(static found => found is not IAliasSymbol && Sourced(found)) is { } shadowing)
-                        node.ReportDiagnostic(Diagnostic.Create(Shadowed, node.Node.GetLocation(), node.Node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString()));
+                        node.ReportDiagnostic(Diagnostic.Create(s_shadowed, node.Node.GetLocation(), node.Node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString()));
                     else if (visible.IsEmpty && owner is INamespaceSymbol space
                         && !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.Node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
                         && !ambiguous.GetOrAdd(node.Node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, importedSpace => importedSpace.GetTypeMembers().Any(Ambiguous)))
-                        node.ReportDiagnostic(Diagnostic.Create(Qualified, node.Node.GetLocation(), node.Node, owner.ToDisplayString(), right));
+                        node.ReportDiagnostic(Diagnostic.Create(s_qualified, node.Node.GetLocation(), node.Node, owner.ToDisplayString(), right));
                 },
                 SyntaxKind.QualifiedName,
                 SyntaxKind.SimpleMemberAccessExpression);

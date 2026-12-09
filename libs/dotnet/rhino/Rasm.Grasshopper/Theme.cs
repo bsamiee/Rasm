@@ -87,15 +87,15 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [APPLICATION]
 
-    private static readonly AtomHashMap<string, IO<Unit>> Applied = AtomHashMap<string, IO<Unit>>();
+    private static readonly AtomHashMap<string, IO<Unit>> s_applied = AtomHashMap<string, IO<Unit>>();
 
     public Preference<bool> Active =>
         Preferences.Of(
-            IO.lift(() => Applied.Find(Name).IsSome),
+            IO.lift(() => s_applied.Find(Name).IsSome),
             active => active
-                ? IO.lift(() => Applied.Add(Name, unitIO))
-                    >> Apply.Bind(inverse => IO.lift(() => Applied.SetItem(Name, inverse))).Catch(error => IO.lift(() => Applied.Remove(Name)) >> IO.fail<Unit>(error)).As()
-                : IO.lift(() => Applied.Find(Name)).Bind(held => IO.lift(() => Applied.Remove(Name)) >> held.IfNone(unitIO))
+                ? IO.lift(() => s_applied.Add(Name, unitIO))
+                    >> Apply.Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse))).Catch(error => IO.lift(() => s_applied.Remove(Name)) >> IO.fail<Unit>(error)).As()
+                : IO.lift(() => s_applied.Find(Name)).Bind(held => IO.lift(() => s_applied.Remove(Name)) >> held.IfNone(unitIO))
                     >> IO.lift(() => SkinServer.IsCurrent(Name)).Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()),
             Some(Subscriptions.Inline<EventArgs>(static h => Settings.CanvasSkin.Changed += h, static h => Settings.CanvasSkin.Changed -= h).Choose(static _ => Some(unit))));
 

@@ -95,9 +95,9 @@ public static class DisplayModes {
 
     private static IO<ModePlan> Planned(Guid id, DisplayModeDefinition mode, ModeTable source, FolderPath package, HashMap<Guid, string> present) =>
         from wanted in IO.lift(() => HashMap<ModeKey, ModeValue>(
-                (ModeKey.EnglishName, new ModeValue.Text(mode.Name)), (ModeKey.Order, new ModeValue.Whole(0)), (ModeKey.AddToMenu, new ModeValue.Flag(Value: true)))
+                (ModeKey.s_englishName, new ModeValue.Text(mode.Name)), (ModeKey.s_order, new ModeValue.Whole(0)), (ModeKey.s_addToMenu, new ModeValue.Flag(Value: true)))
             .AddOrUpdateRange(Conversions.Present(
-                source.Rows.Find(ModeKey.Order).Bind(ModeValue.Integral).Exists(static order => order < 0), (ModeKey.DerivedFrom, (ModeValue)new ModeValue.Id(mode.Base))).ToSeq())
+                source.Rows.Find(ModeKey.s_order).Bind(ModeValue.Integral).Exists(static order => order < 0), (ModeKey.s_derivedFrom, (ModeValue)new ModeValue.Id(mode.Base))).ToSeq())
             .AddOrUpdateRange(mode.Keys.AsIterable()))
         from formatted in IO.lift(ModeTable.Of(wanted, package))
         from touched in Touched(mode, source)
@@ -135,7 +135,7 @@ public static class DisplayModes {
         from unedited in Products.Each(candidates.Map(static mode =>
             from live in Keys(mode.Id)
             from recorded in Recorded(mode.Id)
-            select Conversions.Present(recorded.Exists(live.Covers), (mode.Id, Successor: mode.Successor || live.Rows.Find(ModeKey.DerivedFrom).Bind(parseGuid)))))
+            select Conversions.Present(recorded.Exists(live.Covers), (mode.Id, Successor: mode.Successor || live.Rows.Find(ModeKey.s_derivedFrom).Bind(parseGuid)))))
         let retired = unedited.Somes()
         from moves in IO.lift(retired.Traverse(static mode => Conversions.Required(mode.Successor).Map(target => (mode.Id, target))).As())
         from moved in Reassigned(toHashMap(declared.Map(static id => (id, id))).AddOrUpdateRange(moves))
@@ -209,22 +209,22 @@ public static class DisplayModes {
 
     // --- [SIGNALS]
 
-    private static readonly Atom<Option<Guid>> Raised = Atom(Option<Guid>.None);
+    private static readonly Atom<Option<Guid>> s_raised = Atom(Option<Guid>.None);
 
-    private static readonly HostEvent<DisplayModeChangedEventArgs> DisplayModeChanged =
+    private static readonly HostEvent<DisplayModeChangedEventArgs> s_displayModeChanged =
         Subscriptions.Inline<DisplayModeChangedEventArgs>(static h => DisplayPipeline.DisplayModeChanged += h, static h => DisplayPipeline.DisplayModeChanged -= h);
 
     public static HostEvent<Guid> Changed { get; } = Subscriptions.Merged(
-        Subscriptions.Changed(Raised).Choose(identity),
-        DisplayModeChanged.Choose(static args => Conversions.Present(!Switched(args), args.ChangedDisplayModeId)));
+        Subscriptions.Changed(s_raised).Choose(identity),
+        s_displayModeChanged.Choose(static args => Conversions.Present(!Switched(args), args.ChangedDisplayModeId)));
 
     public static DocumentEvent<DisplayModeChangedEventArgs> Switches { get; } =
-        DisplayModeChanged.Choose(static args => Conversions.Present(Switched(args), args)).Documents(static args => args.RhinoDoc);
+        s_displayModeChanged.Choose(static args => Conversions.Present(Switched(args), args)).Documents(static args => args.RhinoDoc);
 
     private static bool Switched(DisplayModeChangedEventArgs args) =>
         Optional(args.Viewport).Exists(viewport => args.OldDisplayModeId != args.ChangedDisplayModeId && Shown(viewport) == Some(args.ChangedDisplayModeId));
 
-    private static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(Raised.Swap(_ => Some(id))));
+    private static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
 
     // --- [TABLES]
 
@@ -233,18 +233,18 @@ public static class DisplayModes {
 
     // --- [MATERIALS]
 
-    private static readonly Seq<TextureType> Slotted = [TextureType.Bitmap, TextureType.Emap, TextureType.Transparency];
+    private static readonly Seq<TextureType> s_slotted = [TextureType.Bitmap, TextureType.Emap, TextureType.Transparency];
 
     public static Fin<Unit> CopyFrom(DisplayAttributeMaterial slot, Material material) =>
         Conversions.Rows(material.GetTextures()) switch {
-            var textures => Products.Each(textures, static (texture, index) => Fault.Unless(Slotted.Exists(type => type == texture.TextureType), RhinoReason.Unsupported, texture.TextureType, index))
+            var textures => Products.Each(textures, static (texture, index) => Fault.Unless(s_slotted.Exists(type => type == texture.TextureType), RhinoReason.Unsupported, texture.TextureType, index))
                 .Bind(_ => Copied(slot, material, textures)),
         };
 
     private static Fin<Unit> Copied(DisplayAttributeMaterial slot, Material material, Seq<Texture> textures) {
         (slot.Diffuse, slot.Emission, slot.Shine, slot.Transparency, slot.IndexOfRefraction, slot.Reflectivity, slot.DisableLighting) =
             (material.DiffuseColor, material.EmissionColor, material.Shine, material.Transparency, material.IndexOfRefraction, material.Reflectivity, material.DisableLighting);
-        return Products.Each(Slotted, (type, index) => textures.Find(texture => texture.TextureType == type).Match(
+        return Products.Each(s_slotted, (type, index) => textures.Find(texture => texture.TextureType == type).Match(
             Some: texture => Fault.Unless(slot.SetTexture(texture, type), RhinoReason.Declined, type, index),
             None: () => ignore(slot.RemoveTexture(type)))).Map(static _ => unit);
     }

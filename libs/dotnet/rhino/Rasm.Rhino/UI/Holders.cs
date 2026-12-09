@@ -28,57 +28,57 @@ internal sealed class HostedSection : IDisposable {
 
     // --- [STATE]
 
-    private readonly EtoCollapsibleSection section;
-    private readonly Seq<Command<Invoke>> actions;
-    private readonly Option<Guid> data;
-    private readonly Func<bool> excluded;
-    private readonly HostedView hosted;
-    private bool visible;
+    private readonly EtoCollapsibleSection _section;
+    private readonly Seq<Command<Invoke>> _actions;
+    private readonly Option<Guid> _data;
+    private readonly Func<bool> _excluded;
+    private readonly HostedView _hosted;
+    private bool _visible;
 
     internal HostedSection(EtoCollapsibleSection section, Seq<Command<Invoke>> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<ViewBody> realize) {
-        (this.section, this.actions, this.data, this.excluded, this.visible) = (section, actions, data, excluded, visible);
-        hosted = new HostedView(section, () => realize.Map(static body => (Body: body, Frame: body.Content)));
-        Session.Run(ViewOps.Loaded(section, Listening).Scoped(hosted.Scope));
+        (this._section, this._actions, this._data, this._excluded, this._visible) = (section, actions, data, excluded, visible);
+        _hosted = new HostedView(section, () => realize.Map(static body => (Body: body, Frame: body.Content)));
+        Session.Run(ViewOps.Loaded(section, Listening).Scoped(_hosted.Scope));
     }
 
-    internal int Height => hosted.Current.Match(Some: static held => held.Height, None: static () => 0);
+    internal int Height => _hosted.Current.Match(Some: static held => held.Height, None: static () => 0);
 
-    internal bool Hidden => hosted.Current.Exists(static held => held.Hidden);
+    internal bool Hidden => _hosted.Current.Exists(static held => held.Hidden);
 
     // --- [CALLBACKS]
 
     internal Option<IHeaderButtonHandler> Header =>
-        actions.IsEmpty
+        _actions.IsEmpty
             ? None
-            : Some<IHeaderButtonHandler>(new HeaderButtons(section, actions.Map(static action => action.Appearance), index =>
+            : Some<IHeaderButtonHandler>(new HeaderButtons(_section, _actions.Map(static action => action.Appearance), index =>
                 Realized.Bind(body => IO.lift(Conversions.Required(body.Clicks.At(index)))).Bind(static click => click)));
 
-    internal Unit Reread() => hosted.Reread();
+    internal Unit Reread() => _hosted.Reread();
 
     internal void Visible(bool shown) {
-        visible = shown;
-        hosted.Run(body => body.Shown(shown));
+        _visible = shown;
+        _hosted.Run(body => body.Shown(shown));
     }
 
     private IO<ViewBody> Realized =>
-        IO.lift(() => hosted.Current).Bind(current => current.Match(
+        IO.lift(() => _hosted.Current).Bind(current => current.Match(
             Some: static body => IO.pure(body),
-            None: () => hosted.Realizing.Bind(made => made.Body.Shown(visible).Map(_ => made.Body))));
+            None: () => _hosted.Realizing.Bind(made => made.Body.Shown(_visible).Map(_ => made.Body))));
 
     private IO<Unit> Listening =>
-        IO.lift(() => Optional(section.Parent as Expander)).Bind(expander =>
-            IO.lift(() => expander.ForAll(static held => held.Expanded) && !excluded()).Bind(shows => shows ? Realized.Map(unit) : hosted.Cleared) switch {
+        IO.lift(() => Optional(_section.Parent as Expander)).Bind(expander =>
+            IO.lift(() => expander.ForAll(static held => held.Expanded) && !_excluded()).Bind(shows => shows ? Realized.Map(unit) : _hosted.Cleared) switch {
                 var evaluated =>
                     from expansions in expander.Traverse(held => Subscriptions.On<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Attach(_ => evaluated)).As()
-                    from changes in data.Traverse(type => SectionModels.DataChanged(section).Attach(changed => when(changed == type, evaluated).As())).As()
-                    from shows in Subscriptions.On<EventArgs>(h => section.Shown += h, h => section.Shown -= h).Attach(_ => evaluated)
+                    from changes in _data.Traverse(type => SectionModels.DataChanged(_section).Attach(changed => when(changed == type, evaluated).As())).As()
+                    from shows in Subscriptions.On<EventArgs>(h => _section.Shown += h, h => _section.Shown -= h).Attach(_ => evaluated)
                     from current in evaluated
                     select unit,
             });
 
     // --- [RELEASE]
 
-    public void Dispose() => hosted.Release();
+    public void Dispose() => _hosted.Release();
 }
 
 internal sealed class HeaderButtons(Control section, Seq<CommandAppearance> appearances, Func<int, IO<Unit>> click) : IHeaderButtonHandler {
@@ -105,32 +105,32 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
 
     // --- [STATE]
 
-    private readonly View.Section row;
-    private readonly Guid id;
-    private readonly HostedSection hosted;
+    private readonly View.Section _row;
+    private readonly Guid _id;
+    private readonly HostedSection _hosted;
 
     internal DefinedSection(View.Section row, Guid id, bool expanded, Func<EtoCollapsibleSection, IO<ViewBody>> realize) {
-        (this.row, this.id, InitiallyExpanded) = (row, id, expanded);
-        hosted = new HostedSection(this, row.Actions, None, static () => false, visible: false, realize(this));
+        (this._row, this._id, InitiallyExpanded) = (row, id, expanded);
+        _hosted = new HostedSection(this, row.Actions, None, static () => false, visible: false, realize(this));
     }
 
     // --- [IDENTITY]
 
-    Guid ICollapsibleSection.Id => id;
+    Guid ICollapsibleSection.Id => _id;
 
-    public override string SettingsTag => id.ToString("D", CultureInfo.InvariantCulture);
+    public override string SettingsTag => _id.ToString("D", CultureInfo.InvariantCulture);
 
     public override bool InitiallyExpanded { get; }
 
-    public override LocalizeStringPair Caption => row.Title;
+    public override LocalizeStringPair Caption => _row.Title;
 
     public override Guid PlugInId => Session.PlugIn.Id;
 
-    public override int SectionHeight => hosted.Height;
+    public override int SectionHeight => _hosted.Height;
 
-    public override bool Hidden => hosted.Hidden;
+    public override bool Hidden => _hosted.Hidden;
 
-    public override IHeaderButtonHandler NewHeaderButtonHandler() => hosted.Header.IfNone(base.NewHeaderButtonHandler);
+    public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
 
     // --- [CALLBACKS]
 
@@ -141,14 +141,14 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
         Holder = Optional(holder as SectionHolder);
     }
 
-    public override void HolderVisible(bool visible) => hosted.Visible(visible);
+    public override void HolderVisible(bool visible) => _hosted.Visible(visible);
 
-    public override void UpdateView(uint flags) => hosted.Reread();
+    public override void UpdateView(uint flags) => _hosted.Reread();
 
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing) hosted.Dispose();
+        if (disposing) _hosted.Dispose();
         base.Dispose(disposing);
     }
 }
@@ -158,9 +158,9 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     // --- [STATE]
 
-    private readonly Option<int> above;
+    private readonly Option<int> _above;
 
-    private SectionHolder(Option<int> above) => this.above = above;
+    private SectionHolder(Option<int> above) => this._above = above;
 
     // --- [HOLDS]
 
@@ -197,7 +197,7 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
     // --- [LAYOUT]
 
     private Unit Fit() =>
-        above.Iter(count => {
+        _above.Iter(count => {
             Seq<ICollapsibleSection> sections = toSeq(Sections).Strict();
             SetFullHeightSection(SectionAt((sections.At(count).Exists(static fill => fill.Hidden) ? sections : sections.Take(count)).Filter(static section => !section.Hidden).Count));
         });

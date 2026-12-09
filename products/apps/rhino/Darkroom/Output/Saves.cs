@@ -61,7 +61,7 @@ internal sealed partial class SavedChannel {
 
     public Option<Func<RhinoDoc, Seq<IdentitySource>>> Sources { get; }
 
-    private readonly bool associated;
+    private readonly bool _associated;
 
     [UseDelegateFromConstructor]
     public partial Seq<ExrLayer<PixelPass>> Layers(string name, PixelPass plane, LayerReader reader, Option<Camera> camera);
@@ -75,7 +75,7 @@ internal sealed partial class SavedChannel {
 
     public PixelPass Plane(PixelFrame frame) =>
         new PixelPass.Data(new ImageSource.Frame(frame)) switch {
-            var read when associated => new PixelPass.Positional(read, new PositionalOperation.Unpremultiply()),
+            var read when _associated => new PixelPass.Positional(read, new PositionalOperation.Unpremultiply()),
             var read => toSeq(GuideRole.Items).Find(role => role.Channel == Key).Map(role => role.Measured(read, frame.Size, None)).IfNone(read),
         };
 

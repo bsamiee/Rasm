@@ -28,15 +28,15 @@ public sealed partial class TelevisionSystem {
     private const double ActiveSamples = 720d;
     private const double SamplingRate = 13.5e6d;
 
-    private readonly double lineRate;
+    private readonly double _lineRate;
 
     public int Lines { get; }
     public double Cycles { get; }
     public bool Alternates { get; }
 
-    public double Subcarrier => Cycles * ActiveSamples * lineRate / SamplingRate;
+    public double Subcarrier => Cycles * ActiveSamples * _lineRate / SamplingRate;
 
-    public long Frame(double seconds) => (long)double.Floor(seconds * lineRate / Lines);
+    public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount) =>
         Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>

@@ -52,16 +52,16 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     private sealed record Splash(Form Window, Label Status, ProgressBar Bar);
 
-    private readonly Atom<SkinLoad> load = Atom<SkinLoad>(new SkinLoad.Starting());
-    private readonly Ref<Option<Owned<Splash>>> splash = Ref(Option<Owned<Splash>>.None);
+    private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
+    private readonly Ref<Option<Owned<Splash>>> _splash = Ref(Option<Owned<Splash>>.None);
 
-    private readonly Func<bool> hasBootSplash;
-    private readonly Action<int> setBootSplashProgress;
-    private readonly Action dismissBootSplash;
-    private readonly Func<string, RhinoDoc?> openNewDocument;
+    private readonly Func<bool> _hasBootSplash;
+    private readonly Action<int> _setBootSplashProgress;
+    private readonly Action _dismissBootSplash;
+    private readonly Func<string, RhinoDoc?> _openNewDocument;
 
     public SkinBody(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
-        (this.hasBootSplash, this.setBootSplashProgress, this.dismissBootSplash, this.openNewDocument) = (hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
+        (this._hasBootSplash, this._setBootSplashProgress, this._dismissBootSplash, this._openNewDocument) = (hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
         Session.RunSafe(
             Session.Bind(host, typeof(TDefinition)).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
                 .Attach(static _ => Session.Close).Scoped()),
@@ -103,14 +103,14 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     private void OnEndLoadPlugIn() =>
         Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
-            .Bind(next => IO.lift(() => next.Percent.Iter(setBootSplashProgress))));
+            .Bind(next => IO.lift(() => next.Percent.Iter(_setBootSplashProgress))));
 
-    private void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(dismissBootSplash)));
+    private void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(_dismissBootSplash)));
 
     private IO<SkinLoad> Advanced(Func<SkinLoad, SkinLoad> transition) =>
-        from next in load.SwapIO(transition)
+        from next in _load.SwapIO(transition)
         from shown in IO.lift(() => {
-            splash.Value.Iter(owned => {
+            _splash.Value.Iter(owned => {
                 Refresh(next, owned.Value.Status, owned.Value.Bar);
                 Placed(owned.Value.Window, Size.Max(owned.Value.Window.ClientSize, Size.Ceiling(owned.Value.Window.Content.GetPreferredSize())));
             });
@@ -129,9 +129,9 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
     // --- [SPLASH]
 
     private void ShowSplash() =>
-        Session.Run(unless(hasBootSplash(), Products.Replace(splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As());
+        Session.Run(unless(_hasBootSplash(), Products.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As());
 
-    private void HideSplash() => Session.Run(Products.Clear(splash).Scoped());
+    private void HideSplash() => Session.Run(Products.Clear(_splash).Scoped());
 
     private IO<Splash> Splashed =>
         from mark in Mark
@@ -151,7 +151,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
             form.Dispose();
         })
         from shown in IO.lift(() => {
-            Refresh(load.Value, status, bar);
+            Refresh(_load.Value, status, bar);
             window.UseRhinoStyle();
             Placed(window, Size.Ceiling(content.GetPreferredSize()));
             window.Show();
@@ -187,7 +187,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
                     dialog.Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm"))));
                     dialog.InitialDirectory = TDefinition.Definition.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder);
                 })
-                from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(openNewDocument(path)))).As()
+                from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
                 select unit));
 
     private void ShowChooseRecent() =>

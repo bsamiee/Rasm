@@ -164,8 +164,8 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
 
     // --- [STATE]
 
-    private readonly Atom<Option<SnapshotFrames<RhinoDoc>>> documentFrames = Atom(Option<SnapshotFrames<RhinoDoc>>.None);
-    private readonly AtomHashMap<Guid, SnapshotFrames<SnapshotObject>> objectFrames = AtomHashMap<Guid, SnapshotFrames<SnapshotObject>>();
+    private readonly Atom<Option<SnapshotFrames<RhinoDoc>>> _documentFrames = Atom(Option<SnapshotFrames<RhinoDoc>>.None);
+    private readonly AtomHashMap<Guid, SnapshotFrames<SnapshotObject>> _objectFrames = AtomHashMap<Guid, SnapshotFrames<SnapshotObject>>();
 
     // --- [IDENTITY]
 
@@ -220,33 +220,33 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
     public override void AnimationStart(RhinoDoc doc, int iFrames) { }
 
     public override bool PrepareForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
-        Succeeded(definition.Document.Map(state => state.Prepare(doc, archive_start, archive_stop).Bind(frames => writeIO(documentFrames, frames))));
+        Succeeded(definition.Document.Map(state => state.Prepare(doc, archive_start, archive_stop).Bind(frames => writeIO(_documentFrames, frames))));
 
     public override void ExtendBoundingBoxForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop, ref BoundingBox bbox) =>
-        bbox = Extended(bbox, documentFrames.Value.Bind(static frames => frames.Extent));
+        bbox = Extended(bbox, _documentFrames.Value.Bind(static frames => frames.Extent));
 
     public override bool AnimateDocument(RhinoDoc doc, double dPos, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
-        Succeeded(documentFrames.Value.Map(frames => frames.Animate(doc, dPos)));
+        Succeeded(_documentFrames.Value.Map(frames => frames.Animate(doc, dPos)));
 
     public override bool PrepareForObjectAnimation(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) {
         SnapshotObject subject = new(doc, doc_object, transform);
         return Succeeded(definition.Objects.Map(objects => objects.Record.Prepare(subject, archive_start, archive_stop)
-            .Bind(frames => IO.lift(() => objectFrames.SwapKey(doc_object.Id, _ => frames)))));
+            .Bind(frames => IO.lift(() => _objectFrames.SwapKey(doc_object.Id, _ => frames)))));
     }
 
     public override void ExtendBoundingBoxForObjectAnimation(
         RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop, ref BoundingBox bbox) =>
-        bbox = Extended(bbox, objectFrames.Find(doc_object.Id).Bind(static frames => frames.Extent));
+        bbox = Extended(bbox, _objectFrames.Find(doc_object.Id).Bind(static frames => frames.Extent));
 
     public override bool AnimateObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, double dPos, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) {
         SnapshotObject subject = new(doc, doc_object, transform);
-        return Succeeded(objectFrames.Find(doc_object.Id).Map(frames => frames.Animate(subject, dPos)));
+        return Succeeded(_objectFrames.Find(doc_object.Id).Map(frames => frames.Animate(subject, dPos)));
     }
 
     public override bool AnimationStop(RhinoDoc doc) =>
         Session.Run(
-            from document in writeIO(documentFrames, None)
-            from objects in IO.lift(objectFrames.Clear)
+            from document in writeIO(_documentFrames, None)
+            from objects in IO.lift(_objectFrames.Clear)
             select true,
             failed: false);
 

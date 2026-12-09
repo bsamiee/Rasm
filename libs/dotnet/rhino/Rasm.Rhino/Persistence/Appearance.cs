@@ -132,15 +132,15 @@ public static class Appearance {
 
     // --- [SIGNALS]
 
-    private static readonly HostEvent<Unit> TabIconSizeChanged =
+    private static readonly HostEvent<Unit> s_tabIconSizeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => add_TabIconSizeChanged(owner: null, h), static h => remove_TabIconSizeChanged(owner: null, h), static handler => handler.Invoke)
             .Choose(static _ => Some(unit));
 
-    private static readonly HostEvent<Unit> ToolBarImageSizeChanged =
+    private static readonly HostEvent<Unit> s_toolBarImageSizeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => add_ToolBarImageSizeChanged(owner: null, h), static h => remove_ToolBarImageSizeChanged(owner: null, h), static handler => handler.Invoke)
             .Choose(static _ => Some(unit));
 
-    private static readonly HostEvent<Unit> ButtonsChanged =
+    private static readonly HostEvent<Unit> s_buttonsChanged =
         Subscriptions.On<string>(static h => add_SettingChanged(ToolbarButtons, h), static h => remove_SettingChanged(ToolbarButtons, h))
             .Choose(static _ => Some(unit));
 
@@ -185,7 +185,7 @@ public static class Appearance {
 
     // --- [EDIT_DELAYS]
 
-    private static readonly SettingsNode Runtime = new SettingsNode(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId)).Child("UI").Child("Settings");
+    private static readonly SettingsNode s_runtime = new SettingsNode(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId)).Child("UI").Child("Settings");
 
     public static Preference<Duration> TextChangingDelay { get; } =
         Delay(Products.Scoped(static () => get_TextChangingEventsDelay(owner: null)), "TextChangingEventsDelay");
@@ -196,8 +196,8 @@ public static class Appearance {
     private static Preference<Duration> Delay(IO<double> seconds, string key) =>
         Preferences.Of(
             seconds.Map(Duration.FromSeconds),
-            delay => Runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
-            Some(Runtime.Saved));
+            delay => s_runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
+            Some(s_runtime.Saved));
 
     // --- [ICONS]
 
@@ -205,7 +205,7 @@ public static class Appearance {
         Preferences.Of(
             Products.Scoped(static () => TabPanelIconSize(owner: null)),
             static size => Products.Scoped(() => TabPanelIconSize(owner: null, size)),
-            Some(TabIconSizeChanged));
+            Some(s_tabIconSizeChanged));
 
     public static Preference<int> ToolBarImageSize { get; } =
         Preferences.Of(
@@ -213,7 +213,7 @@ public static class Appearance {
             static size => Products.Scoped(() => TabPanelToolBarImageSize(owner: null, size))
                 >> Products.Scoped(() => ButtonSize(ToolbarButtons, size))
                 >> Products.Scoped(static () => RefreshIcons(owner: null)),
-            Some(ToolBarImageSizeChanged));
+            Some(s_toolBarImageSizeChanged));
 
     public static Preference<int> ButtonPadding { get; } = Toolbar(static () => PrivateButtonPadding(ToolbarButtons));
 
@@ -227,7 +227,7 @@ public static class Appearance {
         Preferences.Of(
             Products.Scoped(() => Get(setting())),
             size => Products.Scoped(() => Set(setting(), size)),
-            Some(ButtonsChanged));
+            Some(s_buttonsChanged));
 
     private static Preference<int> Strip(string key, IO<int> current) =>
         Preferences.Of(

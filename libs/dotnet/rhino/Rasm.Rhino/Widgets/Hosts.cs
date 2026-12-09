@@ -69,15 +69,15 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     // --- [STATE]
 
-    private readonly List<(string Caption, Measure Measure, int First, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> properties = [];
-    private readonly List<Func<T, EditArgument, IO<Func<T, Fin<T>>>>> edits = [];
+    private readonly List<(string Caption, Measure Measure, int First, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> _properties = [];
+    private readonly List<Func<T, EditArgument, IO<Func<T, Fin<T>>>>> _edits = [];
 
     public bool Reads { get; private set; }
 
-    public int Width => properties.Sum(static held => held.Measure.Components.Count);
+    public int Width => _properties.Sum(static held => held.Measure.Components.Count);
 
     public Seq<DeclaredProperty<T>> Properties =>
-        toSeq(properties).Map(held => new DeclaredProperty<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Read, held.Set)).Strict();
+        toSeq(_properties).Map(held => new DeclaredProperty<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Read, held.Set)).Strict();
 
     private bool Held() {
         Reads = true;
@@ -101,19 +101,19 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
         read(state, values.Reserve(measure.Components.Count));
-        properties.Add((caption, measure, (int)first, read, set));
+        _properties.Add((caption, measure, (int)first, read, set));
         return first;
     }
 
     private StateEdit Edit(Func<T, EditArgument, IO<Func<T, Fin<T>>>> run) {
-        edits.Add(run);
-        return new StateEdit { Index = (uint)edits.Count - 1u };
+        _edits.Add(run);
+        return new StateEdit { Index = (uint)_edits.Count - 1u };
     }
 
     // --- [STEPS]
 
     public Func<T, Fin<T>> Stepped(double[] moved) =>
-        toSeq(properties)
+        toSeq(_properties)
             .Map(held => (held.Read, held.Set, Width: held.Measure.Components.Count, Changes: toSeq(Enumerable.Range(held.First, held.Measure.Components.Count))
                 .Filter(at => !values.Rows[at].Equals(moved[at]))
                 .Map(at => (At: at - held.First, Value: moved[at]))
@@ -125,7 +125,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
             };
 
     public IO<Func<T, Fin<T>>> Ran(uint edit, EditArgument given) =>
-        IO.lift(toSeq(edits).At((int)edit).ToFin(Fault.Of(RhinoReason.OutOfRange, edit))).Bind(run => run(state, given));
+        IO.lift(toSeq(_edits).At((int)edit).ToFin(Fault.Of(RhinoReason.OutOfRange, edit))).Bind(run => run(state, given));
 
     // --- [SELECTIONS]
 
@@ -204,20 +204,20 @@ internal sealed unsafe class WidgetPeer<T>(
 
     // --- [STATE]
 
-    private readonly Ref<Option<Owned<RasmRhinoHandle>>> attached = Ref(Option<Owned<RasmRhinoHandle>>.None);
-    private DisplayList accepted = new(images);
-    private DisplayList candidate = new(images);
-    private double refresh = rate;
-    private Option<Accepted> shown;
-    private Option<T> pressed;
-    private RasmRhinoHandle handle;
-    private IO<Unit> ended = IO.pure(unit);
+    private readonly Ref<Option<Owned<RasmRhinoHandle>>> _attached = Ref(Option<Owned<RasmRhinoHandle>>.None);
+    private DisplayList _accepted = new(images);
+    private DisplayList _candidate = new(images);
+    private double _refresh = rate;
+    private Option<Accepted> _shown;
+    private Option<T> _pressed;
+    private RasmRhinoHandle _handle;
+    private IO<Unit> _ended = IO.pure(unit);
 
     private sealed record Accepted(T State, Declarations<T> Declared, Option<Error> Refused);
 
-    internal ShownWidget Widget => new(Native.Call<BoundingBox>(typeof(T), (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, handle, bounds))) { Handle = handle };
+    internal ShownWidget Widget => new(Native.Call<BoundingBox>(typeof(T), (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, _handle, bounds))) { Handle = _handle };
 
-    private IO<Accepted> Current => IO.lift(() => shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
+    private IO<Accepted> Current => IO.lift(() => _shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
 
     // --- [LIFECYCLE]
 
@@ -226,22 +226,22 @@ internal sealed unsafe class WidgetPeer<T>(
         from list in Native.Register(typeof(T), this, (session, context, list) => Registered(session, context, list, initial, fresh))
         select Widget;
 
-    internal IO<RasmRhinoHandle> Attached => Products.Replace(attached, attach(Widget)).Scoped(scope);
+    internal IO<RasmRhinoHandle> Attached => Products.Replace(_attached, attach(Widget)).Scoped(scope);
 
     internal Unit Ending(IO<Unit> release) {
-        ended = release;
+        _ended = release;
         return unit;
     }
 
     public override void Dispose() {
-        accepted.Dispose();
-        candidate.Dispose();
+        _accepted.Dispose();
+        _candidate.Dispose();
     }
 
     private RasmRhinoStatus Registered(RasmRhinoSession* session, void* context, RasmRhinoHandle* list, T initial, Declarations<T> fresh) {
-        RasmRhinoStatus status = candidate.Add(session, new RasmRhinoDisplayCallbacks { on = &Raised, released = &Native.Released, context = context }, list);
+        RasmRhinoStatus status = _candidate.Add(session, new RasmRhinoDisplayCallbacks { on = &Raised, released = &Native.Released, context = context }, list);
         if (status is RasmRhinoStatus.Done) {
-            handle = *list;
+            _handle = *list;
             Swapped(initial, fresh, None);
         }
         return status;
@@ -257,13 +257,13 @@ internal sealed unsafe class WidgetPeer<T>(
             RasmRhinoDisplayEventKind.Canceled => Canceled,
             RasmRhinoDisplayEventKind.Transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
                 state => transform(state, raised.xform))),
-            RasmRhinoDisplayEventKind.Removed => ended.Map(static _ => RasmRhinoStatus.Done),
+            RasmRhinoDisplayEventKind.Removed => _ended.Map(static _ => RasmRhinoStatus.Done),
             RasmRhinoDisplayEventKind.Detached => Detached.Map(static _ => RasmRhinoStatus.Done),
         };
 
     private IO<RasmRhinoStatus> Moved(double[] values) =>
         from at in Current
-        from marked in IO.lift(() => pressed |= Some(at.State))
+        from marked in IO.lift(() => _pressed |= Some(at.State))
         let change = at.Declared.Stepped(values)
         from answer in change(at.State).Match(
             Succ: next =>
@@ -279,19 +279,19 @@ internal sealed unsafe class WidgetPeer<T>(
         let next = change(at.State)
         from installed in Lowered(next.IfFail(at.State), held: false, refusal: None, _ => Defined)
         from committed in installed.IsSome ? IO.pure(next.IfFail(at.State)) : Lowered(at.State, held: false, refusal: None, _ => Defined).Map(_ => at.State)
-        from written in OrRestored(pressed.IfNone(at.State), shell.Filter(_ => replacement is not null).Match(
+        from written in OrRestored(_pressed.IfNone(at.State), shell.Filter(_ => replacement is not null).Match(
             Some: construct => construct(committed).Map(made => {
                 *replacement = (void*)Interop.RhinoObjectConstPointer(made);
                 return unit;
             }),
             None: () => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, installed.IsSome && next.IsSucc ? change : Fin.Succ))))
-        from released in IO.lift(() => pressed = None)
+        from released in IO.lift(() => _pressed = None)
         select RasmRhinoStatus.Done;
 
     private IO<RasmRhinoStatus> Canceled =>
-        from restored in pressed.Traverse(state => Lowered(state, held: false, refusal: None, _ => Defined)).As()
+        from restored in _pressed.Traverse(state => Lowered(state, held: false, refusal: None, _ => Defined)).As()
         from cancelled in binding.Edited(new Edit<Func<T, Fin<T>>>.Cancel())
-        from released in IO.lift(() => pressed = None)
+        from released in IO.lift(() => _pressed = None)
         select RasmRhinoStatus.Done;
 
     private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step) =>
@@ -318,9 +318,9 @@ internal sealed unsafe class WidgetPeer<T>(
     internal IO<Unit> Refreshed =>
         (from next in binding.Read
          from interval in Refresh(host)
-         from kept in IO.lift(() => refresh = interval)
+         from kept in IO.lift(() => _refresh = interval)
          from at in Current
-         from installed in Lowered(next, pressed.IsSome, pressed.IsSome ? at.Refused : None, Changed)
+         from installed in Lowered(next, _pressed.IsSome, _pressed.IsSome ? at.Refused : None, Changed)
          select unit).OnUiThread();
 
     internal IO<Unit> Detached => Refreshed >> Attached.Map(static _ => unit);
@@ -337,30 +337,30 @@ internal sealed unsafe class WidgetPeer<T>(
         (from tolerances in Tolerances(host)
          from presence in binding.Presence
          from fresh in IO.lift(() => {
-             candidate.Clear();
-             return new Declarations<T>(next, tolerances, held, refusal, candidate.Values, candidate.Declared);
+             _candidate.Clear();
+             return new Declarations<T>(next, tolerances, held, refusal, _candidate.Values, _candidate.Declared);
          })
          from widget in IO.lift(() => lower(fresh))
-         from lowered in candidate.Lowered(widget, presence, host, Stated(fresh), refresh)
+         from lowered in _candidate.Lowered(widget, presence, host, Stated(fresh), _refresh)
          select fresh).Scoped(scope);
 
     private RasmRhinoPresenceFlags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlags.Follows : default;
 
     private Unit Swapped(T next, Declarations<T> fresh, Option<Error> refusal) {
-        (accepted, candidate) = (candidate, accepted);
-        shown = new Accepted(next, fresh, refusal);
+        (_accepted, _candidate) = (_candidate, _accepted);
+        _shown = new Accepted(next, fresh, refusal);
         return unit;
     }
 
     // --- [CROSSING]
 
-    private IO<Option<Unit>> Defined => Native.Find<Unit>(typeof(T), (session, _) => candidate.Define(session, handle, accepted));
+    private IO<Option<Unit>> Defined => Native.Find<Unit>(typeof(T), (session, _) => _candidate.Define(session, _handle, _accepted));
 
     private IO<Option<Unit>> Changed(Declarations<T> fresh) =>
-        pressed.IsNone && candidate.Shaped(accepted) && !candidate.Same(accepted)
+        _pressed.IsNone && _candidate.Shaped(_accepted) && !_candidate.Same(_accepted)
             ? Native.Find<Unit>(typeof(T), (session, _) => {
-                fixed (double* values = candidate.Values.Rows)
-                    return NativeMethods.rasm_rhino_display_list_values_set(session, handle, 0u, values, (nuint)fresh.Width, candidate.Transition);
+                fixed (double* values = _candidate.Values.Rows)
+                    return NativeMethods.rasm_rhino_display_list_values_set(session, _handle, 0u, values, (nuint)fresh.Width, _candidate.Transition);
             })
             : Defined;
 }

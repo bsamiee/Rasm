@@ -28,7 +28,7 @@ public sealed class ExrTests : IDisposable {
         PixelFrame beauty = new(origin, size, extent, block => colors.CopyTo(block));
         PixelFrame depth = new(origin, size, extent, block => distances.CopyTo(block));
         ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", depth, ExrChannels.Z)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false);
-        string path = Path.Combine(folder.FullName, "crop.exr");
+        string path = Path.Combine(_folder.FullName, "crop.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
@@ -40,7 +40,7 @@ public sealed class ExrTests : IDisposable {
 
     [Fact]
     public async Task NamedExrLayerUsesDisplayWindowOriginAndPreservesEmissivePixels() {
-        string path = Path.Combine(folder.FullName, "offset.exr");
+        string path = Path.Combine(_folder.FullName, "offset.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await ImageProbe.RunAsync("write-exr", path, cancellation);
 
@@ -56,7 +56,7 @@ public sealed class ExrTests : IDisposable {
 
     // --- [FIXTURES]
 
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
 
-    public void Dispose() => folder.Delete(recursive: true);
+    public void Dispose() => _folder.Delete(recursive: true);
 }

@@ -20,22 +20,22 @@ internal sealed class ViewBody {
 
     // --- [STATE]
 
-    private readonly View row;
-    private readonly RowScope enclosing;
-    private readonly EnvIO scope;
-    private readonly Option<Func<ViewBody, IO<Unit>>> listening;
-    private readonly Ref<Option<Owned<Unit>>> listeners = Ref(Option<Owned<Unit>>.None);
-    private readonly Atom<bool> hidden = Atom(value: false);
-    private bool showing;
+    private readonly View _row;
+    private readonly RowScope _enclosing;
+    private readonly EnvIO _scope;
+    private readonly Option<Func<ViewBody, IO<Unit>>> _listening;
+    private readonly Ref<Option<Owned<Unit>>> _listeners = Ref(Option<Owned<Unit>>.None);
+    private readonly Atom<bool> _hidden = Atom(value: false);
+    private bool _showing;
 
     private ViewBody(View row, Control content, RowScope nested, RowScope enclosing, BindingGroup group, Seq<IO<Unit>> clicks, Option<Func<ViewBody, IO<Unit>>> listening, EnvIO scope) =>
-        (this.row, Content, Scope, this.enclosing, Group, Clicks, this.listening, this.scope) = (row, content, nested, enclosing, group, clicks, listening, scope);
+        (this._row, Content, Scope, this._enclosing, Group, Clicks, this._listening, this._scope) = (row, content, nested, enclosing, group, clicks, listening, scope);
 
     public Control Content { get; }
     public RowScope Scope { get; }
     public BindingGroup Group { get; }
-    public bool Hidden => hidden.Value;
-    public int Height => hidden.Value ? 0 : (int)Math.Ceiling(Content.GetPreferredSize().Height);
+    public bool Hidden => _hidden.Value;
+    public int Height => _hidden.Value ? 0 : (int)Math.Ceiling(Content.GetPreferredSize().Height);
 
     internal Seq<IO<Unit>> Clicks { get; }
 
@@ -85,7 +85,7 @@ internal sealed class ViewBody {
     // --- [CALLBACKS]
 
     public IO<Unit> Shown(bool visible) =>
-        IO.lift(() => showing = visible).Bind(_ => Products.Each(Seq(ViewOps.Toggled(listeners, visible, Listening).Scoped(scope), Evaluated))).Map(unit);
+        IO.lift(() => _showing = visible).Bind(_ => Products.Each(Seq(ViewOps.Toggled(_listeners, visible, Listening).Scoped(_scope), Evaluated))).Map(unit);
 
     public IO<Unit> Showing => use(Shown(visible: true).Map(_ => this), static body => body.Shown(visible: false)).Map(unit);
 
@@ -94,20 +94,20 @@ internal sealed class ViewBody {
     // --- [RULES]
 
     private IO<Unit> Evaluated =>
-        from shows in CommandRows.Holds(row.Visible, Scope)
-        from enables in CommandRows.Holds(row.Enabled, Scope)
-        from visible in enclosing.Visibility
-        from swapped in hidden.SwapIO(_ => !shows)
+        from shows in CommandRows.Holds(_row.Visible, Scope)
+        from enables in CommandRows.Holds(_row.Enabled, Scope)
+        from visible in _enclosing.Visibility
+        from swapped in _hidden.SwapIO(_ => !shows)
         from fitted in SectionHolder.Fitted(Content)
         from set in IO.lift(() => { (Content.Visible, Content.Enabled) = (shows, enables); })
-        from availability in Scope.Shown(showing && visible && shows && enables)
-        from sections in SectionHolder.HolderVisible(Content, showing && visible && shows && enables)
+        from availability in Scope.Shown(_showing && visible && shows && enables)
+        from sections in SectionHolder.HolderVisible(Content, _showing && visible && shows && enables)
         select unit;
 
     private IO<Unit> Listening =>
         from heard in Scope.Listen(_ => Evaluated)
-        from changed in (row.Visible.ToSeq() + row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope)).TraverseM(change => change.Attach(_ => Evaluated)).As()
-        from extra in listening.Traverse(listen => listen(this)).As()
+        from changed in (_row.Visible.ToSeq() + _row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope)).TraverseM(change => change.Attach(_ => Evaluated)).As()
+        from extra in _listening.Traverse(listen => listen(this)).As()
         from reread in Reread
         select unit;
 }
@@ -116,16 +116,16 @@ internal sealed class HostedView {
 
     // --- [STATE]
 
-    private readonly Func<IO<(ViewBody Body, Control Frame)>> realize;
+    private readonly Func<IO<(ViewBody Body, Control Frame)>> _realize;
 
-    private readonly Ref<Option<Owned<ViewBody>>> realized = Ref(Option<Owned<ViewBody>>.None);
+    private readonly Ref<Option<Owned<ViewBody>>> _realized = Ref(Option<Owned<ViewBody>>.None);
 
     internal HostedView(Func<IO<(ViewBody Body, Control Frame)>> realize) {
-        this.realize = realize;
+        this._realize = realize;
         Frame = new HostFrame(this);
     }
 
-    internal HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) => (Frame, this.realize) = (frame, realize);
+    internal HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) => (Frame, this._realize) = (frame, realize);
 
     // --- [REALIZATION]
 
@@ -133,13 +133,13 @@ internal sealed class HostedView {
 
     internal Panel Frame { get; }
 
-    internal Option<ViewBody> Current => realized.Value.Map(static held => held.Value);
+    internal Option<ViewBody> Current => _realized.Value.Map(static held => held.Value);
 
     internal IO<(ViewBody Body, Control Frame)> Realizing =>
-        IO.lift(() => realized.Value).Bind(held => held.Match(
+        IO.lift(() => _realized.Value).Bind(held => held.Match(
             Some: static owned => IO.pure(owned.Value),
-            None: () => Products.Replace(realized,
-                from made in realize()
+            None: () => Products.Replace(_realized,
+                from made in _realize()
                 from placed in IO.lift(() => { Frame.Content = made.Frame; })
                 select made.Body).Scoped(Scope)))
             .Map(body => (body, (Control)Frame));
@@ -206,7 +206,7 @@ internal sealed class HostedView {
 
     // --- [RELEASE]
 
-    internal IO<Unit> Cleared => Products.Clear(realized).Scoped(Scope);
+    internal IO<Unit> Cleared => Products.Clear(_realized).Scoped(Scope);
 
     internal void Release() {
         Session.Run(IO.lift(Scope.DisposeResources));
@@ -273,40 +273,40 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, View.Panel>, IPan
 }
 
 internal sealed class DefinedOptionsPage : OptionsDialogPage {
-    private readonly View.Page row;
-    private readonly HostedView hosted;
+    private readonly View.Page _row;
+    private readonly HostedView _hosted;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
-        this.row = row;
-        hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, document, row.Commit, Some(Marking))));
+        this._row = row;
+        _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, document, row.Commit, Some(Marking))));
         (NavigationTextIsBold, NavigationTextColor) = (row.NavigationBold, Conversions.Unset(row.NavigationColor));
     }
 
-    public override string LocalPageTitle => row.Title.Local;
+    public override string LocalPageTitle => _row.Title.Local;
 
     public override Image? PageImage =>
-        Session.Run(IconSlot.Page.Square.Bind(pixels => row.Icon.Match(
+        Session.Run(IconSlot.Page.Square.Bind(pixels => _row.Icon.Match(
                 Some: icon => Icons.Raster(icon, pixels).Map(static Image? (bitmap) => bitmap),
                 None: () => IO.lift(Image? () => Session.PlugIn.Icon(pixels)))),
             failed: null);
 
-    public override object? PageControl => hosted.Frame;
+    public override object? PageControl => _hosted.Frame;
 
-    public override bool ShowApplyButton => row.Commit.Drafts;
+    public override bool ShowApplyButton => _row.Commit.Drafts;
 
-    public override bool ShowDefaultsButton => row.Store.IsSome;
+    public override bool ShowDefaultsButton => _row.Store.IsSome;
 
-    public override bool OnActivate(bool active) => hosted.Activated(active);
+    public override bool OnActivate(bool active) => _hosted.Activated(active);
 
-    public override void OnHelp() => Session.Run(HelpTopic.Shown(row.Help));
+    public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
-    public override bool OnApply() => hosted.Run(static body => body.Scope.Apply(body.Group));
+    public override bool OnApply() => _hosted.Run(static body => body.Scope.Apply(body.Group));
 
-    public override void OnCancel() => hosted.Run(static body => body.Scope.Revert(body.Group));
+    public override void OnCancel() => _hosted.Run(static body => body.Scope.Revert(body.Group));
 
-    public override void OnDefaults() => hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
+    public override void OnDefaults() => _hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
 
-    public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(row, IO.pure(doc), new CommitMode.Immediate());
+    public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_row, IO.pure(doc), new CommitMode.Immediate());
 
     private IO<Unit> Marking(ViewBody body) =>
         from listened in body.Scope.Listen(_ => Marked(body))
@@ -315,7 +315,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage {
 
     private IO<Unit> Marked(ViewBody body) =>
         from pending in body.Scope.Pending
-        from shows in CommandRows.Holds(row.Visible, body.Scope)
+        from shows in CommandRows.Holds(_row.Visible, body.Scope)
         from written in IO.lift(() => {
             Modified = pending;
             if (!shows) RemovePage();
@@ -324,19 +324,19 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage {
 }
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
-    private readonly View.PropertiesPage row;
-    private readonly HostedView hosted;
+    private readonly View.PropertiesPage _row;
+    private readonly HostedView _hosted;
 
     internal DefinedPropertiesPage(View.PropertiesPage row) {
-        this.row = row;
-        hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
+        this._row = row;
+        _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
     }
 
-    public override string EnglishPageTitle => row.Caption;
+    public override string EnglishPageTitle => _row.Caption;
 
-    public override string LocalPageTitle => row.Title.Local;
+    public override string LocalPageTitle => _row.Title.Local;
 
-    public override PropertyPageType PageType => row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
+    public override PropertyPageType PageType => _row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
 
     public override ObjectType SupportedTypes => Objects.Bind(static held => held.SupportedTypes).IfNone(() => base.SupportedTypes);
 
@@ -344,38 +344,38 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
 
     public override bool SupportsSubObjects => Objects.Bind(static held => held.SupportsSubObjects).IfNone(() => base.SupportsSubObjects);
 
-    public override int Index => row.Index.IfNone(() => base.Index);
+    public override int Index => _row.Index.IfNone(() => base.Index);
 
     public override Icon? PageIcon(Size sizeInPixels) =>
-        Session.Run(row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
+        Session.Run(_row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
 
-    public override object? PageControl => hosted.Frame;
+    public override object? PageControl => _hosted.Frame;
 
-    private Option<PageSubject.Objects> Objects => row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
+    private Option<PageSubject.Objects> Objects => _row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e) =>
         Session.Run(
-            from included in IO.lift(() => row.Subject.Switch(
+            from included in IO.lift(() => _row.Subject.Switch(
                 (Args: e, Objects: (Func<ObjectPropertiesPageEventArgs, bool>)base.ShouldDisplay),
                 objects: static (state, _) => state.Objects(state.Args),
                 viewport: static (state, held) => Optional(state.Args.Viewport).Exists(port => held.ViewportTypes.Contains(port.ViewportType))))
             from shown in included
-                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => CommandRows.Holds(row.Visible, scope))
+                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => CommandRows.Holds(_row.Visible, scope))
                 : IO.pure(value: false)
             select shown,
             failed: false);
 
-    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => hosted.Reread();
+    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _hosted.Reread();
 
-    public override bool OnActivate(bool active) => hosted.Activated(active);
+    public override bool OnActivate(bool active) => _hosted.Activated(active);
 
-    public override void OnHelp() => Session.Run(HelpTopic.Shown(row.Help));
+    public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e) =>
-        HostedView.Scripted(row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
+        HostedView.Scripted(_row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
 
     private Option<Func<ViewBody, IO<Unit>>> Refreshing =>
-        row.Subject.Switch(
+        _row.Subject.Switch(
             this,
             objects: static (page, _) => Some<Func<ViewBody, IO<Unit>>>(body =>
                 from post in Mailboxes.Idle<Guid, Unit>(changed =>

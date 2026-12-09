@@ -51,25 +51,25 @@ internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
 
     // --- [STATE]
 
-    private readonly Func<Point3d, Point3d> mapping = map;
-    private Error? failure;
+    private readonly Func<Point3d, Point3d> _mapping = map;
+    private Error? _failure;
 
     // --- [POINTS]
 
-    internal static Func<Point3d, Point3d> Direct(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed.mapping : morph.MorphPoint;
+    internal static Func<Point3d, Point3d> Direct(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._mapping : morph.MorphPoint;
 
     public override Point3d MorphPoint(Point3d point) =>
-        Volatile.Read(ref failure) is not null ? point : Try.lift(() => mapping(point)).Run().IfFail(error => {
-            Interlocked.CompareExchange(ref failure, error, comparand: null);
+        Volatile.Read(ref _failure) is not null ? point : Try.lift(() => _mapping(point)).Run().IfFail(error => {
+            Interlocked.CompareExchange(ref _failure, error, comparand: null);
             return point;
         });
 
     // --- [MORPHS]
 
     internal bool Applied(Func<bool> apply) {
-        Volatile.Write(ref failure, null);
+        Volatile.Write(ref _failure, null);
         bool accepted = apply();
-        Interlocked.Exchange(ref failure, value: null)?.Throw();
+        Interlocked.Exchange(ref _failure, value: null)?.Throw();
         return accepted;
     }
 }

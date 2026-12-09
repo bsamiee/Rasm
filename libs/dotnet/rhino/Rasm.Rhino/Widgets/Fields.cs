@@ -18,13 +18,13 @@ public static class Fields {
 
     // --- [PLACES]
 
-    private static readonly Plane Screen = Plane.WorldXY;
+    private static readonly Plane s_screen = Plane.WorldXY;
 
     private const double Inset = 8d;
 
     private static Place Middle(CellSize cell, Scalar from, Scalar to) => new((from + to) * 0.5d, cell.Height * 0.5d, 0d);
 
-    private static Motion.Translate Slide(Property by, params Seq<(Scalar From, Scalar To)> spans) => new(by, Screen, spans.Count is 1 ? Axes.X : Axes.XY) { Spans = spans };
+    private static Motion.Translate Slide(Property by, params Seq<(Scalar From, Scalar To)> spans) => new(by, s_screen, spans.Count is 1 ? Axes.X : Axes.XY) { Spans = spans };
 
     private static Part Grip(CellSize cell, Drag drag) => Handles.Grip(drag) with { Primitives = [new Primitive.Path(new Place(0d, cell.Height * 0.5d, 0d))] };
 
@@ -74,10 +74,10 @@ public static class Fields {
 
     public static PanelField Knob(Property angle) =>
         new PanelField.Drawn(cell => (Center: new Place(cell.Width * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Width.Min(cell.Height) * 0.45d, Sweep: angle.Measure.Components[0].Visible) switch {
-            var (center, outer, sweep) => new Motion.Rotate(angle, Screen) { Origin = Some(center) } switch {
+            var (center, outer, sweep) => new Motion.Rotate(angle, s_screen) { Origin = Some(center) } switch {
                 var rotation =>
-                    new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(rotation) }
-                    + new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Indicator }
+                    new Part(new Primitive.Sector(s_screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(rotation) }
+                    + new Part(new Primitive.Sector(s_screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Indicator }
                     + new Part(new Primitive.Path(new Place(center.X + (outer * 0.85d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [rotation], Input = new PartInput.Hold(rotation) }
                     + new Part(new Primitive.Label(angle, center)) { Role = WidgetRole.Caption },
             },
@@ -124,14 +124,14 @@ public static class Fields {
             var (items, inner) => (Math.Tau / items.Count) switch {
                 var sweep => new Widget(items.Map((item, index) =>
                     new Part(
-                        new Primitive.Sector(Screen, inner, radius, (index - 0.5d) * sweep, (index + 0.5d) * sweep),
-                        new Primitive.Label(item.Label, Place.Polar(Screen, (inner + radius) * 0.5d, index * sweep))) {
+                        new Primitive.Sector(s_screen, inner, radius, (index - 0.5d) * sweep, (index + 0.5d) * sweep),
+                        new Primitive.Label(item.Label, Place.Polar(s_screen, (inner + radius) * 0.5d, index * sweep))) {
                         Role = WidgetRole.Segment, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, item.Value), Shown = Some(shown),
                     })),
             },
         };
 
-    public static PanelRow Search<A>(WidgetState<string> query, WidgetState<A> chosen, string caption, Seq<A> items, Func<A, string> label) where A : notnull =>
+    public static PanelRow Search<T>(WidgetState<string> query, WidgetState<T> chosen, string caption, Seq<T> items, Func<T, string> label) where T : notnull =>
         new(
             new PanelField.Entry(query.Value, query.Entry(static (_, text) => text)) { Placeholder = Some(caption) },
             new PanelField.List(chosen.Property(
@@ -195,8 +195,8 @@ public static class Fields {
             })).Cons(body.Map(row => row with { Shown = Some(row.Shown.Map(shown => shown * opened).IfNone(opened)) })),
         };
 
-    public static Seq<PanelRow> Table<R>(
-        WidgetState<Seq<R>> rows, WidgetState<int> sorted, string caption, Seq<(string Caption, Func<R, IComparable> Key, Func<WidgetState<R>, PanelField> Cell)> columns) =>
+    public static Seq<PanelRow> Table<TRow>(
+        WidgetState<Seq<TRow>> rows, WidgetState<int> sorted, string caption, Seq<(string Caption, Func<TRow, IComparable> Key, Func<WidgetState<TRow>, PanelField> Cell)> columns) =>
         rows.Items(static held => held, static (_, held) => held).Zip(rows.Value) switch {
             var paired => new PanelRow(Segments(sorted.Property(caption, Measures.Choice(columns.Map(static (_, index) => index), index => columns[index].Caption), static held => held, static (_, held) => held)))
                 .Cons(columns.At(sorted.Value).Match(Some: column => toSeq(paired.OrderBy(row => column.Key(row.Second))), None: () => paired)
@@ -261,9 +261,9 @@ public static class Fields {
 
     public static PanelField Wheel(Property<Unicolour> color) =>
         new PanelField.Drawn(cell => (Center: new Place(cell.Height * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Height * 0.5d, Left: cell.Height + Inset) switch {
-            var (center, outer, left) => (Hue: new Motion.Rotate(color.Slice(0, 1), Screen) { Origin = Some(center) }, Field: Slide(color.Slice(1, 2), (left, cell.Width), (cell.Height, 0d))) switch {
+            var (center, outer, left) => (Hue: new Motion.Rotate(color.Slice(0, 1), s_screen) { Origin = Some(center) }, Field: Slide(color.Slice(1, 2), (left, cell.Width), (cell.Height, 0d))) switch {
                 var (hue, field) =>
-                    toSeq(Enumerable.Range(0, Hues)).Map(at => (Widget)new Part(new Primitive.Sector(Screen, outer * 0.75d, outer, at * Math.Tau / Hues, (at + 1) * Math.Tau / Hues) { Origin = Some(center) }) {
+                    toSeq(Enumerable.Range(0, Hues)).Map(at => (Widget)new Part(new Primitive.Sector(s_screen, outer * 0.75d, outer, at * Math.Tau / Hues, (at + 1) * Math.Tau / Hues) { Origin = Some(center) }) {
                         Role = WidgetRole.Track, Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv((at + 0.5d) * Math.Tau / Hues, 1d, 1d, 1d)) }, Input = new PartInput.Hold(hue),
                     }).Fold(Widget.Empty, static (held, next) => held + next)
                     + new Part(new Primitive.Path(new Place(center.X + (outer * 0.875d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [hue], Input = new PartInput.Hold(hue) }
@@ -281,7 +281,7 @@ public static class Fields {
 
     // --- [PLOTS]
 
-    private static readonly WidgetStyleSheet Compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetStyle { FontSize = Some<Scalar>(9d) })));
+    private static readonly WidgetStyleSheet s_compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetStyle { FontSize = Some<Scalar>(9d) })));
 
     public static PanelField Curve(Seq<Property> points) =>
         new PanelField.Drawn(cell => (Area(cell) switch {
@@ -299,7 +299,7 @@ public static class Fields {
                                 + grips.Fold(Widget.Empty, static (held, next) => held + next),
                             None: static () => Widget.Empty),
                     },
-        }).Styled(Compact));
+        }).Styled(s_compact));
 
     public static PanelField Histogram(Seq<double> counts) =>
         new PanelField.Drawn(cell => (Width: cell.Width / int.Max(counts.Count, 1), Peak: counts.Max(double.Epsilon)) switch {
@@ -316,7 +316,7 @@ public static class Fields {
             var ((low, wide, high), shown) =>
                 (new Part(new Primitive.Samples(values.Map(value => shown.Scale.Fraction(shown, value)), (low.X, wide.X), (low.Y, high.Y))) { Role = WidgetRole.Line }
                  + Edge(new Primitive.Path(low, wide), across, RulerSide.Left)
-                 + Edge(new Primitive.Path(low, high), along, RulerSide.Right)).Styled(Compact),
+                 + Edge(new Primitive.Path(low, high), along, RulerSide.Right)).Styled(s_compact),
         });
 
     public static PanelField Spark(Seq<double> values) =>

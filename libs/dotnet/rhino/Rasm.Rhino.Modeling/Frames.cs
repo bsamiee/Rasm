@@ -133,13 +133,13 @@ public abstract partial record Law {
     }
 
     public sealed record Through : Law {
-        private readonly IInterpolation spline;
+        private readonly IInterpolation _spline;
 
-        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, this.spline) = (keys, spline);
+        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, this._spline) = (keys, spline);
 
         public Seq<(double At, double Value)> Keys { get; }
 
-        public override double At(double t) => spline.Interpolate(t);
+        public override double At(double t) => _spline.Interpolate(t);
 
         internal override Spacing Sampling(Spacing sampling) => new Spacing.Lengths(Keys.Map(static key => key.At));
 

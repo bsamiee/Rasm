@@ -71,18 +71,18 @@ public abstract partial class PixelLayout {
 }
 
 public sealed class PixelFrame {
-    private readonly Vector4[] pixels;
+    private readonly Vector4[] _pixels;
 
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) =>
-        fill(MemoryMarshal.Cast<Vector4, float>(pixels.AsSpan()));
+        fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, this.pixels) = (origin, size, extent, pixels);
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, this._pixels) = (origin, size, extent, pixels);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
     public PixelExtent Extent { get; }
-    public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(pixels.AsSpan());
-    public ReadOnlyMemory2D<Vector4> View => new(pixels, Size.Height, Size.Width);
+    public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
+    public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
     public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels) =>

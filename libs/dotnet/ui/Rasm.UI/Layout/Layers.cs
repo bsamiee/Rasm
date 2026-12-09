@@ -24,7 +24,7 @@ internal static class LayerStack {
 
     // --- [PLACEMENT]
 
-    internal static readonly Key Scrim = new Key.Named("scrim");
+    internal static readonly Key s_scrim = new Key.Named("scrim");
 
     private static float Start(PhysicalAxis axis, SKRect anchor, SKSize content, SKRect window, View.Layer layer) {
         float extent = axis.Of(content);
@@ -70,5 +70,5 @@ internal static class LayerStack {
         where !window.Contains(frame)
         select (Hosted)new Hosted.Popup(content.Corners) { Path = layer.Path, Frame = frame, Clip = frame };
 
-    private static bool IsScrim(LayoutNode member) => member.Path.Last == Some(Scrim);
+    private static bool IsScrim(LayoutNode member) => member.Path.Last == Some(s_scrim);
 }

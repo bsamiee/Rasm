@@ -74,7 +74,7 @@ public static class Bakes {
         Seq<(Part Part, Option<Guid> Into)> writes = parts.Filter(part => !Skipped(part.Key)).Map(part => (part, Writable(part.Key).Head.Map(static row => row.Id))).Strict();
         Seq<Guid> deleted = toSeq(occupied.Keys).Filter(slot => !Skipped(slot)).Bind(slot => Writable(slot).Skip(wanted.Contains(slot) ? 1 : 0)).Map(static row => row.Id).Strict();
         held.Filter(row => expired is StashOverwriteMode.Sever && Touched(row))
-            .Iter(row => store.Attributes(row.Id).Iter(static attributes => Keys.Value.Iter(key => attributes.UserDictionary.Remove(key))));
+            .Iter(row => store.Attributes(row.Id).Iter(static attributes => s_keys.Value.Iter(key => attributes.UserDictionary.Remove(key))));
         return Fault.Unless(deleted.Map(store.Delete).Strict().ForAll(static removed => removed), RhinoReason.Declined, deleted)
             .Bind(_ => writes.TraverseM(write => store.Write(write.Part, write.Into).Map(id => {
                 store.Assign(write.Part.Key, id);
@@ -118,7 +118,7 @@ public static class Bakes {
 
     // --- [KEYS]
 
-    private static readonly Memo<Seq<string>> Keys = memo(static () => toSeq(typeof(BakeKey).GetFields(BindingFlags.Public | BindingFlags.Static))
+    private static readonly Memo<Seq<string>> s_keys = memo(static () => toSeq(typeof(BakeKey).GetFields(BindingFlags.Public | BindingFlags.Static))
         .Filter(static field => field.IsLiteral)
         .Choose(static field => field.GetRawConstantValue() is string key ? Some(key) : None));
 }

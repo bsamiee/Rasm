@@ -26,16 +26,16 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
 
     private const string SizeKey = "Attr.Size";
     private const string Host = "Grasshopper2.Doc.Attributes.ModularComponentAttributes, Grasshopper2";
-    private readonly ModularComponent component;
-    private readonly Func<SizeF> minimum;
-    private readonly Func<SizeF> maximum;
-    private readonly Action<Context, Skin, Shade, RectangleF> paint;
-    private readonly Option<IResponsive> widget;
-    private readonly object modular;
+    private readonly ModularComponent _component;
+    private readonly Func<SizeF> _minimum;
+    private readonly Func<SizeF> _maximum;
+    private readonly Action<Context, Skin, Shade, RectangleF> _paint;
+    private readonly Option<IResponsive> _widget;
+    private readonly object _modular;
 
     public BodyAttributes(ModularComponent owner, Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
-        (component, this.minimum, this.maximum, this.paint, this.widget) = (owner, minimum, maximum, paint, widget);
-        modular = Create(owner);
+        (_component, this._minimum, this._maximum, this._paint, this._widget) = (owner, minimum, maximum, paint, widget);
+        _modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, Resized);
         widget.Iter(Forwarded);
     }
@@ -50,9 +50,9 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         }
     }
 
-    private SizeF Minimum => SizeF.Max(minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * int.Max(component.ModularInputs.VisibleCount, component.ModularOutputs.VisibleCount)) - (2f * StandardLayout.IconPadding)));
+    private SizeF Minimum => SizeF.Max(_minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount)) - (2f * StandardLayout.IconPadding)));
 
-    private SizeF Maximum => SizeF.Max(Minimum, maximum());
+    private SizeF Maximum => SizeF.Max(Minimum, _maximum());
 
     private SizeF Limited(SizeF size) => SizeF.Max(Minimum, SizeF.Min(size, Maximum));
 
@@ -61,30 +61,30 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     protected override void LayoutCentralBox(Font font) {
         ContentBox = RectangleF.FromCenter(Pivot, ((IResizableAttributes)this).Size);
         CentralBox = RectangleF.FromCenter(Pivot, ContentBox.Size + new SizeF(2f * StandardLayout.IconPadding, 2f * StandardLayout.IconPadding));
-        widget.Iter(held => held.Responder.RegionBoundary = ContentBox);
+        _widget.Iter(held => held.Responder.RegionBoundary = ContentBox);
     }
 
     protected override void LayoutInputParameters(Font font) {
-        LayoutInputParameters(font, component.ModularInputs.VisibleParameters, component.ModularInputs.VisibleCount);
-        toSeq(component.ModularInputs.HiddenParameters).Iter(hidden => Optional(hidden.Attributes as InputParameterAttributes).Iter(held => held.AssignBounds(new RectangleF(Pivot, SizeF.Empty))));
+        LayoutInputParameters(font, _component.ModularInputs.VisibleParameters, _component.ModularInputs.VisibleCount);
+        toSeq(_component.ModularInputs.HiddenParameters).Iter(hidden => Optional(hidden.Attributes as InputParameterAttributes).Iter(held => held.AssignBounds(new RectangleF(Pivot, SizeF.Empty))));
     }
 
     protected override void LayoutOutputParameters(Font font) {
-        LayoutOutputParameters(font, component.ModularOutputs.VisibleParameters, component.ModularOutputs.VisibleCount);
-        toSeq(component.ModularOutputs.HiddenParameters).Iter(hidden => Optional(hidden.Attributes as OutputParameterAttributes).Iter(held => held.AssignBounds(new RectangleF(Pivot, SizeF.Empty))));
+        LayoutOutputParameters(font, _component.ModularOutputs.VisibleParameters, _component.ModularOutputs.VisibleCount);
+        toSeq(_component.ModularOutputs.HiddenParameters).Iter(hidden => Optional(hidden.Attributes as OutputParameterAttributes).Iter(held => held.AssignBounds(new RectangleF(Pivot, SizeF.Empty))));
     }
 
     // --- [DRAWING]
 
-    protected override void DrawContent(Context context, Skin skin, Capsule capsule, Shade shade) => Session.Run(IO.lift(() => paint(context, skin, shade, ContentBox)), unit);
+    protected override void DrawContent(Context context, Skin skin, Capsule capsule, Shade shade) => Session.Run(IO.lift(() => _paint(context, skin, shade, ContentBox)), unit);
 
     protected override void DrawForeground(Context context, Skin skin, Capsule capsule, Shade shade) {
-        ColourInputCategories(modular, context, capsule, component.ModularInputs);
-        ColourOutputCategories(modular, context, capsule, component.ModularOutputs);
+        ColourInputCategories(_modular, context, capsule, _component.ModularInputs);
+        ColourOutputCategories(_modular, context, capsule, _component.ModularOutputs);
         base.DrawForeground(context, skin, capsule, shade);
     }
 
-    protected override void DrawForegroundDecorations(Context context, Skin skin, Capsule capsule, Shade shade) => DrawForegroundDecorations(modular, context, skin, capsule, shade);
+    protected override void DrawForegroundDecorations(Context context, Skin skin, Capsule capsule, Shade shade) => DrawForegroundDecorations(_modular, context, skin, capsule, shade);
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     [return: UnsafeAccessorType(Host)]

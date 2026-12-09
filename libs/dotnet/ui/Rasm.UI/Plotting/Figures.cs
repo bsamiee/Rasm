@@ -19,12 +19,12 @@ namespace Rasm.UI.Plotting;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Pen(float Stroke, float Spacing) {
-    private readonly Option<SKMatrix> inverse = Some(SKMatrix.Identity);
+    private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);
 
     public static Pen Hit { get; } = new(0f, 0f);
 
     public float Icon { get; init; }
-    public SKMatrix Device { get; init { field = value; inverse = value.Inverse; } } = SKMatrix.Identity;
+    public SKMatrix Device { get; init { field = value; _inverse = value.Inverse; } } = SKMatrix.Identity;
 
     internal float Density => Device.MapRadius(1f);
 
@@ -44,7 +44,7 @@ internal sealed record Pen(float Stroke, float Spacing) {
 
     private static float Grid(float device, float offset) => MathF.Round(device - offset, MidpointRounding.ToEven) + offset;
 
-    private SKPoint Local(SKPoint device, SKPoint local) => inverse.Map(held => held.MapPoint(device)).IfNone(local);
+    private SKPoint Local(SKPoint device, SKPoint local) => _inverse.Map(held => held.MapPoint(device)).IfNone(local);
 }
 
 [SmartEnum]
@@ -374,7 +374,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Points(Seq<Vector2> At) : Figure {
-        private static readonly ConditionalWeakTable<Points, RBush<Indexed>> Trees = [];
+        private static readonly ConditionalWeakTable<Points, RBush<Indexed>> s_trees = [];
 
         public Option<Samples> Values { get; init; }
         public Option<Samples> Sizes { get; init; }
@@ -398,7 +398,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Nearest(frame, local, None).Exists(datum => SKPoint.Distance(frame.Point(datum.Value), local) <= reach);
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along) =>
-            Indexed.Nearest(Trees.GetValue(this, static points => {
+            Indexed.Nearest(s_trees.GetValue(this, static points => {
                 RBush<Indexed> tree = new();
                 tree.BulkLoad(points.At.Map(static (at, index) => new Indexed(index, new RBush.Envelope(at.X, at.Y, at.X, at.Y))));
                 return tree;

@@ -25,19 +25,19 @@ public static class Session {
 
     private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, EnvIO Logging, JoinableTaskCollection Pending, Fin<NativeSession> Native);
 
-    private static readonly Atom<Option<JoinableTaskContext>> UiThread = Atom(Option<JoinableTaskContext>.None);
+    private static readonly Atom<Option<JoinableTaskContext>> s_uiThread = Atom(Option<JoinableTaskContext>.None);
 
     private static IO<JoinableTaskContext> Threading =>
-        IO.liftAsync(static environment => UiThread.Value.IsSome || RhinoApp.IsOnMainThread
+        IO.liftAsync(static environment => s_uiThread.Value.IsSome || RhinoApp.IsOnMainThread
                 ? Task.FromResult(Joined())
                 : Eto.Forms.Application.Instance.InvokeAsync(Joined).WaitAsync(environment.Token))
             .Bind(static joined => IO.lift(joined.ToFin()));
 
-    private static Option<JoinableTaskContext> Joined() => UiThread.Swap(static held => held.IsSome ? held : new JoinableTaskContext());
+    private static Option<JoinableTaskContext> Joined() => s_uiThread.Swap(static held => held.IsSome ? held : new JoinableTaskContext());
 
-    private static readonly Ref<Option<Bound>> State = Ref(Option<Bound>.None);
+    private static readonly Ref<Option<Bound>> s_state = Ref(Option<Bound>.None);
 
-    public static Option<PlugIn> BoundPlugIn => State.Value.Bind(static bound => bound.Host.ToOption());
+    public static Option<PlugIn> BoundPlugIn => s_state.Value.Bind(static bound => bound.Host.ToOption());
 
     public static PlugIn PlugIn => Read(static bound => bound.Host.IfLeft(static skin => throw new InvalidOperationException($"{skin.GetType().FullName} binds a skin session, not a plug-in")));
 
@@ -50,10 +50,10 @@ public static class Session {
     public static EnvIO Scope => Read(static bound => bound.Scope);
 
     internal static Fin<NativeSession> Native =>
-        State.Value.Match(Some: static bound => bound.Native, None: static Fin<NativeSession> () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));
+        s_state.Value.Match(Some: static bound => bound.Native, None: static Fin<NativeSession> () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));
 
     private static T Read<T>(Func<Bound, T> read) =>
-        State.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
+        s_state.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
 
     // --- [LIFECYCLE]
 
@@ -63,8 +63,8 @@ public static class Session {
 
     public static IO<Unit> Close =>
         (from taken in atomicIO(static () => {
-            Option<Bound> bound = State.Value;
-            State.Value = None;
+            Option<Bound> bound = s_state.Value;
+            s_state.Value = None;
             return bound;
         })
          from closed in taken.Traverse(Release).As()
@@ -80,7 +80,7 @@ public static class Session {
                 new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
                 held.Scope, held.Logging, threading.CreateCollection(), native),
         })
-        from bound in atomicIO(() => State.Swap(prior => prior | Some(fresh)))
+        from bound in atomicIO(() => s_state.Swap(prior => prior | Some(fresh)))
         from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
         select unit;
 
@@ -159,7 +159,7 @@ public static class Session {
             return await StartAsync(effect, name, owned).ConfigureAwait(false);
         }).Task);
 
-    public static Unit Failed(Error error, [CallerMemberName] string member = "") => State.Value.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
+    public static Unit Failed(Error error, [CallerMemberName] string member = "") => s_state.Value.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
 
     // --- [THREADS]
 
@@ -188,24 +188,24 @@ internal sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     private const int Pending = 256;
 
-    private readonly Channel<string> lines = Channel.CreateBounded<string>(new BoundedChannelOptions(Pending) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
-    private readonly JoinableTask drain;
+    private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(Pending) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
+    private readonly JoinableTask _drain;
 
     public CommandWindowLoggerProvider(JoinableTaskContext threading) =>
-        drain = threading.Factory.RunAsync(() => Source.lift(lines)
+        _drain = threading.Factory.RunAsync(() => Source.lift(_lines)
             .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnUiThread().Map(static _ => Reduced.Continue(unit)))
             .RunAsync(CancellationToken.None)
             .AsTask());
 
     // --- [LOGGERS]
 
-    public ILogger CreateLogger(string categoryName) => new CommandWindowLogger(categoryName, lines.Writer);
+    public ILogger CreateLogger(string categoryName) => new CommandWindowLogger(categoryName, _lines.Writer);
 
     // --- [RELEASE]
 
     public void Dispose() {
-        lines.Writer.TryComplete();
-        drain.Join();
+        _lines.Writer.TryComplete();
+        _drain.Join();
     }
 }
 

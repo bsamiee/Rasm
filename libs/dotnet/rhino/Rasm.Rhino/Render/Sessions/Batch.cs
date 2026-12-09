@@ -31,13 +31,13 @@ internal sealed class ExecutionControl(Func<Guid, IO<bool>> ready) : PostEffectE
 }
 
 internal sealed class AsyncContext : AsyncRenderContext {
-    private readonly CancellationTokenSource cancellation = new();
-    private readonly Ref<Option<Owned<RenderWork>>> works = Ref(Option<Owned<RenderWork>>.None);
+    private readonly CancellationTokenSource _cancellation = new();
+    private readonly Ref<Option<Owned<RenderWork>>> _works = Ref(Option<Owned<RenderWork>>.None);
 
-    public Option<RenderWork> Work => works.Value.Map(static owned => owned.Value);
+    public Option<RenderWork> Work => _works.Value.Map(static owned => owned.Value);
 
     public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption) =>
-        (from work in Products.Replace(works, open).Scoped()
+        (from work in Products.Replace(_works, open).Scoped()
          from control in work.Ready.Traverse(ready => IO.lift(() => {
              ExecutionControl registered = new(ready);
              window.RegisterPostEffectExecutionControl(registered);
@@ -45,15 +45,15 @@ internal sealed class AsyncContext : AsyncRenderContext {
          })).As()
          from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, control, caption.Local), caption.English))
          select started)
-        .Catch(error => Products.Each(Seq(IO.lift(StopRendering), Products.Clear(works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
+        .Catch(error => Products.Each(Seq(IO.lift(StopRendering), Products.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
 
     public override void StopRendering() =>
-        Session.Run(Products.Each(Seq(IO.lift(cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
+        Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
 
     protected override void Dispose(bool isDisposing) {
         if (isDisposing) {
-            Session.Run(Products.Clear(works).Scoped());
-            cancellation.Dispose();
+            Session.Run(Products.Clear(_works).Scoped());
+            _cancellation.Dispose();
         }
         base.Dispose(isDisposing);
     }
@@ -61,7 +61,7 @@ internal sealed class AsyncContext : AsyncRenderContext {
     private void Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption) {
         RenderSuccessCode answer = Session.Operation(
             $"{nameof(RenderPipeline)}.{nameof(RenderPipeline.Render)}",
-            IO.lift(() => Session.RunSafe(render, cancellation.Token))
+            IO.lift(() => Session.RunSafe(render, _cancellation.Token))
                 .Catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))
                 .Map(static _ => RenderSuccessCode.Completed),
             RenderSuccessCode.Failed);
@@ -71,11 +71,11 @@ internal sealed class AsyncContext : AsyncRenderContext {
 }
 
 internal sealed class BatchPipeline : RenderPipeline {
-    private readonly RhinoDoc document;
-    private readonly RunMode mode;
-    private readonly RenderEngine engine;
-    private readonly RenderStart start;
-    private readonly AsyncContext context;
+    private readonly RhinoDoc _document;
+    private readonly RunMode _mode;
+    private readonly RenderEngine _engine;
+    private readonly RenderStart _start;
+    private readonly AsyncContext _context;
 
     public BatchPipeline(RhinoDoc doc, RunMode mode, RenderEngine engine, RenderStart start, AsyncContext context)
         : this(doc, mode, engine, start, context, context) { }
@@ -91,7 +91,7 @@ internal sealed class BatchPipeline : RenderPipeline {
             reuseRenderWindow: false,
             clearLastRendering: false,
             ref handed) =>
-        (document, this.mode, this.engine, this.start, this.context) = (doc, mode, engine, start, context);
+        (_document, this._mode, this._engine, this._start, this._context) = (doc, mode, engine, start, context);
 
     protected override bool OnRenderBegin() => Begin(None);
 
@@ -99,46 +99,46 @@ internal sealed class BatchPipeline : RenderPipeline {
 
     protected override bool OnRenderWindowBegin(RhinoView view, Rectangle rectangle) => Begin(None);
 
-    protected override void OnRenderEnd(RenderEndEventArgs e) => context.StopRendering();
+    protected override void OnRenderEnd(RenderEndEventArgs e) => _context.StopRendering();
 
-    protected override bool ContinueModal() => context.RenderThread is { IsAlive: true };
+    protected override bool ContinueModal() => _context.RenderThread is { IsAlive: true };
 
-    public override bool SupportsPause() => context.Work.Exists(static work => work.Pause.IsSome);
+    public override bool SupportsPause() => _context.Work.Exists(static work => work.Pause.IsSome);
 
     public override void PauseRendering() => Paused(paused: true);
 
     public override void ResumeRendering() => Paused(paused: false);
 
     protected override void Dispose(bool isDisposing) =>
-        Session.Run(Products.Each(isDisposing && mode is RunMode.Scripted
-            ? Seq(IO.lift(context.Dispose), IO.lift(() => base.Dispose(isDisposing)))
+        Session.Run(Products.Each(isDisposing && _mode is RunMode.Scripted
+            ? Seq(IO.lift(_context.Dispose), IO.lift(() => base.Dispose(isDisposing)))
             : Seq(IO.lift(() => base.Dispose(isDisposing)))));
 
-    private void Paused(bool paused) => Session.Run(context.Work.Bind(static work => work.Pause).Traverse(pause => pause(paused)).As());
+    private void Paused(bool paused) => Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(pause => pause(paused)).As());
 
     private bool Begin(Option<Size> quiet, [CallerMemberName] string member = "") =>
         Session.Run(
             from window in IO.lift(() => Conversions.Required(FromSessionId(RenderSessionId)))
-            from started in context.Start(
+            from started in _context.Start(
                 window,
-                from view in start.Switch(
-                    document,
+                from view in _start.Switch(
+                    _document,
                     full: static (doc, _) => from source in use(() => new RenderSourceView(doc)) from view in use(Products.Of(source.GetViewInfo)) select view,
                     region: static (_, region) => use(() => new ViewInfo(region.View.ActiveViewport)))
                 from feed in Scene(window, view)
-                from work in engine.Open(start, quiet, window, feed)
+                from work in _engine.Open(_start, quiet, window, feed)
                 select work,
-                engine.Caption)
+                _engine.Caption)
             select started,
             failed: false,
             member);
 
     private IO<DefinedChangeFeed> Scene(RenderWindow window, ViewInfo view) =>
         from size in IO.lift(window.Size)
-        from wired in when(engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
-            document, view.Viewport, size, start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
+        from wired in when(_engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
+            _document, view.Viewport, size, _start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
         from added in RenderWindows.AddRequested(window)
-        from feed in DefinedChangeFeed.Of(document, view, None, engine.Queue, None)
+        from feed in DefinedChangeFeed.Of(_document, view, None, _engine.Queue, None)
         from built in feed.World
         select feed;
 }

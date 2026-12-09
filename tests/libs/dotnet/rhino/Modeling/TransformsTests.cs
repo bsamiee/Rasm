@@ -13,7 +13,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public void DecompositionClassifiesEachAffineKindAndComposesBack() =>
-        Classified.Sample(static (xform, kind) => {
+        s_classified.Sample(static (xform, kind) => {
             Decomposition parts = Decomposition.Of(xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.IsType(kind, parts);
             Assert.InRange(Deviation(parts.Composed, xform), 0d, RhinoMath.SqrtEpsilon);
@@ -28,7 +28,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public void InterpolationReproducesBothEndsOfOneOrientation() =>
-        Classified.Select(Classified).Sample(static (start, end) => {
+        s_classified.Select(s_classified).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, 0d).ThrowIfFail(), start.Xform), 0d, RhinoMath.SqrtEpsilon);
@@ -37,7 +37,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public void MirrorPairsInterpolateWithinTheMirroredOrientation() =>
-        Mirror.Select(Mirror).Sample(static (start, end) => {
+        s_mirror.Select(s_mirror).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, 0d).ThrowIfFail(), start), 0d, RhinoMath.SqrtEpsilon);
@@ -67,7 +67,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public void InterpolationFromEitherEndMeetsAtComplementaryParameters() =>
-        Classified.Select(Classified, ModelGrid.Fraction).Sample(static (start, end, t) => {
+        s_classified.Select(s_classified, ModelGrid.Fraction).Sample(static (start, end, t) => {
             Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
             Assert.InRange(Deviation(first.Interpolate(last, t).ThrowIfFail(), last.Interpolate(first, 1d - t).ThrowIfFail()), 0d, RhinoMath.SqrtEpsilon);
@@ -96,7 +96,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public void InterpolatingAMirrorTowardsARotationFailsAsMismatched() =>
-        Mirror.Select(Classified).Sample(static (mirror, rotated) =>
+        s_mirror.Select(s_classified).Sample(static (mirror, rotated) =>
             Assert.Equal(RhinoReason.Mismatched, Expect<Fault<RhinoReason>>.Failed(
                 Decomposition.Of(mirror, RhinoMath.ZeroTolerance).ThrowIfFail().Interpolate(Decomposition.Of(rotated.Xform, RhinoMath.ZeroTolerance).ThrowIfFail(), 0.5)).Reason));
 
@@ -104,7 +104,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public Task MirroredSolidStaysOutwardWithItsVolume() =>
-        Mirror.SampleAsync(static async mirror => {
+        s_mirror.SampleAsync(static async mirror => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, 10, 10, 10)).ToBrep();
             using Brep mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box.DuplicateBrep(), mirror));
             Assert.Equal(BrepSolidOrientation.Outward, mirrored.SolidOrientation);
@@ -113,7 +113,7 @@ public sealed class TransformsTests {
 
     [Fact]
     public Task MirroredMeshStaysOutwardWithEveryFacePointingAway() =>
-        Mirror.SampleAsync(static async mirror => {
+        s_mirror.SampleAsync(static async mirror => {
             using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
             Assert.Equal(1, box.SolidOrientation());
             using Mesh mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box.DuplicateMesh(), mirror));
@@ -125,24 +125,24 @@ public sealed class TransformsTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<Transform> Rotation = ModelGrid.Turn.Select(static turn => Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
+    private static readonly Gen<Transform> s_rotation = ModelGrid.Turn.Select(static turn => Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
 
-    private static readonly Gen<double> Factor = Gen.Int[100, 10_000].Select(static units => units / 1000d);
+    private static readonly Gen<double> s_factor = Gen.Int[100, 10_000].Select(static units => units / 1000d);
 
-    private static readonly Gen<Transform> Stretch =
-        from x in Factor
-        from y in Factor
-        from z in Factor
+    private static readonly Gen<Transform> s_stretch =
+        from x in s_factor
+        from y in s_factor
+        from z in s_factor
         where Math.Abs(x - y) > 0.01 || Math.Abs(y - z) > 0.01
         select Transform.Scale(Plane.WorldXY, x, y, z);
 
-    private static readonly Gen<(Transform Xform, Type Kind)> Classified = Gen.OneOf(
-        ModelGrid.Offset.Select(Rotation, static (offset, turn) => (Transform.Translation(offset) * turn, typeof(Decomposition.Rigid))),
-        ModelGrid.Offset.Select(Rotation, Factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) => (Transform.Translation(offset) * turn * Transform.Scale(Point3d.Origin, factor), typeof(Decomposition.Similarity))),
-        ModelGrid.Offset.Select(Rotation, Stretch, static (offset, turn, stretch) => (Transform.Translation(offset) * turn * stretch, typeof(Decomposition.Affine))),
-        ModelGrid.Offset.Select(Rotation, Stretch, Rotation, static (offset, turn, stretch, frame) => (Transform.Translation(offset) * turn * stretch * frame, typeof(Decomposition.Affine))));
+    private static readonly Gen<(Transform Xform, Type Kind)> s_classified = Gen.OneOf(
+        ModelGrid.Offset.Select(s_rotation, static (offset, turn) => (Transform.Translation(offset) * turn, typeof(Decomposition.Rigid))),
+        ModelGrid.Offset.Select(s_rotation, s_factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) => (Transform.Translation(offset) * turn * Transform.Scale(Point3d.Origin, factor), typeof(Decomposition.Similarity))),
+        ModelGrid.Offset.Select(s_rotation, s_stretch, static (offset, turn, stretch) => (Transform.Translation(offset) * turn * stretch, typeof(Decomposition.Affine))),
+        ModelGrid.Offset.Select(s_rotation, s_stretch, s_rotation, static (offset, turn, stretch, frame) => (Transform.Translation(offset) * turn * stretch * frame, typeof(Decomposition.Affine))));
 
-    private static readonly Gen<Transform> Mirror =
+    private static readonly Gen<Transform> s_mirror =
         ModelGrid.Point.Select(ModelGrid.Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));
 
     private static double Deviation(Transform left, Transform right) =>

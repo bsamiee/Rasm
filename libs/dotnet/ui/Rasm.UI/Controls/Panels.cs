@@ -13,7 +13,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Panel(string Title, Seq<View> Body) {
-    private static readonly Seq<StyleState> Signals = [StyleState.Faulted, StyleState.Warning, StyleState.Success];
+    private static readonly Seq<StyleState> s_signals = [StyleState.Faulted, StyleState.Warning, StyleState.Success];
 
     public Option<string> Subtitle { get; init; }
     public Option<GlyphSource> Glyph { get; init; }
@@ -53,7 +53,7 @@ public sealed record Panel(string Title, Seq<View> Body) {
     internal static Option<View> StatusGlyph(HashSet<StyleState> states) =>
         states.Contains(StyleState.Busy)
             ? Some(Progress.Ring(None) with { Align = UnitPoint.Center })
-            : Signals.Find(states.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, States = [signal], Align = UnitPoint.Center });
+            : s_signals.Find(states.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, States = [signal], Align = UnitPoint.Center });
 
     internal static View Scrolled(Seq<View> content) =>
         content switch {

@@ -70,7 +70,7 @@ internal static class Fills {
         }
         """;
 
-    private static readonly SKRuntimeShaderBuilder Matte = SKRuntimeEffect.BuildShader(Edge + """
+    private static readonly SKRuntimeShaderBuilder s_matte = SKRuntimeEffect.BuildShader(Edge + """
         half4 main(float2 p) {
             float3 e = edge(p);
             float rim = max(max(max(corners.x, corners.y), max(corners.z, corners.w)), 1.0);
@@ -79,14 +79,14 @@ internal static class Fills {
         }
         """);
 
-    private static readonly SKRuntimeShaderBuilder Rim = SKRuntimeEffect.BuildShader(Edge + """
+    private static readonly SKRuntimeShaderBuilder s_rim = SKRuntimeEffect.BuildShader(Edge + """
         half4 main(float2 p) {
             float2 n = edge(p).xy;
             return half4(half(n.y * n.y), 0.0, 0.0, 1.0);
         }
         """);
 
-    private static readonly SKRuntimeBlenderBuilder Lightness = SKRuntimeEffect.BuildBlender("""
+    private static readonly SKRuntimeBlenderBuilder s_lightness = SKRuntimeEffect.BuildBlender("""
         uniform float2 side;
         uniform float2 end;
         half4 main(half4 src, half4 dst) {
@@ -124,7 +124,7 @@ internal static class Fills {
     }
 
     private static Option<SKImage> Displacement(FillContext held) {
-        using SKShader shader = Edged(Matte.Effect, held, SKMatrix.Identity);
+        using SKShader shader = Edged(s_matte.Effect, held, SKMatrix.Identity);
         using SKPaint paint = new() { Shader = shader };
         return held.Pass.Cache.Rasterized(held.Frame.Size, held.Context.Scale, SKColorType.RgbaF16, canvas => canvas.DrawRect(SKRect.Create(held.Frame.Size), paint));
     }
@@ -136,9 +136,9 @@ internal static class Fills {
             (true, false) => (new SKPoint(0.7731f, 1.3750f), new SKPoint(1f, 1f)),
             (true, true) => (new SKPoint(0.6434f, 1.1787f), new SKPoint(1f, 1f)),
         };
-        using SKShader shader = Edged(Rim.Effect, held, SKMatrix.CreateTranslation(held.Frame.Left, held.Frame.Top));
-        using SKRuntimeEffectUniforms curves = new(Lightness.Effect) { ["side"] = side, ["end"] = end };
-        using SKBlender blender = Lightness.Effect.ToBlender(curves);
+        using SKShader shader = Edged(s_rim.Effect, held, SKMatrix.CreateTranslation(held.Frame.Left, held.Frame.Top));
+        using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = side, ["end"] = end };
+        using SKBlender blender = s_lightness.Effect.ToBlender(curves);
         return new SKPaint { IsAntialias = true, Shader = shader, Blender = blender };
     }
 

@@ -15,20 +15,20 @@ internal sealed class CommandBody<TInput>(CommandDefinition<TInput> definition) 
 
     // --- [IDENTITY]
 
-    private readonly PlugIn host = Session.PlugIn;
+    private readonly PlugIn _host = Session.PlugIn;
 
     public CommandDefinition<TInput> Definition => definition;
 
     public Guid Id { get; } = Uuid.NewNameBased(Session.PlugIn.Id, definition.EnglishName);
 
-    public string LocalName => Localization.LocalizeCommandName(definition.EnglishName, host);
+    public string LocalName => Localization.LocalizeCommandName(definition.EnglishName, _host);
 
     // --- [HELP]
 
-    public string HelpUrl => Conversions.Unset(Optional(PlugIn.GetPlugInInfo(host.Id)).Bind(static info => Conversions.Present(info.WebSite)));
+    public string HelpUrl => Conversions.Unset(Optional(PlugIn.GetPlugInInfo(_host.Id)).Bind(static info => Conversions.Present(info.WebSite)));
 
     public void Help() =>
-        Session.Run(definition.Help.Match(Some: static topic => topic.Show, None: () => IO.lift(() => ignore(host.DisplayHelp(windowHandle: 0)))), member: definition.EnglishName);
+        Session.Run(definition.Help.Match(Some: static topic => topic.Show, None: () => IO.lift(() => ignore(_host.DisplayHelp(windowHandle: 0)))), member: definition.EnglishName);
 
     // --- [EXECUTION]
 
@@ -46,21 +46,21 @@ internal sealed class CommandBody<TInput>(CommandDefinition<TInput> definition) 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class RunHost(CommandDefinition<CommandInput.Run> definition) : Command {
-    private readonly CommandBody<CommandInput.Run> body = new(definition);
+    private readonly CommandBody<CommandInput.Run> _body = new(definition);
 
-    public sealed override Guid Id => body.Id;
+    public sealed override Guid Id => _body.Id;
 
-    public sealed override string EnglishName => body.Definition.EnglishName;
+    public sealed override string EnglishName => _body.Definition.EnglishName;
 
-    public sealed override string LocalName => body.LocalName;
+    public sealed override string LocalName => _body.LocalName;
 
-    protected sealed override string CommandContextHelpUrl => body.HelpUrl;
+    protected sealed override string CommandContextHelpUrl => _body.HelpUrl;
 
-    protected sealed override void OnHelp() => body.Help();
+    protected sealed override void OnHelp() => _body.Help();
 
-    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
+    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => _body.Replay(replayData, base.ReplayHistory);
 
-    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => body.Run(IO.lift(() => body.Definition.Input.Body(doc, mode, this)).Flatten());
+    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => _body.Run(IO.lift(() => _body.Definition.Input.Body(doc, mode, this)).Flatten());
 }
 
 public abstract class SelCommandHost<TInput> : SelCommand where TInput : CommandInput, ICommandInput<TInput> {
@@ -97,25 +97,25 @@ public abstract class SubobjectsHost(CommandDefinition<CommandInput.Subobjects> 
 }
 
 public abstract class TransformationHost(CommandDefinition<CommandInput.Transformation> definition) : TransformCommand {
-    private readonly CommandBody<CommandInput.Transformation> body = new(definition);
+    private readonly CommandBody<CommandInput.Transformation> _body = new(definition);
 
-    public sealed override Guid Id => body.Id;
+    public sealed override Guid Id => _body.Id;
 
-    public sealed override string EnglishName => body.Definition.EnglishName;
+    public sealed override string EnglishName => _body.Definition.EnglishName;
 
-    public sealed override string LocalName => body.LocalName;
+    public sealed override string LocalName => _body.LocalName;
 
-    protected sealed override string CommandContextHelpUrl => body.HelpUrl;
+    protected sealed override string CommandContextHelpUrl => _body.HelpUrl;
 
-    protected sealed override void OnHelp() => body.Help();
+    protected sealed override void OnHelp() => _body.Help();
 
-    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
+    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => _body.Replay(replayData, base.ReplayHistory);
 
     protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) =>
-        body.Run(
+        _body.Run(
             (from list in use(static () => new TransformObjectList())
-             from selected in IO.lift(Results.Ended(SelectObjects(LocalText.Of(body.Definition.Input.Prompt).Local, body.Definition.Input.Filter, list)))
-             from moved in body.Definition.Input.Body(doc, mode, list)
+             from selected in IO.lift(Results.Ended(SelectObjects(LocalText.Of(_body.Definition.Input.Prompt).Local, _body.Definition.Input.Filter, list)))
+             from moved in _body.Definition.Input.Body(doc, mode, list)
              from applied in IO.lift(() => TransformObjects(list, moved.Xform, moved.Copy, autoHistory: true))
              select unit).Bracket());
 }

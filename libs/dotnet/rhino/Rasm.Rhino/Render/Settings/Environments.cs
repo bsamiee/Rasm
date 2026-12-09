@@ -11,7 +11,7 @@ public static class Environments {
 
     // --- [INTENSITY]
 
-    private static readonly Seq<string> GainParameters = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
+    private static readonly Seq<string> s_gainParameters = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
 
     public static Preference<double> Intensity(RenderEnvironment lighting) =>
         Preferences.Of(
@@ -26,8 +26,8 @@ public static class Environments {
         IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))));
 
     private static IO<(string Parameter, double Value)> Gain(RenderContent texture) =>
-        from found in GainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
-        from gain in IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, GainParameters))))
+        from found in s_gainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
+        from gain in IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, s_gainParameters))))
         select gain;
 
     private static Step<RenderContent> Gained(double intensity) =>

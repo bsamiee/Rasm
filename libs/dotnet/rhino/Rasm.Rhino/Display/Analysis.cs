@@ -174,44 +174,44 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     // --- [STATE]
 
-    private readonly AnalysisDefinition definition;
-    private readonly Option<Action<RhinoObject, DisplayPipeline>> drawObject;
-    private readonly Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> drawGeometry;
-    private readonly Atom<Option<(FalseColorScale Scale, Func<double, Color> Color)>> table = Atom(Option<(FalseColorScale, Func<double, Color>)>.None);
+    private readonly AnalysisDefinition _definition;
+    private readonly Option<Action<RhinoObject, DisplayPipeline>> _drawObject;
+    private readonly Option<Action<RhinoObject, GeometryBase, DisplayPipeline>> _drawGeometry;
+    private readonly Atom<Option<(FalseColorScale Scale, Func<double, Color> Color)>> _table = Atom(Option<(FalseColorScale, Func<double, Color>)>.None);
 
     protected DefinedAnalysisMode() {
-        definition = TSelf.Definition;
-        Option<AnalysisDefinition.Wireframe> wires = Optional(definition as AnalysisDefinition.Wireframe);
-        (drawObject, drawGeometry) = (wires.Bind(static held => held.DrawObject), wires.Bind(static held => held.DrawGeometry));
+        _definition = TSelf.Definition;
+        Option<AnalysisDefinition.Wireframe> wires = Optional(_definition as AnalysisDefinition.Wireframe);
+        (_drawObject, _drawGeometry) = (wires.Bind(static held => held.DrawObject), wires.Bind(static held => held.DrawGeometry));
     }
 
     // --- [DEFINITIONS]
 
-    public sealed override string Name => definition.Name.Local;
-    public sealed override AnalysisStyle Style => definition.Style;
-    public sealed override bool ShowIsoCurves => definition.ShowIsoCurves.IfNone(base.ShowIsoCurves);
+    public sealed override string Name => _definition.Name.Local;
+    public sealed override AnalysisStyle Style => _definition.Style;
+    public sealed override bool ShowIsoCurves => _definition.ShowIsoCurves.IfNone(base.ShowIsoCurves);
 
-    public sealed override void EnableUserInterface(bool on) => definition.UserInterface.Iter(show => Session.Run(show(on)));
+    public sealed override void EnableUserInterface(bool on) => _definition.UserInterface.Iter(show => Session.Run(show(on)));
 
-    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj) => definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
+    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj) => _definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
 
     // --- [APPEARANCE]
 
     protected sealed override void SetUpDisplayAttributes(RhinoObject obj, DisplayPipelineAttributes attributes) =>
-        definition.Switch(
+        _definition.Switch(
             (Object: obj, Attributes: attributes),
             falseColor: static (input, _) => input.Attributes.ShadeVertexColors = true,
             texture: static (input, texture) => texture.SetUp(input.Object)(input.Attributes),
             wireframe: static (_, _) => { });
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes) =>
-        Optional(definition as AnalysisDefinition.FalseColor).Bind(Colored).Iter(painted => Painted(painted.Color, painted.Measure, obj, meshes));
+        Optional(_definition as AnalysisDefinition.FalseColor).Bind(Colored).Iter(painted => Painted(painted.Color, painted.Measure, obj, meshes));
 
     private Option<(VertexMeasure Measure, Func<double, Color> Color)> Colored(AnalysisDefinition.FalseColor falseColor) =>
         falseColor.Scale() switch {
-            var scale => table.Value.Filter(held => held.Scale == scale).Match(
+            var scale => _table.Value.Filter(held => held.Scale == scale).Match(
                     Some: static held => Some(held.Color),
-                    None: () => scale.Tabulate().Do(color => table.Swap(_ => Some((scale, color)))))
+                    None: () => scale.Tabulate().Do(color => _table.Swap(_ => Some((scale, color)))))
                 .Map(color => (falseColor.Measure, color)),
         };
 
@@ -229,7 +229,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     // --- [DRAWING]
 
     protected sealed override void DrawCurveObject(CurveObject curve, DisplayPipeline pipeline) =>
-        drawObject.Match(Some: draw => draw(curve, pipeline), None: () => base.DrawCurveObject(curve, pipeline));
+        _drawObject.Match(Some: draw => draw(curve, pipeline), None: () => base.DrawCurveObject(curve, pipeline));
 
     protected sealed override void DrawBrepObject(BrepObject brep, DisplayPipeline pipeline) => Drawn(brep, pipeline);
 
@@ -249,7 +249,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     protected sealed override void DrawNurbsSurface(RhinoObject obj, NurbsSurface surface, DisplayPipeline pipeline) => Drawn(obj, surface, pipeline);
 
-    private void Drawn(RhinoObject obj, DisplayPipeline pipeline) => drawObject.Iter(draw => draw(obj, pipeline));
+    private void Drawn(RhinoObject obj, DisplayPipeline pipeline) => _drawObject.Iter(draw => draw(obj, pipeline));
 
-    private void Drawn(RhinoObject obj, GeometryBase geometry, DisplayPipeline pipeline) => drawGeometry.Iter(draw => draw(obj, geometry, pipeline));
+    private void Drawn(RhinoObject obj, GeometryBase geometry, DisplayPipeline pipeline) => _drawGeometry.Iter(draw => draw(obj, geometry, pipeline));
 }

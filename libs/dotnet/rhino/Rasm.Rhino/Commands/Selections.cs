@@ -23,23 +23,23 @@ public abstract partial record PickRegion {
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
 
 public readonly ref struct PickCandidate {
-    internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this.candidate = candidate;
+    internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this._candidate = candidate;
 
-    private readonly RasmRhinoPickFilterEvent candidate;
+    private readonly RasmRhinoPickFilterEvent _candidate;
 
-    public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(candidate.@object));
+    public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(_candidate.@object));
 
-    public ObjectType ObjectType => candidate.object_type;
+    public ObjectType ObjectType => _candidate.object_type;
 
-    public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(candidate.view));
+    public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(_candidate.view));
 
-    public PickStyle PickStyle => candidate.style;
+    public PickStyle PickStyle => _candidate.style;
 
-    public PickMode PickMode => candidate.mode;
+    public PickMode PickMode => _candidate.mode;
 
-    public bool PickGroupsEnabled => candidate.flags.HasFlag(RasmRhinoPickFlags.PickGroups);
+    public bool PickGroupsEnabled => _candidate.flags.HasFlag(RasmRhinoPickFlags.PickGroups);
 
-    public bool SubObjectSelectionEnabled => candidate.flags.HasFlag(RasmRhinoPickFlags.SubObjectSelection);
+    public bool SubObjectSelectionEnabled => _candidate.flags.HasFlag(RasmRhinoPickFlags.SubObjectSelection);
 }
 
 public sealed record PickFilterDefinition {
@@ -51,14 +51,14 @@ public sealed record PickFilterDefinition {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class PickFilter(PickFilterDefinition definition) : IDisposable {
-    private readonly Option<GetObject> getter =
+    private readonly Option<GetObject> _getter =
         definition.GeometryAttributeFilter is default(GeometryAttributeFilter) ? None : Some(new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter });
 
     public bool Accepts(PickCandidate candidate) =>
-        (getter.Case is not GetObject held || (candidate.Object.Case is RhinoObject target && held.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
+        (_getter.Case is not GetObject held || (candidate.Object.Case is RhinoObject target && held.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
         && definition.IsAcceptableCandidate(candidate);
 
-    public void Dispose() => getter.Iter(static held => held.Dispose());
+    public void Dispose() => _getter.Iter(static held => held.Dispose());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

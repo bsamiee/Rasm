@@ -9,7 +9,7 @@ public static class HostTheme {
 
     // --- [CHANGES]
 
-    public static HostEvent<Unit> Changed => Subscriptions.Merged(RhinoTheme.ThemeChanged, Preferences.AppSettingsChanged, IHostPlatform.Current.Changed);
+    public static HostEvent<Unit> Changed => Subscriptions.Merged(RhinoTheme.s_themeChanged, Preferences.AppSettingsChanged, IHostPlatform.Current.Changed);
 
     // --- [APPLICATION]
 

@@ -99,8 +99,8 @@ internal sealed record Grid(
         double error = ((magnitude * roundoff) + (5d * float.ScaleB(1f, -126))) / (1d - roundoff);
         float low = Down((double)Down(double.Min(horizontal, 0d) + double.Min(vertical, 0d) + axis.Z - error) / span);
         float high = Up((double)Up(double.Max(horizontal, 0d) + double.Max(vertical, 0d) + axis.Z + error) / span);
-        const float limit = -(float)int.MinValue;
-        return Down((double)low + float.Min(offset, 0f)) > -limit && Up((double)high + float.Max(offset, 0f)) < limit;
+        const float Limit = -(float)int.MinValue;
+        return Down((double)low + float.Min(offset, 0f)) > -Limit && Up((double)high + float.Max(offset, 0f)) < Limit;
 
         static float Down(double value) => (float)value is var nearest && nearest > value ? float.BitDecrement(nearest) : nearest;
         static float Up(double value) => (float)value is var nearest && nearest < value ? float.BitIncrement(nearest) : nearest;

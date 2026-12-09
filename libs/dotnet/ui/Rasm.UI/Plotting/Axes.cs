@@ -219,9 +219,9 @@ public abstract partial record Axis : IInterpolated<Axis> {
     }
 
     public sealed record Time(AxisRange Domain, Instant Origin, DateTimeZone Zone) : Axis(Domain) {
-        private static readonly LocalDateTime Epoch = new LocalDate(0, 1, 1).AtMidnight();
+        private static readonly LocalDateTime s_epoch = new LocalDate(0, 1, 1).AtMidnight();
 
-        private static readonly Seq<(PeriodUnits Unit, int Count)> Steps =
+        private static readonly Seq<(PeriodUnits Unit, int Count)> s_steps =
             from row in Seq<(PeriodUnits Unit, Seq<int> Counts)>(
                 (PeriodUnits.Seconds, [1, 5, 15, 30]), (PeriodUnits.Minutes, [1, 5, 15, 30]), (PeriodUnits.Hours, [1, 3, 6, 12]),
                 (PeriodUnits.Days, [1, 2]), (PeriodUnits.Weeks, [1]), (PeriodUnits.Months, [1, 3, 6]))
@@ -234,7 +234,7 @@ public abstract partial record Axis : IInterpolated<Axis> {
             (PeriodUnits Unit, int Count) major = Chosen(least);
             Seq<float> majors = Placed(major);
             HashSet<float> kept = toHashSet(majors);
-            Seq<float> minors = Steps.TakeWhile(step => step != major).Last.Map(Placed).IfNone([]).Filter(at => !kept.Contains(at));
+            Seq<float> minors = s_steps.TakeWhile(step => step != major).Last.Map(Placed).IfNone([]).Filter(at => !kept.Contains(at));
             return toSeq(majors.Map(static at => new Tick(at, Major: true)).Concat(minors.Map(static at => new Tick(at, Major: false))).OrderBy(static tick => tick.Value));
         }
 
@@ -251,12 +251,12 @@ public abstract partial record Axis : IInterpolated<Axis> {
             LocalDateTime low = Local(Domain.Low);
             double need = least * MathF.Abs(Domain.Span);
             double Length(PeriodUnits units, int count) => (Placing(low.Plus(Stride(units, count))) - Placing(low)).TotalSeconds;
-            return Steps.Find(step => Length(step.Unit, step.Count) >= need)
+            return s_steps.Find(step => Length(step.Unit, step.Count) >= need)
                 .IfNone(() => (PeriodUnits.Years, (int)MathF.Ceiling(Nice((float)(need / Length(PeriodUnits.Years, 1))).IfNone(1f))));
         }
 
         private Seq<float> Placed((PeriodUnits Unit, int Count) step) {
-            LocalDateTime epoch = step.Unit is PeriodUnits.Weeks ? Epoch.With(DateAdjusters.PreviousOrSame(WeekStart)) : Epoch;
+            LocalDateTime epoch = step.Unit is PeriodUnits.Weeks ? s_epoch.With(DateAdjusters.PreviousOrSame(WeekStart)) : s_epoch;
             long elapsed = Period.Between(epoch, Local(Domain.Low), step.Unit).ToBuilder()[step.Unit];
             return toSeq(SuperEnumerable.Generate(elapsed - (elapsed % step.Count), count => count + step.Count)
                 .Select(count => (float)(Placing(epoch.Plus(Stride(step.Unit, count))) - Origin).TotalSeconds)

@@ -82,10 +82,10 @@ public static class Results {
 
     // --- [ENDINGS]
 
-    private static readonly Seq<Result> Precedence = [Result.ExitRhino, Result.Cancel, Result.Nothing, Result.UnknownCommand];
+    private static readonly Seq<Result> s_precedence = [Result.ExitRhino, Result.Cancel, Result.Nothing, Result.UnknownCommand];
 
-    private static readonly FrozenDictionary<RhinoReason, Result> Endings =
-        Precedence.Choose(static result => Ended(result) is Fin<Unit>.Fail(Fault<RhinoReason> fault) ? fault.Reason.Map(reason => KeyValuePair.Create(reason, result)) : None).ToFrozenDictionary();
+    private static readonly FrozenDictionary<RhinoReason, Result> s_endings =
+        s_precedence.Choose(static result => Ended(result) is Fin<Unit>.Fail(Fault<RhinoReason> fault) ? fault.Reason.Map(reason => KeyValuePair.Create(reason, result)) : None).ToFrozenDictionary();
 
     public static Fin<Unit> Ended(Result result, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
         result switch {
@@ -98,7 +98,7 @@ public static class Results {
         };
 
     public static Fin<Result> Of(Fin<Unit> outcome) =>
-        outcome.Map(static _ => Result.Success).BindFail(static error => Precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
+        outcome.Map(static _ => Result.Success).BindFail(static error => s_precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
 
     public static IO<Result> Of(IO<Unit> effect) =>
         effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Of(Fin.Fail<Unit>(error)))).As();
@@ -108,7 +108,7 @@ public static class Results {
     private static Option<Result> Ending(Error leaf) => Reason(leaf) || Conversions.Present(leaf.Is(Errors.Cancelled), Result.Cancel);
 
     private static Option<Result> Reason(Error leaf) =>
-        leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault ? fault.Reason.Bind(static reason => Endings.TryGetValue(reason, out Result result) ? Some(result) : None) : None;
+        leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault ? fault.Reason.Bind(static reason => s_endings.TryGetValue(reason, out Result result) ? Some(result) : None) : None;
 }
 
 public static class ActiveCommands {

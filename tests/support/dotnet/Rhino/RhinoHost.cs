@@ -34,16 +34,16 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     // --- [CHECKS]
 
-    private bool started;
+    private bool _started;
 
     public async ValueTask InitializeAsync() {
         await RhinoProcess.BootAsync().ConfigureAwait(false);
-        started = true;
+        _started = true;
         TestContext.Current.SendDiagnosticMessage($"Rhino is licensed in {RhinoProcess.Mode} mode.");
     }
 
     public async ValueTask DisposeAsync() {
-        if (!started)
+        if (!_started)
             return;
 
         ExceptionAggregator failures = new();
@@ -99,18 +99,18 @@ internal sealed class RhinoFaults {
 
     internal static RhinoFaults Current { get; } = new();
 
-    private int seen;
-    private ImmutableArray<Exception> faults = [];
+    private int _seen;
+    private ImmutableArray<Exception> _faults = [];
 
-    internal bool Pending => !faults.IsEmpty;
+    internal bool Pending => !_faults.IsEmpty;
 
     internal void Reported(string source, Exception exception) =>
-        ImmutableInterlocked.Update(ref faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
+        ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
 
     internal void Check(string phase) {
         Seq<string> logged = Environment.GetEnvironmentVariable("RASM_RHINO_ALERTS") is { } path && File.Exists(path) ? toSeq(File.ReadAllLines(path)) : [];
-        Seq<Exception> refused = logged.Skip(Interlocked.Exchange(ref seen, logged.Count)).Map(static alert => (Exception)new InvalidOperationException(alert));
-        Seq<Exception> raised = toSeq(ImmutableInterlocked.InterlockedExchange(ref faults, [])) + refused;
+        Seq<Exception> refused = logged.Skip(Interlocked.Exchange(ref _seen, logged.Count)).Map(static alert => (Exception)new InvalidOperationException(alert));
+        Seq<Exception> raised = toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + refused;
         if (!raised.IsEmpty)
             throw new AggregateException($"Rhino reported faults {phase}", raised);
     }
@@ -122,10 +122,10 @@ public static partial class RhinoProcess {
 
     // --- [LIFETIME]
 
-    private static readonly ManualResetEventSlim Requested = new();
-    private static readonly Startup Booted = new();
-    private static readonly TaskCompletionSource ShutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly ManualResetEventSlim s_requested = new();
+    private static readonly Startup s_booted = new();
+    private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
 
@@ -146,7 +146,7 @@ public static partial class RhinoProcess {
                 using JoinableTaskContext mainThread = new();
                 JoinableTask<int> tests = mainThread.Factory.RunAsync(() => Task.Run(() => TestPlatformTestFramework.RunAsync(args, TestExtensions.AddSelfRegisteredExtensions), CancellationToken.None));
                 using WaitHandle completed = ((IAsyncResult)tests.Task).AsyncWaitHandle;
-                if (WaitHandle.WaitAny([Requested.WaitHandle, completed]) is 0)
+                if (WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0)
                     nativeStartupAttempted = RunOnMainThread(tests.Task, out lease);
                 status = tests.Join(CancellationToken.None);
             }
@@ -165,14 +165,14 @@ public static partial class RhinoProcess {
     private static bool RunOnMainThread(Task<int> tests, out IDisposable? lease) {
         try {
             lease = Reserve();
-        } catch (Exception error) when (Booted.Failed(error)) {
+        } catch (Exception error) when (s_booted.Failed(error)) {
             lease = null;
             return false;
         }
         ExceptionAggregator failures = new();
         failures.Run(() => {
             HostUtils.OnExceptionReport += RhinoFaults.Current.Reported;
-            RhinoApp.LicenseStateChanged += Booted.LicenseChanged;
+            RhinoApp.LicenseStateChanged += s_booted.LicenseChanged;
             try {
                 string[] arguments = OperatingSystem.IsMacOS() ? ["/batchmode", "/nosplash"] : ["/batchmode", "/nosplash", "/notemplate"];
                 using RhinoCore core = new(arguments, Mode switch {
@@ -188,70 +188,70 @@ public static partial class RhinoProcess {
                 if (!RhinoApp.CanSave && Mode is RhinoMode.Interface)
                     RequestWindowedLicense();
                 RhinoFaults.Current.Check("during startup");
-                Booted.Initialized(RhinoApp.CanSave);
-                Pump(core, Task.WhenAny(tests, ShutdownRequested.Task));
+                s_booted.Initialized(RhinoApp.CanSave);
+                Pump(core, Task.WhenAny(tests, s_shutdownRequested.Task));
             } finally {
-                RhinoApp.LicenseStateChanged -= Booted.LicenseChanged;
+                RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged;
                 HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
             }
         });
-        failures.Run(static () => RhinoFaults.Current.Check(Booted.Ready ? "during shutdown" : "during startup"));
+        failures.Run(static () => RhinoFaults.Current.Check(s_booted.Ready ? "during shutdown" : "during startup"));
         try {
             failures.ThrowIfFaulted();
-            Stopped.SetResult();
-        } catch (Exception error) when (Booted.Failed(error)) {
-        } catch (Exception error) when (ShutdownRequested.Task.IsCompleted) {
-            Stopped.SetException(error);
+            s_stopped.SetResult();
+        } catch (Exception error) when (s_booted.Failed(error)) {
+        } catch (Exception error) when (s_shutdownRequested.Task.IsCompleted) {
+            s_stopped.SetException(error);
         }
         return true;
     }
 
     internal static Task BootAsync() {
-        Requested.Set();
+        s_requested.Set();
         TimeSpan startup = Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
-        return Booted.WaitAsync(startup, TestContext.Current.CancellationToken);
+        return s_booted.WaitAsync(startup, TestContext.Current.CancellationToken);
     }
 
     internal static ValueTask StopAsync() {
-        ShutdownRequested.SetResult();
-        return new(Stopped.Task);
+        s_shutdownRequested.SetResult();
+        return new(s_stopped.Task);
     }
 
     private sealed class Startup {
 
-        private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly Lock sync = new();
-        private bool initialized;
-        private bool? allowed;
+        private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Lock _sync = new();
+        private bool _initialized;
+        private bool? _allowed;
 
-        internal bool Ready => completion.Task.IsCompletedSuccessfully;
+        internal bool Ready => _completion.Task.IsCompletedSuccessfully;
 
         internal void Initialized(bool canSave) {
-            lock (sync) {
-                initialized = true;
-                allowed ??= canSave;
+            lock (_sync) {
+                _initialized = true;
+                _allowed ??= canSave;
                 SignalIfReady();
             }
         }
 
         internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
-            lock (sync) {
+            lock (_sync) {
                 bool authorized = args.CallingRhinoCommonAllowed;
-                allowed = authorized;
+                _allowed = authorized;
                 if (!authorized && Ready)
                     RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged), new InvalidOperationException("Rhino no longer permits licensed operations."));
                 SignalIfReady();
             }
         }
 
-        internal bool Failed(Exception error) => completion.TrySetException(error);
+        internal bool Failed(Exception error) => _completion.TrySetException(error);
 
         internal Task WaitAsync(TimeSpan timeout, CancellationToken cancellation) =>
-            completion.Task.WaitAsync(timeout, TimeProvider.System, cancellation);
+            _completion.Task.WaitAsync(timeout, TimeProvider.System, cancellation);
 
         private void SignalIfReady() {
-            if (initialized && allowed is true)
-                completion.TrySetResult();
+            if (_initialized && _allowed is true)
+                _completion.TrySetResult();
         }
     }
 

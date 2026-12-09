@@ -17,7 +17,7 @@ public class ExrReadBenchmarks {
 
     // --- [FIXTURES]
 
-    private readonly string path = Path.Combine(Path.GetTempPath(), $"rasm-imaging-{Guid.NewGuid():N}.exr");
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"rasm-imaging-{Guid.NewGuid():N}.exr");
 
     [GlobalSetup]
     public async Task PrepareFixtureAsync() {
@@ -36,7 +36,7 @@ public class ExrReadBenchmarks {
         });
         ImageFile file = new ImageFile.Exr([new("beauty", frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false);
         try {
-            await using (FileStream stream = File.Create(path))
+            await using (FileStream stream = File.Create(_path))
                 await file.Write(new FileMetadata("Rasm.Imaging.Benchmarks", DateTimeOffset.UnixEpoch, 72, Empty), stream).RunAsync(CancellationToken.None).ConfigureAwait(false);
 
             PixelFrame decoded = await ReadExrAsync().ConfigureAwait(false);
@@ -46,7 +46,7 @@ public class ExrReadBenchmarks {
                 || decoded.View.Span[crop.Top, crop.Left] != topLeft
                 || decoded.View.Span[crop.Bottom - 1, crop.Left] != bottomLeft
                 || decoded.View.Span[crop.Bottom - 1, crop.Right - 1] != bottomRight)
-                throw new InvalidDataException($"EXR fixture {path} did not decode to its expected display window and corner samples");
+                throw new InvalidDataException($"EXR fixture {_path} did not decode to its expected display window and corner samples");
         } catch {
             DeleteFixture();
             throw;
@@ -54,10 +54,10 @@ public class ExrReadBenchmarks {
     }
 
     [GlobalCleanup]
-    public void DeleteFixture() => File.Delete(path);
+    public void DeleteFixture() => File.Delete(_path);
 
     // --- [READING]
 
     [Benchmark]
-    public ValueTask<PixelFrame> ReadExrAsync() => ImageFile.Read(path, "beauty").RunAsync(CancellationToken.None);
+    public ValueTask<PixelFrame> ReadExrAsync() => ImageFile.Read(_path, "beauty").RunAsync(CancellationToken.None);
 }

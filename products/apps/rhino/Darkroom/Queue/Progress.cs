@@ -90,7 +90,7 @@ internal sealed record QueueProgress(
 
     public static IO<FileStream> Acquire(OutputPath path) => use(() => File.Open($"{(string)path}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
 
-    public static IO<Option<QueueProgress>> Read(OutputPath path) => FilePublication.Read(path, ProgressRecord.Info, static record => Fin.Succ(new QueueProgress(
+    public static IO<Option<QueueProgress>> Read(OutputPath path) => FilePublication.Read(path, ProgressRecord.s_info, static record => Fin.Succ(new QueueProgress(
         record.Job, record.ProcessId, record.ProcessStart, record.Retries, record.Delay, record.Ended, toHashMap(record.Entries.Map(static entry =>
             (entry.Key, new EntryProgress(entry.Last, entry.Times, toHashMap(entry.Versions.Map(static row => (row.Scope, row.Number)))) { Pending = entry.Pending })))) {
         Document = record.Document,
@@ -107,7 +107,7 @@ internal sealed record QueueProgress(
                     [.. row.Value.Versions.AsIterable().Map(static version => new ProgressRecord.Version(version.Key, version.Value))]) {
                     Pending = row.Value.Pending,
                 })]) { Document = progress.Document },
-            ProgressRecord.Info);
+            ProgressRecord.s_info);
 
     public static IO<QueueProgress> Started(Option<string> job, QueueDocument document, RenderBatch batch, Option<QueueProgress> resumed, QueueSettings settings) =>
         (from self in use(Process.GetCurrentProcess)
@@ -142,7 +142,7 @@ internal sealed record QueueProgress(
 }
 
 internal sealed record ProgressRecord(Option<string> Job, int ProcessId, Instant ProcessStart, int Retries, Duration Delay, Option<RunEnd> Ended, Seq<ProgressRecord.Entry> Entries) {
-    internal static readonly JsonTypeInfo<ProgressRecord> Info = ArchivableDictionaries.Info<ProgressRecord>();
+    internal static readonly JsonTypeInfo<ProgressRecord> s_info = ArchivableDictionaries.Info<ProgressRecord>();
 
     public Option<QueueDocument> Document { get; init; }
 

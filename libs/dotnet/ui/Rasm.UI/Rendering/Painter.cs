@@ -174,28 +174,28 @@ internal static class Painter {
     // --- [LEAVES]
 
     internal sealed class Leaf(LayoutNode layout, Pass frame) : SKDrawable {
-        private Pass pass = frame;
-        private Context parent = new(SKMatrix.Identity, frame.Cache.Palettes);
-        private SKPoint at;
+        private Pass _pass = frame;
+        private Context _parent = new(SKMatrix.Identity, frame.Cache.Palettes);
+        private SKPoint _at;
 
-        internal void Placed(Context context, SKPoint origin) => (parent, at) = (context, origin);
+        internal void Placed(Context context, SKPoint origin) => (_parent, _at) = (context, origin);
 
-        internal void Framed(Pass next) => pass = next;
+        internal void Framed(Pass next) => _pass = next;
 
-        protected override void OnDraw(SKCanvas canvas) => DrawLive(canvas, pass, layout, parent, at, None);
+        protected override void OnDraw(SKCanvas canvas) => DrawLive(canvas, _pass, layout, _parent, _at, None);
 
         protected override SKRect OnGetBounds() {
             SKRect reach = layout.LocalSubtreeBounds;
-            Option<Tween> tween = pass.Animations.Transitions.Find(layout.Path).Map(transition => transition.At(pass.Now));
+            Option<Tween> tween = _pass.Animations.Transitions.Find(layout.Path).Map(transition => transition.At(_pass.Now));
             SKRect shifted = tween.Map(held => SKRect.Create(reach.Location + held.Shift(layout), reach.Size)).IfNone(reach);
-            SKRect turned = Turn(pass, layout).Map(matrix => ((SKMatrix44)matrix).Matrix.MapRect(reach)).IfNone(reach);
+            SKRect turned = Turn(_pass, layout).Map(matrix => ((SKMatrix44)matrix).Matrix.MapRect(reach)).IfNone(reach);
             return SKRect.Union(SKRect.Union(reach, shifted), turned);
         }
     }
 
     // --- [ELEVATION]
 
-    private static readonly SKPaint ClearPaint = new() { IsAntialias = true, BlendMode = SKBlendMode.Clear };
+    private static readonly SKPaint s_clearPaint = new() { IsAntialias = true, BlendMode = SKBlendMode.Clear };
 
     private static Seq<(Shadow Shadow, SKColorF Color)> Shadows(Theme theme, RoleStyle style) =>
         style.Shadows.Choose(shadow => theme.Color(shadow.Color, style).Map(color => (Shadow: shadow, Color: color))).Strict();
@@ -215,7 +215,7 @@ internal static class Painter {
             canvas.Translate(held.Shadow.X, held.Shadow.Y);
             pass.Outlined(layout, frame, held.Shadow.Inside ? -held.Shadow.Spread : held.Shadow.Spread).Iter(spread => {
                 if (!held.Shadow.Inside) spread.Draw(canvas, pass.Cache.Shadowed(held));
-                else spread.Inset(canvas, Shadow.Outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
+                else spread.Inset(canvas, Shadow.s_outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
                     var reach => SKRect.Inflate(frame, reach, reach),
                 }, pass.Cache.Shadowed(held));
             });
@@ -227,7 +227,7 @@ internal static class Painter {
     private static bool Background(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, SKRect frame, Outline shape) {
         RoleStyle style = layout.Style;
         if (pass.Scene.Backdrops.Contains(layout.Path)) {
-            shape.Draw(canvas, ClearPaint);
+            shape.Draw(canvas, s_clearPaint);
             return true;
         }
         Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, frame, index), fill, shape)).Somes().Strict();
@@ -272,7 +272,7 @@ internal static class Painter {
             (Canvas: canvas, Pass: pass, Context: context, Under: under),
             box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
             text: static (held, text) => {
-                if (text.View is View.Text { Edited.IsSome: true }) held.Canvas.DrawRect(SKRect.Create(text.Frame.Size), ClearPaint);
+                if (text.View is View.Text { Edited.IsSome: true }) held.Canvas.DrawRect(SKRect.Create(text.Frame.Size), s_clearPaint);
                 else DrawText(held.Canvas, held.Pass, text, held.Context, held.Under);
             });
 
@@ -286,7 +286,7 @@ internal static class Painter {
                     held.Pass.Cache.Tint(media, glyph.Art, () => held.Context.Color(held.Layout.Style.Text, held.Layout).Map(resolved => held.Layout.Cascade.Theme.Legible(held.Layout.Style, held.Under, resolved, text: false))));
             }),
             image: static (held, image) => Image(held.Canvas, held.Pass, held.Layout, held.Context, image),
-            slot: static (held, _) => held.Canvas.DrawRect(SKRect.Create(held.Layout.Frame.Size), ClearPaint));
+            slot: static (held, _) => held.Canvas.DrawRect(SKRect.Create(held.Layout.Frame.Size), s_clearPaint));
 
     private static void DrawText(SKCanvas canvas, Pass pass, LayoutNode.Text layout, Context context, SKColorF under) =>
         context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, text: true)).Iter(legible => {

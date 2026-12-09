@@ -41,10 +41,10 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [FONTS]
 
-    private readonly AtomHashMap<(float Size, bool Bold), Font> faces = AtomHashMap<(float Size, bool Bold), Font>();
+    private readonly AtomHashMap<(float Size, bool Bold), Font> _faces = AtomHashMap<(float Size, bool Bold), Font>();
 
     public IO<Unit> Digits(Control control) =>
-        IO.lift(() => Optional(control as CommonControl).Iter(common => common.Font = faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => {
+        IO.lift(() => Optional(control as CommonControl).Iter(common => common.Font = _faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => {
             Font.IHandler face = Platform.Instance.Create<Font.IHandler>();
             ((WidgetHandler<NSFont, Font>)face).Control = Conversions.Required(NSFont.MonospacedDigitSystemFontOfSize(common.Font.Size, common.Font.Bold ? NSFontWeight.Bold : NSFontWeight.Regular)).ThrowIfFail();
             return new Font(face);

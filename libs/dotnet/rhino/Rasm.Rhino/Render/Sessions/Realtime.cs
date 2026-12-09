@@ -119,8 +119,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     // --- [STATE]
 
-    private readonly Ref<Option<Owned<RealtimeRun>>> sessions = Ref(Option<Owned<RealtimeRun>>.None);
-    private readonly Atom<Option<DisplayPipelineAttributes>> attributes = Atom(Option<DisplayPipelineAttributes>.None);
+    private readonly Ref<Option<Owned<RealtimeRun>>> _sessions = Ref(Option<Owned<RealtimeRun>>.None);
+    private readonly Atom<Option<DisplayPipelineAttributes>> _attributes = Atom(Option<DisplayPipelineAttributes>.None);
 
     private sealed record RealtimeRun(Ref<RealtimeSession> Session, DefinedChangeFeed Feed);
 
@@ -151,7 +151,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
     public sealed override bool UseFastDraw() => TSelf.Definition.FastDraw;
 
     public sealed override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes) =>
-        attributes.Swap(_ => Some(displayPipelineAttributes));
+        _attributes.Swap(_ => Some(displayPipelineAttributes));
 
     public sealed override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow) =>
         Session.Run(Started(new RealtimeTarget(new Size(w, h), forCapture, renderWindow), doc, view, viewportInfo).Map(static _ => true), failed: false);
@@ -170,13 +170,13 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
         (width, height) = Running.Map(static session => (session.Target.Size.Width, session.Target.Size.Height)).IfNone((0, 0));
 
     private IO<Unit> Started(RealtimeTarget target, RhinoDoc doc, ViewInfo view, ViewportInfo viewport) =>
-        (from opened in Products.Replace(sessions,
+        (from opened in Products.Replace(_sessions,
              from sized in IO.lift(() => target.Window.SetSize(target.Size))
              from added in RenderWindows.AddRequested(target.Window)
              from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
              let passes = MaxPasses
              from attached in Attached
-             from feed in DefinedChangeFeed.Of(doc, view, attributes.Value, TSelf.Definition.Queue with { NotifyChanges = !target.ForCapture }, Wake)
+             from feed in DefinedChangeFeed.Of(doc, view, _attributes.Value, TSelf.Definition.Queue with { NotifyChanges = !target.ForCapture }, Wake)
              select new RealtimeRun(Ref(new RealtimeSession(target, now, Pass: 0, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
          from world in opened.Feed.World
          from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
@@ -194,7 +194,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
         from middleground in Middleground.TraverseM(draw => Subscriptions.Inline<DrawMiddlegroundEventArgs>(handler => OnDrawMiddleground += handler, handler => OnDrawMiddleground -= handler).Attach(args => draw(args.Pipeline))).As()
         select unit;
 
-    private IO<Unit> Closed => Products.Clear(sessions).Scoped();
+    private IO<Unit> Closed => Products.Clear(_sessions).Scoped();
 
     private IO<Unit> Resized(RealtimeTarget target, Func<RealtimeTarget, IO<Unit>> resize) =>
         from sized in IO.lift(() => target.Window.SetSize(target.Size))
@@ -254,7 +254,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     // --- [REPORTS]
 
-    protected Option<RealtimeSession> Running => sessions.Value.Map(static owned => owned.Value.Session.Value);
+    protected Option<RealtimeSession> Running => _sessions.Value.Map(static owned => owned.Value.Session.Value);
 
     protected IO<Unit> FrameRendered(int pass, ViewInfo view) =>
         IO.lift(() => ComputeViewportCrc(view)).Bind(frame => Changed((session, _) => session.Locked ? session : session with { Pass = pass, Frame = Some(frame) }));
@@ -267,7 +267,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     private IO<Unit> Changed(Func<RealtimeSession, Instant, RealtimeSession> change) =>
         from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
-        from swapped in atomicIO(() => sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
+        from swapped in atomicIO(() => _sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
         from redrawn in IO.lift(SignalRedraw)
         select unit;
 }

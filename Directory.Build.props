@@ -47,6 +47,8 @@
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
         <AnalysisLevel>latest-all</AnalysisLevel>
+        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only when it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
         <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
     </PropertyGroup>

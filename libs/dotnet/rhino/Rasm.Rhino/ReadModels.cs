@@ -15,28 +15,28 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     // --- [STATE]
 
-    private readonly Ref<LiveState<TState>> state;
+    private readonly Ref<LiveState<TState>> _state;
 
-    internal LiveModel(TState initial) => state = Ref(new LiveState<TState>(initial, initial, Shown: 0, Stale: false, Revision: 0));
+    internal LiveModel(TState initial) => _state = Ref(new LiveState<TState>(initial, initial, Shown: 0, Stale: false, Revision: 0));
 
-    public TState Value => state.Value.After;
+    public TState Value => _state.Value.After;
 
     public HostEvent<Transition<TState>> Changed =>
-        Subscriptions.Changed(state).DistinctUntilChanged(static _ => unit, static held => held.Revision).Choose(static held => Some(new Transition<TState>(held.Before, held.After)));
+        Subscriptions.Changed(_state).DistinctUntilChanged(static _ => unit, static held => held.Revision).Choose(static held => Some(new Transition<TState>(held.Before, held.After)));
 
     // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read) =>
-        from shown in atomicIO(() => state.Swap(static held => held with { Shown = held.Shown + 1 }))
-        from hidden in Products.Released(() => atomic(() => state.Swap(static held => held with { Shown = held.Shown - 1 })))
+        from shown in atomicIO(() => _state.Swap(static held => held with { Shown = held.Shown + 1 }))
+        from hidden in Products.Released(() => atomic(() => _state.Swap(static held => held with { Shown = held.Shown - 1 })))
         from fresh in when(shown.Stale, read.Bind(Publish)).As()
         select unit;
 
     internal IO<Unit> Refresh(IO<TState> read) =>
-        state.Exchange(static held => held with { Stale = true }).Bind(held => when(held is { Stale: false, Shown: > 0 }, read.Bind(Publish)).As());
+        _state.Exchange(static held => held with { Stale = true }).Bind(held => when(held is { Stale: false, Shown: > 0 }, read.Bind(Publish)).As());
 
     private IO<Unit> Publish(TState next) =>
-        state.Exchange(held => EqualityComparer<TState>.Default.Equals(held.After, next)
+        _state.Exchange(held => EqualityComparer<TState>.Default.Equals(held.After, next)
             ? held with { Stale = false }
             : held with { Before = held.After, After = next, Stale = false, Revision = held.Revision + 1 }).Map(unit);
 }

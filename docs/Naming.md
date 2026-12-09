@@ -14,7 +14,7 @@ Names follow these rules in every language:
 | :-----: | :---------- | :----------------------------------- | :------------------ | :------------------------------ |
 |  [01]   | C#          | Microsoft C# identifier naming       | `dotnet build`      | `IDE1006` from `.editorconfig`  |
 |  [02]   | C, C++, MSL | C++ Core Guidelines NL.10, ISO style | `clang-tidy`        | `readability-identifier-naming` |
-|  [03]   | Objective-C | Google Objective-C Style Guide       | `clang-tidy`        | `google-objc-*`                 |
+|  [03]   | Objective-C | Google Objective-C Style Guide       | `clang-tidy`        | `readability-identifier-naming` |
 |  [04]   | Swift       | Swift API Design Guidelines          | `swift-format lint` | `AlwaysUseLowerCamelCase`       |
 |  [05]   | Python      | PEP 8                                | `ruff check`        | `N`                             |
 |  [06]   | Rust        | RFC 430                              | `cargo check`       | `nonstandard_style`             |
@@ -46,13 +46,11 @@ C, C++, and MSL use the casing of the C++ and Metal standard libraries (`vector`
 
 ## [04]-[OBJECTIVE_C]
 
-Objective-C takes these forms, and C++ inside an Objective-C++ file follows `[03]`:
-- `PascalCase` with a prefix of 3 or more capitals: classes, protocols, and global constants (`<PFX>Window`)
-- `PascalCase`: file-local C functions (`ApplyPreferences`)
-- `camelCase`: methods, properties, and locals (`setLicenseProgress:`)
-- `_camelCase`: instance variables, `g` prefix for file-scope variables (`gLicenseProgress`)
-- `k` prefix: file-scope constants (`kAlertTimeout`)
-- C functions exported to another language take the C interface form of `[03]`
+Objective-C declarations take these forms, and C and C++ code in an Objective-C file follows `[03]`:
+- `PascalCase` with a prefix of 3 or more capitals: classes and protocols (`<PFX>Window`)
+- `camelCase`: methods and properties (`setLicenseProgress:`)
+- `_camelCase`: instance variables (`_licenseProgress`)
+- Google's `google-objc-*` naming checks stay off, as they flag C++ and exported C functions inside Objective-C++ files
 
 ## [05]-[SWIFT]
 

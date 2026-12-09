@@ -49,7 +49,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     // --- [STATE]
 
-    private static readonly Seq<View> Gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(
+    private static readonly Seq<View> s_gridlines = toSeq(PhysicalAxis.Items).Bind(static along => Seq<View>(
         new View.Mark(new Figure.Grid(along) { Major = false }) { Role = StyleRole.GridFine },
         new View.Mark(new Figure.Grid(along)) { Role = StyleRole.Grid }));
 
@@ -95,7 +95,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
                     Marquee = Marquee,
                     Snaps = Snaps,
                     Handle = (key, at) => faces[key] with { At = at },
-                }.Drawn(View, Gridlines + groups.Map<View>(static group => Framed(group.Group, group.Box)) + Wires.Choose(wire => Connection(wire, slots))) with {
+                }.Drawn(View, s_gridlines + groups.Map<View>(static group => Framed(group.Group, group.Box)) + Wires.Choose(wire => Connection(wire, slots))) with {
                     Drop = Wired.Map(wired => new Drop((transfer, _, _) => Detached(transfer, slots, wired))),
                 },
             ]) {

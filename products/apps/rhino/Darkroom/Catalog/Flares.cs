@@ -51,7 +51,7 @@ internal sealed record LensFlare(
     Seq<RampStop> RingColors, ShortSideLength RingRadius, ShortSideLength RingWidth, ShortSideLength RingSoftness, float RingMagnification,
     Seq<RampStop> GhostColors, ShortSideLength GhostSize, int GhostCount, float GhostFirst, float GhostLast, float GhostVariation, float GhostSoftness,
     Iris Aperture, float Fringe, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<LensFlare> {
-    private static readonly ShortSideLength SourceRadius = ShortSideLength.Create(0.2f * 0.3f / 2f * ReferenceFrame.GreaterSide);
+    private static readonly ShortSideLength s_sourceRadius = ShortSideLength.Create(0.2f * 0.3f / 2f * ReferenceFrame.GreaterSide);
 
     public Option<float> Hotspot { get; init; }
     public Option<float> Starburst { get; init; }
@@ -60,14 +60,14 @@ internal sealed record LensFlare(
     public Option<float> Ghosts { get; init; }
 
     public static LensFlare Default { get; } = new(
-        FlareSource.Default with { Position = new(0.3f, 1f - 0.6f) }, Presets.White, SourceRadius, ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide),
+        FlareSource.Default with { Position = new(0.3f, 1f - 0.6f) }, Presets.White, s_sourceRadius, ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide),
         Presets.White, ShortSideLength.Create(0.5f),
         new NoiseBasis.Perlin(PerlinNoise.Create(
             NoiseDimensions.Three, Octaves.Create(NoiseBasis.Perlin.Default.Noise.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Noise.Octaves.Lacunarity), 0f, Fractal.Fbm, 0f, 1f)),
         30f, 3f, 0f, Hold.MinValue,
         Presets.White, ShortSideLength.Create(0.972f / 2f * ReferenceFrame.GreaterSide), ShortSideLength.Create(0.004f * ReferenceFrame.GreaterSide), Angle.Zero,
         Presets.White, ShortSideLength.Create(1f / 2.1f), ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0f,
-        Presets.White, SourceRadius, 5, 0.6f, -1f, 0.5f, 0.3f, Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d), 0f, GeneratedLayer.Added, 0, Timing.Default) {
+        Presets.White, s_sourceRadius, 5, 0.6f, -1f, 0.5f, 0.3f, Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d), 0f, GeneratedLayer.Added, 0, Timing.Default) {
         Hotspot = 0f, Starburst = 0f, Bar = 0f, Ring = 0f, Ghosts = 0f,
     };
 

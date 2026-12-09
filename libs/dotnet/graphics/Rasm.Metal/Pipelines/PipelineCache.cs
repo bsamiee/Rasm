@@ -35,7 +35,7 @@ internal abstract partial record TextureBinding {
 internal sealed record Binding(int Offset, TextureBinding Source);
 
 internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
-    internal static readonly int Span = Unsafe.SizeOf<StepHeader>();
+    internal static readonly int s_span = Unsafe.SizeOf<StepHeader>();
 
     internal static Parameters Empty { get; } = new([], []);
 
@@ -48,26 +48,26 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
             return new TableTexture { Handle = (ulong)tables.Count };
         });
         ImmutableArray<byte> bytes = [.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))];
-        return new Parameters(bytes, Slots<T>.Offsets
+        return new Parameters(bytes, Slots<T>.s_offsets
             .Map(offset => (Offset: offset, Handle: BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset..))))
             .Filter(static slot => slot.Handle is not 0)
             .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
     }
 
     internal Parameters Record(Parameters content) =>
-        (Aligned(Span), content.Aligned(Span)) switch {
+        (Aligned(s_span), content.Aligned(s_span)) switch {
             var (at, body) => new Parameters(
-                at.Bytes.AddRange(Of(new StepHeader { Stride = (uint)(Span + body.Bytes.Length) }).Bytes).AddRange(body.Bytes),
-                at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
+                at.Bytes.AddRange(Of(new StepHeader { Stride = (uint)(s_span + body.Bytes.Length) }).Bytes).AddRange(body.Bytes),
+                at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + s_span })),
         };
 
-    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(Span));
+    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(s_span));
 
     private Parameters Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
 
     private static class Slots<T> where T : unmanaged {
-        internal static readonly Seq<int> Offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
+        internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
 
         private static int Offset(FieldInfo[] path) {
             object boxed = default(T);
@@ -98,18 +98,18 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string StepFunction = "next_step";
     private const int PipelineCapacity = 256;
 
-    private readonly AtomHashMap<Assembly, Fin<IMTLLibrary>> libraries = AtomHashMap<Assembly, Fin<IMTLLibrary>>();
-    private readonly IScopedCache<Seq<string>, IMTLComputePipelineState> runs =
+    private readonly AtomHashMap<Assembly, Fin<IMTLLibrary>> _libraries = AtomHashMap<Assembly, Fin<IMTLLibrary>>();
+    private readonly IScopedCache<Seq<string>, IMTLComputePipelineState> _runs =
         new ConcurrentLruBuilder<Seq<string>, IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private readonly IScopedCache<(Assembly Library, string Entry), IMTLComputePipelineState> kernels =
+    private readonly IScopedCache<(Assembly Library, string Entry), IMTLComputePipelineState> _kernels =
         new ConcurrentLruBuilder<(Assembly Library, string Entry), IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions) => use(IO.lift(() => Cached(runs, functions, () => Stitched(functions))));
+    internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions) => use(IO.lift(() => Cached(_runs, functions, () => Stitched(functions))));
 
     internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) =>
-        use(IO.lift(() => Cached(kernels, (library, entry), () =>
+        use(IO.lift(() => Cached(_kernels, (library, entry), () =>
             from function in Function(library, entry)
             from pipeline in Refused(device.CreateComputePipelineState(function, out NSError error), error, entry)
             select pipeline)));
@@ -165,7 +165,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [LIBRARIES]
 
     private Fin<IMTLLibrary> Library(Assembly assembly) =>
-        libraries.FindOrAdd(assembly, () =>
+        _libraries.FindOrAdd(assembly, () =>
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
@@ -188,11 +188,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        runs.Clear();
-        kernels.Clear();
-        foreach (Fin<IMTLLibrary> library in libraries.Values)
+        _runs.Clear();
+        _kernels.Clear();
+        foreach (Fin<IMTLLibrary> library in _libraries.Values)
             library.IfSucc(static loaded => loaded.Dispose());
-        libraries.Clear();
+        _libraries.Clear();
     }
 }
 
@@ -262,7 +262,7 @@ internal static class ShaderCalls {
                 Peak = (float)aces.Rendering.Peak.Nits.ToDouble(),
             } switch {
                 var rendering => new AcesParameters {
-                    Inverted = aces.Inverted.Flag, Rendering = rendering, Tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<AcesTables>(rendering), [], AcesColumns))),
+                    Inverted = aces.Inverted.Flag, Rendering = rendering, Tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<AcesTables>(rendering), [], s_acesColumns))),
                 },
             }).Called(Named(aces))],
             eetf: static (_, eetf) => [Parameters.Of(new EetfParameters {
@@ -502,12 +502,12 @@ internal static class ShaderCalls {
 
     // --- [TABLES]
 
-    private static readonly ConditionalWeakTable<ColorRamp, PixelPass> Ramps = [];
-    private static readonly PixelExtent Texel = PixelExtent.Validated(1, 1).ThrowIfFail();
-    private static readonly PixelExtent AcesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
+    private static readonly ConditionalWeakTable<ColorRamp, PixelPass> s_ramps = [];
+    private static readonly PixelExtent s_texel = PixelExtent.Validated(1, 1).ThrowIfFail();
+    private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
 
     internal static PixelPass Lit(SignalLight light) =>
-        new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<SignalColor>(new SignalColor { Color = new Vector4(light.Linear.AsVector3(), 1f) }), [], Texel), light.Encoding);
+        new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<SignalColor>(new SignalColor { Color = new Vector4(light.Linear.AsVector3(), 1f) }), [], s_texel), light.Encoding);
 
     internal static Seq<PixelPass> Lights(ImageFilter filter) =>
         filter.Switch(
@@ -537,7 +537,7 @@ internal static class ShaderCalls {
         new([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
     private static PixelPass Colors(ColorRamp ramp) =>
-        Ramps.GetValue(ramp, static held =>
+        s_ramps.GetValue(ramp, static held =>
             PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(static PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
 
     private static TextureBinding.Texels Zones(Seq<ToneZone> zones) =>

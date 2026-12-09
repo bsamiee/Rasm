@@ -8,15 +8,15 @@ namespace Rasm.Rhino;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Owned<T> {
-    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, this.owner) = (value, scope, owner);
+    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, this._owner) = (value, scope, owner);
 
-    private readonly Resources owner;
+    private readonly Resources _owner;
 
     public T Value { get; }
 
     public EnvIO Scope { get; }
 
-    public IO<Unit> Release => IO.liftVAsync(environment => owner.Release(this).RunAsync(environment));
+    public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -65,21 +65,21 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
 }
 
 public sealed class MotionHandle {
-    private readonly Motion motion;
+    private readonly Motion _motion;
 
-    internal MotionHandle(Motion motion, ForkIO<Unit> consumer) => (this.motion, Completed) = (motion, consumer.Await);
+    internal MotionHandle(Motion motion, ForkIO<Unit> consumer) => (this._motion, Completed) = (motion, consumer.Await);
 
     public IO<Unit> Completed { get; }
 
     public IO<Unit> Pause() =>
-        motion.Transition(static state => state.Phase is Phase.Running ? state with { Phase = new Phase.Paused(), Last = None } : state)
+        _motion.Transition(static state => state.Phase is Phase.Running ? state with { Phase = new Phase.Paused(), Last = None } : state)
             .Bind(static moved => IO.lift(() => (moved.Prior.Phase as Phase.Running)?.Source.Dispose())).Uninterruptible();
 
     public IO<Unit> Resume() =>
         from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-        from moved in motion.Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
+        from moved in _motion.Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
         from started in moved.Prior.Phase.Switch(
-            (Motion: motion, Scope: scope),
+            (Motion: _motion, Scope: scope),
             running: static (state, _) => IO.lift(state.Scope.Dispose),
             paused: static (state, _) => state.Motion.Frames(state.Motion.Ticks.Sink).Scoped(state.Scope)
                 .Catch(error => state.Motion.Halt() >> IO.fail<Unit>(error)).As(),
@@ -87,12 +87,12 @@ public sealed class MotionHandle {
         select unit;
 
     public IO<Unit> Retarget(CameraPose goal) =>
-        motion.Transition(state => state.Phase is Phase.Stopped
+        _motion.Transition(state => state.Phase is Phase.Stopped
                 ? state
                 : state with { To = goal, Start = state.Clock, Viewports = state.Viewports.Map(static leg => leg with { From = leg.Shown }).Strict() })
             .Bind(static moved => when(moved.Prior.Phase is Phase.Stopped, IO.fail<Unit>(Errors.Cancelled)).As());
 
-    public IO<Unit> Stop() => motion.Halt();
+    public IO<Unit> Stop() => _motion.Halt();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

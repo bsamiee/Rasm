@@ -30,15 +30,15 @@ internal sealed partial class PackageUse {
 
 [RegularUnion]
 internal abstract partial record QueueTarget {
-    private static readonly NamePart JobsPart = NamePart.Create("jobs");
+    private static readonly NamePart s_jobsPart = NamePart.Create("jobs");
 
     public bool RendersHere => this is Local || Quits;
     public bool Quits => this is Packaged { Use.Quits: true };
 
     public static OutputFolder Jobs(OutputFolder folder) =>
         folder.Switch<OutputFolder>(
-            absolute: static absolute => new OutputFolder.Absolute(Path.Join(absolute.Folder, JobsPart)),
-            besideDocument: static beside => new OutputFolder.BesideDocument(beside.Segments.Add(JobsPart)));
+            absolute: static absolute => new OutputFolder.Absolute(Path.Join(absolute.Folder, s_jobsPart)),
+            besideDocument: static beside => new OutputFolder.BesideDocument(beside.Segments.Add(s_jobsPart)));
 
     public sealed record Local() : QueueTarget;
     public sealed record Packaged(OutputFolder Folder, Stem Stem, PackageUse Use) : QueueTarget;
@@ -61,10 +61,10 @@ internal static partial class Dispatch {
 
     // --- [REGISTRATION]
 
-    private static readonly CommandDefinition<CommandInput.Run> Queued = new("DarkroomQueue", new CommandInput.Run(static (doc, _, _) => Edited(doc)));
-    private static readonly CommandDefinition<CommandInput.Run> RenderJob = new("DarkroomRenderJob", new CommandInput.Run(static (_, _, _) => Job));
+    private static readonly CommandDefinition<CommandInput.Run> s_queued = new("DarkroomQueue", new CommandInput.Run(static (doc, _, _) => Edited(doc)));
+    private static readonly CommandDefinition<CommandInput.Run> s_renderJob = new("DarkroomRenderJob", new CommandInput.Run(static (_, _, _) => Job));
 
-    public static Seq<PlugInCommand> Commands { get; } = [Queued, RenderJob];
+    public static Seq<PlugInCommand> Commands { get; } = [s_queued, s_renderJob];
 
     public static IO<Unit> Load =>
         IO.lift(static () => Session.Start((
@@ -209,7 +209,7 @@ internal static partial class Dispatch {
         ProcessEnvironment.Inject(variables, Some(Session.Activities.Name));
         return new ProcessStartInfo("open", [
             "-n", "-g", "-a", RhinoApp.GetInstallDirectory().FullName,
-            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{RenderJob.EnglishName}",
+            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", "-nosplash", $"-runscript=_{s_renderJob.EnglishName}",
         ]) { UseShellExecute = false };
     }
 
@@ -242,7 +242,7 @@ internal static partial class Dispatch {
 
     private static IO<Unit> Launched(IO<Unit> run) =>
         (Products.Released(Quit.OnUiThread()) >> run.Catch(static error =>
-            IO.lift(() => Session.Failed(error, RenderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket();
+            IO.lift(() => Session.Failed(error, s_renderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket();
 
     internal static IO<Unit> Relaunched(QueueContext context, Relaunch relaunch) =>
         from delayed in IO.yieldFor(relaunch.Checkpoint.Delay.ToTimeSpan())

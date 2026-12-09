@@ -124,10 +124,10 @@ internal sealed record LevelPicks(PixelExtent Extent, int Count) : GraphPass {
 }
 
 internal sealed record OccupiedMeans(int Count) : GraphPass {
-    private readonly PixelExtent strip = PixelExtent.Validated(Count, 1).ThrowIfFail();
+    private readonly PixelExtent _strip = PixelExtent.Validated(Count, 1).ThrowIfFail();
 
-    internal override Seq<TensorImage> Feeds => [new TensorImage(strip, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(strip, 4)];
+    internal override Seq<TensorImage> Feeds => [new TensorImage(_strip, 4)];
+    internal override Seq<TensorImage> Targets => [new TensorImage(_strip, 4)];
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         MPSGraphTensor means = graph.Shape(graph.Colors(feeds[0]), [Count, 3]);
@@ -196,14 +196,14 @@ internal static class Sorting {
         internal MPSGraphTensor Covered(MPSGraphTensor valid) => graph.Sum(graph.As(valid, MPSDataType.Int32), 0);
 
         internal MPSGraphTensor RankIndex(MPSGraphTensor total, MPSGraphTensor ranks, bool nearestRank) {
-            const int fractionBits = 23;
-            const int exponentBits = 8;
-            const int bias = (1 << (exponentBits - 1)) - 1;
-            const int leadingBit = 1 << fractionBits;
+            const int FractionBits = 23;
+            const int ExponentBits = 8;
+            const int Bias = (1 << (ExponentBits - 1)) - 1;
+            const int LeadingBit = 1 << FractionBits;
             MPSGraphTensor bits = graph.ReinterpretCast(ranks, MPSDataType.Int32, name: null);
-            MPSGraphTensor exponent = graph.BitwiseAnd(graph.BitwiseRightShift(bits, graph.Int(fractionBits), name: null), graph.Int((1 << exponentBits) - 1), name: null);
-            MPSGraphTensor significand = graph.BitwiseOr(graph.BitwiseAnd(bits, graph.Int(leadingBit - 1), name: null), graph.Int(leadingBit), name: null);
-            MPSGraphTensor shift = graph.Min(graph.Sub(graph.Int(bias + fractionBits), exponent), graph.Int((sizeof(long) * 8) - 1));
+            MPSGraphTensor exponent = graph.BitwiseAnd(graph.BitwiseRightShift(bits, graph.Int(FractionBits), name: null), graph.Int((1 << ExponentBits) - 1), name: null);
+            MPSGraphTensor significand = graph.BitwiseOr(graph.BitwiseAnd(bits, graph.Int(LeadingBit - 1), name: null), graph.Int(LeadingBit), name: null);
+            MPSGraphTensor shift = graph.Min(graph.Sub(graph.Int(Bias + FractionBits), exponent), graph.Int((sizeof(long) * 8) - 1));
             MPSGraphTensor product = graph.Mul(graph.As(total, MPSDataType.Int64), graph.As(significand, MPSDataType.Int64));
             MPSGraphTensor numerator = nearestRank ? graph.Max(graph.Sub(product, graph.Constant(1d, MPSDataType.Int64)), graph.Constant(0d, MPSDataType.Int64)) : product;
             return graph.As(graph.BitwiseRightShift(numerator, graph.As(shift, MPSDataType.Int64), name: null), MPSDataType.Int32);

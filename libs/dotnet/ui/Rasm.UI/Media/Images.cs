@@ -24,21 +24,21 @@ public sealed partial class ImageFit {
 
 [SmartEnum]
 public sealed partial class ImageRendering {
-    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
-    private static readonly SKSamplingOptions Nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
-    private static readonly SKSamplingOptions Anisotropy = new(maxAniso: 16);
+    private static readonly SKSamplingOptions s_smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    private static readonly SKSamplingOptions s_nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
+    private static readonly SKSamplingOptions s_anisotropy = new(maxAniso: 16);
 
-    public static readonly ImageRendering Auto = new(Smooth, Smooth);
-    public static readonly ImageRendering HighQuality = new(new SKSamplingOptions(SKCubicResampler.Mitchell), Smooth);
-    public static readonly ImageRendering CrispEdges = new(Nearest, Nearest);
-    public static readonly ImageRendering Pixelated = new(Nearest, Smooth);
-    public static readonly ImageRendering Sharp = new(Smooth, new SKSamplingOptions(SKCubicResampler.CatmullRom));
-    public static readonly ImageRendering Anisotropic = new(Anisotropy, Anisotropy);
+    public static readonly ImageRendering Auto = new(s_smooth, s_smooth);
+    public static readonly ImageRendering HighQuality = new(new SKSamplingOptions(SKCubicResampler.Mitchell), s_smooth);
+    public static readonly ImageRendering CrispEdges = new(s_nearest, s_nearest);
+    public static readonly ImageRendering Pixelated = new(s_nearest, s_smooth);
+    public static readonly ImageRendering Sharp = new(s_smooth, new SKSamplingOptions(SKCubicResampler.CatmullRom));
+    public static readonly ImageRendering Anisotropic = new(s_anisotropy, s_anisotropy);
 
-    private readonly SKSamplingOptions magnified;
-    private readonly SKSamplingOptions minified;
+    private readonly SKSamplingOptions _magnified;
+    private readonly SKSamplingOptions _minified;
 
-    internal SKSamplingOptions Sampling(float density) => density > 1f ? magnified : minified;
+    internal SKSamplingOptions Sampling(float density) => density > 1f ? _magnified : _minified;
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

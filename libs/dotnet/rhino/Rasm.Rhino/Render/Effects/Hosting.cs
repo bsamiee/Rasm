@@ -28,15 +28,15 @@ public sealed record EffectDefinition<TState>(TState Default, [property: Support
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PipelineProgress(PostEffectPipeline pipeline) : IProgress<int>, IDisposable {
-    private readonly Lock gate = new();
-    private Option<IProgress<int>> open = Some<IProgress<int>>(pipeline);
+    private readonly Lock _gate = new();
+    private Option<IProgress<int>> _open = Some<IProgress<int>>(pipeline);
 
     public void Report(int value) {
-        lock (gate) open.Iter(host => host.Report(value));
+        lock (_gate) _open.Iter(host => host.Report(value));
     }
 
     public void Dispose() {
-        lock (gate) open = None;
+        lock (_gate) _open = None;
     }
 }
 
@@ -45,27 +45,27 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     // --- [STATE]
 
-    private readonly Atom<TState> held = Atom(TSelf.Definition.Default);
+    private readonly Atom<TState> _held = Atom(TSelf.Definition.Default);
 
     protected DefinedEffect() =>
         EffectList.Held(this,
-            text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, held.Value)),
-            text => TSelf.Definition.CanSynchronize(held.Value) && EffectList.Decoded<TState>(text).Exists(TSelf.Definition.CanSynchronize));
+            text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, _held.Value)),
+            text => TSelf.Definition.CanSynchronize(_held.Value) && EffectList.Decoded<TState>(text).Exists(TSelf.Definition.CanSynchronize));
 
     // --- [EXECUTION]
 
-    private static readonly ConcurrentDictionary<Guid, Unit> Refusals = new();
+    private static readonly ConcurrentDictionary<Guid, Unit> s_refusals = new();
 
-    public sealed override Guid[] RequiredChannels => Channels.Required(TSelf.Definition.Channels(held.Value));
+    public sealed override Guid[] RequiredChannels => Channels.Required(TSelf.Definition.Channels(_held.Value));
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline) =>
-        base.CanExecute(pipeline) && TSelf.Definition.Runs(held.Value)
+        base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
         && ((pipeline.GPUAllowed && OperatingSystem.IsMacOSVersionAtLeast(27))
-            || (Refusals.TryAdd(pipeline.RenderingId, unit)
+            || (s_refusals.TryAdd(pipeline.RenderingId, unit)
                 && Session.Run(IO.fail<bool>(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed, pipeline.RenderingId))), failed: false)));
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) =>
-        Session.Run(EncodeFrame(pipeline, rect, held.Value).Map(static _ => true), failed: false);
+        Session.Run(EncodeFrame(pipeline, rect, _held.Value).Map(static _ => true), failed: false);
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state) =>
@@ -103,7 +103,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool GetParam(string param, ref object v) {
         bool found = string.Equals(param, EffectList.StateKey, StringComparison.Ordinal);
-        v = found ? EffectList.Encoded(held.Value) : v;
+        v = found ? EffectList.Encoded(_held.Value) : v;
         return found;
     }
 
@@ -119,19 +119,19 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     public sealed override bool ReadState(PostEffectState state) =>
         Session.Run(
             Conversions.Present(state.TryGetValue(EffectList.StateKey, out string text), text)
-                .Traverse(stored => IO.lift(EffectList.Decoded<TState>(stored)).Bind(read => writeIO(held, read))).As().Map(static _ => true),
+                .Traverse(stored => IO.lift(EffectList.Decoded<TState>(stored)).Bind(read => writeIO(_held, read))).As().Map(static _ => true),
             failed: false);
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
-        return Session.Run(Products.Accepted(() => target.SetValue(EffectList.StateKey, EffectList.Encoded(held.Value))).Map(static _ => true), failed: false);
+        return Session.Run(Products.Accepted(() => target.SetValue(EffectList.StateKey, EffectList.Encoded(_held.Value))).Map(static _ => true), failed: false);
     }
 
     public sealed override void ResetToFactoryDefaults() => Session.Run(Changing(IO.pure(TSelf.Definition.Default)));
 
     private IO<Unit> Changing(IO<TState> next) =>
         IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program))
-        >> next.Bind(state => writeIO(held, state)).Bind(_ => IO.lift(Changed)).Finally(IO.lift(EndChange));
+        >> next.Bind(state => writeIO(_held, state)).Bind(_ => IO.lift(Changed)).Finally(IO.lift(EndChange));
 
     // --- [UI]
 

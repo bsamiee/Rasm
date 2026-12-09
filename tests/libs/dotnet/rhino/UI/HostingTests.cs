@@ -12,16 +12,16 @@ namespace Rasm.Rhino.Tests.UI;
 
 [Guid("8834DD43-252B-496A-B9A2-41826959FF19")]
 public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(document), IDefined<View.Panel> {
-    private static readonly Atom<int> Built = Atom(0);
+    private static readonly Atom<int> s_built = Atom(0);
 
-    public static int Opened => Built.Value;
+    public static int Opened => s_built.Value;
 
     public static View.Panel Definition { get; } = new() {
         Identity = typeof(ProbePanel),
         Caption = "Probe",
         Store = new ViewStore {
             Redraw = Some<RedrawPolicy>(new RedrawPolicy.Silent()),
-            Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(static _ => IO.lift(static () => Built.Swap(static count => count + 1)).Map(static _ => new BindingGroup([]))),
+            Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(static _ => IO.lift(static () => s_built.Swap(static count => count + 1)).Map(static _ => new BindingGroup([]))),
         },
     };
 }

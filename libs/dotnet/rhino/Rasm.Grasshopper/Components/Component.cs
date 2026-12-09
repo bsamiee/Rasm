@@ -49,7 +49,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [IDENTITY]
 
-    private Option<(Ports<TSelf> Ports, Func<IDataAccess, Fin<Unit>> Solve)> declared;
+    private Option<(Ports<TSelf> Ports, Func<IDataAccess, Fin<Unit>> Solve)> _declared;
 
     protected Component()
         : base(TSelf.DeclaredNomen switch {
@@ -59,20 +59,20 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     protected Component(GrasshopperIO.IReader reader) : base(reader) {
         AddOutputs(new OutputAdder(this));
-        declared.Iter(held => held.Ports.Restore(reader));
+        _declared.Iter(held => held.Ports.Restore(reader));
     }
 
     public Guid CustomIoId => DataTypes.IoId(typeof(TSelf));
 
-    public IEnumerable<Guid> SupportedPins => declared.ToSeq().Bind(static held => toSeq(held.Ports.SupportedPins));
+    public IEnumerable<Guid> SupportedPins => _declared.ToSeq().Bind(static held => toSeq(held.Ports.SupportedPins));
 
     // --- [TOPOLOGY]
 
-    protected sealed override void AddInputs(ModularInputAdder inputs) => declared = Declared();
+    protected sealed override void AddInputs(ModularInputAdder inputs) => _declared = Declared();
 
     protected sealed override void AddOutputs(ModularOutputAdder outputs) { }
 
-    public sealed override void VariableParameterMaintenance() => declared = declared || Some(Declared());
+    public sealed override void VariableParameterMaintenance() => _declared = _declared || Some(Declared());
 
     private (Ports<TSelf> Ports, Func<IDataAccess, Fin<Unit>> Solve) Declared() =>
         new Ports<TSelf>((TSelf)this) switch {
@@ -81,7 +81,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [SOLUTION]
 
-    protected sealed override void Process(IDataAccess access) => declared.Iter(held => ignore(held.Solve(access).IfFail(error => Reported(access, error))));
+    protected sealed override void Process(IDataAccess access) => _declared.Iter(held => ignore(held.Solve(access).IfFail(error => Reported(access, error))));
 
     private static Unit Reported(IDataAccess access, Error error) {
         Seq<Error> leaves = toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Strict();
@@ -91,7 +91,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [DISPLAY]
 
-    private Seq<IWidgetDisplay> Widgets => declared.ToSeq().Bind(static held => held.Ports.Widgets);
+    private Seq<IWidgetDisplay> Widgets => _declared.ToSeq().Bind(static held => held.Ports.Widgets);
 
     public sealed override bool DisplayCapable => base.DisplayCapable || !Widgets.IsEmpty;
 
@@ -136,7 +136,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
-        Seq<BarItem> rows = declared.ToSeq().Bind(static held => held.Ports.Rows).Choose(static row => row()).Strict();
+        Seq<BarItem> rows = _declared.ToSeq().Bind(static held => held.Ports.Rows).Choose(static row => row()).Strict();
         if (!rows.IsEmpty) {
             using IDisposable category = panel.BeginCategory(Nomen.Name);
             rows.Iter(row => panel.AddBar(drawCategoryLabels: false, row));
@@ -149,17 +149,17 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     // --- [STATE]
 
     private const byte RoundTripDigits = 17;
-    private readonly PortSide inputs;
-    private readonly PortSide outputs;
-    private Seq<IParameter> restored;
-    private Seq<Func<TSelf, IO<Unit>>> attachments;
-    private Option<EnvIO> attachment;
+    private readonly PortSide _inputs;
+    private readonly PortSide _outputs;
+    private Seq<IParameter> _restored;
+    private Seq<Func<TSelf, IO<Unit>>> _attachments;
+    private Option<EnvIO> _attachment;
 
     internal Ports(TSelf owner) {
         Owner = owner;
         ModularInputAdder input = new(new InputAdder(owner));
         ModularOutputAdder output = new(new OutputAdder(owner));
-        inputs = new PortSide(
+        _inputs = new PortSide(
             "InputVisibleList",
             toSeq(owner.Parameters.Inputs).Strict(),
             () => owner.ModularInputs,
@@ -171,7 +171,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
                 None: () => input.RegularAdder.Add(parameter, requirement)),
             parameter => owner.Parameters.RemoveInput(parameter, undo: null),
             owner.Parameters.IndexOfInput);
-        outputs = new PortSide(
+        _outputs = new PortSide(
             "OutputVisibleList",
             toSeq(owner.Parameters.Outputs).Strict(),
             () => owner.ModularOutputs,
@@ -183,7 +183,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
                 None: () => output.RegularAdder.Add(parameter)),
             parameter => owner.Parameters.RemoveOutput(parameter, undo: null),
             owner.Parameters.IndexOfOutput);
-        restored = inputs.Saved + outputs.Saved;
+        _restored = _inputs.Saved + _outputs.Saved;
         owner.DocumentChanged += (_, args) => Reattached(Optional(args.NewDocument));
     }
 
@@ -197,13 +197,13 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     internal Func<IDataAccess, Fin<Unit>> Define() {
         Func<IDataAccess, Fin<Unit>> solve = TSelf.Define(this);
-        Seq(inputs, outputs).Iter(side => restored.Filter(orphan => side.IndexOf(orphan) >= 0).Strict().Iter(side.Remove));
-        restored = [];
+        Seq(_inputs, _outputs).Iter(side => _restored.Filter(orphan => side.IndexOf(orphan) >= 0).Strict().Iter(side.Remove));
+        _restored = [];
         return solve;
     }
 
     internal Unit Restore(GrasshopperIO.IReader reader) =>
-        Seq(inputs, outputs).Filter(side => reader.HasItem(side.VisibleKey)).Iter(side =>
+        Seq(_inputs, _outputs).Filter(side => reader.HasItem(side.VisibleKey)).Iter(side =>
             side.Saved.Zip(toSeq(reader.BooleanArray(side.VisibleKey))).Iter(saved => {
                 ModularList parameters = side.Parameters();
                 if (saved.Second) parameters.Show(parameters.IndexOf(saved.First));
@@ -216,7 +216,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
 
     public Func<IDataAccess, Fin<T>> Item<T>(Parameter parameter) where T : notnull =>
-        Read(Bound(parameter, inputs, Access.Item, Requirement.MustExist, static held => held, None), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
+        Read(Bound(parameter, _inputs, Access.Item, Requirement.MustExist, static held => held, None), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
 
     public Func<IDataAccess, Fin<Pear<T>>> Pear<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull =>
         Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetPear(at, out Pear<T> pear), pear));
@@ -243,10 +243,10 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     private Func<IDataAccess, Fin<TOut>> Read<TOut>(IParameter bound, Func<IDataAccess, int, Fin<TOut>> get) =>
-        access => get(access, inputs.IndexOf(bound));
+        access => get(access, _inputs.IndexOf(bound));
 
     private Parameter<T> Input<T>(Parameter<T> declared, Access access, Requirement requirement, Option<T> initial, Option<Modularity> modularity) where T : notnull =>
-        Bound(declared, inputs, access, requirement, held => initial.Fold(held, static (seeded, value) => seeded.Set(value)), modularity.Filter(_ => requirement is Requirement.MayBeMissing || initial.IsSome));
+        Bound(declared, _inputs, access, requirement, held => initial.Fold(held, static (seeded, value) => seeded.Set(value)), modularity.Filter(_ => requirement is Requirement.MayBeMissing || initial.IsSome));
 
     private static Fin<T> Present<T>(IDataAccess access, int at, bool present, T value) =>
         present ? value : Fault.Of(RhinoReason.Missing, access.NameIn(at));
@@ -272,22 +272,22 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     private Func<IDataAccess, TValue, Unit> Write<T, TValue>(Parameter<T> declared, Access access, Option<Modularity> modularity, Action<IDataAccess, int, TValue> set) where T : notnull {
-        Parameter<T> bound = Bound(declared, outputs, access, declared.Requirement, static held => held, modularity);
-        return fun((IDataAccess data, TValue value) => set(data, outputs.IndexOf(bound), value));
+        Parameter<T> bound = Bound(declared, _outputs, access, declared.Requirement, static held => held, modularity);
+        return fun((IDataAccess data, TValue value) => set(data, _outputs.IndexOf(bound), value));
     }
 
     // --- [BINDING]
 
     private TParameter Bound<TParameter>(TParameter declared, PortSide side, Access access, Requirement requirement, Func<TParameter, IParameter> seeded, Option<Modularity> modularity)
         where TParameter : AbstractParameter {
-        Seq<TParameter> candidates = toSeq(restored.OfType<TParameter>()).Filter(held => held.GetType() == declared.GetType() && side.IndexOf(held) >= 0).Strict();
+        Seq<TParameter> candidates = toSeq(_restored.OfType<TParameter>()).Filter(held => held.GetType() == declared.GetType() && side.IndexOf(held) >= 0).Strict();
         Option<TParameter> matched = candidates.Find(held => string.Equals(held.UserName, declared.UserName, StringComparison.Ordinal))
             || candidates.Find(held => string.Equals(held.Nomen.Name, declared.Nomen.Name, StringComparison.Ordinal));
         TParameter bound = matched.IfNone(() => {
             side.Add(seeded(declared), requirement, modularity);
             return declared;
         });
-        restored = restored.Filter(held => !ReferenceEquals(held, bound)).Strict();
+        _restored = _restored.Filter(held => !ReferenceEquals(held, bound)).Strict();
         bound.OverrideAccess(access, expire: false);
         bound.Requirement = requirement;
         return bound;
@@ -298,12 +298,12 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     internal Seq<IWidgetDisplay> Widgets { get; private set; }
 
     public WidgetInput<TState> WidgetInput<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
-        WidgetInputs.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
+        WidgetInputs.Of(Bound(parameter, _inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
 
     public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
         Func<WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)
         where TState : notnull {
-        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, widgetInputs, inputs.IndexOf);
+        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, widgetInputs, _inputs.IndexOf);
         Widgets = Widgets.Add(instances);
         Attached(_ => instances.Attached);
         ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(KnobState)));
@@ -395,13 +395,13 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     // --- [LIFECYCLE]
 
     public Unit Attached(Func<TSelf, IO<Unit>> acquire) {
-        attachments = attachments.Add(acquire);
+        _attachments = _attachments.Add(acquire);
         return unit;
     }
 
     private Unit Reattached(Option<Document> document) {
-        attachment.Iter(static scope => scope.Dispose());
-        attachment = attachments.IsEmpty ? None : document.Map(static _ => EnvIO.New(token: CancellationToken.None));
-        return attachment.Iter(scope => Session.Run(IO.liftVAsync(_ => attachments.TraverseM(acquire => acquire(Owner)).As().Map(static _ => unit).RunAsync(scope)), unit));
+        _attachment.Iter(static scope => scope.Dispose());
+        _attachment = _attachments.IsEmpty ? None : document.Map(static _ => EnvIO.New(token: CancellationToken.None));
+        return _attachment.Iter(scope => Session.Run(IO.liftVAsync(_ => _attachments.TraverseM(acquire => acquire(Owner)).As().Map(static _ => unit).RunAsync(scope)), unit));
     }
 }

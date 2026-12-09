@@ -34,14 +34,14 @@ public abstract partial record ToneCurveShape {
 
 public static class ToneCurve {
     public static Fin<ToneCurveShape> Sigmoid(float contrast, float skew, float black, Luminance peak) {
-        const double gray = Metering.MiddleGray;
+        const double Gray = Metering.MiddleGray;
         double white = WhiteTarget(peak);
         double paperPower = double.Pow(5d, -skew);
-        double grayResponse = double.Pow(gray / white, 1d / paperPower);
+        double grayResponse = double.Pow(Gray / white, 1d / paperPower);
         double blackResponse = double.Pow(black / white, 1d / paperPower);
-        double slope = contrast * (1d - gray) / (1d - grayResponse);
+        double slope = contrast * (1d - Gray) / (1d - grayResponse);
         double filmPower = slope / paperPower;
-        double filmFog = gray / ((double.Pow(gray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower)) - 1d);
+        double filmFog = Gray / ((double.Pow(Gray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower)) - 1d);
         ToneCurveShape.Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
         ReadOnlySpan<float> constants = [curve.White, curve.Offset, curve.Exponent, curve.Skew];
         return Fault.Unless(!constants.ContainsAnyExceptInRange(0f, float.MaxValue), ImagingReason.Range, (contrast, skew, black, peak)).Map(ToneCurveShape (_) => curve);

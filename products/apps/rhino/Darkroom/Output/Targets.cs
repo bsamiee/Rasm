@@ -21,12 +21,12 @@ namespace Darkroom.Output;
 
 [SmartEnum<string>]
 internal sealed partial class LayerReader {
-    private static readonly ChannelNaming Nuke =
+    private static readonly ChannelNaming s_nuke =
         new("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
 
     public static readonly LayerReader Blender = new("blender", new ChannelNaming("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
-    public static readonly LayerReader NukeWorld = new("nuke-world", Nuke, view: false);
-    public static readonly LayerReader NukeView = new("nuke-view", Nuke, view: true);
+    public static readonly LayerReader NukeWorld = new("nuke-world", s_nuke, view: false);
+    public static readonly LayerReader NukeView = new("nuke-view", s_nuke, view: true);
 
     public ChannelNaming Naming { get; }
     public bool View { get; }
@@ -187,7 +187,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<OutputCapture> Codec = ArchivableDictionaries.Json(nameof(OutputCapture), 7, Some(new RecordUpgrade<OutputCapture>(static stored =>
+    private static readonly DictionaryCodec<OutputCapture> s_codec = ArchivableDictionaries.Json(nameof(OutputCapture), 7, Some(new RecordUpgrade<OutputCapture>(static stored =>
         ArchivableDictionaries.Json<OutputCapture>("OutputBook", 6).Decode(stored)
         | (from capture in ArchivableDictionaries.Json<JsonObject>("OutputBook", 5).Decode(stored)
            from read in ArchivableDictionaries.Decoded(nameof(OutputCapture), () => {
@@ -214,7 +214,7 @@ internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Fol
     // --- [ARCHIVES]
 
     public static IO<OutputCapture> Read(RhinoDoc doc) =>
-        ArchivableDictionaries.Read(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), Codec).Map(static stored => stored.IfNone(Empty));
+        ArchivableDictionaries.Read(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec).Map(static stored => stored.IfNone(Empty));
 
-    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), Codec, this);
+    public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), s_codec, this);
 }

@@ -154,8 +154,8 @@ public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edit
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Legend {
-    private static readonly Figure Line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
-    private static readonly Figure Area = new Figure.Region();
+    private static readonly Figure s_line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
+    private static readonly Figure s_area = new Figure.Region();
 
     internal static View.Mark Strip { get; } =
         new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - (0.5d / Marks.Steps), static at => (float)at)))) { Role = StyleRole.Well };
@@ -195,10 +195,10 @@ public abstract partial record Legend {
 
         private static Figure Keyed(Figure figure) =>
             figure.SwitchPartially(
-                @default: static held => held.Continuous ? Line : Area,
-                grid: static _ => Line,
+                @default: static held => held.Continuous ? s_line : s_area,
+                grid: static _ => s_line,
                 points: static points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
-                label: static _ => Line);
+                label: static _ => s_line);
     }
 
     public sealed record Ramp(ColorAxis Axis) : Legend {

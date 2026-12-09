@@ -15,14 +15,14 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
     private const string Entry = "PlugInEntry";
 
-    private static readonly ImmutableArray<(string Entry, string? Exposed)> Entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
+    private static readonly ImmutableArray<(string Entry, string? Exposed)> s_entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
 
-    private static readonly SymbolDisplayFormat Signature = Shown
+    private static readonly SymbolDisplayFormat s_signature = s_shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    private static readonly SymbolDisplayFormat Called = Shown
+    private static readonly SymbolDisplayFormat s_called = s_shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeName);
@@ -44,7 +44,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
     private static (string Name, string Source)? Entered(GeneratorSyntaxContext syntax, CancellationToken token) =>
         syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) is INamedTypeSymbol { IsGenericType: false } defined
         && defined.DeclaringSyntaxReferences[0].GetSyntax(token) == syntax.Node
-        && (from entry in Entries
+        && (from entry in s_entries
             from method in syntax.SemanticModel.Compilation.GetTypeByMetadataName(entry.Entry)?.GetMembers().OfType<IMethodSymbol>() ?? []
             where method is { TypeParameters.Length: 1, Parameters.Length: > 0 }
                 && method.TypeParameters[0].ConstraintTypes.Any(constraint => defined.AllInterfaces.Contains(constraint, SymbolEqualityComparer.Default))
@@ -65,7 +65,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
             {{usings}}
             public static partial class {{Entry}} {{{string.Concat(entries.Select(row => $$"""
 
-                public static {{name(row.Method.ReturnType, Shown)}} {{row.Exposed ?? defined.Name}}({{string.Join(", ", row.Method.Parameters.Select(parameter => name(parameter, Signature)))}}) => {{name(row.Method.ContainingType, Shown)}}.{{row.Method.Name}}<{{name(defined, Shown)}}>({{string.Join(", ", row.Method.Parameters.Select(static parameter => parameter.Name))}});
+                public static {{name(row.Method.ReturnType, s_shown)}} {{row.Exposed ?? defined.Name}}({{string.Join(", ", row.Method.Parameters.Select(parameter => name(parameter, s_signature)))}}) => {{name(row.Method.ContainingType, s_shown)}}.{{row.Method.Name}}<{{name(defined, s_shown)}}>({{string.Join(", ", row.Method.Parameters.Select(static parameter => parameter.Name))}});
                 """))}}
             }
             """;
@@ -74,7 +74,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
     private static string Shells(Compilation compilation, INamedTypeSymbol entry, string body, CancellationToken token) {
         ImmutableArray<(IMethodSymbol Method, bool Exposed, INamedTypeSymbol Delegate, string Arguments, ImmutableArray<(ISymbol Member, string Path, ITypeSymbol Type)> Overrides)> shells = [
             .. from method in entry.GetMembers().OfType<IMethodSymbol>()
-               let exposed = Entries.Any(row => string.Equals(row.Exposed, method.Name, StringComparison.Ordinal))
+               let exposed = s_entries.Any(row => string.Equals(row.Exposed, method.Name, StringComparison.Ordinal))
                let hosted = Bases(method.Parameters[0].Type).SelectMany(static type => type.GetMembers()).ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase)
                select (Method: method, Exposed: exposed,
                    Delegate: Delegated(compilation, exposed ? [method.Parameters[0].Type, method.ReturnType] : [.. method.Parameters.Select(static parameter => parameter.Type), method.ReturnType]),
@@ -99,28 +99,28 @@ public sealed class PlugInShells : IIncrementalGenerator {
                 ? $$"""
 
                     public static class {{shell.Method.Name}} {
-                        public static {{name(loading.Delegate, Shown)}} Attach => Shell.Private<{{name(shell.Delegate, Shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}));
+                        public static {{name(loading.Delegate, s_shown)}} Attach => Shell.Private<{{name(shell.Delegate, s_shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}));
                     }
                     """
                 : $$"""
 
-                    public sealed class {{shell.Method.Name}} : {{name(shell.Method.Parameters[0].Type, Shown)}} {
-                        private readonly {{name(shell.Method.ReturnType, Shown)}} members;
+                    public sealed class {{shell.Method.Name}} : {{name(shell.Method.Parameters[0].Type, s_shown)}} {
+                        private readonly {{name(shell.Method.ReturnType, s_shown)}} members;
 
-                        public {{shell.Method.Name}}() => members = Shell.Private<{{name(shell.Delegate, Shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}))({{shell.Arguments}});
+                        public {{shell.Method.Name}}() => members = Shell.Private<{{name(shell.Delegate, s_shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}))({{shell.Arguments}});
                     {{string.Concat(shell.Overrides.Select(row => $"\n    {Override(row.Member, row.Path, row.Type, name)}\n"))}}}
                     """))}}
 
             file static class Shell {
-                private static readonly {{name(loading.Assembly, Shown)}} Loaded = new Context(typeof(Shell).Assembly.Location).LoadFromAssemblyPath({{name(loading.Path, Shown)}}.Join({{name(loading.Path, Shown)}}.GetDirectoryName(typeof(Shell).Assembly.Location), {{SymbolDisplay.FormatLiteral(body, quote: true)}}));
+                private static readonly {{name(loading.Assembly, s_shown)}} Loaded = new Context(typeof(Shell).Assembly.Location).LoadFromAssemblyPath({{name(loading.Path, s_shown)}}.Join({{name(loading.Path, s_shown)}}.GetDirectoryName(typeof(Shell).Assembly.Location), {{SymbolDisplay.FormatLiteral(body, quote: true)}}));
 
-                public static T Private<T>(string entry) where T : {{name(loading.Delegate, Shown)}} => Loaded.GetType(nameof({{Entry}}))!.GetMethod(entry)!.CreateDelegate<T>();
+                public static T Private<T>(string entry) where T : {{name(loading.Delegate, s_shown)}} => Loaded.GetType(nameof({{Entry}}))!.GetMethod(entry)!.CreateDelegate<T>();
             }
 
-            file sealed class Context(string path) : {{name(loading.Context, Shown)}}({{name(loading.Path, Shown)}}.GetFileNameWithoutExtension(path)) {
-                private readonly {{name(loading.Resolver, Shown)}} resolver = new(path);
+            file sealed class Context(string path) : {{name(loading.Context, s_shown)}}({{name(loading.Path, s_shown)}}.GetFileNameWithoutExtension(path)) {
+                private readonly {{name(loading.Resolver, s_shown)}} resolver = new(path);
 
-                protected override {{name(loading.Assembly, Shown)}}? Load({{name(loading.AssemblyName, Shown)}} assemblyName) =>
+                protected override {{name(loading.Assembly, s_shown)}}? Load({{name(loading.AssemblyName, s_shown)}} assemblyName) =>
                     resolver.ResolveAssemblyToPath(assemblyName) is { } file ? LoadFromAssemblyPath(file) : GetLoadContext(typeof(Context).Assembly)?.LoadFromAssemblyName(assemblyName);
 
                 protected override nint LoadUnmanagedDll(string unmanagedDllName) =>
@@ -190,13 +190,13 @@ public sealed class PlugInShells : IIncrementalGenerator {
     private static string Override(ISymbol member, string path, ITypeSymbol type, Func<ISymbol, SymbolDisplayFormat, string> name) {
         IMethodSymbol? invoke = (type as INamedTypeSymbol)?.DelegateInvokeMethod;
         ImmutableArray<IParameterSymbol> parameters = member is IMethodSymbol declared ? declared.Parameters : [];
-        string inherited = $"base.{name(member, Called)}";
+        string inherited = $"base.{name(member, s_called)}";
         string call = invoke is null ? path : $"{path}({string.Join(", ", invoke.Parameters.Aggregate(
             (Next: 0, Passed: ImmutableArray<string>.Empty),
             (held, wanted) => parameters.Skip(held.Next).FirstOrDefault(candidate => SymbolEqualityComparer.Default.Equals(candidate.Type, wanted.Type)) is { } matched
                 ? (matched.Ordinal + 1, held.Passed.Add(matched.Name))
                 : (held.Next, held.Passed.Add(inherited))).Passed)})";
-        return $"{(member.DeclaredAccessibility is Accessibility.Public ? "public" : "protected")} override {name(member, Signature)}" + ((invoke?.ReturnType ?? type) switch {
+        return $"{(member.DeclaredAccessibility is Accessibility.Public ? "public" : "protected")} override {name(member, s_signature)}" + ((invoke?.ReturnType ?? type) switch {
             { IsTupleType: true } => $" {{ (var returned, {string.Join(", ", parameters.Where(static parameter => parameter.RefKind is RefKind.Ref or RefKind.Out).Select(static parameter => parameter.Name))}) = {call}; return returned; }}", { NullableAnnotation: NullableAnnotation.Annotated } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } => $" => {call} ?? {inherited};",
             _ => $" => {call};",
         });

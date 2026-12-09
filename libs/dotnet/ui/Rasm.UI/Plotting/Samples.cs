@@ -16,15 +16,15 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
     private const int Shift = 6;
     private const int Block = 1 << Shift;
 
-    private readonly Lazy<Seq<(ReadOnlyMemory<float> Low, ReadOnlyMemory<float> High)>> pyramid =
+    private readonly Lazy<Seq<(ReadOnlyMemory<float> Low, ReadOnlyMemory<float> High)>> _pyramid =
         new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)));
 
-    private readonly Lazy<Option<AxisRange>> extent =
+    private readonly Lazy<Option<AxisRange>> _extent =
         new(() => values.IsEmpty ? None : AxisRange.Validated(TensorPrimitives.MinNumber(values.Span), TensorPrimitives.MaxNumber(values.Span)).ToOption());
 
     public ReadOnlyMemory<float> Values => values;
 
-    public Option<AxisRange> Extent => extent.Value;
+    public Option<AxisRange> Extent => _extent.Value;
 
     public Option<Samples> Toward(Samples to, float progress) =>
         Some(to).Filter(other => other.Values.Length == Values.Length).Map(other => {
@@ -85,7 +85,7 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
             <= 0 => [],
             <= 4 => toSeq(Range(start, end - start)).Map(Sample),
             <= Block => toSeq(Seq(start, start + TensorPrimitives.IndexOfMin(Values.Span[start..end]), start + TensorPrimitives.IndexOfMax(Values.Span[start..end]), end - 1).Distinct().Order()).Map(Sample),
-            _ => Spread(start, end, pyramid.Value.Count - 1) switch {
+            _ => Spread(start, end, _pyramid.Value.Count - 1) switch {
                 var spread => Sample(start).Cons((Values.Span[start] <= Values.Span[end - 1] ? Seq(spread.Low, spread.High) : Seq(spread.High, spread.Low)).Map(value => new Vector2(Across(domain, start + ((end - start) / 2)), value))).Add(Sample(end - 1)),
             },
         };
@@ -96,7 +96,7 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
         int size = 1 << (Shift * (level + 1));
         (int first, int last) = ((int)(((long)start + size - 1) / size), end / size);
         if (first >= last) return Spread(start, end, level - 1);
-        (ReadOnlyMemory<float> lows, ReadOnlyMemory<float> highs) = pyramid.Value[level];
+        (ReadOnlyMemory<float> lows, ReadOnlyMemory<float> highs) = _pyramid.Value[level];
         return ((start < first * size ? Seq(Spread(start, first * size, level - 1)) : []) + (last * size < end ? Seq(Spread(last * size, end, level - 1)) : []))
             .Fold((Low: TensorPrimitives.MinNumber(lows.Span[first..last]), High: TensorPrimitives.MaxNumber(highs.Span[first..last])),
                 static (one, other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High)));
@@ -142,11 +142,11 @@ public sealed partial class Summary : IInterpolated<Summary> {
 }
 
 internal sealed class Indexed(int index, Envelope envelope) : ISpatialData {
-    private readonly Envelope envelope = envelope;
+    private readonly Envelope _envelope = envelope;
 
     internal int Index { get; } = index;
 
-    public ref readonly Envelope Envelope => ref envelope;
+    public ref readonly Envelope Envelope => ref _envelope;
 
     internal static Option<int> Nearest(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance) =>
         frame.Plane.Separable ? Grown(tree, frame, local, along, distance, 1f) : Closest(toSeq(tree.Search()).Map(static held => held.Index), distance);

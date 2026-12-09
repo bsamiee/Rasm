@@ -28,7 +28,7 @@ public sealed partial class ToggleKind {
 }
 
 public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
-    private static readonly View Spacer = new View.Box { Role = StyleRole.Handle, Opacity = Fraction.MinValue };
+    private static readonly View s_spacer = new View.Box { Role = StyleRole.Handle, Opacity = Fraction.MinValue };
 
     public Toggle(Option<bool> value, Func<Edit<bool>, IO<Unit>> edited) : this(Check.Of(value), edit => edited(edit.Map(static check => check == Check.On).As())) { }
 
@@ -52,7 +52,7 @@ public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
     internal static View.Box Glyphed(StyleRole glyph, Check check) => new() { Role = glyph, States = check == Check.Off ? [StyleState.Disabled] : [] };
 
     internal View.Overlay Thumbed(HashSet<StyleState> state) =>
-        new(new View.Flex(PhysicalAxis.Horizontal, Seq(Spacer, Spacer)), [
+        new(new View.Flex(PhysicalAxis.Horizontal, Seq(s_spacer, s_spacer)), [
             new View.Box { Role = StyleRole.Handle, States = state, Align = new UnitPoint(Value.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half) },
         ]) {
             Role = StyleRole.Switch,

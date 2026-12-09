@@ -24,7 +24,7 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     // --- [PANELS]
 
-    private static readonly Seq<MaskKey> Keys = [
+    private static readonly Seq<MaskKey> s_keys = [
         MaskKey.Of(nameof(RestoreLayerProperties), static mask => (uint)mask.Properties, static (mask, held) => mask with { Properties = (RestoreLayerProperties)held },
             static (settings, key) => Conversions.Present(settings.TryGetUnsignedInteger(key, out uint held), held), static (settings, key, held) => settings.SetUnsignedInteger(key, held)),
         MaskKey.Flag("ModelPropertiesChecked", static mask => mask.ModelProperties, static (mask, held) => mask with { ModelProperties = held }),
@@ -38,13 +38,13 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
     public static IO<LayerStateMask> Read(RhinoDoc doc) =>
         from panel in Panel
         from settings in Node(panel).Existing
-        from read in IO.lift(() => Keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(panel.ToString(), key.Name)), settings)))
+        from read in IO.lift(() => s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(panel.ToString(), key.Name)), settings)))
         select read;
 
     public IO<Unit> Write(Option<RhinoDoc> doc) =>
         Panel.Bind(panel => doc.Match(
-            Some: document => IO.lift(() => Keys.Iter(key => document.Strings.SetString(panel.ToString(), key.Name, key.Text(this)))),
-            None: () => Node(panel).Created.Map(settings => Keys.Iter(key => key.Store(this, settings)))));
+            Some: document => IO.lift(() => s_keys.Iter(key => document.Strings.SetString(panel.ToString(), key.Name, key.Text(this)))),
+            None: () => Node(panel).Created.Map(settings => s_keys.Iter(key => key.Store(this, settings)))));
 }
 
 internal sealed record MaskKey(

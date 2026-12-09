@@ -12,23 +12,23 @@ namespace Rasm.Metal.Passes;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
-    private readonly Lock gate = new();
-    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSKernel> kernels = [];
+    private readonly Lock _gate = new();
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge), MPSKernel> _kernels = [];
 
     internal T Get<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create) where T : MPSKernel {
-        lock (gate) {
-            if (kernels.TryGetValue((typeof(T), edge), out MPSKernel? held))
+        lock (_gate) {
+            if (_kernels.TryGetValue((typeof(T), edge), out MPSKernel? held))
                 return (T)held;
             T made = create(device);
             if (made is MPSUnaryImageKernel unary)
                 unary.EdgeMode = edge;
-            kernels[(typeof(T), edge)] = made;
+            _kernels[(typeof(T), edge)] = made;
             return made;
         }
     }
 
     internal Unit Encode(MPSUnaryImageKernel kernel, MPSCommandBuffer buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps, Action<long> spend) {
-        lock (gate) {
+        lock (_gate) {
             MTLRegion priorClip = kernel.ClipRect;
             MPSOffset priorOffset = kernel.Offset;
             try {
@@ -47,16 +47,16 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
     }
 
     internal Unit Multiply(MPSCommandBuffer buffer, MPSImage primary, MPSImage secondary, MPSImage destination) {
-        lock (gate)
+        lock (_gate)
             Get(MPSImageEdgeMode.Zero, static d => new MPSImageMultiply(d)).EncodeToCommandBuffer(buffer, primary, secondary, destination);
         return unit;
     }
 
     public void Dispose() {
-        lock (gate) {
-            foreach (MPSKernel kernel in kernels.Values)
+        lock (_gate) {
+            foreach (MPSKernel kernel in _kernels.Values)
                 kernel.Dispose();
-            kernels.Clear();
+            _kernels.Clear();
         }
     }
 }

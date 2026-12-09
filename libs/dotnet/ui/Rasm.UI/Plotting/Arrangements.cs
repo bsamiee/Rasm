@@ -243,11 +243,11 @@ public static class Arrangements {
 
     // --- [FIELDS]
 
-    private static readonly Seq<Seq<(int From, int To)>> Cuts = Seq(
+    private static readonly Seq<Seq<(int From, int To)>> s_cuts = Seq(
         Seq<(int From, int To)>(), Seq((3, 0)), Seq((0, 1)), Seq((3, 1)), Seq((1, 2)), Seq((3, 0), (1, 2)), Seq((0, 2)), Seq((3, 2)),
         Seq((2, 3)), Seq((0, 2)), Seq((0, 1), (2, 3)), Seq((1, 2)), Seq((3, 1)), Seq((0, 1)), Seq((3, 0)), Seq<(int From, int To)>());
 
-    private static readonly HashMap<int, Seq<(int From, int To)>> Joined = HashMap((5, Seq((3, 2), (0, 1))), (10, Seq((3, 0), (1, 2))));
+    private static readonly HashMap<int, Seq<(int From, int To)>> s_joined = HashMap((5, Seq((3, 2), (0, 1))), (10, Seq((3, 0), (1, 2))));
 
     public static Seq<Arranged> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds) {
         (int columns, int rows) = (field.Columns, field.Rows);
@@ -274,7 +274,7 @@ public static class Arrangements {
                        let shape = corners.Map((height, bit) => height >= threshold ? 1 << bit : 0).Fold(0, static (mask, bit) => mask | bit)
                        let origin = Node(column, row)
                        let edges = Seq(2 * origin, (2 * Node(column + 1, row)) + 1, 2 * Node(column, row + 1), (2 * origin) + 1)
-                       from cut in (TensorPrimitives.Sum<float>([.. corners]) / 4f >= threshold ? Joined.Find(shape) : None).IfNone(() => Cuts[shape])
+                       from cut in (TensorPrimitives.Sum<float>([.. corners]) / 4f >= threshold ? s_joined.Find(shape) : None).IfNone(() => s_cuts[shape])
                        select (Geometry)GeometryFactory.Default.CreateLineString([Crossed(edges[cut.From]), Crossed(edges[cut.To])]));
             Seq<Seq<Vector2>> rings = toSeq(merger.GetMergedLineStrings()).Map(ring => ((LineString)ring).Vertices.Map(plane.Valued));
             return rings.Head.Map(outer => new Arranged(new Key.Ordinal((uint)level), outer[0], threshold, new Figure.Path(outer) { Closed = true, Holes = rings.Tail }));

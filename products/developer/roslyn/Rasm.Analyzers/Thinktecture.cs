@@ -12,37 +12,37 @@ namespace Rasm.Analyzers;
 
 internal sealed class Generated {
     internal const string Hook = "ValidateFactoryArguments";
-    private static readonly ConditionalWeakTable<Compilation, Generated> Compilations = new();
-    private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> marks = new(SymbolEqualityComparer.Default);
-    private readonly INamedTypeSymbol? valued;
-    private readonly ImmutableArray<INamedTypeSymbol> regular;
-    private readonly ImmutableArray<INamedTypeSymbol> enumerated;
-    private readonly ImmutableArray<INamedTypeSymbol> kinds;
+    private static readonly ConditionalWeakTable<Compilation, Generated> s_compilations = new();
+    private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _marks = new(SymbolEqualityComparer.Default);
+    private readonly INamedTypeSymbol? _valued;
+    private readonly ImmutableArray<INamedTypeSymbol> _regular;
+    private readonly ImmutableArray<INamedTypeSymbol> _enumerated;
+    private readonly ImmutableArray<INamedTypeSymbol> _kinds;
 
     private Generated(WellKnownTypeProvider types) {
         AdHoc = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttributeBase");
         Keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
-        valued = types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttributeBase");
-        regular = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.RegularUnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute") }.OfType<INamedTypeSymbol>()];
-        enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), Keyed }.OfType<INamedTypeSymbol>()];
-        kinds = [.. regular, .. enumerated, .. new[] { AdHoc, valued }.OfType<INamedTypeSymbol>()];
+        _valued = types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttributeBase");
+        _regular = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.RegularUnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute") }.OfType<INamedTypeSymbol>()];
+        _enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), Keyed }.OfType<INamedTypeSymbol>()];
+        _kinds = [.. _regular, .. _enumerated, .. new[] { AdHoc, _valued }.OfType<INamedTypeSymbol>()];
     }
 
     internal INamedTypeSymbol? AdHoc { get; }
 
     internal INamedTypeSymbol? Keyed { get; }
 
-    internal static Generated For(Compilation compilation) => Compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
+    internal static Generated For(Compilation compilation) => s_compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
 
-    internal AttributeData? ValueObject(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && valued is not null && Derives(held, valued) ? mark : null;
+    internal AttributeData? ValueObject(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && _valued is not null && Derives(held, _valued) ? mark : null;
 
-    internal AttributeData? Closed(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && (valued is null || !Derives(held, valued)) ? mark : null;
+    internal AttributeData? Closed(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && (_valued is null || !Derives(held, _valued)) ? mark : null;
 
-    internal bool SmartEnum(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, enumerated);
+    internal bool SmartEnum(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, _enumerated);
 
-    internal bool RegularUnion(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, regular);
+    internal bool RegularUnion(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, _regular);
 
-    private AttributeData? Mark(ITypeSymbol type) => marks.GetOrAdd(type, held => held.GetAttributes().FirstOrDefault(data => kinds.Any(kind => Derives(data.AttributeClass, kind))));
+    private AttributeData? Mark(ITypeSymbol type) => _marks.GetOrAdd(type, held => held.GetAttributes().FirstOrDefault(data => _kinds.Any(kind => Derives(data.AttributeClass, kind))));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -52,7 +52,7 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1104",
         "Throwing factory on caller data, return `Fin` through `Validate`",
         "`{0}` throws on {1}, {2}",
@@ -62,7 +62,7 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
         "Generated `Create` on validating value objects takes no caller data outside static initializers, and `ValidateFactoryArguments` holds no `throw`, exception throw helper, throwing `Create`, `Get`, or `Parse`, or explicit conversion from a key.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -94,17 +94,17 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
             static string Returned(IMethodSymbol method) => $"return `Fin<{method.ContainingType.Name}>` through `Validate`";
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Throw, OperationKind.Conversion], (operation, analysis) =>
                 (operation, analysis.ContainingSymbol is IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } && generated.ValueObject(owner) is not null) switch {
-                    (IThrowOperation, true) => [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), "throw", Hooked, Assigned)],
-                    (IInvocationOperation { TargetMethod: var method }, true) when Raising(method) => [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), Label(method), Hooked, Assigned)],
+                    (IThrowOperation, true) => [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), "throw", Hooked, Assigned)],
+                    (IInvocationOperation { TargetMethod: var method }, true) when Raising(method) => [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), Label(method), Hooked, Assigned)],
                     (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName } method }, true) when Same(method.ReturnType, method.ContainingType)
                         && (generated.ValueObject(method.ContainingType) is not null || generated.SmartEnum(method.ContainingType)) =>
-                        [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), $"({method.ContainingType.Name})", Hooked, Assigned)],
+                        [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), $"({method.ContainingType.Name})", Hooked, Assigned)],
                     (_, var hooked) when hooked || !lifting || Enclosing(analysis.ContainingSymbol) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } => [],
                     (IInvocationOperation invocation, _) when Throwing(invocation.TargetMethod)
                         && invocation.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Select(Variable).FirstOrDefault(static held => held is not (null or ILocalSymbol { HasConstantValue: true })) is { } read =>
-                        [Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), Label(invocation.TargetMethod), $"`{read.Name}` from the caller", Returned(invocation.TargetMethod))],
+                        [Diagnostic.Create(s_rule, invocation.Syntax.GetLocation(), Label(invocation.TargetMethod), $"`{read.Name}` from the caller", Returned(invocation.TargetMethod))],
                     (IMethodReferenceOperation group, _) when Throwing(group.Method) =>
-                        [Diagnostic.Create(Rule, group.Syntax.GetLocation(), Label(group.Method), $"`{Passed(group)}` from the caller", Returned(group.Method))],
+                        [Diagnostic.Create(s_rule, group.Syntax.GetLocation(), Label(group.Method), $"`{Passed(group)}` from the caller", Returned(group.Method))],
                     _ => [],
                 });
         });
@@ -116,7 +116,7 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1107",
         "Validation bounds a floating value from one side, add the other side or a finiteness test",
         "`{0}` is bounded from one side alone in `ValidateFactoryArguments`, so an infinity passes, add `{1}.IsFinite({0})` or a bound on the other side",
@@ -126,7 +126,7 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
         "Relational tests on a floating value hold for the infinity past their open side, a validated value takes a bound on each side or a finiteness test.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -146,7 +146,7 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
                     .Where(value => value.Type.AllInterfaces.Any(face => Same(face, floating))
                         && !operations.OfType<IInvocationOperation>().Any(call => Finite(call.TargetMethod) && call.Arguments.Any(argument => Refers(argument.Value, value)))
                         && operations.SelectMany(operation => Sides(operation, value)).Distinct().Count() is 1)
-                    .Select(static value => Diagnostic.Create(Rule, value.Locations.FirstOrDefault(), value.Name, value.Type.ToDisplayString(Shown))))
+                    .Select(static value => Diagnostic.Create(s_rule, value.Locations.FirstOrDefault(), value.Name, value.Type.ToDisplayString(s_shown))))
                     block.ReportDiagnostic(found);
             });
         });

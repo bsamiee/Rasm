@@ -12,9 +12,9 @@ namespace Rasm.UI.Controls;
 
 public sealed record Gauge(float Value, Axis Axis) {
     internal const float Top = 0.25f;
-    internal static readonly PlotPlane.Polar Turn = new(new Axis.Linear(AxisRange.Unit), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
-    internal static readonly View.Mark Band = new(new Figure.Region());
-    private static readonly AxisRange Annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
+    internal static readonly PlotPlane.Polar s_turn = new(new Axis.Linear(AxisRange.Unit), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
+    internal static readonly View.Mark s_band = new(new Figure.Region());
+    private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 
     public Option<ColorAxis> Thresholds { get; init; }
     public Option<ColorValue> Color { get; init; }
@@ -23,11 +23,11 @@ public sealed record Gauge(float Value, Axis Axis) {
 
     public View Drawn(CultureInfo culture) {
         float start = Top + ((float)Sweep / 2f);
-        View.Mark swept = Band with { Role = StyleRole.Series, Series = new DataSeries(0) { Color = Color || Thresholds.Bind(axis => axis.Threshold(Value)) } };
+        View.Mark swept = s_band with { Role = StyleRole.Series, Series = new DataSeries(0) { Color = Color || Thresholds.Bind(axis => axis.Threshold(Value)) } };
         string spoken = Axis.Spoken(Value, culture);
         Seq<View> Marked(Func<float, float, View.Mark, Option<View>> placed) =>
             Thresholds.Map(thresholds => thresholds.Ramp.Stops.Zip(thresholds.Ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue)).Choose(band =>
-                placed(Placed(thresholds.Axis.Value((float)band.First.At)), Placed(thresholds.Axis.Value((float)band.Second)), Band with {
+                placed(Placed(thresholds.Axis.Value((float)band.First.At)), Placed(thresholds.Axis.Value((float)band.Second)), s_band with {
                     Role = StyleRole.Series,
                     Series = new DataSeries(0) { Color = band.First.Color },
                     States = [StyleState.Disabled],
@@ -35,8 +35,8 @@ public sealed record Gauge(float Value, Axis Axis) {
             + placed(0f, Placed(Value), swept).ToSeq();
         return Along.Match(
             Some: along => new View.Flex(along, [Bar(along, Marked((from, to, mark) => Span(along, from, to, mark))), new View.Text([spoken]) { MaxLines = 1 }]).Stretched(along),
-            None: () => new View.Plot(Turn,
-                Arc(start, Sweep, 0f, 1f, Band with { Role = StyleRole.Track }).ToSeq()
+            None: () => new View.Plot(s_turn,
+                Arc(start, Sweep, 0f, 1f, s_band with { Role = StyleRole.Track }).ToSeq()
                 + Marked((from, to, mark) => Arc(start, Sweep, from, to, mark))
                 + Seq<View>(new View.Pin(Vector2.Zero, new View.Text([spoken]) { Role = StyleRole.Stat, MaxLines = 1 }) { Align = UnitPoint.Center })) {
                 Width = Sizing.Grow.Unit,
@@ -52,7 +52,7 @@ public sealed record Gauge(float Value, Axis Axis) {
         AxisRange.Validated(from, to).ToOption().Map(span => (View)(mark with { Figure = along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span }) }));
 
     internal static Option<View> Arc(float start, Fraction sweep, float from, float to, View.Mark mark) =>
-        AxisRange.Validated(start - ((float)sweep * to), start - ((float)sweep * from)).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = Annulus } }));
+        AxisRange.Validated(start - ((float)sweep * to), start - ((float)sweep * from)).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = s_annulus } }));
 
     private float Placed(float value) => float.Clamp(Axis.Fraction(value), 0f, 1f);
 }
@@ -67,16 +67,16 @@ public sealed partial class Progress {
     public static Fin<Progress> Validated(long done, long total) => Fault.Unless(total > 0L && done >= 0L && done <= total, UIReason.Range, (done, total)).Map(_ => new Progress(done, total));
 
     public static View Meter(Option<Progress> work) =>
-        Gauge.Bar(PhysicalAxis.Horizontal, work.Bind(static progress => Gauge.Span(PhysicalAxis.Horizontal, 0f, (float)progress.Fraction, Gauge.Band with { Role = StyleRole.Span })).ToSeq()) with {
+        Gauge.Bar(PhysicalAxis.Horizontal, work.Bind(static progress => Gauge.Span(PhysicalAxis.Horizontal, 0f, (float)progress.Fraction, Gauge.s_band with { Role = StyleRole.Span })).ToSeq()) with {
             States = [StyleState.Busy],
             Accessible = Announced(work),
         };
 
     public static View Ring(Option<Progress> work) =>
         work.Match(
-            Some: static progress => (View)new View.Plot(Gauge.Turn, Seq(
-                Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, 1f, Gauge.Band with { Role = StyleRole.Track }),
-                Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, (float)progress.Fraction, Gauge.Band with { Role = StyleRole.Span })).Somes()) {
+            Some: static progress => (View)new View.Plot(Gauge.s_turn, Seq(
+                Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, 1f, Gauge.s_band with { Role = StyleRole.Track }),
+                Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, (float)progress.Fraction, Gauge.s_band with { Role = StyleRole.Span })).Somes()) {
                 Role = StyleRole.Spinner,
                 Accessible = Announced(Some(progress)),
             },

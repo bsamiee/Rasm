@@ -18,7 +18,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3001",
         "Private member with one read, inline at the read",
         "`{0}` has one read, in `{1}`, inline `{0}` at the read",
@@ -29,7 +29,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    private static readonly DiagnosticDescriptor Forwarded = new(
+    private static readonly DiagnosticDescriptor s_forwarded = new(
         "RASM3012",
         "Forwarding property, read member at its uses",
         "`{0}` forwards `{1}`, read `{1}` at each use",
@@ -40,7 +40,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    private static readonly DiagnosticDescriptor Folded = new(
+    private static readonly DiagnosticDescriptor s_folded = new(
         "RASM3015",
         "Member with one reader in the assembly, fold it into the reader",
         "`{0}` has one reader in the assembly, in `{1}`, fold `{0}` into `{1}`",
@@ -51,11 +51,11 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    private static readonly ImmutableArray<string> Sets = ["System.Collections.Generic.HashSet`1", "System.Collections.Frozen.FrozenSet`1", "System.Collections.Immutable.ImmutableHashSet`1"];
+    private static readonly ImmutableArray<string> s_sets = ["System.Collections.Generic.HashSet`1", "System.Collections.Frozen.FrozenSet`1", "System.Collections.Immutable.ImmutableHashSet`1"];
 
-    private static readonly Regex Word = new("[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex s_word = new("[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule, Forwarded, Folded];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule, s_forwarded, s_folded];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -66,7 +66,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
     private static void Start(CompilationStartAnalysisContext context) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(context.Compilation);
         ImmutableArray<INamedTypeSymbol> cells = Cells(context.Compilation);
-        ImmutableArray<INamedTypeSymbol> sets = [.. Sets.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> sets = [.. s_sets.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         ImmutableArray<IMethodSymbol> contains = [
             .. sets.SelectMany(static set => Members(set, "Contains")),
             .. Members(types.GetOrCreateTypeByMetadataName("System.Collections.Generic.ICollection`1"), "Contains"),
@@ -112,7 +112,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             && (Stripped(value).Type is IArrayTypeSymbol || Among(Stripped(value).Type, sets));
         static bool Literal(IFieldSymbol field, IOperation value) =>
             value is ILiteralOperation or IUnaryOperation { Operand: ILiteralOperation } or IFieldReferenceOperation { Field.IsConst: true } && SymbolEqualityComparer.Default.Equals(value.Type, field.Type);
-        static ImmutableHashSet<string> Words(string name) => [with(StringComparer.Ordinal), .. Word.Matches(name).Cast<Match>().Select(static word => word.Value.ToUpperInvariant())];
+        static ImmutableHashSet<string> Words(string name) => [with(StringComparer.Ordinal), .. s_word.Matches(name).Cast<Match>().Select(static word => word.Value.ToUpperInvariant())];
         static string? Naming(IOperation read, ImmutableHashSet<ISymbol> candidates) =>
             Consumer(read) switch {
                 IArgumentOperation { ArgumentKind: ArgumentKind.Explicit, Parameter: { } parameter } when !candidates.Contains(parameter.ContainingSymbol.OriginalDefinition) => parameter.Name,
@@ -327,7 +327,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 end.CancellationToken.ThrowIfCancellationRequested();
                 if (pair.Value.Count is 1 && !pinned.ContainsKey(pair.Key) && !cyclic.Contains(pair.Key) && values.TryGetValue(pair.Key, out IOperation? value) && Inlined(pair.Key, value, pair.Value.Read, pair.Value.Reader)) {
                     reported.Add(pair.Key);
-                    end.ReportDiagnostic(Diagnostic.Create(Rule, pair.Key.Locations[0], [pair.Value.Read.Syntax.GetLocation()], pair.Key.Name, Named(pair.Value.Reader)));
+                    end.ReportDiagnostic(Diagnostic.Create(s_rule, pair.Key.Locations[0], [pair.Value.Read.Syntax.GetLocation()], pair.Key.Name, Named(pair.Value.Reader)));
                 }
             }
             bool Public(ISymbol symbol, INamedTypeSymbol owner) {
@@ -369,7 +369,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 end.CancellationToken.ThrowIfCancellationRequested();
                 if (!Readable(pair.Key, pair.Value)) continue;
                 reported.Add(pair.Key);
-                end.ReportDiagnostic(Diagnostic.Create(Forwarded, pair.Key.Locations[0], pair.Key.Name, pair.Value.Syntax));
+                end.ReportDiagnostic(Diagnostic.Create(s_forwarded, pair.Key.Locations[0], pair.Key.Name, pair.Value.Syntax));
             }
             foreach (KeyValuePair<ISymbol, (IOperation Read, ISymbol Reader, int Count)> pair in assembled) {
                 end.CancellationToken.ThrowIfCancellationRequested();
@@ -384,7 +384,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                     && body.DescendantNodes().All(node => model.GetSymbolInfo(node, end.CancellationToken).Symbol is not { } used
                         || ((used is not IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } } || Same(within, member.ContainingType))
                             && (used.ContainingSymbol is not INamedTypeSymbol || end.Compilation.IsSymbolAccessibleWithin(used, within)))))
-                    end.ReportDiagnostic(Diagnostic.Create(Folded, member.Locations[0], [site.Syntax.GetLocation()], $"{member.ContainingType.Name}.{member.Name}", $"{within.Name}.{Named(reader)}"));
+                    end.ReportDiagnostic(Diagnostic.Create(s_folded, member.Locations[0], [site.Syntax.GetLocation()], $"{member.ContainingType.Name}.{member.Name}", $"{within.Name}.{Named(reader)}"));
             }
         });
     }
@@ -475,7 +475,7 @@ public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3013",
         "Overloads take a value and its factory, keep one overload",
         "`{0}` takes `{1}` as a value and `{2}` as a factory, which multiplies binds at calls passing a lambda in that position, keep one overload",
@@ -485,7 +485,7 @@ public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
         "Overload sets take a method type parameter at one position as a value or as a parameterless delegate returning it, never both when each overload holds a delegate over that type parameter.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -503,7 +503,7 @@ public sealed class ValueFactoryOverloadAnalyzer : DiagnosticAnalyzer {
                      from pair in Pairs(value, set).Take(1)
                      select (value, pair.Held, pair.Made, pair.Factory)) {
                 analysis.CancellationToken.ThrowIfCancellationRequested();
-                analysis.ReportDiagnostic(Diagnostic.Create(Rule, value.Locations[0], [factory.Locations[0]], Label(value), held.Name, made.Name));
+                analysis.ReportDiagnostic(Diagnostic.Create(s_rule, value.Locations[0], [factory.Locations[0]], Label(value), held.Name, made.Name));
             }
         }, SymbolKind.NamedType);
     }

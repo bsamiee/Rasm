@@ -69,11 +69,11 @@ public abstract record PixelKernel {
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
-    private static readonly string NamedEntry = JsonNamingPolicy.SnakeCaseLower.ConvertName(typeof(TParameters).Name);
+    private static readonly string s_namedEntry = JsonNamingPolicy.SnakeCaseLower.ConvertName(typeof(TParameters).Name);
 
     public PixelKernel(TParameters values) => Parameters = MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray();
 
-    public override string Entry => NamedEntry;
+    public override string Entry => s_namedEntry;
     public override Assembly Library => typeof(TParameters).Assembly;
     public override ReadOnlyMemory<byte> Parameters { get; }
 

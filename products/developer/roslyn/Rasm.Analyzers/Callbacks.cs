@@ -15,7 +15,7 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3104",
         "Callback value passed out through a captured write, return it in the result",
         "`{0}` passes a value out of a callback through a write outside its result",
@@ -25,9 +25,9 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside the callback that wrote them.",
         Link());
 
-    private static readonly ImmutableArray<string> Atoms = ["Atom", "AtomHashMap", "AtomSeq", "AtomQue", "Ref", "VersionHashMap"];
+    private static readonly ImmutableArray<string> s_atoms = ["Atom", "AtomHashMap", "AtomSeq", "AtomQue", "Ref", "VersionHashMap"];
 
-    private static readonly ImmutableArray<string> Collections = [
+    private static readonly ImmutableArray<string> s_collections = [
         "System.Collections.Generic.List`1", "System.Collections.Generic.Dictionary`2", "System.Collections.Generic.HashSet`1", "System.Collections.Generic.SortedSet`1",
         "System.Collections.Generic.SortedDictionary`2", "System.Collections.Generic.SortedList`2", "System.Collections.Generic.Queue`1", "System.Collections.Generic.Stack`1",
         "System.Collections.Generic.LinkedList`1", "System.Collections.Generic.ICollection`1", "System.Collections.Generic.IList`1", "System.Collections.Generic.IDictionary`2",
@@ -36,7 +36,7 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         "System.Collections.Immutable.ImmutableSortedSet`1+Builder", "System.Collections.Immutable.ImmutableDictionary`2+Builder", "System.Collections.Immutable.ImmutableSortedDictionary`2+Builder",
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -49,8 +49,8 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        ImmutableArray<INamedTypeSymbol> atoms = [.. Atoms.SelectMany(name => package.Root?.GetTypeMembers(name) ?? [])];
-        ImmutableArray<INamedTypeSymbol> collections = [.. Collections.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> atoms = [.. s_atoms.SelectMany(name => package.Root?.GetTypeMembers(name) ?? [])];
+        ImmutableArray<INamedTypeSymbol> collections = [.. s_collections.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         ImmutableHashSet<ISymbol> mutations = ImmutableHashSet.CreateRange<ISymbol>(SymbolEqualityComparer.Default, [
             .. atoms.Concat(collections).SelectMany(static owner => Members(owner,
                 "Swap", "SwapIO", "SwapMaybe", "SwapMaybeIO", "SwapKey", "Add", "AddOrUpdate", "AddOrUpdateRange", "AddRange", "Append", "Clear",
@@ -174,7 +174,7 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
                     select write];
                 bool escapes = captured.Any(static write => Written(write.Value)) || reads.Exists(read => !captured.Any(write => write.Value == read.Value) && values.Overlaps(Origins(read.Value, read.Calls))
                     && captured.Any(write => flow.Precedes(Position(write.Source, write.Calls, scope), Position(read.Value, read.Calls, scope), within, token)));
-                if (escapes && reported.Add(symbol)) block.ReportDiagnostic(Diagnostic.Create(Rule, symbol.Locations[0], symbol.Name));
+                if (escapes && reported.Add(symbol)) block.ReportDiagnostic(Diagnostic.Create(s_rule, symbol.Locations[0], symbol.Name));
             }
         });
     }

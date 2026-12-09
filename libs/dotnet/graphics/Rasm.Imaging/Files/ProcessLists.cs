@@ -99,7 +99,7 @@ public sealed partial class LutFormat {
     private const string LinSideOffset = "linSideOffset";
     private const string LinSideBreak = "linSideBreak";
     private const string LinearSlope = "linearSlope";
-    private static readonly Seq<string> Cineon = ["gamma", "refWhite", "refBlack", "highlight", "shadow"];
+    private static readonly Seq<string> s_cineon = ["gamma", "refWhite", "refBlack", "highlight", "shadow"];
     private const string ExponentParams = "ExponentParams";
     private const string ExponentValue = "exponent";
     private const string OffsetValue = "offset";
@@ -108,8 +108,8 @@ public sealed partial class LutFormat {
     private const string CorrectionNode = "ColorCorrection";
     private const string SopNode = "SOPNode";
     private const string SatNode = "SatNode";
-    private static readonly XNamespace Asc = "urn:ASC:CDL:v1.01";
-    private static readonly string Float = Token(OutputDepth.Float32);
+    private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
+    private static readonly string s_float = Token(OutputDepth.Float32);
 
     private static Fin<Seq<(Option<string> Id, ColorTransform.Cdl Correction)>> Corrections(XDocument document) =>
         from corrections in toSeq(document.Descendants()).Filter(static element => element.Name.LocalName is CorrectionNode)
@@ -138,7 +138,7 @@ public sealed partial class LutFormat {
         Xml(key,
             static document => Corrections(document).Map(static corrections => (ColorTransform)corrections[0].Correction),
             (table, name) => table.Steps is [ColorTransform.Cdl cdl] && (cdl.Style == CdlStyle.Fwd || cdl.Style == CdlStyle.FwdNoClamp)
-                ? Some(ancestors.FoldBack(new XElement(Asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(Asc, cdl)), static (inner, ancestor) => new XElement(Asc + ancestor, inner)))
+                ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor) => new XElement(s_asc + ancestor, inner)))
                 : None);
 
     private static LutFormat Xml(string key, Func<XDocument, Fin<ColorTransform>> read, Func<ColorTransform, string, Option<XElement>> write) =>
@@ -170,7 +170,7 @@ public sealed partial class LutFormat {
             from width in (array.Dimensions is [var entries, 1 or 3] && array.Values.Length == entries * array.Dimensions[1] ? Some(array.Dimensions[1]) : None).ToFin(Malformed(node))
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
-            from curve in Curve(Divided(width is 3 ? array.Values : Interleaved(array.Values, array.Values, array.Values), inverted ? scales.In : scales.Out), UnitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
+            from curve in Curve(Divided(width is 3 ? array.Values : Interleaved(array.Values, array.Values, array.Values), inverted ? scales.In : scales.Out), s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
             from table in inverted ? curve.Inverse() : curve
             from indexed in inverted ? table : Indexed(node, scales.In, array.Values.Length / width, table)
             select indexed;
@@ -190,7 +190,7 @@ public sealed partial class LutFormat {
             .Apply(static (scales, array, interpolation) => (Scales: scales, Array: array, Interpolation: interpolation))
             .As()
         from size in (read.Array.Dimensions is [var red, var green, var blue, 3] && red == green && green == blue && read.Array.Values.Length == 3 * Cubed(red) ? Some(red) : None).ToFin(Malformed(node))
-        from cube in Lattice(size, Transposed(read.Array.Values, size, 1f / read.Scales.Out), UnitDomain, read.Interpolation)
+        from cube in Lattice(size, Transposed(read.Array.Values, size, 1f / read.Scales.Out), s_unitDomain, read.Interpolation)
         from table in Indexed(node, read.Scales.In, size, cube)
         select table;
 
@@ -285,10 +285,10 @@ public sealed partial class LutFormat {
         };
 
     private static Fin<LogCurve> Logarithm(XElement node, bool camera) =>
-        ChannelParameters(node, LogParams).Bind(channels => !camera && channels.Exists(static held => Cineon.Exists(held.ContainsKey)) ? Converted(node, channels) : Parametric(node, channels, camera));
+        ChannelParameters(node, LogParams).Bind(channels => !camera && channels.Exists(static held => s_cineon.Exists(held.ContainsKey)) ? Converted(node, channels) : Parametric(node, channels, camera));
 
     private static Fin<LogCurve> Converted(XElement node, Seq<HashMap<string, float>> channels) =>
-        from stated in channels.Traverse(held => Cineon.Traverse(key => held.Find(key).ToFin(Malformed(node))).As()
+        from stated in channels.Traverse(held => s_cineon.Traverse(key => held.Find(key).ToFin(Malformed(node))).As()
                 .Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01f && white > black && highlight > shadow
                     ? Fin.Succ((Gamma: (double)gamma, White: white / 1023d, Black: black / 1023d, Highlight: (double)highlight, Shadow: (double)shadow))
                     : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
@@ -429,7 +429,7 @@ public sealed partial class LutFormat {
     ];
 
     private static XElement Node(string name, params ReadOnlySpan<object?> content) =>
-        new(name, new XAttribute(InBitDepth, Float), new XAttribute(OutBitDepth, Float), content.ToArray());
+        new(name, new XAttribute(InBitDepth, s_float), new XAttribute(OutBitDepth, s_float), content.ToArray());
 
     private static XElement Curved(string name, ColorTransform.ChannelCurve curve) =>
         Node(
@@ -444,10 +444,10 @@ public sealed partial class LutFormat {
         };
 
     private static Seq<XElement> Normalized(Vector3 minimum, Vector3 maximum) =>
-        (minimum, maximum) == UnitDomain ? [] : [Matrix(Matrix4x4.CreateScale(Vector3.One / (maximum - minimum)) with { Translation = -minimum / (maximum - minimum) })];
+        (minimum, maximum) == s_unitDomain ? [] : [Matrix(Matrix4x4.CreateScale(Vector3.One / (maximum - minimum)) with { Translation = -minimum / (maximum - minimum) })];
 
     private static Seq<XElement> Restored(Vector3 minimum, Vector3 maximum) =>
-        (minimum, maximum) == UnitDomain ? [] : [Matrix(Matrix4x4.CreateScale(maximum - minimum) with { Translation = minimum })];
+        (minimum, maximum) == s_unitDomain ? [] : [Matrix(Matrix4x4.CreateScale(maximum - minimum) with { Translation = minimum })];
 
     private static XElement Grid<T>(ReadOnlySpan<int> dimensions, ReadOnlySpan<T> values) where T : INumberBase<T> =>
         new(ArrayNode, new XAttribute(Dimensions, string.Join(' ', dimensions.ToArray())), Rows(new StringBuilder().Append('\n'), values, dimensions[^1]).ToString());

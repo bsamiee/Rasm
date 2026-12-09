@@ -73,7 +73,7 @@ public abstract partial record ImageFile {
     // --- [CASES]
 
     public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, Option<Gamut> Gamut, bool Multipart) : ImageFile {
-        private static readonly WriterOptions Unlimited = new(new WriterLimits(
+        private static readonly WriterOptions s_unlimited = new(new WriterLimits(
             maximumParts: int.MaxValue, maximumChannelsPerPart: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumHeaderByteCount: long.MaxValue,
             maximumBlocksPerPart: int.MaxValue, maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue,
             maximumUncompressedBlockByteCount: int.MaxValue, maximumEncodedBlockByteCount: int.MaxValue));
@@ -83,7 +83,7 @@ public abstract partial record ImageFile {
             from canvas in IO.lift(Canvas(Layers.Map(static layer => layer.Pixels), windowed: !Multipart))
             from image in IO.lift(() => new Image((Multipart ? Layers.Map(static layer => Seq(layer)) : [Layers]).Map(layers => Assembled(layers, canvas.Extent, metadata))))
                 .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Image>(Fault.Of(ImagingReason.Refused, Layers.Map(static layer => layer.Name), inner: error)))
-            from result in IO.liftVAsync(environment => ExrFile.SaveToStreamAsync(image, stream, Unlimited, environment.Token))
+            from result in IO.liftVAsync(environment => ExrFile.SaveToStreamAsync(image, stream, s_unlimited, environment.Token))
             from written in IO.lift(result.IsSuccess ? Fin.Succ(unit) : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New)))
             select written;
 
@@ -139,12 +139,12 @@ public abstract partial record ImageFile {
 
     // --- [READING]
 
-    private static readonly ReaderOptions Whole = new(new ReaderLimits(
+    private static readonly ReaderOptions s_whole = new(new ReaderLimits(
         maximumHeaderByteCount: long.MaxValue, maximumParts: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumTotalAttributes: int.MaxValue,
         maximumChannelsPerPart: int.MaxValue, maximumAttributeByteCount: int.MaxValue, maximumTotalAttributeByteCount: long.MaxValue, maximumBlocksPerPart: int.MaxValue,
         maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue, maximumCompressedBlockByteCount: int.MaxValue,
         maximumUncompressedBlockByteCount: int.MaxValue, maximumMaterializedByteCount: long.MaxValue, maximumDeepSampleCount: long.MaxValue));
-    private static readonly FrozenDictionary<string, (int Family, int Component)> Roles = new (string Name, int Family, int Component)[] {
+    private static readonly FrozenDictionary<string, (int Family, int Component)> s_roles = new (string Name, int Family, int Component)[] {
         ("R", 0, 0), ("Red", 0, 0), ("G", 0, 1), ("Green", 0, 1), ("B", 0, 2), ("Blue", 0, 2), ("A", 0, 3), ("Alpha", 0, 3),
         ("X", 1, 0), ("Y", 1, 1), ("Z", 1, 2), ("Depth", 1, 2), ("W", 1, 3),
         ("U", 2, 0), ("V", 2, 1),
@@ -159,7 +159,7 @@ public abstract partial record ImageFile {
 
     private static IO<PixelFrame> Loaded(Stream stream, Option<string> layer) =>
         (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
-         from reader in use(() => ExrReader.OpenAsyncSource(source, Whole))
+         from reader in use(() => ExrReader.OpenAsyncSource(source, s_whole))
          from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
          from chosen in IO.lift(Opened(parsed).Bind(_ => Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer)))
          from part in IO.liftVAsync(environment => reader.ReadPartAsync(chosen.Index, environment.Token))
@@ -185,7 +185,7 @@ public abstract partial record ImageFile {
             .Select(static layer => (Layer: layer.Key, Channels: toSeq(layer.Select(static held => (held.Channel, Name: held.Channel.Name[(held.Dot + 1)..]))))));
 
     private static Option<(Seq<(int Component, int Channel)> Rows, bool Associated)> Rows(Seq<string> names) =>
-        toSeq(names.Choose(static (channel, name) => Roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
+        toSeq(names.Choose(static (channel, name) => s_roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
             .OrderBy(static row => row.Family)
             .DistinctBy(static row => row.Component)) switch {
                 [] => None,

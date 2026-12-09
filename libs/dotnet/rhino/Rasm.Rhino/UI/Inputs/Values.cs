@@ -148,7 +148,7 @@ public static class Values {
             .Filter(static component => !component.IsDeleted && !component.IsSystemComponent)
             .Map(static component => new ChoiceItem<Guid>(component.Id, component.Name))
             .OrderBy(static item => item.Caption, Comparer<string>.Create(Localization.LogicalSort)))), edited) with {
-            Changes = [HostTheme.Changed, Tables],
+            Changes = [HostTheme.Changed, s_tables],
         };
 
     public static ValueRow<Eto.Forms.EnumDropDown<T?>, T> Enumerated<T>(Option<T> value, Func<Edit<T>, IO<Unit>> edited) where T : struct, Enum =>
@@ -178,7 +178,7 @@ public static class Values {
     private static Seq<(ChoiceItem<T> Item, Icon? Image)> Stocked<T>(Eto.Forms.DropDown drop) where T : notnull =>
         toSeq((drop.DataStore ?? []).Cast<(ChoiceItem<T> Item, Icon? Image)>());
 
-    private static readonly HostEvent<Unit> Tables =
+    private static readonly HostEvent<Unit> s_tables =
         Subscriptions.Merged(
             Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h).Choose(static _ => Some(unit)),
             Subscriptions.On<LinetypeTableEventArgs>(static h => RhinoDoc.LinetypeTableEvent += h, static h => RhinoDoc.LinetypeTableEvent -= h).Choose(static _ => Some(unit)),

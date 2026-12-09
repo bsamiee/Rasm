@@ -61,18 +61,18 @@ public sealed record NumberRange(double Low, double High) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ScaledField : NumericUpDownWithUnitParsing {
-    private readonly NumberRange range;
+    private readonly NumberRange _range;
 
     internal ScaledField(NumberRange range) {
-        this.range = range;
+        this._range = range;
         range.Applied(this);
     }
 
     protected override double UpdateValueForStepWheelOrDrag(double current, bool up, int dragDistance = -1) =>
         (Keyboard.Modifiers & (Keys.Shift | Application.Instance.CommonModifier)) switch {
-            Keys.None when range.Step.IsSome => base.UpdateValueForStepWheelOrDrag(current, up, dragDistance),
-            var modifiers => range.Stepped(current, (dragDistance < 0 ? 1d : dragDistance) * (up ? 1d : -1d) * (modifiers.HasFlag(Application.Instance.CommonModifier) ? 0.1d : 1d)) switch {
-                var stepped => modifiers.HasFlag(Keys.Shift) ? range.Snapped(stepped) : stepped,
+            Keys.None when _range.Step.IsSome => base.UpdateValueForStepWheelOrDrag(current, up, dragDistance),
+            var modifiers => _range.Stepped(current, (dragDistance < 0 ? 1d : dragDistance) * (up ? 1d : -1d) * (modifiers.HasFlag(Application.Instance.CommonModifier) ? 0.1d : 1d)) switch {
+                var stepped => modifiers.HasFlag(Keys.Shift) ? _range.Snapped(stepped) : stepped,
             },
         };
 }

@@ -19,7 +19,7 @@ public sealed class TypeParameterTestAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3007",
         "Type test on a type parameter, declare a static virtual member",
         "`{0}` tests `{1}` for concrete `{2}`, declare behavior as a static virtual member of the `{1}` constraint",
@@ -29,7 +29,7 @@ public sealed class TypeParameterTestAnalyzer : DiagnosticAnalyzer {
         "Static virtual constraint members replace type-parameter tests (pattern, `is`, `as`, `typeof` equality outside external overrides) for concrete project types.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -66,7 +66,7 @@ public sealed class TypeParameterTestAnalyzer : DiagnosticAnalyzer {
                 [OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.RecursivePattern, OperationKind.IsType, OperationKind.Conversion],
                 (operation, _) =>
                     Test(operation) is ( { } site, ITypeParameterSymbol input, var tested) && Concrete(tested)
-                        ? [Diagnostic.Create(Rule, site.Syntax.GetLocation(), site.Syntax, input.Name, tested!.Name)]
+                        ? [Diagnostic.Create(s_rule, site.Syntax.GetLocation(), site.Syntax, input.Name, tested!.Name)]
                         : []);
             Report<IBinaryOperation>(start, [OperationKind.Binary], (binary, analysis) =>
                 binary is { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } && Same(binary.LeftOperand.Type, type) && Same(binary.RightOperand.Type, type)
@@ -77,7 +77,7 @@ public sealed class TypeParameterTestAnalyzer : DiagnosticAnalyzer {
                     _ => default,
                 } is { Other: { } compared, Typed: { } concrete }
                 && Parameter(compared, analysis.CancellationToken) is { } parameter
-                    ? [Diagnostic.Create(Rule, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name)]
+                    ? [Diagnostic.Create(s_rule, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name)]
                     : []);
         });
     }
@@ -88,7 +88,7 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3116",
         "Escape character spelled by its code point, write `\\e`",
         "`{0}` spells the escape character by its code point, write `\\e`",
@@ -98,9 +98,9 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
         "C# 13 and later write U+001B as `\\e` in character and string literals, in place of a `\\u001B`, `\\U0000001B`, or `\\x1B` escape, a cast of its code point to `char`, `Convert.ToChar`, or `char.ConvertFromUtf32`.",
         Link());
 
-    private static readonly Regex Escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+    private static readonly Regex s_escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -115,8 +115,8 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
                         InterpolatedStringTextSyntax { TextToken: var text, Parent: InterpolatedStringExpressionSyntax { StringStartToken: var opening } } when opening.IsKind(SyntaxKind.InterpolatedStringStartToken) => text,
                         _ => default,
                     };
-                    foreach (Match escape in Escape.Matches(token.Text).Cast<Match>().Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B))
-                        analysis.ReportDiagnostic(Diagnostic.Create(Rule, Location.Create(analysis.Node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value));
+                    foreach (Match escape in s_escape.Matches(token.Text).Cast<Match>().Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B))
+                        analysis.ReportDiagnostic(Diagnostic.Create(s_rule, Location.Create(analysis.Node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value));
                 },
                 SyntaxKind.CharacterLiteralExpression,
                 SyntaxKind.StringLiteralExpression,
@@ -128,7 +128,7 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
                     IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, spellings) => Stripped(arguments[0].Value),
                     _ => null,
                 } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } }
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax)]
+                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax)]
                     : []);
         });
     }
@@ -143,7 +143,7 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
 
     private const string Description = "A list's own opening and closing tokens decide its trailing comma: one whose closing token sits on a line below its last element ends that element with a comma, one whose tokens share a line ends without one, and one whose closing token follows its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.";
 
-    private static readonly DiagnosticDescriptor Missing = new(
+    private static readonly DiagnosticDescriptor s_missing = new(
         "RASM3117",
         Title,
         "`{0}` closes a list on a line below its last element, end that element with a comma",
@@ -153,7 +153,7 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         Description,
         Link());
 
-    private static readonly DiagnosticDescriptor Stray = new(
+    private static readonly DiagnosticDescriptor s_stray = new(
         "RASM3117",
         Title,
         "`{0}` closes a single-line list, drop its trailing comma",
@@ -163,7 +163,7 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         Description,
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Missing, Stray];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_missing, s_stray];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -201,8 +201,8 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         list.Items.LastOrDefault() is { RawKind: not 0 } last && list.Close.SyntaxTree is { } tree
         && (Line(tree, list.Open.SpanStart, token), Line(tree, last.Span.End, token), Line(tree, list.Close.SpanStart, token)) is var (open, end, close)
             ? (last.IsToken, open == close, end < close) switch {
-                (true, true, _) => Diagnostic.Create(Stray, last.GetLocation(), list.Close),
-                (false, false, true) => Diagnostic.Create(Missing, Location.Create(tree, new TextSpan(last.Span.End, 0)), list.Close),
+                (true, true, _) => Diagnostic.Create(s_stray, last.GetLocation(), list.Close),
+                (false, false, true) => Diagnostic.Create(s_missing, Location.Create(tree, new TextSpan(last.Span.End, 0)), list.Close),
                 _ => null,
             }
             : null;

@@ -15,13 +15,13 @@ public sealed class LengthsTests {
 
     [Fact]
     public Task CommittedUnitsAndTolerancesReadBackAsWritten() =>
-        Settings.Select(Spaces).SampleAsync(static async (written, space) =>
+        s_settings.Select(s_spaces).SampleAsync(static async (written, space) =>
             Assert.Equal(written, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 Commits.Commit(doc, nameof(UnitsAndTolerances), new RedrawPolicy.Silent(), written.Write(doc, space)) >> IO.lift(() => space.Read(doc))))));
 
     [Fact]
     public Task UndoOfAUnitsWriteRestoresThePriorSettings() =>
-        Settings.Select(Spaces).SampleAsync(static async (written, space) => {
+        s_settings.Select(s_spaces).SampleAsync(static async (written, space) => {
             (UnitsAndTolerances prior, UnitsAndTolerances restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from before in IO.lift(() => space.Read(doc))
                 from committed in Commits.Commit(doc, nameof(UnitsAndTolerances), new RedrawPolicy.Silent(), written.Write(doc, space))
@@ -33,7 +33,7 @@ public sealed class LengthsTests {
 
     [Fact]
     public Task AdjustingUnitsWithoutScalingLeavesAnExistingPointInPlace() =>
-        Units.Select(Units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
+        s_units.Select(s_units, ModelGrid.Point).SampleAsync(static async (origin, target, point) => {
             (LengthUnit units, Point3d placed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from start in UnitsAndTolerances.Adjust(doc, Space.Model, origin.Unit, scale: false)
                 let id = doc.Objects.AddPoint(point)
@@ -47,7 +47,7 @@ public sealed class LengthsTests {
 
     [Fact]
     public void TolerancesAreAcceptedExactlyInsideRhinoRangesAndOtherwiseFailAsOutOfRange() =>
-        Gen.OneOf(Absolute.Select(Inside.Relative, Inside.Angle), Inside.Absolute.Select(Relative, Inside.Angle), Inside.Absolute.Select(Inside.Relative, Angle)).Sample(static (absolute, relative, angle) => {
+        Gen.OneOf(s_absolute.Select(s_inside.Relative, s_inside.Angle), s_inside.Absolute.Select(s_relative, s_inside.Angle), s_inside.Absolute.Select(s_inside.Relative, s_angle)).Sample(static (absolute, relative, angle) => {
             Fin<Tolerances> validated = Tolerances.Validated(absolute, relative, angle);
             Assert.Equal(
                 double.IsFinite(absolute) && absolute > 0d && relative > 0d && relative < 1d && angle > 0d && angle <= Math.PI
@@ -75,7 +75,7 @@ public sealed class LengthsTests {
 
     [Fact]
     public void LengthConvertsBetweenUnitsByRhinoUnitScale() =>
-        Units.Select(Units, Gen.Int[-1_000_000, 1_000_000]).Sample(static (origin, target, steps) => {
+        s_units.Select(s_units, Gen.Int[-1_000_000, 1_000_000]).Sample(static (origin, target, steps) => {
             double value = steps * ModelGrid.Model.Absolute;
             double converted = value * RhinoMath.UnitScale(origin.System, target.System);
             Assert.Equal(converted, Quantities.As(Quantities.From(value, origin.Unit), target.Unit), RhinoMath.SqrtEpsilon * Math.Max(1d, Math.Abs(converted)));
@@ -83,22 +83,22 @@ public sealed class LengthsTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<(UnitSystem System, LengthUnit Unit)> Units =
+    private static readonly Gen<(UnitSystem System, LengthUnit Unit)> s_units =
         Gen.OneOf(UnitSystem.Millimeters, UnitSystem.Centimeters, UnitSystem.Meters, UnitSystem.Inches, UnitSystem.Feet).Select(static system => (system, LengthUnit.FromKnownUnitSystem(system)));
 
-    private static readonly Gen<Space> Spaces = Gen.OneOf(Space.Model, Space.Page);
+    private static readonly Gen<Space> s_spaces = Gen.OneOf(Space.Model, Space.Page);
 
-    private static readonly Gen<UnitsAndTolerances> Settings =
-        Units.Select(Gen.Int[1, 1000], Gen.Int[1, 9999], Gen.Int[1, 1800], Gen.OneOf(DistanceDisplayMode.Decimal, DistanceDisplayMode.Fractional), Gen.Int[0, 8], static (units, absolute, relative, angle, display, precision) =>
+    private static readonly Gen<UnitsAndTolerances> s_settings =
+        s_units.Select(Gen.Int[1, 1000], Gen.Int[1, 9999], Gen.Int[1, 1800], Gen.OneOf(DistanceDisplayMode.Decimal, DistanceDisplayMode.Fractional), Gen.Int[0, 8], static (units, absolute, relative, angle, display, precision) =>
             UnitsAndTolerances.Create(units.Unit, Tolerances.Create(absolute * 1e-4, relative * 1e-4, angle * RhinoMath.DefaultAngleTolerance / 10d), display, precision));
 
-    private static readonly Gen<double> Hostile = Gen.OneOf(0d, -0d, double.Epsilon, -double.Epsilon, double.NaN, double.PositiveInfinity, double.NegativeInfinity, double.MaxValue);
+    private static readonly Gen<double> s_hostile = Gen.OneOf(0d, -0d, double.Epsilon, -double.Epsilon, double.NaN, double.PositiveInfinity, double.NegativeInfinity, double.MaxValue);
 
-    private static readonly Gen<double> Absolute = Gen.OneOf(Gen.Double[-1d, 1d], Gen.Double, Hostile);
+    private static readonly Gen<double> s_absolute = Gen.OneOf(Gen.Double[-1d, 1d], Gen.Double, s_hostile);
 
-    private static readonly Gen<double> Relative = Gen.OneOf(Gen.Double[-0.5d, 1.5d], Hostile, Gen.OneOf(1d, Math.BitDecrement(1d), Math.BitIncrement(1d)));
+    private static readonly Gen<double> s_relative = Gen.OneOf(Gen.Double[-0.5d, 1.5d], s_hostile, Gen.OneOf(1d, Math.BitDecrement(1d), Math.BitIncrement(1d)));
 
-    private static readonly Gen<double> Angle = Gen.OneOf(Gen.Double[-1d, 4d], Hostile, Gen.OneOf(Math.PI, Math.BitDecrement(Math.PI), Math.BitIncrement(Math.PI)));
+    private static readonly Gen<double> s_angle = Gen.OneOf(Gen.Double[-1d, 4d], s_hostile, Gen.OneOf(Math.PI, Math.BitDecrement(Math.PI), Math.BitIncrement(Math.PI)));
 
-    private static readonly (Gen<double> Absolute, Gen<double> Relative, Gen<double> Angle) Inside = (Gen.Double[1e-6, 10d], Gen.Double[1e-3, 0.999], Gen.Double[1e-3, 3.14]);
+    private static readonly (Gen<double> Absolute, Gen<double> Relative, Gen<double> Angle) s_inside = (Gen.Double[1e-6, 10d], Gen.Double[1e-3, 0.999], Gen.Double[1e-3, 3.14]);
 }

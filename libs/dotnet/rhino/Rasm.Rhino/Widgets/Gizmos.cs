@@ -56,7 +56,7 @@ public sealed record GumballAppearance {
 
     // --- [LOWERING]
 
-    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlags Flag)> Controls = [
+    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlags Flag)> s_controls = [
         (static held => held.RelocateEnabled, RasmRhinoGumballControlFlags.Relocate),
         (static held => held.MenuEnabled, RasmRhinoGumballControlFlags.Menu),
         (static held => held.TranslateXEnabled, RasmRhinoGumballControlFlags.TranslateX),
@@ -93,7 +93,7 @@ public sealed record GumballAppearance {
             y_axis_color = Argb(Settings.ColorY),
             z_axis_color = Argb(Settings.ColorZ),
             menu_ball_color = Argb(Settings.ColorMenuButton),
-            controls = Controls.Fold(
+            controls = s_controls.Fold(
                 (RasmRhinoGumballControlFlags)(Masked(Extrude) * (uint)RasmRhinoGumballControlFlags.ExtrudeX),
                 (flags, row) => row.Holds(Settings) ? flags | row.Flag : flags),
             free_translate = Settings.FreeTranslate,
@@ -118,7 +118,7 @@ public static class Gizmos {
         + Handles.Ring(new Drag(new Motion.Along(low, rail)) { Limits = [(rail.From, high)] })
         + Handles.Ring(new Drag(new Motion.Along(high, rail)) { Limits = [(low, rail.To)] });
 
-    public static Widget Stops<A>(Property<A> choice, Curve curve) =>
+    public static Widget Stops<T>(Property<T> choice, Curve curve) =>
         choice.Measure.Components[0].Format is ValueFormat.Item { Labels: var labels } format
             ? new Rail(curve, 0d, labels.Count - 1d) switch {
                 var rail => new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)),
@@ -262,31 +262,31 @@ public static class Gizmos {
 
     // --- [GUMBALLS]
 
-    private static readonly Seq<(Axes Axis, Axes Across, Plane Normal)> Arms = [
+    private static readonly Seq<(Axes Axis, Axes Across, Plane Normal)> s_arms = [
         (Axes.X, Axes.YZ, new Plane(Point3d.Origin, Vector3d.YAxis, Vector3d.ZAxis)),
         (Axes.Y, Axes.ZX, new Plane(Point3d.Origin, Vector3d.ZAxis, Vector3d.XAxis)),
         (Axes.Z, Axes.XY, new Plane(Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis)),
     ];
 
-    private static readonly Interval Lined = new(0.02d, 0.10d);
+    private static readonly Interval s_lined = new(0.02d, 0.10d);
 
-    private static readonly Interval Planar = new(0.25d, 0.40d);
+    private static readonly Interval s_planar = new(0.25d, 0.40d);
 
     public static Widget Triad(Property<Plane> frame) =>
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
             var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
-                var gap => Arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
+                var gap => s_arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
                     (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Readout(new ReadoutRun.Displacement())) }),
                     (held, next) => held
                         + Reach(frame, new Primitive.Path(next.Arm.Normal.Origin + (next.Arm.Normal.Normal * gap), next.Arm.Normal.Origin + (next.Arm.Normal.Normal * radius)) {
                             End = DimensionStyle.ArrowType.SolidTriangle,
-                        }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Axis), next.Series, Lined)
-                        + Reach(frame, new Primitive.Sector(next.Arm.Normal, radius, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = next.Arm.Axis }, next.Series, Lined)
+                        }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Axis), next.Series, s_lined)
+                        + Reach(frame, new Primitive.Sector(next.Arm.Normal, radius, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = next.Arm.Axis }, next.Series, s_lined)
                         + Reach(frame, new Primitive.Path(
                             next.Arm.Normal.PointAt(corner, corner),
                             next.Arm.Normal.PointAt(corner + side, corner),
                             next.Arm.Normal.PointAt(corner + side, corner + side),
-                            next.Arm.Normal.PointAt(corner, corner + side)) { Closed = true }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Across), next.Series, Planar)),
+                            next.Arm.Normal.PointAt(corner, corner + side)) { Closed = true }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Across), next.Series, s_planar)),
             },
         };
 

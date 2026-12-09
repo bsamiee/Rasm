@@ -23,7 +23,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     [Fact]
     public async Task EvaluateRoutesEveryInputValueThroughTheDefinitionOnEachRun() {
         Grasshopper2.Doc.Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
-        await Values.SampleAsync(async values => Assert.Equal(values, await RhinoHost.RunAsync(Evaluated(document, "x", values))));
+        await s_values.SampleAsync(async values => Assert.Equal(values, await RhinoHost.RunAsync(Evaluated(document, "x", values))));
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<Seq<double>> Values = Gen.Int[-1_000_000, 1_000_000].Array[1, 12].Select(static steps => toSeq(steps).Map(static step => step * ModelGrid.Model.Absolute).Strict());
+    private static readonly Gen<Seq<double>> s_values = Gen.Int[-1_000_000, 1_000_000].Array[1, 12].Select(static steps => toSeq(steps).Map(static step => step * ModelGrid.Model.Absolute).Strict());
 
     // --- [INPUTS]
 

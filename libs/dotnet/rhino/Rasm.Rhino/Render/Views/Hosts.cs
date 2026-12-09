@@ -46,37 +46,37 @@ public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf,
 }
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
-    private readonly View.ContentSection row;
-    private readonly HostedSection hosted;
+    private readonly View.ContentSection _row;
+    private readonly HostedSection _hosted;
 
     internal DefinedContentSection(View.ContentSection row) {
-        this.row = row;
-        hosted = new HostedSection(this, row.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized);
+        this._row = row;
+        _hosted = new HostedSection(this, row.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized);
     }
 
-    Guid ICollapsibleSection.Id => row.Identity.GUID;
+    Guid ICollapsibleSection.Id => _row.Identity.GUID;
 
-    public override string SettingsTag => row.Identity.GUID.ToString("D", CultureInfo.InvariantCulture);
+    public override string SettingsTag => _row.Identity.GUID.ToString("D", CultureInfo.InvariantCulture);
 
-    public override LocalizeStringPair Caption => LocalText.Of(row.Caption);
+    public override LocalizeStringPair Caption => LocalText.Of(_row.Caption);
 
     public override Guid PlugInId => Session.PlugIn.Id;
 
-    public override int SectionHeight => hosted.Height;
+    public override int SectionHeight => _hosted.Height;
 
-    public override bool Hidden => Excluded || hosted.Hidden;
+    public override bool Hidden => Excluded || _hosted.Hidden;
 
-    public override IHeaderButtonHandler NewHeaderButtonHandler() => hosted.Header.IfNone(base.NewHeaderButtonHandler);
+    public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
 
-    public override void UpdateView(uint flags) => hosted.Reread();
+    public override void UpdateView(uint flags) => _hosted.Reread();
 
-    private bool Excluded => base.Hidden || !Selected.Head.ForAll(row.Scope.Covers);
+    private bool Excluded => base.Hidden || !Selected.Head.ForAll(_row.Scope.Covers);
 
     private Seq<RenderContent> Selected => toSeq(GetSelection()).Strict();
 
     private IO<ViewBody> Realized =>
         from rows in RowScope.Open(Selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(this))
-        from held in ViewBody.Realize(row, row.Actions, rows)
+        from held in ViewBody.Realize(_row, _row.Actions, rows)
         from fields in FieldChanges(rows)
         select held;
 
@@ -89,7 +89,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
         select unit;
 
     protected override void Dispose(bool disposing) {
-        if (disposing) hosted.Dispose();
+        if (disposing) _hosted.Dispose();
         base.Dispose(disposing);
     }
 }

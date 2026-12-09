@@ -17,42 +17,42 @@ public sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSecti
 
     // --- [STATE]
 
-    private readonly PostEffectType stage;
-    private readonly Guid id;
-    private readonly View.Section row;
-    private readonly HostedSection hosted;
+    private readonly PostEffectType _stage;
+    private readonly Guid _id;
+    private readonly View.Section _row;
+    private readonly HostedSection _hosted;
 
     public DefinedEffectSection(PostEffect effect, TState initial, Func<Preference<TState>, View.Section> build) {
-        (PostEffectId, stage) = (effect.Id, effect.PostEffectType);
-        row = build(Preferences.Of(
+        (PostEffectId, _stage) = (effect.Id, effect.PostEffectType);
+        _row = build(Preferences.Of(
             IO.lift(() => Optional(GetParameter(EffectList.StateKey, defaultValue: null) as string)).Bind(text => IO.lift(text.Match(Some: EffectList.Decoded<TState>, None: () => initial))),
             state => Products.Accepted(() => SetParameter(EffectList.StateKey, EffectList.Encoded(state)))));
-        id = row.Identity.GUID;
-        hosted = new HostedSection(this, row.Actions, Some(ProviderIds.RdkRenderingPostEffects), () => Excluded, visible: true,
+        _id = _row.Identity.GUID;
+        _hosted = new HostedSection(this, _row.Actions, Some(ProviderIds.RdkRenderingPostEffects), () => Excluded, visible: true,
             from document in IO.lift(() => Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false))
                 .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(EffectList.RhinoDocumentId(rendering))))
-                .ToFin(Fault.Of(RhinoReason.Missing, (row.Caption, typeof(RhinoDoc)))))
+                .ToFin(Fault.Of(RhinoReason.Missing, (_row.Caption, typeof(RhinoDoc)))))
             from scope in RowScope.Open(Some(document), new CommitMode.Immediate())
-            from body in ViewBody.Realize(row, row.Actions, scope)
+            from body in ViewBody.Realize(_row, _row.Actions, scope)
             select body);
     }
 
     // --- [IDENTITY]
 
     public override Guid PostEffectId { get; }
-    public override string SettingsTag => id.ToString("D", CultureInfo.InvariantCulture);
-    Guid ICollapsibleSection.Id => id;
+    public override string SettingsTag => _id.ToString("D", CultureInfo.InvariantCulture);
+    Guid ICollapsibleSection.Id => _id;
     public override Guid PlugInId => Session.PlugIn.Id;
-    public override LocalizeStringPair Caption => LocalText.Of(row.Caption);
-    public override int SectionHeight => hosted.Height;
-    public override bool Hidden => Excluded || hosted.Hidden;
+    public override LocalizeStringPair Caption => LocalText.Of(_row.Caption);
+    public override int SectionHeight => _hosted.Height;
+    public override bool Hidden => Excluded || _hosted.Hidden;
 
     private bool Excluded =>
-        !toSeq(GetPostEffects(stage)).Exists(listed => listed.Id == PostEffectId && listed.IsSelected && (stage is PostEffectType.ToneMapping || listed.Shown));
+        !toSeq(GetPostEffects(_stage)).Exists(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 
     // --- [HEADER]
 
-    IHeaderButtonHandler ICollapsibleSection2.NewHeaderButtonHandler() => hosted.Header.ValueUnsafe()!;
+    IHeaderButtonHandler ICollapsibleSection2.NewHeaderButtonHandler() => _hosted.Header.ValueUnsafe()!;
 
     void ICollapsibleSection2.OnAttachingToHolder(ICollapsibleSectionHolder2 holder) { }
 
@@ -66,12 +66,12 @@ public sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSecti
 
     bool ICollapsibleSection2.ShowHeaderButton(int index, bool bShow) => false;
 
-    void ICollapsibleSection3.UpdateView(uint flags) => hosted.Reread();
+    void ICollapsibleSection3.UpdateView(uint flags) => _hosted.Reread();
 
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        if (disposing) hosted.Dispose();
+        if (disposing) _hosted.Dispose();
         base.Dispose(disposing);
     }
 }

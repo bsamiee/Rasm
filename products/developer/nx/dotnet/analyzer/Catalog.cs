@@ -34,7 +34,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Catalog {
-    private static readonly Seq<string> Pinning = Seq("PackageVersion", "GlobalPackageReference");
+    private static readonly Seq<string> s_pinning = Seq("PackageVersion", "GlobalPackageReference");
 
     [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
@@ -64,7 +64,7 @@ internal static partial class Catalog {
             let consumed = locked.Find(framework).IfNone([])
             let transitive = string.Equals(evaluated.GetPropertyValue("CentralPackageTransitivePinningEnabled"), bool.TrueString, StringComparison.OrdinalIgnoreCase)
             let direct = evaluated.GetItems("PackageReference").Select(static item => item.EvaluatedInclude).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
-            let rows = Pinning.Bind(type => toSeq(evaluated.GetItems(type))).Choose(item => Optional(item.GetMetadata("Version")).Map(version =>
+            let rows = s_pinning.Bind(type => toSeq(evaluated.GetItems(type))).Choose(item => Optional(item.GetMetadata("Version")).Map(version =>
                 version.UnevaluatedValue is ['$', '(', .. var name, ')'] && evaluated.GetProperty(name) is { Xml: { } property }
                     ? (Id: item.EvaluatedInclude, Element: (ProjectElement)property, Written: property.Value)
                     : (Id: item.EvaluatedInclude, Element: version.Xml, Written: version.Xml.Value))).Strict()

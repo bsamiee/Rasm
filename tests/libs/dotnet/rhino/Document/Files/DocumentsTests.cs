@@ -14,7 +14,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     // --- [SCOPES]
 
-    private static readonly Error Refused = Error.New("body refused");
+    private static readonly Error s_refused = Error.New("body refused");
 
     private static IO<Fixture<RhinoDoc>> Headless { get; } =
         from doc in IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnUiThread()
@@ -29,8 +29,8 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ArchiveScopeClosesItsDocumentWhenTheBodyFailsAndKeepsTheBodyError() {
-        (uint serial, Fin<Point3d[]> read) = await ArchivedAsync(static _ => IO.fail<Point3d[]>(Refused));
-        Assert.Equal(Refused, Expect<Error>.Failed(read));
+        (uint serial, Fin<Point3d[]> read) = await ArchivedAsync(static _ => IO.fail<Point3d[]>(s_refused));
+        Assert.Equal(s_refused, Expect<Error>.Failed(read));
         Assert.False(await OpenAsync(serial));
     }
 
@@ -46,7 +46,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     public async Task LiveScopeLeavesTheDocumentItWasGivenOpenWhenTheBodyFails() {
         RhinoDoc doc = await fixtures.TakeAsync(Headless);
         uint serial = doc.RuntimeSerialNumber;
-        Assert.Equal(Refused, await Expect<Error>.FailAsync(Documents.With(new DocumentSource.Live(doc), static _ => IO.fail<uint>(Refused))));
+        Assert.Equal(s_refused, await Expect<Error>.FailAsync(Documents.With(new DocumentSource.Live(doc), static _ => IO.fail<uint>(s_refused))));
         Assert.True(await OpenAsync(serial));
     }
 

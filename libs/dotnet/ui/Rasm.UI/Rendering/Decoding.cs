@@ -51,9 +51,9 @@ internal abstract class LoadedMedia : IDisposable {
     }
 
     internal sealed class Smil : LoadedMedia {
-        private readonly SKSvg document;
+        private readonly SKSvg _document;
 
-        private Smil(SKSvg document) => this.document = document;
+        private Smil(SKSvg document) => this._document = document;
 
         internal static Fin<LoadedMedia> Of(SvgDocument source, Action<SKSvgSettings> configure, string resource) {
             SKSvg loaded = new();
@@ -63,13 +63,13 @@ internal abstract class LoadedMedia : IDisposable {
             return Fault.Of(UIReason.Unreadable, resource);
         }
 
-        internal override bool Animated => document.HasAnimations;
+        internal override bool Animated => _document.HasAnimations;
 
-        internal override Option<SKPicture> Still => Optional(document.Picture);
+        internal override Option<SKPicture> Still => Optional(_document.Picture);
 
-        internal override void Seek(Duration now) => document.SetAnimationTime(now.ToTimeSpan());
+        internal override void Seek(Duration now) => _document.SetAnimationTime(now.ToTimeSpan());
 
-        public override void Dispose() => document.Dispose();
+        public override void Dispose() => _document.Dispose();
     }
 
     internal sealed class Lottie(Animation motion) : LoadedMedia {
@@ -91,12 +91,12 @@ internal abstract class LoadedMedia : IDisposable {
 }
 
 internal sealed class Decoded(Seq<(SKImage Image, Duration Shown)> frames) : IDisposable {
-    private readonly Duration period = frames.Fold(Duration.Zero, static (total, frame) => total + frame.Shown);
+    private readonly Duration _period = frames.Fold(Duration.Zero, static (total, frame) => total + frame.Shown);
 
     internal bool Animated => frames.Count > 1;
 
     internal SKImage At(Duration now) {
-        Duration phase = period > Duration.Zero ? period * (now / period % 1d) : Duration.Zero;
+        Duration phase = _period > Duration.Zero ? _period * (now / _period % 1d) : Duration.Zero;
         return frames.Fold((frames[0].Image, Start: Duration.Zero), (held, frame) => (held.Start <= phase ? frame.Image : held.Image, held.Start + frame.Shown)).Image;
     }
 
@@ -107,16 +107,16 @@ internal sealed class Decoding {
 
     // --- [STATE]
 
-    private readonly SKImageInfo target;
-    private readonly Shaping shaping;
-    private readonly Func<SKImageInfo, Option<SKSurface>> offscreen;
-    private readonly SkiaModel model;
-    private readonly SkiaSvgAssetLoader loader;
+    private readonly SKImageInfo _target;
+    private readonly Shaping _shaping;
+    private readonly Func<SKImageInfo, Option<SKSurface>> _offscreen;
+    private readonly SkiaModel _model;
+    private readonly SkiaSvgAssetLoader _loader;
 
     internal Decoding(SKImageInfo target, Shaping shaping, Func<SKImageInfo, Option<SKSurface>> offscreen) {
-        (this.target, this.shaping, this.offscreen) = (target, shaping, offscreen);
-        model = new SkiaModel(Configured(new SKSvgSettings()));
-        loader = new SkiaSvgAssetLoader(model);
+        (this._target, this._shaping, this._offscreen) = (target, shaping, offscreen);
+        _model = new SkiaModel(Configured(new SKSvgSettings()));
+        _loader = new SkiaSvgAssetLoader(_model);
     }
 
     // --- [KEYS]
@@ -134,7 +134,7 @@ internal sealed class Decoding {
             SKSizeI wanted = ImageSource.Encoded.Oriented(read.EncodedOrigin, key.Pixels).Shown;
             SKImageInfo raw = read.Info.WithSize(read.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / read.Info.Width, (float)wanted.Height / read.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
             (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(read.EncodedOrigin, raw.Size);
-            return offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Frames(read, raw, surface, orientation));
+            return _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Frames(read, raw, surface, orientation));
         });
     }
 
@@ -147,7 +147,7 @@ internal sealed class Decoding {
 
     private Fin<LoadedMedia> Vector(ArtKey key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
-        SvgDictionarySystemColorProvider colors = new(toSeq(Token.SystemColors.AsIterable()).Choose(pair => key.Chrome.Find(pair.Value).Map(color => (Name: pair.Key, Color: (SKColor)color)))
+        SvgDictionarySystemColorProvider colors = new(toSeq(Token.s_systemColors.AsIterable()).Choose(pair => key.Chrome.Find(pair.Value).Map(color => (Name: pair.Key, Color: (SKColor)color)))
             .ToDictionary(static pair => pair.Name, static pair => Drawn(pair.Color), StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
         string css = string.Concat(key.Classes.AsIterable().Select(static pair => Rule(pair.Key, pair.Value)));
@@ -155,15 +155,15 @@ internal sealed class Decoding {
         return Try.lift(() => Optional(SvgService.Open(held, parameters)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Bind(document =>
                 document.Descendants().OfType<SvgAnimationElement>().Any()
                     ? LoadedMedia.Smil.Of(document, settings => Configured(settings).SystemColorProvider = colors, key.Source.Key)
-                    : Optional(SKSvg.ToPicture(document, model, loader)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Map(static art => (LoadedMedia)new LoadedMedia.Picture(art))))
+                    : Optional(SKSvg.ToPicture(document, _model, _loader)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Map(static art => (LoadedMedia)new LoadedMedia.Picture(art))))
             .Run()
             .MapFail(error => error.HasException<SvgProcessingLimitException>() ? Fault.Of(UIReason.Refused, key.Source.Key, inner: error) : error);
     }
 
     private SKSvgSettings Configured(SKSvgSettings settings) {
-        settings.ColorType = target.ColorType;
-        settings.AlphaType = target.AlphaType;
-        settings.TypefaceProviders = [new EmbeddedFaces(shaping), .. settings.TypefaceProviders ?? []];
+        settings.ColorType = _target.ColorType;
+        settings.AlphaType = _target.AlphaType;
+        settings.TypefaceProviders = [new EmbeddedFaces(_shaping), .. settings.TypefaceProviders ?? []];
         return settings;
     }
 

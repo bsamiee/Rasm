@@ -27,8 +27,8 @@ public static partial class ProcessEntry {
 
     // --- [HOST_SOURCES]
 
-    private static readonly Seq<string> HostSources = ["System.Net.Http", "Microsoft.AspNetCore"];
-    private static readonly Seq<string> HostMeters = ["System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"];
+    private static readonly Seq<string> s_hostSources = ["System.Net.Http", "Microsoft.AspNetCore"];
+    private static readonly Seq<string> s_hostMeters = ["System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"];
 
     // --- [ENTRY]
 
@@ -59,7 +59,7 @@ public static partial class ProcessEntry {
             string name = builder.Environment.ApplicationName;
             builder.Configuration.AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), ""));
             Logged(builder.Logging.ClearProviders(), builder.Configuration, name);
-            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, HostSources, HostMeters).AddHostedService(static services => new Terminations(
+            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, s_hostSources, s_hostMeters).AddHostedService(static services => new Terminations(
                 services.GetRequiredService<ILogger<Terminations>>(), services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
             return builder;
         }

@@ -49,7 +49,7 @@ public static class Showing {
             None: () => Presented(row, doc, None).Map(Some));
 
     private static IO<Unit> Presented(View.Dialog row, RhinoDoc doc, Option<CheckBox> box) =>
-        (from attended in HostDialogs.Attended
+        (from attended in HostDialogs.s_attended
          from dialog in use(static () => new CommandDialog())
          from body in ViewBody.Open(row, Some(doc), new CommitMode.Deferred(ValueSet.Empty), None)
          let apply = body.Scope.Apply(body.Group)

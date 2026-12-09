@@ -31,11 +31,11 @@ internal static class Semantics {
 
     // --- [REPORTS]
 
-    internal static readonly SymbolDisplayFormat Shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+    internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    private static readonly string Help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is nameof(Help)).Value;
+    private static readonly string s_help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is nameof(s_help)).Value;
 
-    internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{Help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
+    internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{s_help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
 
     internal static ImmutableArray<string> Option(AnalyzerOptions options, string key) =>
         options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];

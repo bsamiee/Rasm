@@ -21,7 +21,7 @@ public sealed class TiffTests : IDisposable {
         float[] samples = [0.75f, 0.5f, 0.25f, 0.125f, 1f / 65536f, 0.875f, 0.0625f, 0f];
         PixelFrame frame = new(new Point(1, 1), size, extent, block => samples.CopyTo(block));
         ImageFile file = new ImageFile.Tiff(frame, OutputDepth.UInt16, None, Alpha: true);
-        string path = Path.Combine(folder.FullName, "crop.tif");
+        string path = Path.Combine(_folder.FullName, "crop.tif");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
@@ -42,7 +42,7 @@ public sealed class TiffTests : IDisposable {
     [Theory]
     [MemberData(nameof(ExtraSamples))]
     public async Task FloatingTiffReadsOnlyDeclaredAlpha(ExtraSample[] extras, float[] expected) {
-        string path = Path.Combine(folder.FullName, "samples.tif");
+        string path = Path.Combine(_folder.FullName, "samples.tif");
         ReadOnlySpan<float> samples = [0.25f, 0.125f, 0.0625f, 0.5f, 0.25f];
         CreateTiff(path, extras, samples[..(3 + int.Max(1, extras.Length))]);
 
@@ -54,9 +54,9 @@ public sealed class TiffTests : IDisposable {
 
     // --- [FIXTURES]
 
-    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
 
-    public void Dispose() => folder.Delete(recursive: true);
+    public void Dispose() => _folder.Delete(recursive: true);
 
     private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
         using Tiff? tiff = Tiff.Open(path, "w");

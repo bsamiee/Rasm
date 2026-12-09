@@ -22,14 +22,14 @@ internal sealed partial class ScratchProfile : IDisposable {
 
     internal const string Root = "RASM_RHINO_SCRATCH";
 
-    private static readonly ImmutableArray<string> Variables = [Root, "HOME", "CFFIXED_USER_HOME", "RASM_RHINO_PREFERENCES", "RASM_RHINO_ALERTS"];
+    private static readonly ImmutableArray<string> s_variables = [Root, "HOME", "CFFIXED_USER_HOME", "RASM_RHINO_PREFERENCES", "RASM_RHINO_ALERTS"];
 
-    private readonly DirectoryInfo home = Directory.CreateTempSubdirectory("rasm-rhino-");
+    private readonly DirectoryInfo _home = Directory.CreateTempSubdirectory("rasm-rhino-");
 
     internal ScratchProfile(int major) {
         try {
             string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            DirectoryInfo data = home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
+            DirectoryInfo data = _home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
             string release = string.Create(CultureInfo.InvariantCulture, $"{major}.0");
             string mcNeel = Path.Combine("McNeel", "Rhinoceros", release);
             string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(mcNeel, "License Manager"), Path.Combine(mcNeel, "keypairs")];
@@ -40,19 +40,19 @@ internal sealed partial class ScratchProfile : IDisposable {
                 target.Directory?.Create();
                 File.Copy(file, target.FullName);
             }
-            string preferences = Path.Combine(home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
-            SetVariables([home.FullName, home.FullName, home.FullName, preferences, Path.Combine(home.FullName, "alerts.log")]);
-            Environment.CurrentDirectory = home.FullName;
+            string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
+            SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")]);
+            Environment.CurrentDirectory = _home.FullName;
         } catch {
             Dispose();
             throw;
         }
     }
 
-    public void Dispose() => home.Delete(recursive: true);
+    public void Dispose() => _home.Delete(recursive: true);
 
     private static void SetVariables(string[] values) {
-        foreach ((string key, string value) in Variables.Zip(values)) {
+        foreach ((string key, string value) in s_variables.Zip(values)) {
             if (Set(key, value, overwrite: 1) < 0)
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {key} for the Rhino test profile.");
             Environment.SetEnvironmentVariable(key, value);

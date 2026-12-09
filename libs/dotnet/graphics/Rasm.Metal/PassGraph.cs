@@ -52,15 +52,15 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     // --- [DIGESTS]
 
-    private readonly Dictionary<PixelPass, UInt128> digests = [];
-    private readonly OrderedDictionary<UInt128, Node> lowered = [];
+    private readonly Dictionary<PixelPass, UInt128> _digests = [];
+    private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
     internal UInt128 Digest(PixelPass pass) {
-        if (digests.TryGetValue(pass, out UInt128 known))
+        if (_digests.TryGetValue(pass, out UInt128 known))
             return known;
         PixelPass resolved = Resolved(pass);
         UInt128 digest = ReferenceEquals(resolved, pass) ? Lower(pass) : Digest(resolved);
-        digests[pass] = digest;
+        _digests[pass] = digest;
         return digest;
     }
 
@@ -69,7 +69,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         XxHash128 digest = new();
         Seq<UInt128> edges = HashWork(digest, pass, work).Distinct().Strict();
         UInt128 key = digest.GetCurrentHashAsUInt128();
-        lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Bound(key, work, edges), Key: None));
+        _lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Bound(key, work, edges), Key: None));
         return key;
     }
 
@@ -130,13 +130,13 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     internal Seq<Node> Identified(PixelPass root) {
         _ = Digest(root);
-        return toSeq(lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => lowered[digest]).Strict();
+        return toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict();
     }
 
     private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs) =>
         work is Work.Frame or Work.Guide ? Some(Seq(digest))
         : work is Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } ? None
-        : inputs.Traverse(input => lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict());
+        : inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict());
 
     private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents) =>
         node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
@@ -149,7 +149,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     internal Seq<Node> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached) {
         UInt128 top = Digest(root);
-        Schedule schedule = toSeq(lowered.Values).FoldBack(new Schedule(HashMap((top, Seq<UInt128>())), [], []), (held, node) => Visited(held, node with { Key = Key(node, contents) }, cached));
+        Schedule schedule = toSeq(_lowered.Values).FoldBack(new Schedule(HashMap((top, Seq<UInt128>())), [], []), (held, node) => Visited(held, node with { Key = Key(node, contents) }, cached));
         return schedule.Order.Map(digest => schedule.Kept[digest]).Strict();
     }
 
@@ -270,13 +270,13 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> Pass, Func<ImageSource, UInt128> Content) {
-    private static readonly AtomHashMap<Type, Shape> Shapes = AtomHashMap<Type, Shape>();
-    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Settled = [];
+    private static readonly AtomHashMap<Type, Shape> s_shapes = AtomHashMap<Type, Shape>();
+    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_settled = [];
 
     internal Seq<UInt128> Appended(XxHash128 digest, object? value) =>
         value is null
             ? Wrote(digest.Integer((byte)0))
-            : Shapes.FindOrAdd(value.GetType(), () => Shape.Of(value.GetType())) switch { var shape => Typed(digest.Integer(shape.Key), value, shape) };
+            : s_shapes.FindOrAdd(value.GetType(), () => Shape.Of(value.GetType())) switch { var shape => Typed(digest.Integer(shape.Key), value, shape) };
 
     private Seq<UInt128> Typed(XxHash128 digest, object value, Shape shape) =>
         value switch {
@@ -303,14 +303,14 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> P
             IEnumerable items when shape.Unordered => Ordered(digest, toSeq(items.Cast<object?>()).Map(Child).Strict()),
             IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.Fold(Wrote(digest.Integer(listed.Count)), (edges, item) => edges + Appended(digest, item)) },
             _ when shape.Type.IsValueType => Fields(digest, value, shape),
-            _ when Settled.TryGetValue(value, out StrongBox<UInt128>? settled) => Wrote(digest.Integer(settled.Value)),
+            _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => Wrote(digest.Integer(settled.Value)),
             _ => Settles(digest, value, shape),
         };
 
     private Seq<UInt128> Settles(XxHash128 digest, object value, Shape shape) {
         (UInt128 own, Seq<UInt128> edges) = Child(value, shape);
         if (edges.IsEmpty)
-            _ = Settled.TryAdd(value, new StrongBox<UInt128>(own));
+            _ = s_settled.TryAdd(value, new StrongBox<UInt128>(own));
         return Wrote(digest.Integer(own)) + edges;
     }
 

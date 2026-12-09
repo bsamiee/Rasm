@@ -150,9 +150,9 @@ public sealed record Document(string Text) {
 
     // --- [DRAWING]
 
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
+    private static readonly MarkdownPipeline s_pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
 
-    public View Drawn(CultureInfo culture) => Stacked(MarkdownParser.Parse(Text, Pipeline), culture);
+    public View Drawn(CultureInfo culture) => Stacked(MarkdownParser.Parse(Text, s_pipeline), culture);
 
     // --- [BLOCKS]
 

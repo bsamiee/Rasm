@@ -43,7 +43,7 @@ internal abstract class Outline : IDisposable {
     private Outline() { }
 
     private sealed class Rounded(SKRoundRect shape) : Outline {
-        private readonly Lazy<SKPath> path = new(() => Built(builder => builder.AddRoundRect(shape)));
+        private readonly Lazy<SKPath> _path = new(() => Built(builder => builder.AddRoundRect(shape)));
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(shape, paint);
 
@@ -54,20 +54,20 @@ internal abstract class Outline : IDisposable {
             canvas.DrawRoundRectDifference(far, shape, paint);
         }
 
-        internal override bool Contains(SKPoint at) => path.Value.Contains(at.X, at.Y);
+        internal override bool Contains(SKPoint at) => _path.Value.Contains(at.X, at.Y);
 
         public override void Dispose() {
-            if (path.IsValueCreated) path.Value.Dispose();
+            if (_path.IsValueCreated) _path.Value.Dispose();
             shape.Dispose();
         }
     }
 
     internal sealed class Traced : Outline {
-        private readonly Lazy<SKPath> inverted;
+        private readonly Lazy<SKPath> _inverted;
 
         internal Traced(SKPath path) {
             Path = path;
-            inverted = new(() => Built(builder => {
+            _inverted = new(() => Built(builder => {
                 builder.FillType = SKPathFillType.InverseWinding;
                 builder.AddPath(path);
             }));
@@ -79,12 +79,12 @@ internal abstract class Outline : IDisposable {
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
 
-        internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) => canvas.DrawPath(inverted.Value, paint);
+        internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) => canvas.DrawPath(_inverted.Value, paint);
 
         internal override bool Contains(SKPoint at) => Path.Contains(at.X, at.Y);
 
         public override void Dispose() {
-            if (inverted.IsValueCreated) inverted.Value.Dispose();
+            if (_inverted.IsValueCreated) _inverted.Value.Dispose();
             Path.Dispose();
         }
     }
@@ -158,25 +158,25 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONTINUOUS]
 
-    private static readonly Seq<Vector2> Directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
+    private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
 
     private static void Continuous(SKPathBuilder path, Corners corners, SKRect frame, float smoothing) {
         Seq<float> radii = corners.Fitted(frame.Size).Clockwise;
         Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
         Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => Smoothed(radius,
             float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f)));
-        path.MoveTo(vertices[0] - (SKPoint)(Directions[0] * shapes[0].P));
+        path.MoveTo(vertices[0] - (SKPoint)(s_directions[0] * shapes[0].P));
         shapes.Iter((corner, shape) => {
             float radius = radii[corner];
             if (radius > 0f) {
-                SKPoint origin = vertices[corner] - (SKPoint)(Directions[corner] * shape.P);
-                (Vector2 along, Vector2 turned) = (Directions[corner], Directions[(corner + 1) % 4]);
+                SKPoint origin = vertices[corner] - (SKPoint)(s_directions[corner] * shape.P);
+                (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
                 SKPoint At(float u, float v) => origin + (SKPoint)((along * u) + (turned * v));
                 path.CubicTo(At(shape.A, 0f), At(shape.A + shape.B, 0f), At(shape.A + shape.B + shape.C, shape.D));
                 path.ArcTo(new SKPoint(radius, radius), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(shape.A + shape.B + shape.C + shape.Arc, shape.D + shape.Arc));
                 path.CubicTo(At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.C), At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.B + shape.C), At(shape.P, shape.P));
             }
-            if (corner < 3) path.LineTo(vertices[corner + 1] - (SKPoint)(Directions[corner + 1] * shapes[corner + 1].P));
+            if (corner < 3) path.LineTo(vertices[corner + 1] - (SKPoint)(s_directions[corner + 1] * shapes[corner + 1].P));
         });
         path.Close();
     }

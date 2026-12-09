@@ -11,17 +11,17 @@ namespace Rasm.Imaging.Tone;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) {
-    private static readonly Luminance Standard = Luminance.FromNits(DynamicRange.Standard.MaxLuminance);
-    private static readonly Luminance High = Luminance.FromNits(DynamicRange.High.MaxLuminance);
+    private static readonly Luminance s_standard = Luminance.FromNits(DynamicRange.Standard.MaxLuminance);
+    private static readonly Luminance s_high = Luminance.FromNits(DynamicRange.High.MaxLuminance);
 
-    public static DisplayDevice Srgb { get; } = new(new(Gamut.StandardRgb, Transfer.Gamma.Srgb), Standard, Gamut.StandardRgb);
-    public static DisplayDevice DisplayP3 { get; } = new(new(Gamut.DisplayP3, Transfer.Gamma.Srgb), Standard, Gamut.DisplayP3);
-    public static DisplayDevice Rec1886 { get; } = new(new(Gamut.StandardRgb, Transfer.Gamma.Rec1886), Standard, Gamut.StandardRgb);
-    public static DisplayDevice Rec2020 { get; } = new(new(Gamut.Rec2020, Transfer.Gamma.Rec1886), Standard, Gamut.DisplayP3);
-    public static DisplayDevice Rec2100PqHdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), High, Gamut.Rec2020);
-    public static DisplayDevice Rec2100PqSdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), Standard, Gamut.StandardRgb);
-    public static DisplayDevice Rec2100HlgHdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), High, Gamut.Rec2020);
-    public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), Standard, Gamut.StandardRgb);
+    public static DisplayDevice Srgb { get; } = new(new(Gamut.StandardRgb, Transfer.Gamma.Srgb), s_standard, Gamut.StandardRgb);
+    public static DisplayDevice DisplayP3 { get; } = new(new(Gamut.DisplayP3, Transfer.Gamma.Srgb), s_standard, Gamut.DisplayP3);
+    public static DisplayDevice Rec1886 { get; } = new(new(Gamut.StandardRgb, Transfer.Gamma.Rec1886), s_standard, Gamut.StandardRgb);
+    public static DisplayDevice Rec2020 { get; } = new(new(Gamut.Rec2020, Transfer.Gamma.Rec1886), s_standard, Gamut.DisplayP3);
+    public static DisplayDevice Rec2100PqHdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), s_high, Gamut.Rec2020);
+    public static DisplayDevice Rec2100PqSdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), s_standard, Gamut.StandardRgb);
+    public static DisplayDevice Rec2100HlgHdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_high, Gamut.Rec2020);
+    public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_standard, Gamut.StandardRgb);
 
     public Option<ColorTransform> Eetf(Luminance source, float black = 0f, float kneeOffset = 0.5f) =>
         Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
@@ -64,13 +64,13 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     // --- [TABLES]
 
-    private static readonly ColorEncoding AgXScene = new(Gamut.EGamut, new Transfer.Linear());
+    private static readonly ColorEncoding s_agXScene = new(Gamut.EGamut, new Transfer.Linear());
 
     public static ColorTransform AgXGreyscale { get; } =
         new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));
 
     public static ViewTransform AgX(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, ColorEncoding signal) =>
-        new(AgXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(AgXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
+        new(s_agXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(s_agXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
 
     public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key) =>
         AgX(space, looks, table, DisplayDevice.Rec1886.Encoding) switch {

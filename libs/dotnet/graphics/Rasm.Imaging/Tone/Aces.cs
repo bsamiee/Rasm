@@ -7,12 +7,12 @@ namespace Rasm.Imaging.Tone;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record AcesRendering {
-    private static readonly Gamut ReachCone = Cone(Gamut.Acescg).ThrowIfFail();
+    private static readonly Gamut s_reachCone = Cone(Gamut.Acescg).ThrowIfFail();
 
     private AcesRendering(Luminance peak, Gamut limit, Gamut cone) => (Peak, LimitToCone, LimitFromCone) = (peak, limit.MatrixTo(cone), cone.MatrixTo(limit));
 
-    public static Matrix4x4 ReachToCone { get; } = Gamut.Acescg.MatrixTo(ReachCone);
-    public static Matrix4x4 ReachFromCone { get; } = ReachCone.MatrixTo(Gamut.Acescg);
+    public static Matrix4x4 ReachToCone { get; } = Gamut.Acescg.MatrixTo(s_reachCone);
+    public static Matrix4x4 ReachFromCone { get; } = s_reachCone.MatrixTo(Gamut.Acescg);
     public Luminance Peak { get; }
     public Matrix4x4 LimitToCone { get; }
     public Matrix4x4 LimitFromCone { get; }

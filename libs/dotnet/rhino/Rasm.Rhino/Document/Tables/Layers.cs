@@ -19,21 +19,21 @@ public abstract partial record LayerRef {
 }
 
 public sealed record PlotWeight {
-    private readonly double millimeters;
+    private readonly double _millimeters;
 
-    private PlotWeight(double millimeters) => this.millimeters = millimeters;
+    private PlotWeight(double millimeters) => this._millimeters = millimeters;
 
     public static PlotWeight Default { get; } = new(0d);
 
     public static PlotWeight NoPlot { get; } = new(-1d);
 
-    public Option<Length> Width => Conversions.Present(millimeters > 0d, Length.FromMillimeters(Quantities.Exact(millimeters)));
+    public Option<Length> Width => Conversions.Present(_millimeters > 0d, Length.FromMillimeters(Quantities.Exact(_millimeters)));
 
     public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
 
     public static PlotWeight FromHost(double millimeters) => millimeters < 0d ? NoPlot : new PlotWeight(millimeters);
 
-    public double ToHost() => millimeters;
+    public double ToHost() => _millimeters;
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

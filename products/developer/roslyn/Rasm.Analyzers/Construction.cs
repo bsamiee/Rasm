@@ -17,7 +17,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3101",
         "Type name stored as text, store the type",
         "`{0}` stores a CLR type name in `{1}`, store the `Type` or value and render its name where a person reads it",
@@ -28,7 +28,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -95,7 +95,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
                 foreach (Diagnostic diagnostic in from source in sources
                                                   where source is not INameOfOperation named || named.SemanticModel!.GetSymbolInfo(named.Argument.Syntax, end.CancellationToken).Symbol is ITypeParameterSymbol
                                                   from made in Stored(source, models, end.CancellationToken).Take(1)
-                                                  select Diagnostic.Create(Rule, source.Syntax.GetLocation(), source.Syntax, made.Name))
+                                                  select Diagnostic.Create(s_rule, source.Syntax.GetLocation(), source.Syntax, made.Name))
                     end.ReportDiagnostic(diagnostic);
             });
         });
@@ -127,7 +127,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
 
     private const string Description = "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`RASM3102.sentinels` naming an assembly's sentinel member prefix as `<assembly>:<prefix>`), and no coalesce, `IfNone`, `None` arm, fallback argument, or string parameter default yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.";
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3102",
         Title,
         Message,
@@ -137,7 +137,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
         Description,
         Link());
 
-    private static readonly DiagnosticDescriptor Ended = new(
+    private static readonly DiagnosticDescriptor s_ended = new(
         "RASM3102",
         Title,
         Message,
@@ -148,7 +148,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule, Ended];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule, s_ended];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -217,19 +217,19 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
                 && receiver is not null && Stripped(receiver) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
             Report<IOperation>(start, [OperationKind.Coalesce, OperationKind.Invocation, OperationKind.Argument], (value, _) => value switch {
                 ICoalesceOperation coalesce when Empty(coalesce.WhenNull) && !Spliced(coalesce) && !Converted(coalesce, coalesce.Value) =>
-                    [Diagnostic.Create(Rule, coalesce.Syntax.GetLocation(), coalesce.Syntax, coalesce.WhenNull.Syntax)],
+                    [Diagnostic.Create(s_rule, coalesce.Syntax.GetLocation(), coalesce.Syntax, coalesce.WhenNull.Syntax)],
                 IInvocationOperation call when !Spliced(call) && !Converted(call, Receiver(call))
                     && call.Arguments.FirstOrDefault(argument => Among(argument.Parameter, fallbacks) && Yielded(argument.Value)) is { } absent =>
-                    [Diagnostic.Create(Rule, call.Syntax.GetLocation(), call.Syntax, absent.Value.Syntax)],
+                    [Diagnostic.Create(s_rule, call.Syntax.GetLocation(), call.Syntax, absent.Value.Syntax)],
                 IArgumentOperation { Parameter.Name: "fallback" or "defaultValue" } argument when Empty(argument.Value) =>
-                    [Diagnostic.Create(Rule, argument.Syntax.GetLocation(), argument.Parameter.ContainingSymbol.Name, argument.Value.Syntax)],
+                    [Diagnostic.Create(s_rule, argument.Syntax.GetLocation(), argument.Parameter.ContainingSymbol.Name, argument.Value.Syntax)],
                 _ => [],
             });
             start.RegisterSymbolAction(analysis => {
                 if (analysis.Symbol is not IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } method) return;
                 foreach (IParameterSymbol parameter in method.Parameters.Where(parameter => parameter is { HasExplicitDefaultValue: true, ExplicitDefaultValue: "", Type.SpecialType: SpecialType.System_String }
                              && !parameter.GetAttributes().Any(attribute => Among(attribute.AttributeClass, callers))))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Rule, parameter.Locations.FirstOrDefault(), method.Name, "\"\""));
+                    analysis.ReportDiagnostic(Diagnostic.Create(s_rule, parameter.Locations.FirstOrDefault(), method.Name, "\"\""));
             }, SymbolKind.Method);
             ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> declarations = new(SymbolEqualityComparer.Default);
             ConcurrentDictionary<IParameterSymbol, ImmutableArray<ISymbol>> members = new(SymbolEqualityComparer.Default);
@@ -269,7 +269,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
                                                           .OfType<ISimpleAssignmentOperation>().Where(static assignment => assignment.Target is IMemberReferenceOperation)
                                                           .Select(static assignment => (assignment.Value, Member: (ISymbol?)((IMemberReferenceOperation)assignment.Target).Member)))
                                                   from absent in values.Select(value => Absent(value.Value, value.Member, models, end.CancellationToken)).OfType<IOperation>().Take(1)
-                                                  select Diagnostic.Create(Ended, site.Syntax.GetLocation(), site.Type!.Name, absent.Syntax))
+                                                  select Diagnostic.Create(s_ended, site.Syntax.GetLocation(), site.Type!.Name, absent.Syntax))
                     end.ReportDiagnostic(diagnostic);
             });
         });
@@ -281,7 +281,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM3105",
         "Null-forgiving operator on a nullable result, lift the absence",
         "`{0}` silences a nullable result, lift it through `Optional` into `Option` or `Fin` with the failure it stands for",
@@ -291,7 +291,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
         "A member annotated to return null states that its result can be absent. `!` on that result hides the absence and fails later with a null dereference; `Optional(...)` names the outcome. A result an override or interface implementation passes to a host signature that cannot carry null is exempt.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -313,7 +313,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
                     IPropertySymbol property => property.NullableAnnotation is NullableAnnotation.Annotated,
                     _ => false,
                 };
-                if (nullable && !Hosted(target)) analysis.ReportDiagnostic(Diagnostic.Create(Rule, forgiven.GetLocation(), forgiven));
+                if (nullable && !Hosted(target)) analysis.ReportDiagnostic(Diagnostic.Create(s_rule, forgiven.GetLocation(), forgiven));
             }, SyntaxKind.SuppressNullableWarningExpression);
         });
     }

@@ -93,17 +93,17 @@ internal sealed class TypeConverterJson<T>(TypeConverter converter) : JsonConver
 }
 
 internal sealed class LanguageExtConverterFactory : JsonConverterFactory {
-    private static readonly FrozenDictionary<Type, MethodInfo> Converters = new Dictionary<Type, MethodInfo> {
+    private static readonly FrozenDictionary<Type, MethodInfo> s_converters = new Dictionary<Type, MethodInfo> {
         [typeof(Option<>)] = new Func<JsonConverter>(OptionOf<Unit>).Method.GetGenericMethodDefinition(),
         [typeof(Seq<>)] = new Func<JsonConverter>(SeqOf<Unit>).Method.GetGenericMethodDefinition(),
         [typeof(Lst<>)] = new Func<JsonConverter>(LstOf<Unit>).Method.GetGenericMethodDefinition(),
         [typeof(HashMap<,>)] = new Func<JsonConverter>(HashMapOf<Unit, Unit>).Method.GetGenericMethodDefinition(),
     }.ToFrozenDictionary();
 
-    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && Converters.ContainsKey(typeToConvert.GetGenericTypeDefinition());
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && s_converters.ContainsKey(typeToConvert.GetGenericTypeDefinition());
 
     public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
-        (JsonConverter?)Converters[typeToConvert.GetGenericTypeDefinition()].MakeGenericMethod(typeToConvert.GetGenericArguments()).Invoke(obj: null, parameters: null);
+        (JsonConverter?)s_converters[typeToConvert.GetGenericTypeDefinition()].MakeGenericMethod(typeToConvert.GetGenericArguments()).Invoke(obj: null, parameters: null);
 
     private static OptionJson<T> OptionOf<T>() => new();
 

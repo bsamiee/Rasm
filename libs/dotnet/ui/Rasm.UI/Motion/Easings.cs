@@ -12,7 +12,7 @@ public sealed partial class Easing {
     public static Easing EaseOut { get; } = new(0d, 0d, 0.58d, 1d);
     public static Easing EaseInOut { get; } = new(0.42d, 0d, 0.58d, 1d);
 
-    private static readonly double Accuracy = MathF.BitIncrement(1f) - 1f;
+    private static readonly double s_accuracy = MathF.BitIncrement(1f) - 1f;
 
     public double X1 { get; }
     public double Y1 { get; }
@@ -23,7 +23,7 @@ public sealed partial class Easing {
         Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
 
     public Option<(double Progress, double Slope)> At(Fraction time) =>
-        Brent.TryFindRoot(at => Bezier(at, X1, X2) - (float)time, 0d, 1d, Accuracy, maxIterations: 64, out double s)
+        Brent.TryFindRoot(at => Bezier(at, X1, X2) - (float)time, 0d, 1d, s_accuracy, maxIterations: 64, out double s)
             ? Some((Bezier(s, Y1, Y2), (Tangent(s, X1, X2), Tangent(s, Y1, Y2)) switch {
                 (0d, 0d) => (Acceleration(s, X1, X2), Acceleration(s, Y1, Y2)) switch {
                     (0d, 0d) => (1d - (3d * Y2) + (3d * Y1)) / (1d - (3d * X2) + (3d * X1)),
@@ -89,9 +89,9 @@ public abstract partial record TimingCurve {
     }
 
     public sealed record Decay(Duration TimeConstant, Factor Rest) : TimingCurve {
-        private readonly Option<double> initial;
+        private readonly Option<double> _initial;
 
-        public double Initial { get => initial.IfNone(1d / TimeConstant.TotalSeconds); init => initial = value; }
+        public double Initial { get => _initial.IfNone(1d / TimeConstant.TotalSeconds); init => _initial = value; }
 
         internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
             Oscillated(1d, elapsed / TimeConstant, Initial * TimeConstant.TotalSeconds, Rest).Map(moved => (moved.Progress, moved.Rate / TimeConstant.TotalSeconds));

@@ -11,11 +11,11 @@ namespace Rasm.Analyzers;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ControlFlow {
-    private static readonly ConditionalWeakTable<Compilation, ControlFlow> Compilations = new();
-    private readonly ConcurrentDictionary<SyntaxNode, Optional<ControlFlowGraph>> graphs = [];
-    private readonly ConcurrentDictionary<ControlFlowGraph, Scope> scopes = [];
+    private static readonly ConditionalWeakTable<Compilation, ControlFlow> s_compilations = new();
+    private readonly ConcurrentDictionary<SyntaxNode, Optional<ControlFlowGraph>> _graphs = [];
+    private readonly ConcurrentDictionary<ControlFlowGraph, Scope> _scopes = [];
 
-    internal static ControlFlow For(Compilation compilation) => Compilations.GetValue(compilation, static _ => new());
+    internal static ControlFlow For(Compilation compilation) => s_compilations.GetValue(compilation, static _ => new());
 
     internal static Value At(IOperation operation) => new(operation, default);
 
@@ -135,7 +135,7 @@ internal sealed class ControlFlow {
             token.ThrowIfCancellationRequested();
             IOperation owner = owners.Pop();
             ControlFlowGraph? enclosing = parent;
-            Optional<ControlFlowGraph> graph = graphs.GetOrAdd(owner.Syntax, syntax => {
+            Optional<ControlFlowGraph> graph = _graphs.GetOrAdd(owner.Syntax, syntax => {
                 ControlFlowGraph? made = owner switch {
                     ILocalFunctionOperation function => enclosing!.GetLocalFunctionControlFlowGraph(function.Symbol, token),
                     IAnonymousFunctionOperation function => enclosing!.GetAnonymousFunctionControlFlowGraph(
@@ -149,7 +149,7 @@ internal sealed class ControlFlow {
             if (!graph.HasValue) return null;
             parent = graph.Value;
         }
-        return parent is null ? null : scopes.GetOrAdd(parent, graph => new Scope(graph, token));
+        return parent is null ? null : _scopes.GetOrAdd(parent, graph => new Scope(graph, token));
     }
 
     private static ImmutableArray<Optional<Value>> Reached(Scope scope, IOperation at, int? context, Func<IOperation, Optional<IOperation>> definition, CancellationToken token) {

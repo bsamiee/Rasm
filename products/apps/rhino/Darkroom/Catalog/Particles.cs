@@ -14,7 +14,7 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
     private const float Randomness = 0.5f;
     private const float Largest = (1f - Randomness) / 2f;
 
-    private static readonly IrisParameters Disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
+    private static readonly IrisParameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
 
     public static PointCells Default { get; } = new(ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f);
 
@@ -25,7 +25,7 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
     public static PixelTable Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
 
     public CellParameters Parameters =>
-        new() { Spacing = Spacing, Density = Density, Size = Size, Variation = Variation, Spread = Spread, Softness = Softness, Randomness = Randomness, Largest = Largest, Disc = Disc };
+        new() { Spacing = Spacing, Density = Density, Size = Size, Variation = Variation, Spread = Spread, Softness = Softness, Randomness = Randomness, Largest = Largest, Disc = s_disc };
 }
 
 internal sealed record ParticleField(

@@ -19,7 +19,7 @@ internal static class Program {
     private const string PropertyTracking = "MsBuildLogPropertyTracking";
     private const int EnvironmentVariableRead = 1 << 2;
     private const int UninitializedPropertyRead = 1 << 3;
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
+    internal static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
     public static int Main(string[] args) =>
         (args switch {
@@ -47,7 +47,7 @@ internal static class Program {
         select code;
 
     private static int Write(string root) {
-        Console.Out.Write(JsonSerializer.Serialize(Workspace.Analyze(root, toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))), Json));
+        Console.Out.Write(JsonSerializer.Serialize(Workspace.Analyze(root, toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))), s_json));
         return 0;
     }
 
@@ -111,7 +111,7 @@ internal static class Program {
                     new DateTimeOffset(group.Finished.Max(static finished => finished.Timestamp)).ToUnixTimeMilliseconds()),
                 StringComparer.Ordinal);
         string batchErrors = string.Join('\n', lines[None].Where(static line => line.Error).Select(static line => line.Text).Distinct(StringComparer.Ordinal));
-        Console.Out.Write(JsonSerializer.Serialize(new BatchOutcome(projects, batchErrors), Json));
+        Console.Out.Write(JsonSerializer.Serialize(new BatchOutcome(projects, batchErrors), s_json));
         return 0;
     }
 

@@ -28,9 +28,9 @@ public static class Definitions {
 
     private const string ClippingDrawingKey = "SectionTools";
 
-    private static readonly Ref<bool> Watching = Ref(value: false);
+    private static readonly Ref<bool> s_watching = Ref(value: false);
 
-    private static readonly Ref<HashMap<PreviewKey, Owned<Bitmap>>> Previews = Ref(HashMap<PreviewKey, Owned<Bitmap>>());
+    private static readonly Ref<HashMap<PreviewKey, Owned<Bitmap>>> s_previews = Ref(HashMap<PreviewKey, Owned<Bitmap>>());
 
     private sealed record PreviewKey(uint Document, int Definition, Guid Mode, DefinedViewportProjection Projection, IsometricCamera Camera, bool Decorations, Size Pixels);
 
@@ -67,18 +67,18 @@ public static class Definitions {
             new PreviewKey(doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
                 var key =>
                     from watched in Watched
-                    from cached in IO.lift(() => Previews.Value.Find(key))
+                    from cached in IO.lift(() => s_previews.Value.Find(key))
                     from held in cached.Match(
                         Some: static owned => IO.pure(owned.Value),
-                        None: () => Products.Replace(Previews, key, use(Products.Of(() => definition.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
+                        None: () => Products.Replace(s_previews, key, use(Products.Of(() => definition.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
                     from copy in Products.Of(() => held.Clone() as Bitmap)
                     select copy,
             };
     }
 
     private static IO<Unit> Watched =>
-        Watching.Exchange(static _ => true).Bind(static watching => unless(watching,
-            (Products.Released(Watching.Exchange(static _ => false).Bind(static _ => Evicted(static _ => true)))
+        s_watching.Exchange(static _ => true).Bind(static watching => unless(watching,
+            (Products.Released(s_watching.Exchange(static _ => false).Bind(static _ => Evicted(static _ => true)))
              >> Subscriptions.Inline<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
                  .Attach(static args => Evicted(key => key.Document == args.DocumentSerialNumber))
              >> Subscriptions.Inline<InstanceDefinitionTableEventArgs>(static h => RhinoDoc.InstanceDefinitionTableEvent += h, static h => RhinoDoc.InstanceDefinitionTableEvent -= h)
@@ -86,5 +86,5 @@ public static class Definitions {
             .Scoped()).As());
 
     private static IO<Unit> Evicted(Func<PreviewKey, bool> stale) =>
-        IO.lift(() => toSeq(Previews.Value.Keys).Filter(stale).Strict()).Bind(static keys => Products.Each(keys.Map(static key => Products.Clear(Previews, key)))).Map(unit);
+        IO.lift(() => toSeq(s_previews.Value.Keys).Filter(stale).Strict()).Bind(static keys => Products.Each(keys.Map(static key => Products.Clear(s_previews, key)))).Map(unit);
 }

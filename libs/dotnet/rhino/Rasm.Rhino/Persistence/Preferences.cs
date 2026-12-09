@@ -15,20 +15,20 @@ public sealed class Preference<T> {
 
     // --- [STATE]
 
-    private static readonly Func<T, T, bool> Same =
+    private static readonly Func<T, T, bool> s_same =
         typeof(T) == typeof(Color) ? (Func<T, T, bool>)(object)new Func<Color, Color, bool>(Conversions.Same) : EqualityComparer<T>.Default.Equals;
 
-    private readonly Func<T, IO<Unit>> write;
-    private readonly Option<HostEvent<Unit>> signal;
+    private readonly Func<T, IO<Unit>> _write;
+    private readonly Option<HostEvent<Unit>> _signal;
 
-    internal Preference(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> signal) => (Read, this.write, this.signal) = (read, write, signal);
+    internal Preference(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> signal) => (Read, this._write, this._signal) = (read, write, signal);
 
     private event EventHandler? Written;
 
     public IO<T> Read { get; }
 
     internal HostEvent<Unit> Signal =>
-        signal.IfNone(() => Subscriptions.Inline<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Choose(static _ => Some(unit)));
+        _signal.IfNone(() => Subscriptions.Inline<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Choose(static _ => Some(unit)));
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) =>
         new(Read.Map(to), value => Write(from(value)), Some(Signal));
@@ -45,7 +45,7 @@ public sealed class Preference<T> {
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Attach(_ => Read.Bind(react));
 
     private IO<Unit> Replaced(T prior, T value) =>
-        unless(Same(prior, value), write(value) >> when(signal.IsNone, IO.lift(() => Written?.Invoke(this, EventArgs.Empty))).As()).As();
+        unless(s_same(prior, value), _write(value) >> when(_signal.IsNone, IO.lift(() => Written?.Invoke(this, EventArgs.Empty))).As()).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

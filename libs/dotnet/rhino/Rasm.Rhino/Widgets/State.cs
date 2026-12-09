@@ -14,9 +14,9 @@ public sealed class WidgetState<T> {
 
     // --- [STATE]
 
-    private readonly Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare;
-    private readonly Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> edit;
-    private readonly Func<bool> held;
+    private readonly Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> _declare;
+    private readonly Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> _edit;
+    private readonly Func<bool> _held;
 
     internal WidgetState(
         T value,
@@ -25,36 +25,36 @@ public sealed class WidgetState<T> {
         Option<Error> refused,
         Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
         Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> edit) =>
-        (Value, Tolerances, this.held, Refused, this.declare, this.edit) = (value, tolerances, held, refused, declare, edit);
+        (Value, Tolerances, this._held, Refused, this._declare, this._edit) = (value, tolerances, held, refused, declare, edit);
 
     public T Value { get; }
 
     public UnitsAndTolerances Tolerances { get; }
 
-    public bool Held => held();
+    public bool Held => _held();
 
     public Option<Error> Refused { get; }
 
     // --- [DECLARATIONS]
 
-    public Property<A> Property<A>(string caption, Measure<A> measure, Func<T, A> get, Func<T, A, Fin<T>> set) =>
-        new(measure, declare(caption, measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
+    public Property<TValue> Property<TValue>(string caption, Measure<TValue> measure, Func<T, TValue> get, Func<T, TValue, Fin<T>> set) =>
+        new(measure, _declare(caption, measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
 
-    public StateEdit Press(Func<T, Fin<T>> set) => edit((_, _) => IO.pure(set));
+    public StateEdit Press(Func<T, Fin<T>> set) => _edit((_, _) => IO.pure(set));
 
-    public StateEdit Run(Func<T, IO<T>> run) => edit((state, _) => run(state).Map(Replaced));
+    public StateEdit Run(Func<T, IO<T>> run) => _edit((state, _) => run(state).Map(Replaced));
 
-    public StateEdit Entry(Func<T, string, Fin<T>> set) => edit((_, given) => IO.pure<Func<T, Fin<T>>>(state => set(state, given.Text)));
+    public StateEdit Entry(Func<T, string, Fin<T>> set) => _edit((_, given) => IO.pure<Func<T, Fin<T>>>(state => set(state, given.Text)));
 
-    public StateEdit Dropped(Func<T, Option<Guid>, Point3d, IO<T>> run) => edit((state, given) => run(state, given.Object, given.At).Map(Replaced));
+    public StateEdit Dropped(Func<T, Option<Guid>, Point3d, IO<T>> run) => _edit((state, given) => run(state, given.Object, given.At).Map(Replaced));
 
     private static Func<T, Fin<T>> Replaced(T next) => _ => next;
 
     // --- [COMPOSITION]
 
-    public WidgetState<A> Zoom<A>(Func<T, A> get, Func<T, A, Fin<T>> set) => Zoomed(get(Value), get, set);
+    public WidgetState<TValue> Zoom<TValue>(Func<T, TValue> get, Func<T, TValue, Fin<T>> set) => Zoomed(get(Value), get, set);
 
-    public Seq<WidgetState<A>> Items<A>(Func<T, Seq<A>> get, Func<T, Seq<A>, Fin<T>> set) =>
+    public Seq<WidgetState<TItem>> Items<TItem>(Func<T, Seq<TItem>> get, Func<T, Seq<TItem>, Fin<T>> set) =>
         get(Value).Map((item, index) => Zoomed(
             item,
             state => get(state)[index],
@@ -62,11 +62,11 @@ public sealed class WidgetState<T> {
                 var items => set(state, items.Take(index) + changed + items.Skip(index + 1)),
             }));
 
-    public Option<WidgetState<A>> Maybe<A>(Func<T, Option<A>> get, Func<T, Option<A>, Fin<T>> set) =>
+    public Option<WidgetState<TValue>> Maybe<TValue>(Func<T, Option<TValue>> get, Func<T, Option<TValue>, Fin<T>> set) =>
         get(Value).Map(item => Zoomed(item, state => get(state).IfNone(item), (state, changed) => set(state, Some(changed))));
 
-    private WidgetState<A> Zoomed<A>(A value, Func<T, A> get, Func<T, A, Fin<T>> set) =>
-        new(value, Tolerances, held, Refused,
-            (caption, measure, read, change) => declare(caption, measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
-            run => edit((state, given) => run(get(state), given).Map<Func<T, Fin<T>>>(change => whole => change(get(whole)).Bind(part => set(whole, part)))));
+    private WidgetState<TValue> Zoomed<TValue>(TValue value, Func<T, TValue> get, Func<T, TValue, Fin<T>> set) =>
+        new(value, Tolerances, _held, Refused,
+            (caption, measure, read, change) => _declare(caption, measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
+            run => _edit((state, given) => run(get(state), given).Map<Func<T, Fin<T>>>(change => whole => change(get(whole)).Bind(part => set(whole, part)))));
 }

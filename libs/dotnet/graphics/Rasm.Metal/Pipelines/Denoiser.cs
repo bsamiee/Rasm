@@ -12,25 +12,25 @@ namespace Rasm.Metal.Pipelines;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
-    private readonly Lock gate = new();
-    private Option<nint> opened;
-    private Option<(long Ticket, RasmMetalDenoiseKind Kind)> pending;
-    private HashMap<long, Error> failed = [];
-    private long issued;
-    private bool disposed;
+    private readonly Lock _gate = new();
+    private Option<nint> _opened;
+    private Option<(long Ticket, RasmMetalDenoiseKind Kind)> _pending;
+    private HashMap<long, Error> _failed = [];
+    private long _issued;
+    private bool _disposed;
 
     // --- [EXECUTION]
 
     internal Fin<Func<Fin<Unit>>> Executed(RasmMetalDenoiseRequest request) {
-        lock (gate) {
+        lock (_gate) {
             return Open().Bind(denoiser => {
                 Settle(denoiser);
                 RasmMetalDenoiseRequest bound = request;
                 sbyte* message = null;
                 RasmMetalStatus status = NativeMethods.rasm_metal_denoiser_execute((RasmMetalDenoiser*)denoiser, &bound, &message);
                 return Denoiser.Status(status, message, request.kind).Map(_ => {
-                    long ticket = ++issued;
-                    pending = (ticket, request.kind);
+                    long ticket = ++_issued;
+                    _pending = (ticket, request.kind);
                     return (Func<Fin<Unit>>)(() => Joined(ticket));
                 });
             });
@@ -38,32 +38,32 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     }
 
     private Fin<Unit> Joined(long ticket) {
-        lock (gate) {
-            if (pending.Exists(run => run.Ticket == ticket))
-                opened.Iter(Settle);
-            Option<Error> failure = failed.Find(ticket);
-            failed = failed.Remove(ticket);
+        lock (_gate) {
+            if (_pending.Exists(run => run.Ticket == ticket))
+                _opened.Iter(Settle);
+            Option<Error> failure = _failed.Find(ticket);
+            _failed = _failed.Remove(ticket);
             return failure.Match<Fin<Unit>>(Some: static error => error, None: static () => unit);
         }
     }
 
     private void Settle(nint denoiser) {
-        pending.Iter(run => {
+        _pending.Iter(run => {
             sbyte* message = null;
             RasmMetalStatus status = NativeMethods.rasm_metal_denoiser_sync((RasmMetalDenoiser*)denoiser, &message);
-            Denoiser.Status(status, message, run.Kind).IfFail(error => { failed = failed.Add(run.Ticket, error); });
+            Denoiser.Status(status, message, run.Kind).IfFail(error => { _failed = _failed.Add(run.Ticket, error); });
         });
-        pending = None;
+        _pending = None;
     }
 
     private Fin<nint> Open() {
-        if (disposed)
+        if (_disposed)
             return Error.New(new ObjectDisposedException(nameof(OidnDevice)));
-        if (opened.Case is nint held)
+        if (_opened.Case is nint held)
             return held;
         Fin<nint> created = Try.lift(Created).Run()
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error);
-        created.IfSucc(handle => opened = handle);
+        created.IfSucc(handle => _opened = handle);
         return created;
     }
 
@@ -77,11 +77,11 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        lock (gate) {
-            disposed = true;
-            if (opened.Case is not nint handle)
+        lock (_gate) {
+            _disposed = true;
+            if (_opened.Case is not nint handle)
                 return;
-            opened = None;
+            _opened = None;
             try {
                 Settle(handle);
             } finally {

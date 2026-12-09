@@ -20,28 +20,28 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     [Fact]
     public void InterpolatingAPoseWithItselfHoldsItAtEveryProgress() =>
-        Pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
-            Assert.True(Motions.Interpolated(pose, pose, t).ThrowIfFail().Matches(pose, Close)));
+        s_pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
+            Assert.True(Motions.Interpolated(pose, pose, t).ThrowIfFail().Matches(pose, s_close)));
 
     [Fact]
     public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem() =>
-        Pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
+        s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
             Plane turned = pose.Frame;
             turned.Rotate(nudge * 1e-12, pose.Frame.YAxis);
-            Assert.True(Motions.Interpolated(pose, pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, Close));
+            Assert.True(Motions.Interpolated(pose, pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, s_close));
         });
 
     [Fact]
     public void InterpolationStartsAtTheFirstPoseAndEndsAtTheSecond() =>
-        Pose.Select(Pose).Sample(static (start, end) => {
-            Assert.True(Motions.Interpolated(start, end, 0d).ThrowIfFail().Matches(start, Close));
-            Assert.True(Motions.Interpolated(start, end, 1d).ThrowIfFail().Matches(end, Close));
+        s_pose.Select(s_pose).Sample(static (start, end) => {
+            Assert.True(Motions.Interpolated(start, end, 0d).ThrowIfFail().Matches(start, s_close));
+            Assert.True(Motions.Interpolated(start, end, 1d).ThrowIfFail().Matches(end, s_close));
         });
 
     [Fact]
     public void InterpolatedTargetIsTheLinearBlendOfBothTargets() =>
-        Pose.Select(Pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
-            Assert.InRange(Motions.Interpolated(start, end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, Close.Absolute));
+        s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
+            Assert.InRange(Motions.Interpolated(start, end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
 
     // --- [DRIVING]
 
@@ -67,7 +67,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             from shown in Cameras.Read(view.MainViewport)
             select (start, shown)).OnUiThread());
         Assert.Equal(asked, shares.Value);
-        Assert.True(ended.Matches(Moved(opening, offset / 2d), Close), $"{ended} against {Moved(opening, offset / 2d)}");
+        Assert.True(ended.Matches(Moved(opening, offset / 2d), s_close), $"{ended} against {Moved(opening, offset / 2d)}");
     }
 
     private static IO<Unit> Ended(MotionHandle handle) =>
@@ -88,40 +88,40 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     [Fact]
     public void PerspectiveLensAngleBlendsLinearly() =>
-        Pose.Select(Pose, Perspective, Perspective, ModelGrid.Fraction).Sample(static (start, end, near, far, t) =>
+        s_pose.Select(s_pose, s_perspective, s_perspective, ModelGrid.Fraction).Sample(static (start, end, near, far, t) =>
             Assert.Equal(
                 double.Lerp(near.Angle.Radians.ToDouble(), far.Angle.Radians.ToDouble(), t),
                 Assert.IsType<CameraLens.Perspective>(LensAt(start, end, near, far, t)).Angle.Radians.ToDouble(),
-                Close.Angle));
+                s_close.Angle));
 
     [Fact]
     public void LensOfTheSameKindMovesNoFurtherPerStepThanItsShareOfTheWholeChange() =>
-        Pose.Select(Pose, Alike, Step).Sample(static (start, end, lenses, step) =>
+        s_pose.Select(s_pose, s_alike, s_step).Sample(static (start, end, lenses, step) =>
             Assert.InRange(
                 Apart(LensAt(start, end, lenses.Near, lenses.Far, step.Before), LensAt(start, end, lenses.Near, lenses.Far, step.After)),
                 0d,
-                ((step.After - step.Before) * Apart(lenses.Near, lenses.Far)) + Close.Angle));
+                ((step.After - step.Before) * Apart(lenses.Near, lenses.Far)) + s_close.Angle));
 
     [Fact]
     public void TwoPointUpStaysUnitAndTurnsSteadilyTowardTheEndUp() =>
-        Pose.Select(Pose, TwoPoint, TwoPoint, Step).Sample(static (start, end, near, far, step) => {
+        s_pose.Select(s_pose, s_twoPoint, s_twoPoint, s_step).Sample(static (start, end, near, far, step) => {
             CameraLens.TwoPoint before = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, far, step.Before));
             CameraLens.TwoPoint after = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, far, step.After));
-            Assert.Equal(1d, after.Up.Length, Close.Angle);
-            Assert.InRange(Vector3d.VectorAngle(after.Up, far.Up), 0d, Vector3d.VectorAngle(before.Up, far.Up) + Close.Angle);
+            Assert.Equal(1d, after.Up.Length, s_close.Angle);
+            Assert.InRange(Vector3d.VectorAngle(after.Up, far.Up), 0d, Vector3d.VectorAngle(before.Up, far.Up) + s_close.Angle);
         });
 
     [Fact]
     public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly() =>
-        Pose.Select(Pose, TwoPoint, ModelGrid.Fraction).Sample(static (start, end, near, t) => {
+        s_pose.Select(s_pose, s_twoPoint, ModelGrid.Fraction).Sample(static (start, end, near, t) => {
             CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(LensAt(start, end, near, near with { Up = -near.Up }, t));
-            Assert.Equal(1d, shown.Up.Length, Close.Angle);
-            Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), Close.Angle);
+            Assert.Equal(1d, shown.Up.Length, s_close.Angle);
+            Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), s_close.Angle);
         });
 
     [Fact]
     public void LensOfAnotherKindTakesOverOnceTheMoveLeavesItsStart() =>
-        Pose.Select(Pose, Unlike, Gen.Int[1, 1000]).Sample(static (start, end, lenses, step) =>
+        s_pose.Select(s_pose, s_unlike, Gen.Int[1, 1000]).Sample(static (start, end, lenses, step) =>
             Assert.Equal(lenses.Far, LensAt(start, end, lenses.Near, lenses.Far, step / 1000d)));
 
     private static CameraLens LensAt(CameraPose start, CameraPose end, CameraLens near, CameraLens far, double t) =>
@@ -138,38 +138,38 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     // --- [GENERATORS]
 
-    private static readonly Tolerances Close = Tolerances.Create(1e-6, 0.01, 1e-6);
+    private static readonly Tolerances s_close = Tolerances.Create(1e-6, 0.01, 1e-6);
 
-    private static readonly Gen<UnitsNet.Angle> Opening = Gen.Int[20_000, 60_000].Select(static steps => UnitsNet.Angle.FromRadians(Quantities.Exact(steps * RhinoMath.DefaultAngleTolerance / 1000d)));
+    private static readonly Gen<UnitsNet.Angle> s_opening = Gen.Int[20_000, 60_000].Select(static steps => UnitsNet.Angle.FromRadians(Quantities.Exact(steps * RhinoMath.DefaultAngleTolerance / 1000d)));
 
-    private static readonly Gen<CameraLens.Parallel> Parallel = ModelGrid.Size.Select(static extent => new CameraLens.Parallel(extent));
+    private static readonly Gen<CameraLens.Parallel> s_parallel = ModelGrid.Size.Select(static extent => new CameraLens.Parallel(extent));
 
-    private static readonly Gen<CameraLens.Perspective> Perspective = Opening.Select(static angle => new CameraLens.Perspective(angle));
+    private static readonly Gen<CameraLens.Perspective> s_perspective = s_opening.Select(static angle => new CameraLens.Perspective(angle));
 
-    private static readonly Gen<CameraLens.TwoPoint> TwoPoint = Opening.Select(ModelGrid.Turn, static (angle, turn) => new CameraLens.TwoPoint(angle, turn.Axis / turn.Axis.Length));
+    private static readonly Gen<CameraLens.TwoPoint> s_twoPoint = s_opening.Select(ModelGrid.Turn, static (angle, turn) => new CameraLens.TwoPoint(angle, turn.Axis / turn.Axis.Length));
 
-    private static readonly Gen<CameraLens> Lens = Gen.OneOf(
-        Parallel.Select(static lens => (CameraLens)lens),
-        Perspective.Select(static lens => (CameraLens)lens),
-        TwoPoint.Select(static lens => (CameraLens)lens));
+    private static readonly Gen<CameraLens> s_lens = Gen.OneOf(
+        s_parallel.Select(static lens => (CameraLens)lens),
+        s_perspective.Select(static lens => (CameraLens)lens),
+        s_twoPoint.Select(static lens => (CameraLens)lens));
 
-    private static readonly Gen<(CameraLens Near, CameraLens Far)> Alike = Gen.OneOf(
-        Parallel.Select(Parallel, static (near, far) => ((CameraLens)near, (CameraLens)far)),
-        Perspective.Select(Perspective, static (near, far) => ((CameraLens)near, (CameraLens)far)),
-        TwoPoint.Select(TwoPoint, static (near, far) => ((CameraLens)near, (CameraLens)far)));
+    private static readonly Gen<(CameraLens Near, CameraLens Far)> s_alike = Gen.OneOf(
+        s_parallel.Select(s_parallel, static (near, far) => ((CameraLens)near, (CameraLens)far)),
+        s_perspective.Select(s_perspective, static (near, far) => ((CameraLens)near, (CameraLens)far)),
+        s_twoPoint.Select(s_twoPoint, static (near, far) => ((CameraLens)near, (CameraLens)far)));
 
-    private static readonly Gen<(CameraLens Near, CameraLens Far)> Unlike = Lens.Select(Lens).Where(static lenses => lenses.Item1.GetType() != lenses.Item2.GetType());
+    private static readonly Gen<(CameraLens Near, CameraLens Far)> s_unlike = s_lens.Select(s_lens).Where(static lenses => lenses.Item1.GetType() != lenses.Item2.GetType());
 
-    private static readonly Gen<(double Before, double After)> Step =
+    private static readonly Gen<(double Before, double After)> s_step =
         from after in Gen.OneOf(ModelGrid.Fraction, Gen.Const(1d))
         from step in Gen.Int[1, 50]
         select (double.Max(after - (step / 1000d), 0d), after);
 
-    private static readonly Gen<CameraPose> Pose =
+    private static readonly Gen<CameraPose> s_pose =
         from origin in ModelGrid.Point
         from turn in ModelGrid.Turn
         from distance in ModelGrid.Size
-        from lens in Lens
+        from lens in s_lens
         let rotation = Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin)
         let frame = new Plane(origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis)
         select new CameraPose(frame, frame.Origin - (distance * frame.ZAxis), lens);

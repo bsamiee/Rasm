@@ -51,10 +51,10 @@ public static class HostDialogs {
 
     // --- [ASKS]
 
-    internal static readonly IO<Unit> Attended =
+    internal static readonly IO<Unit> s_attended =
         IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
 
-    public static IO<T> Ask<T>(Func<Option<T>> show) => Attended.Bind(_ => IO.lift(show().ToFin(Errors.Cancelled)));
+    public static IO<T> Ask<T>(Func<Option<T>> show) => s_attended.Bind(_ => IO.lift(show().ToFin(Errors.Cancelled)));
 
     public static IO<T> Ask<T>(Func<(bool Accepted, T Answer)> show) => Ask(() => show() switch { var (accepted, answer) => Conversions.Present(accepted, answer) });
 

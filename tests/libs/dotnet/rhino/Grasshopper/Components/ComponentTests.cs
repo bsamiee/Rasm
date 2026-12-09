@@ -63,7 +63,7 @@ public sealed class ComponentTests {
 
     [Fact]
     public Task ComponentWritesEachMinuendLessItsSubtrahendInInputOrder() =>
-        Pairs.SampleAsync(static async pairs => {
+        s_pairs.SampleAsync(static async pairs => {
             (Seq<double> outputs, Seq<MessageLevel> messages) = await RhinoHost.RunAsync((
                 from placed in Subtraction.Placed(pairs.Map(static pair => pair.Minuend), pairs.Map(static pair => pair.Subtrahend))
                 from solved in Solutions.Run(placed.Document, SolutionMode.Headless)
@@ -96,7 +96,7 @@ public sealed class ComponentTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<Seq<(double Minuend, double Subtrahend, double Margin)>> Pairs =
+    private static readonly Gen<Seq<(double Minuend, double Subtrahend, double Margin)>> s_pairs =
         from count in Gen.Int[0, 12]
         from subtrahends in Gen.Int[-1_000_000, 1_000_000].Array[count]
         from margins in Gen.Int[0, 1_000_000].Array[count]

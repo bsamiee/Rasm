@@ -55,14 +55,14 @@ public sealed record RationalQuadratic {
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class HomogeneousGrid {
-    private readonly Matrix<double> x;
-    private readonly Matrix<double> y;
-    private readonly Matrix<double> z;
-    private readonly Matrix<double> w;
-    public Matrix<double> X => x.Clone();
-    public Matrix<double> Y => y.Clone();
-    public Matrix<double> Z => z.Clone();
-    public Matrix<double> W => w.Clone();
+    private readonly Matrix<double> _x;
+    private readonly Matrix<double> _y;
+    private readonly Matrix<double> _z;
+    private readonly Matrix<double> _w;
+    public Matrix<double> X => _x.Clone();
+    public Matrix<double> Y => _y.Clone();
+    public Matrix<double> Z => _z.Clone();
+    public Matrix<double> W => _w.Clone();
 
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w) =>
         Fault.Unless(
@@ -72,8 +72,8 @@ public sealed partial class HomogeneousGrid {
             .Map(_ => new HomogeneousGrid(x.Clone(), y.Clone(), z.Clone(), w.Clone()));
 
     internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) {
-        (Matrix<double> rows, Matrix<double> columns) = (Basis(x.RowCount - 1, u), Basis(x.ColumnCount - 1, v));
-        return new(Net(x), Net(y), Net(z), Net(w));
+        (Matrix<double> rows, Matrix<double> columns) = (Basis(_x.RowCount - 1, u), Basis(_x.ColumnCount - 1, v));
+        return new(Net(_x), Net(_y), Net(_z), Net(_w));
 
         Matrix<double> Net(Matrix<double> component) => rows * component.TransposeAndMultiply(columns);
     }

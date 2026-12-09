@@ -9,7 +9,7 @@ namespace Darkroom.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class InstalledTests(ITestOutputHelper output) {
-    private static readonly int[] ExpectedFrames = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
+    private static readonly int[] s_expectedFrames = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
 
     [Fact]
     public async Task InstalledQueueAndExportedJobHonorFrameTimeWithoutChangingSceneLinearBeauty() {
@@ -62,7 +62,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         Assert.Equal(Path.GetDirectoryName(canonical), Path.GetDirectoryName(model));
         JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateArray());
         int[] frames = [.. entry.GetProperty("Outputs").EnumerateArray().Select(static row => row.GetProperty("Frame").GetInt32()).Order()];
-        Assert.Equal(ExpectedFrames, frames);
+        Assert.Equal(s_expectedFrames, frames);
         return (canonical, model);
     }
 

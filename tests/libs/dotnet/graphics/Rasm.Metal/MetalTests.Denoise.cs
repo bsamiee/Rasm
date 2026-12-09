@@ -26,16 +26,16 @@ public sealed partial class MetalTests {
 
         using IMTLCommandQueue? referenceQueue = device.CreateCommandQueue();
         Assert.IsNotNull(referenceQueue);
-        const float tolerance = 0.01f;
+        const float Tolerance = 0.01f;
         Vector3[] expected = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: true);
         Vector3[] changedAlbedo = StockOidn.Render(referenceQueue, extent, color, [.. albedo.Reverse()], normal, cleanAux: true);
         Vector3[] withoutNormal = StockOidn.Render(referenceQueue, extent, color, albedo, [], cleanAux: true);
         Vector3[] uncleanGuides = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: false);
         Assert.Contains(static pixel => pixel.X > 1f, expected, "Stock OIDN must retain HDR values");
-        Assert.IsGreaterThan(tolerance, Difference(expected, changedAlbedo), "Changing albedo must affect the stock result");
-        Assert.IsGreaterThan(tolerance, Difference(expected, withoutNormal), "Omitting normals must affect the stock result");
-        Assert.IsGreaterThan(tolerance, Difference(expected, uncleanGuides), "Changing cleanAux must affect the stock result");
-        Assert.IsGreaterThan(tolerance, Difference(expected, color.Select(Vector.AsVector3)), "Denoising must affect the stock result");
+        Assert.IsGreaterThan(Tolerance, Difference(expected, changedAlbedo), "Changing albedo must affect the stock result");
+        Assert.IsGreaterThan(Tolerance, Difference(expected, withoutNormal), "Omitting normals must affect the stock result");
+        Assert.IsGreaterThan(Tolerance, Difference(expected, uncleanGuides), "Changing cleanAux must affect the stock result");
+        Assert.IsGreaterThan(Tolerance, Difference(expected, color.Select(Vector.AsVector3)), "Denoising must affect the stock result");
 
         PixelFrame rendered = PassEncoder.Rendered(filtered, extent).Run();
         Assert.AreEqual(extent, rendered.Extent);
@@ -43,7 +43,7 @@ public sealed partial class MetalTests {
         Assert.HasCount(expected.Length, pixels);
         for (int index = 0; index < pixels.Length; index++) {
             float error = RelativeError(expected[index], pixels[index].AsVector3());
-            Assert.IsLessThanOrEqualTo(tolerance, error, string.Create(CultureInfo.InvariantCulture, $"Pixel {index} relative RGB error"));
+            Assert.IsLessThanOrEqualTo(Tolerance, error, string.Create(CultureInfo.InvariantCulture, $"Pixel {index} relative RGB error"));
             Assert.AreEqual(color[index].W, pixels[index].W);
         }
     }

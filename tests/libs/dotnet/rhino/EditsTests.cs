@@ -60,11 +60,11 @@ public sealed class EditsTests {
 
     [Fact]
     public void ComponentsOutsideTheGeometryOrOfAnotherKindFailAtEachPosition() =>
-        Gen.Bool.Select(Gen.OneOf(Kinds).Select(Gen.Int[-3, 15], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
+        Gen.Bool.Select(Gen.OneOf(s_kinds).Select(Gen.Int[-3, 15], static (kind, index) => new ComponentIndex(kind, index)).Array[1, 8]).Sample(static (solid, components) => {
             using Brep brep = new Box(new BoundingBox(0, 0, 0, 1, 1, 1)).ToBrep();
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 1, 1, 1);
             GeometryBase geometry = solid ? brep : mesh;
-            HashMap<ComponentIndexType, int> counts = solid ? BrepCounts : MeshCounts;
+            HashMap<ComponentIndexType, int> counts = solid ? s_brepCounts : s_meshCounts;
             Seq<(Option<RhinoReason>, Option<int>)> expected = toSeq(components).Map((component, at) => counts.Find(component.ComponentIndexType).Match(
                 Some: count => component.Index >= 0 && component.Index < count ? Option<(Option<RhinoReason>, Option<int>)>.None : Some((Some(RhinoReason.OutOfRange), Some(at))),
                 None: () => Some((Some(RhinoReason.Mismatched), Some(at))))).Somes().Strict();
@@ -75,9 +75,9 @@ public sealed class EditsTests {
 
     // --- [GENERATORS]
 
-    private static readonly HashMap<ComponentIndexType, int> BrepCounts = HashMap((ComponentIndexType.BrepFace, 6), (ComponentIndexType.BrepEdge, 12), (ComponentIndexType.BrepVertex, 8));
+    private static readonly HashMap<ComponentIndexType, int> s_brepCounts = HashMap((ComponentIndexType.BrepFace, 6), (ComponentIndexType.BrepEdge, 12), (ComponentIndexType.BrepVertex, 8));
 
-    private static readonly HashMap<ComponentIndexType, int> MeshCounts = HashMap((ComponentIndexType.MeshFace, 6), (ComponentIndexType.MeshTopologyEdge, 12), (ComponentIndexType.MeshTopologyVertex, 8));
+    private static readonly HashMap<ComponentIndexType, int> s_meshCounts = HashMap((ComponentIndexType.MeshFace, 6), (ComponentIndexType.MeshTopologyEdge, 12), (ComponentIndexType.MeshTopologyVertex, 8));
 
-    private static readonly ComponentIndexType[] Kinds = [.. BrepCounts.Keys, .. MeshCounts.Keys];
+    private static readonly ComponentIndexType[] s_kinds = [.. s_brepCounts.Keys, .. s_meshCounts.Keys];
 }

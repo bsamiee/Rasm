@@ -8,16 +8,16 @@ namespace Rasm.Rhino.Modeling.Meshes;
 
 [SmartEnum]
 public sealed partial class PointGroup {
-    private static readonly Seq<Seq<int>> Orders = toSeq(Enumerable.Range(0, 4).Permutations()).Map(static order => toSeq(order)).Strict();
+    private static readonly Seq<Seq<int>> s_orders = toSeq(Enumerable.Range(0, 4).Permutations()).Map(static order => toSeq(order)).Strict();
 
-    public static readonly PointGroup T = new(Rotations([[1d, 0d, 0d, 0d], [0.5d, 0.5d, 0.5d, 0.5d]], Orders));
+    public static readonly PointGroup T = new(Rotations([[1d, 0d, 0d, 0d], [0.5d, 0.5d, 0.5d, 0.5d]], s_orders));
     public static readonly PointGroup Td = new(Reflected(T.Elements, new(1d, -1d, 0d)));
     public static readonly PointGroup Th = new(Reflected(T.Elements, Vector3d.XAxis));
-    public static readonly PointGroup O = new(T.Elements + Rotations([[Constants.Sqrt1Over2, Constants.Sqrt1Over2, 0d, 0d]], Orders));
+    public static readonly PointGroup O = new(T.Elements + Rotations([[Constants.Sqrt1Over2, Constants.Sqrt1Over2, 0d, 0d]], s_orders));
     public static readonly PointGroup Oh = new(Reflected(O.Elements, Vector3d.XAxis));
     public static readonly PointGroup I = new(T.Elements + Rotations(
         [[Constants.GoldenRatio / 2d, 0d, 1d / (2d * Constants.GoldenRatio), 0.5d]],
-        Orders.Filter(static order => new Permutation([.. order]).ToInversions().Where(static (to, from) => to != from).Count() % 2 is 0)));
+        s_orders.Filter(static order => new Permutation([.. order]).ToInversions().Where(static (to, from) => to != from).Count() % 2 is 0)));
     public static readonly PointGroup Ih = new(Reflected(I.Elements, Vector3d.XAxis));
 
     public Seq<Transform> Elements { get; }

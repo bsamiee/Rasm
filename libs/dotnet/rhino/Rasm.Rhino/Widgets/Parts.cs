@@ -22,7 +22,7 @@ public abstract partial record ReadoutRun {
 
 [InterpolatedStringHandler]
 public sealed class Readout {
-    private static readonly ValueFormat Plain = new ValueFormat.Number();
+    private static readonly ValueFormat s_plain = new ValueFormat.Number();
 
     public Readout(int _, int __) => Runs = [];
 
@@ -38,13 +38,13 @@ public sealed class Readout {
 
     public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property => Runs += Valued(value);
 
-    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(Plain)));
+    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
-    private static readonly ReadoutRun Separator = new ReadoutRun.Text(", ");
+    private static readonly ReadoutRun s_separator = new ReadoutRun.Text(", ");
 
     private static Seq<ReadoutRun> Valued(Property value) =>
         value.Measure.Components.Map((component, index) => (Run: (ReadoutRun)new ReadoutRun.Value(value[index], component.Format), First: index is 0))
-            .Bind(static held => held.First ? Seq(held.Run) : Seq(Separator, held.Run));
+            .Bind(static held => held.First ? Seq(held.Run) : Seq(s_separator, held.Run));
 
     private static Option<ValueFormat> FormatOf(Scalar scalar) =>
         scalar.Switch(

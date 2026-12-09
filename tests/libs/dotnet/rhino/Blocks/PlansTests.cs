@@ -16,7 +16,7 @@ public sealed class PlansTests {
 
     [Fact]
     public Task EachDefinitionIsCreatedAfterEveryDefinitionItPlacesAndASecondReconcilePlansNothing() =>
-        Nesting.SampleAsync(static async nesting => {
+        s_nesting.SampleAsync(static async nesting => {
             using Point mark = new(Point3d.Origin);
             Seq<Seq<int>> placed = toSeq(Enumerable.Range(0, nesting.Count)).Map(at => toSeq(Enumerable.Range(0, at)).Filter(below => nesting.Edges[at, below]).Strict()).Strict();
             Seq<PlannedDefinition> plans = toSeq(nesting.Order)
@@ -82,7 +82,7 @@ public sealed class PlansTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> Nesting =
+    private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> s_nesting =
         from count in Gen.Int[1, 6]
         from edges in Gen.Bool.Array2D[count, count]
         from order in Gen.Shuffle(Enumerable.Range(0, count).ToArray())

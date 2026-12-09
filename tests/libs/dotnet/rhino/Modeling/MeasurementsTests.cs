@@ -27,7 +27,7 @@ public sealed class MeasurementsTests {
 
     [Fact]
     public Task StretchedPlacementScalesTheVolumeByItsFactors() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, Factor.Array[3]).SampleAsync(static async (x, y, z, factors) => {
+        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, s_factor.Array[3]).SampleAsync(static async (x, y, z, factors) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             (Seq<Seq<VolumeMassProperties>> parts, VolumeMassProperties total) = await RhinoHost.RunAsync(
                 IO.lift(MassSubject.Validated(new MassSource.Shape(box), 1d, [Transform.Scale(Plane.WorldXY, factors[0], factors[1], factors[2])]))
@@ -65,5 +65,5 @@ public sealed class MeasurementsTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<double> Factor = Gen.Int[100, 10_000].Select(static units => units / 1000d);
+    private static readonly Gen<double> s_factor = Gen.Int[100, 10_000].Select(static units => units / 1000d);
 }

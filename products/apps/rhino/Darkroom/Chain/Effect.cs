@@ -26,24 +26,24 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     // --- [BINDINGS]
 
-    private static readonly AtomHashMap<Guid, ChainFrame> Frames = AtomHashMap<Guid, ChainFrame>();
+    private static readonly AtomHashMap<Guid, ChainFrame> s_frames = AtomHashMap<Guid, ChainFrame>();
 
-    public IO<A> Within<A>(RhinoDoc doc, Func<Guid, IO<A>> body) =>
+    public IO<T> Within<T>(RhinoDoc doc, Func<Guid, IO<T>> body) =>
         Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State with { Frame = Some(key) }).OnUiThread() >> body(key))
             .Finally(EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State).OnUiThread().Uninterruptible()));
 
-    internal IO<A> Scoped<A>(Func<Guid, IO<A>> body) =>
+    internal IO<T> Scoped<T>(Func<Guid, IO<T>> body) =>
         (from key in use(IO.lift(() => {
             Guid id = Guid.NewGuid();
-            Frames.Add(id, this);
+            s_frames.Add(id, this);
             return id;
-        }), static id => IO.lift(() => Frames.Remove(id)))
+        }), static id => IO.lift(() => s_frames.Remove(id)))
          from value in body(key)
          select value).Bracket();
 
     public static IO<ChainFrame> Bound(ChainState state, PixelExtent extent) =>
         state.Frame.Match(
-            Some: id => IO.lift(() => Frames.Find(id).IfNone(() => Standalone(state))),
+            Some: id => IO.lift(() => s_frames.Find(id).IfNone(() => Standalone(state))),
             None: () => Unbound(state, extent));
 
     private static IO<ChainFrame> Unbound(ChainState state, PixelExtent extent) =>

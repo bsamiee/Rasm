@@ -16,7 +16,7 @@ public sealed class UnitTextTests {
 
     [CulturedFact(["en-US", "de-DE"])]
     public Task LengthTextReadsInTheSpaceUnitByRhinoUnitScale() =>
-        Suffixed.Select(Spaces, Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, space, steps) =>
+        s_suffixed.Select(s_spaces, Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, space, steps) =>
             Assert.Equal(
                 steps * ModelGrid.Model.Absolute * RhinoMath.UnitScale(suffix.System, space.System),
                 Quantities.As(await RhinoHost.RunAsync(UnitText.ParseLength(Text(steps, suffix.Text), StringParserSettings.DefaultParseSettings, space.Unit)), space.Unit),
@@ -24,7 +24,7 @@ public sealed class UnitTextTests {
 
     [Fact]
     public Task UnitBearingTextInAUnitlessSpaceFailsAsUnreadable() =>
-        Suffixed.Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, steps) =>
+        s_suffixed.Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, steps) =>
             Assert.Equal(RhinoReason.Unreadable, (await Expect<Fault<RhinoReason>>.FailAsync(UnitText.ParseLength(Text(steps, suffix.Text), StringParserSettings.DefaultParseSettings, LengthUnit.None))).Reason));
 
     // --- [SCALES]
@@ -50,10 +50,10 @@ public sealed class UnitTextTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<(string Text, UnitSystem System)> Suffixed =
+    private static readonly Gen<(string Text, UnitSystem System)> s_suffixed =
         Gen.OneOf(("mm", UnitSystem.Millimeters), ("cm", UnitSystem.Centimeters), ("m", UnitSystem.Meters), ("in", UnitSystem.Inches), ("ft", UnitSystem.Feet));
 
-    private static readonly Gen<(UnitSystem System, LengthUnit Unit)> Spaces =
+    private static readonly Gen<(UnitSystem System, LengthUnit Unit)> s_spaces =
         Gen.OneOf(UnitSystem.Millimeters, UnitSystem.Centimeters, UnitSystem.Meters, UnitSystem.Inches, UnitSystem.Feet).Select(static system => (system, LengthUnit.FromKnownUnitSystem(system)));
 
     // --- [INPUTS]

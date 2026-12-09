@@ -19,7 +19,7 @@ namespace Rasm.UI.Typography;
 
 internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, float width, float minContent, Option<(TextRange Range, SKColorF Color)> selection, TextBlock source, Seq<Typeset.Line> lines, bool clipped) {
     private Lazy<SKRect> GlyphBounds => field ??= new(() => Typesetting.Bounds(this));
-    private readonly Lazy<Option<float>> capHeight = new(() =>
+    private readonly Lazy<Option<float>> _capHeight = new(() =>
         from run in lines.Bind(static line => line.Runs).Head
         from units in Typesetting.Position(shaping.HarfBuzzFont(run.Run.Typeface), OpenTypeMetricsTag.CapHeight)
         select units * Typesetting.PerUnit(run.Run.Typeface, run.Run.FontSize));
@@ -49,7 +49,7 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
         from line in Lines.At(baseline.Line.GetOffset(Lines.Count))
         from rise in (float)baseline.Rise switch {
             0f => Some(0f),
-            var share => capHeight.Value.Map(cap => cap * share),
+            var share => _capHeight.Value.Map(cap => cap * share),
         }
         select line.Y + line.Metrics.Baseline - rise;
 
@@ -72,14 +72,14 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
     };
 
     internal sealed record Run(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, ReadOnlyMemory<ushort> Glyphs, ReadOnlyMemory<SKPoint> Positions, ReadOnlyMemory<int> Clusters, ReadOnlyMemory<float> Carets, LanguageExt.HashSet<int> Unsafe, SKFontMetrics Metrics, float Em = 1f, float Rise = 0f, FontRunKind Kind = FontRunKind.Normal) {
-        private static readonly Comparer<int> Descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
-        private readonly Lazy<Seq<int>> stops = new(() => toSeq(Enumerable.Range(0, Clusters.Length).Select(index => Clusters.Span[index]).Append(Text.Start).Append(Text.Start + Text.Length).Distinct().Order()));
-        private Comparer<int> Order => Direction is TextDirection.RTL ? Descending : Comparer<int>.Default;
+        private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
+        private readonly Lazy<Seq<int>> _stops = new(() => toSeq(Enumerable.Range(0, Clusters.Length).Select(index => Clusters.Span[index]).Append(Text.Start).Append(Text.Start + Text.Length).Distinct().Order()));
+        private Comparer<int> Order => Direction is TextDirection.RTL ? s_descending : Comparer<int>.Default;
         internal int End => Text.Start + Text.Length;
         internal float Width => Advance(Text.Start, End);
         internal float Origin => Direction is TextDirection.RTL ? Carets.Span[^1] : Carets.Span[0];
         internal float FontSize => Style.FontSize * Em;
-        internal Seq<int> Stops => stops.Value.Filter(stop => stop >= Text.Start && stop <= End);
+        internal Seq<int> Stops => _stops.Value.Filter(stop => stop >= Text.Start && stop <= End);
         internal float Caret(int index) => Carets.Span[index - Text.Start] - Origin;
         internal float Advance(int first, int last) => Direction is TextDirection.RTL ? Carets.Span[first - Text.Start] - Carets.Span[last - Text.Start] : Carets.Span[last - Text.Start] - Carets.Span[first - Text.Start];
         internal bool HasBoundary(int point) => point == Text.Start || point == End || Clusters.Span.BinarySearch(point, Order) >= 0;
@@ -145,32 +145,32 @@ internal static class Typesetting {
 
     // --- [RESOLUTION]
 
-    private static readonly Style Plain = new();
-    private static readonly HashMap<FontVariant, (Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> Variants = HashMap(
+    private static readonly Style s_plain = new();
+    private static readonly HashMap<FontVariant, (Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> s_variants = HashMap(
         (FontVariant.SuperScript, (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f)),
         (FontVariant.SubScript, (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f)));
 
     internal static TextStyle Resolve(Shaping shaping, Cascade cascade, RoleStyle style) {
         TextFace face = cascade.Theme.Face.Combine(style.Face);
         TextStyle resolved = new() {
-            FontFamily = face.Family.IfNone(Plain.FontFamily),
+            FontFamily = face.Family.IfNone(s_plain.FontFamily),
             FontSize = cascade.Theme.FontSize * style.Metrics[Metric.FontSize],
-            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(Plain.FontWeight),
-            FontWidth = face.Width.IfNone(Plain.FontWidth),
-            FontItalic = face.Italic.IfNone(Plain.FontItalic),
-            Underline = face.Underline.IfNone(Plain.Underline),
-            StrikeThrough = face.StrikeThrough.IfNone(Plain.StrikeThrough),
-            LineHeight = face.LineHeight.IfNone(Plain.LineHeight),
+            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(s_plain.FontWeight),
+            FontWidth = face.Width.IfNone(s_plain.FontWidth),
+            FontItalic = face.Italic.IfNone(s_plain.FontItalic),
+            Underline = face.Underline.IfNone(s_plain.Underline),
+            StrikeThrough = face.StrikeThrough.IfNone(s_plain.StrikeThrough),
+            LineHeight = face.LineHeight.IfNone(s_plain.LineHeight),
             TextColor = Colored(cascade, style),
-            BackgroundColor = face.Background.Bind(color => cascade.Theme.Color(color, style)).IfNone(Plain.BackgroundColor),
-            HaloColor = face.Halo.Bind(halo => cascade.Theme.Color(halo.Color, style)).IfNone(Plain.HaloColor),
-            HaloWidth = face.Halo.Map(static halo => halo.Width).IfNone(Plain.HaloWidth),
-            HaloBlur = face.Halo.Map(static halo => halo.Blur).IfNone(Plain.HaloBlur),
-            LetterSpacing = face.LetterSpacing.IfNone(Plain.LetterSpacing),
-            TextDirection = face.Direction.IfNone(Plain.TextDirection),
-            ReplacementCharacter = face.Replacement.IfNone(Plain.ReplacementCharacter),
+            BackgroundColor = face.Background.Bind(color => cascade.Theme.Color(color, style)).IfNone(s_plain.BackgroundColor),
+            HaloColor = face.Halo.Bind(halo => cascade.Theme.Color(halo.Color, style)).IfNone(s_plain.HaloColor),
+            HaloWidth = face.Halo.Map(static halo => halo.Width).IfNone(s_plain.HaloWidth),
+            HaloBlur = face.Halo.Map(static halo => halo.Blur).IfNone(s_plain.HaloBlur),
+            LetterSpacing = face.LetterSpacing.IfNone(s_plain.LetterSpacing),
+            TextDirection = face.Direction.IfNone(s_plain.TextDirection),
+            ReplacementCharacter = face.Replacement.IfNone(s_plain.ReplacementCharacter),
             Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),
-            Variant = face.Variant.Filter(Variants.ContainsKey),
+            Variant = face.Variant.Filter(s_variants.ContainsKey),
             Variations = face.Variations,
             Palette = toSeq(face.Palette.AsIterable()).Choose(entry => cascade.Theme.Color(entry.Value, style).Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })),
             Dark = cascade.Theme.States.Contains(StyleState.Dark),
@@ -204,7 +204,7 @@ internal static class Typesetting {
     private const int TextPresentation = 0xFE0E;
     private const int EmojiPresentation = 0xFE0F;
 
-    private static readonly string[] EmojiScript = ["und-Zsye"];
+    private static readonly string[] s_emojiScript = ["und-Zsye"];
 
     private static Seq<(string Text, TextStyle Style)> FaceRuns(Shaping shaping, string text, TextStyle style, CultureInfo culture) {
         Font primary = shaping.HarfBuzzFont(shaping.Mapper.TypefaceFromStyle(style, ignoreFontVariants: false));
@@ -215,7 +215,7 @@ internal static class Typesetting {
 
     private static Option<SKTypeface> Fallback(string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<int> points = toSeq(grapheme.EnumerateRunes()).Map(static rune => rune.Value).Strict();
-        Option<(string[] Tags, int Point)> wanted = (points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tags: EmojiScript, Point: point))
+        Option<(string[] Tags, int Point)> wanted = (points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tags: s_emojiScript, Point: point))
             | (points.ForAll(point => primary.TryGetGlyph(point, out uint _)) ? None : points.Head.Map(point => (Tags: new[] { style.Language.IfNone(culture).Name }, Point: point)));
         return wanted.Bind(held => Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright, held.Tags, held.Point)));
     }
@@ -391,7 +391,7 @@ internal static class Typesetting {
         if (style.ReplacementCharacter is not '\0') return Replacement();
         HarfBuzzSharp.Buffer buffer = shaping.Buffer;
         using Language language = new(style.Language.IfNone(culture).IetfLanguageTag);
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(Variants.Find);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(s_variants.Find);
         uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
         ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
         ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();

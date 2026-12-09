@@ -71,14 +71,14 @@ internal sealed record Animations {
 
     // --- [CHANNELS]
 
-    private static readonly Func<LayoutNode, Option<Tween>> Framed = static layout => Some(Tween.Of(layout));
-    private static readonly Func<LayoutNode, Option<Decomposition>> Turned = static layout => layout.View.Transform.IfNone(Matrix4x4.Identity) switch {
+    private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
+    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout => layout.View.Transform.IfNone(Matrix4x4.Identity) switch {
         { M14: 0f, M24: 0f, M34: 0f, M44: 1f } affine when Matrix4x4.Decompose(affine, out Vector3 scale, out Quaternion rotation, out Vector3 translation) => new Decomposition(scale, rotation, translation),
         _ => None,
     };
-    private static readonly Func<LayoutNode, Option<PlotPlane>> Plotted = static layout => layout.View.Plotted;
-    private static readonly Func<LayoutNode, Option<Figure>> Traced = static layout => layout.View.Traced;
-    private static readonly Func<Fraction, Fraction, float> Signed = static (from, to) => (float)to - (float)from;
+    private static readonly Func<LayoutNode, Option<PlotPlane>> s_plotted = static layout => layout.View.Plotted;
+    private static readonly Func<LayoutNode, Option<Figure>> s_traced = static layout => layout.View.Traced;
+    private static readonly Func<Fraction, Fraction, float> s_signed = static (from, to) => (float)to - (float)from;
 
     // --- [DERIVED]
 
@@ -116,9 +116,9 @@ internal sealed record Animations {
     internal Animations Started(Scene prior, Scene next, Duration now) =>
         this with {
             Transitions = toHashMap(next.Order.Filter(static layout => layout.View.Key.IsSome).Choose(layout => Transited(prior, layout, now, Reduced(next)).Map(transition => (layout.Path, transition)))),
-            Transforms = Morphs(prior, next, Transforms, now, Turned),
-            Planes = Morphs(prior, next, Planes, now, Plotted),
-            Figures = Morphs(prior, next, Figures, now, Traced),
+            Transforms = Morphs(prior, next, Transforms, now, s_turned),
+            Planes = Morphs(prior, next, Planes, now, s_plotted),
+            Figures = Morphs(prior, next, Figures, now, s_traced),
             Exiting = Exiting.Filter((path, _) => !next.Index.ContainsKey(path)).AddOrUpdateRange(prior.Order
                 .Filter(layout => layout.View.Key.IsSome && layout.Style.Transition.Animates && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
                 .Choose(layout => prior.Places.Find(layout.Path).Map(place => (layout.Path, new ExitTransition(layout, place,
@@ -131,10 +131,10 @@ internal sealed record Animations {
 
     internal Animations Pruned(Scene scene) =>
         this with {
-            Transitions = Kept(Transitions, scene, Framed),
-            Transforms = Kept(Transforms, scene, Turned),
-            Planes = Kept(Planes, scene, Plotted),
-            Figures = Kept(Figures, scene, Traced),
+            Transitions = Kept(Transitions, scene, s_framed),
+            Transforms = Kept(Transforms, scene, s_turned),
+            Planes = Kept(Planes, scene, s_plotted),
+            Figures = Kept(Figures, scene, s_traced),
             Departing = Departing.Filter((path, _) => scene.Index.ContainsKey(path)),
         };
 
@@ -205,7 +205,7 @@ internal sealed record Animations {
     private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, Duration now) {
         TimingCurve curve = Bounds(scene, key).Map(static held => held.Transition).IfNone(new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
-        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve, Signed)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
+        Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve, s_signed)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 

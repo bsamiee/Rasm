@@ -11,47 +11,47 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
 
     // --- [STATE]
 
-    private readonly uint typeCode;
-    private readonly DictionaryCodec<TState> codec;
-    private readonly Option<Func<TState, Transform, Fin<TState>>> transformed;
-    private StoredRecord<TState> stored = new StoredRecord<TState>.Absent();
+    private readonly uint _typeCode;
+    private readonly DictionaryCodec<TState> _codec;
+    private readonly Option<Func<TState, Transform, Fin<TState>>> _transformed;
+    private StoredRecord<TState> _stored = new StoredRecord<TState>.Absent();
 
     protected DefinedUserData(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, Fin<TState>>> transformed) =>
-        (this.typeCode, this.codec, this.transformed) = (typeCode, codec, transformed);
+        (this._typeCode, this._codec, this._transformed) = (typeCode, codec, transformed);
 
-    public Option<TState> State => stored.Present;
+    public Option<TState> State => _stored.Present;
 
     internal IO<Unit> Assign(TState state) =>
-        stored is StoredRecord<TState>.Newer newer
-            ? IO.fail<Unit>(codec.Refusal(newer.Raw))
-            : IO.lift(() => { stored = new StoredRecord<TState>.Decoded(state); });
+        _stored is StoredRecord<TState>.Newer newer
+            ? IO.fail<Unit>(_codec.Refusal(newer.Raw))
+            : IO.lift(() => { _stored = new StoredRecord<TState>.Decoded(state); });
 
     // --- [CALLBACKS]
 
     public sealed override string Description => GetType().Name;
 
-    public sealed override bool ShouldWrite => stored is not StoredRecord<TState>.Absent;
+    public sealed override bool ShouldWrite => _stored is not StoredRecord<TState>.Absent;
 
     protected sealed override bool Write(BinaryArchiveWriter archive) =>
         Session.Run(
-            from dictionary in IO.lift(codec.ToDictionary(stored))
-            from written in dictionary.Traverse(held => AttachedData.Write(archive, typeCode, held)).As()
+            from dictionary in IO.lift(_codec.ToDictionary(_stored))
+            from written in dictionary.Traverse(held => AttachedData.Write(archive, _typeCode, held)).As()
             select written.IsSome,
             failed: false);
 
     protected sealed override bool Read(BinaryArchiveReader archive) =>
         Session.Run(
-            from read in AttachedData.Read(archive, typeCode, codec)
-            from held in IO.lift(() => stored = read)
+            from read in AttachedData.Read(archive, _typeCode, _codec)
+            from held in IO.lift(() => _stored = read)
             select true,
             failed: false);
 
     protected sealed override void OnTransform(Transform transform) {
         base.OnTransform(transform);
-        transformed.Iter(move => State.Iter(state => move(state, transform).Match(Succ: moved => { stored = new StoredRecord<TState>.Decoded(moved); }, Fail: static error => Session.Failed(error))));
+        _transformed.Iter(move => State.Iter(state => move(state, transform).Match(Succ: moved => { _stored = new StoredRecord<TState>.Decoded(moved); }, Fail: static error => Session.Failed(error))));
     }
 
-    protected sealed override void OnDuplicate(UserData source) => stored = ((DefinedUserData<TState>)source).stored;
+    protected sealed override void OnDuplicate(UserData source) => _stored = ((DefinedUserData<TState>)source)._stored;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

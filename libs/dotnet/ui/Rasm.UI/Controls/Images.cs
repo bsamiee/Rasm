@@ -40,8 +40,8 @@ public sealed partial class ImageRegion {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageTool {
-    private static readonly Seq<Vector2> HandlePositions = toSeq(from y in Seq(0f, 0.5f, 1f) from x in Seq(0f, 0.5f, 1f) select new Vector2(x, y));
-    private static readonly Key Picked = new Key.Named("pick");
+    private static readonly Seq<Vector2> s_handlePositions = toSeq(from y in Seq(0f, 0.5f, 1f) from x in Seq(0f, 0.5f, 1f) select new Vector2(x, y));
+    private static readonly Key s_picked = new Key.Named("pick");
 
     internal abstract View Drawn(PlotPlane view, Vector2 extent);
 
@@ -49,7 +49,7 @@ public abstract partial record ImageTool {
         public Option<float> Aspect { get; init; }
 
         internal override View Drawn(PlotPlane view, Vector2 extent) =>
-            new Handles<ImageRegion>(Value, Points<ImageRegion>.Fixed(HandlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
+            new Handles<ImageRegion>(Value, Points<ImageRegion>.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
                     held => Vector2.Lerp(new Vector2(held.Bounds.Left, held.Bounds.Top), new Vector2(held.Bounds.Right, held.Bounds.Bottom), anchor) * extent,
                     to => held => held.Moved(anchor, to / extent, Aspect.Map(wide => wide * extent.Y / extent.X)).IfNone(held)))) with { Placed = static (_, _, _) => None },
                 Edited).Drawn(view, Figure.Region.Spanning(Value.Bounds.Left * extent.X, Value.Bounds.Right * extent.X, Value.Bounds.Top * extent.Y, Value.Bounds.Bottom * extent.Y)
@@ -59,9 +59,9 @@ public abstract partial record ImageTool {
     public sealed record Pick(Option<Vector2> At, Func<Edit<Option<Vector2>>, IO<Unit>> Edited) : ImageTool {
         internal override View Drawn(PlotPlane view, Vector2 extent) =>
             new Handles<Option<Vector2>>(At, new Points<Option<Vector2>>(
-                    static at => at.ToSeq().Map(static held => new HandlePoint(Picked, held)),
+                    static at => at.ToSeq().Map(static held => new HandlePoint(s_picked, held)),
                     static (at, targets, _) => (targets.Last.Map(static target => target.At) | at, [])) {
-                Placed = static (_, at, _) => Some((Some(at), Picked)),
+                Placed = static (_, at, _) => Some((Some(at), s_picked)),
             },
                 Edited) { BackgroundCursor = CursorShape.Crosshair }.Drawn(view, []);
     }

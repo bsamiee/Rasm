@@ -111,10 +111,10 @@ public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresent
 public sealed record Toast(Key Key, View Content, Option<Duration> Lifetime);
 
 public sealed record Toasts(Seq<Toast> Shown, Func<Key, IO<Unit>> Dismissed) {
-    private static readonly Key Surface = new Key.Ordinal(0);
-    private static readonly Points<bool> Swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
-        Placed = static (shown, _, _) => Some((shown, Surface)),
-        Removed = static (_, _) => Some((Value: false, Renames: HashMap((Surface, Option<Key>.None)))),
+    private static readonly Key s_surface = new Key.Ordinal(0);
+    private static readonly Points<bool> s_swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
+        Placed = static (shown, _, _) => Some((shown, s_surface)),
+        Removed = static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None)))),
         DraggedOut = true,
     };
 
@@ -126,7 +126,7 @@ public sealed record Toasts(Seq<Toast> Shown, Func<Key, IO<Unit>> Dismissed) {
 
     private View Toasted(Toast toast) =>
         new View.Plot(PlotPlane.Cartesian.Unit, [
-            new Handles<bool>(Value: true, Swiped, edit => when(edit.Phase == EditPhase.Commit && edit.Value.Exists(static shown => !shown), Dismissed(toast.Key)).As()).Drawn(PlotPlane.Cartesian.Unit, []),
+            new Handles<bool>(Value: true, s_swiped, edit => when(edit.Phase == EditPhase.Commit && edit.Value.Exists(static shown => !shown), Dismissed(toast.Key)).As()).Drawn(PlotPlane.Cartesian.Unit, []),
             new View.Flex(PhysicalAxis.Horizontal, [toast.Content]) { Role = Role, Accessible = new Accessible { Role = AccessRole.Status, Interrupts = Some(value: false) } },
         ]) {
             Key = toast.Key,

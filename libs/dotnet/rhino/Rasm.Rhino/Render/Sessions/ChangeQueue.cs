@@ -26,16 +26,16 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     // --- [STATE]
 
-    private readonly QueuePolicy policy;
-    private readonly Option<IO<Unit>> wake;
-    private readonly Ref<Option<SceneFeed>> feed = Ref(Some(new SceneFeed(SceneBatch.Empty, [], SceneBatch.Empty, [])));
+    private readonly QueuePolicy _policy;
+    private readonly Option<IO<Unit>> _wake;
+    private readonly Ref<Option<SceneFeed>> _feed = Ref(Some(new SceneFeed(SceneBatch.Empty, [], SceneBatch.Empty, [])));
 
     private DefinedChangeFeed(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake)
         : base(Session.PlugIn.Id, document.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges) =>
-        (this.policy, this.wake) = (policy, wake);
+        (this._policy, this._wake) = (policy, wake);
 
     private DefinedChangeFeed(CreatePreviewEventArgs preview, QueuePolicy policy, Option<IO<Unit>> wake) : base(Session.PlugIn.Id, preview) =>
-        (this.policy, this.wake) = (policy, wake);
+        (this._policy, this._wake) = (policy, wake);
 
     public static IO<DefinedChangeFeed> Of(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake) =>
         use(() => new DefinedChangeFeed(document, view, attributes, policy, wake));
@@ -48,22 +48,22 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
 
     public IO<SceneBatch> Take =>
-        from prior in feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Empty, Published = [] }))
+        from prior in _feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Empty, Published = [] }))
         from taken in IO.lift(prior.ToFin(Errors.Cancelled))
         from owned in Products.Acquired(IO.pure(taken.Published))
         select taken.Pending;
 
     private IO<Unit> Drain =>
         from flushed in IO.lift(Flush)
-        from published in atomicIO(() => feed.Swap(static held => held.Map(static current => new SceneFeed(SceneBatch.Empty, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
+        from published in atomicIO(() => _feed.Swap(static held => held.Map(static current => new SceneFeed(SceneBatch.Empty, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
         from woken in Signal
         select unit;
 
-    private IO<Unit> Signal => wake.TraverseM(static signal => signal).As().Map(static _ => unit);
+    private IO<Unit> Signal => _wake.TraverseM(static signal => signal).As().Map(static _ => unit);
 
     protected override void Dispose(bool isDisposing) =>
         Session.Run(
-            from prior in feed.Exchange(static _ => None)
+            from prior in _feed.Exchange(static _ => None)
             from released in Products.Each(
                 IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
             select unit);
@@ -168,14 +168,14 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     // --- [POLICIES]
 
-    protected override BakingFunctions BakeFor() => policy.Bake.IfNone(base.BakeFor);
+    protected override BakingFunctions BakeFor() => _policy.Bake.IfNone(base.BakeFor);
 
     protected override int BakingSize(RhinoObject? ro, RenderMaterial? material, TextureType type) =>
-        policy.BakingSize.Match(
+        _policy.BakingSize.Match(
             Some: size => Session.Run(size(Optional(ro), Optional(material), type), base.BakingSize(ro, material, type)),
             None: () => base.BakingSize(ro, material, type));
 
-    protected override bool ProvideOriginalObject() => policy.OriginalObjects;
+    protected override bool ProvideOriginalObject() => _policy.OriginalObjects;
 
     // --- [COLLECTION]
 
@@ -183,7 +183,7 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
         Session.Run(
             Products.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                 from batch in change.Scoped(scope)
-                from collected in atomicIO(() => feed.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
+                from collected in atomicIO(() => _feed.Swap(held => from state in held select state with { Collecting = state.Collecting.Combine(batch), Held = state.Held.Add(scope) }))
                 from closed in when(collected.IsNone, IO.lift(scope.Dispose)).As()
                 select unit),
             member: member);

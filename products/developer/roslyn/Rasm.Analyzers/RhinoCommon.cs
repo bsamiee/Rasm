@@ -14,7 +14,7 @@ public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM2004",
         "`ActiveDoc` read in a member Rhino passes a document, read the parameter",
         "`RhinoDoc.ActiveDoc` can differ from document `{0}` Rhino runs this member for, write `{0}`",
@@ -24,7 +24,7 @@ public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
         "Overrides of RhinoCommon members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`, outside comparisons and functions that run later.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -41,7 +41,7 @@ public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
                 && !Inside<IAnonymousFunctionOperation>(reference) && !Inside<ILocalFunctionOperation>(reference)
                 && Overridden(analysis.ContainingSymbol).Skip(1).Any(member => Same(member.ContainingAssembly, document.ContainingAssembly))
                 && analysis.ContainingSymbol is IMethodSymbol owner && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
-                    ? [Diagnostic.Create(Rule, reference.Syntax.GetLocation(), given.Name)]
+                    ? [Diagnostic.Create(s_rule, reference.Syntax.GetLocation(), given.Name)]
                     : []);
         });
     }
@@ -52,7 +52,7 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM2005",
         "`RunScript` in command without `ScriptRunner` style, add `Style.ScriptRunner`",
         "Command `{0}` calls `RhinoApp.RunScript` without `Style.ScriptRunner`, add `Style.ScriptRunner` to `[CommandStyle]` on `{0}`",
@@ -62,7 +62,7 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
         "`Command` subclasses calling `RhinoApp.RunScript` outside an event handler they subscribe declare `Style.ScriptRunner` in `[CommandStyle]`, as Rhino runs a script from a running command only under that style.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -86,7 +86,7 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
             Report<IInvocationOperation>(start, [OperationKind.Invocation], (invocation, analysis) =>
                 Among(invocation.TargetMethod, scripts) && analysis.ContainingSymbol.ContainingType is { } owner && Derives(owner, command) && !Runs(owner)
                 && !Deferred(invocation, analysis.ContainingSymbol, owner, analysis.CancellationToken)
-                    ? [Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), owner.Name)]
+                    ? [Diagnostic.Create(s_rule, invocation.Syntax.GetLocation(), owner.Name)]
                     : []);
         });
     }
@@ -97,7 +97,7 @@ public sealed class DisplayModeOverrideAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM2007",
         "`SetDisplayModeOverride` result read, discard through `_ =`",
         "`{0}` returns false after storing the override, discard its result with `_ =`",
@@ -107,7 +107,7 @@ public sealed class DisplayModeOverrideAnalyzer : DiagnosticAnalyzer {
         "`ObjectAttributes.SetDisplayModeOverride` results go to a discard or an expression statement.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -115,7 +115,7 @@ public sealed class DisplayModeOverrideAnalyzer : DiagnosticAnalyzer {
         context.RegisterCompilationStartAction(static start => {
             ImmutableArray<IMethodSymbol> overrides = Members(WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("Rhino.DocObjects.ObjectAttributes"), "SetDisplayModeOverride");
             if (overrides.IsEmpty) return;
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], Rule, (invocation, _) =>
+            Report<IInvocationOperation>(start, [OperationKind.Invocation], s_rule, (invocation, _) =>
                 Among(invocation.TargetMethod, overrides) && Consumer(invocation) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }));
         });
     }
@@ -126,7 +126,7 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM2008",
         "macOS-breaking member outside a platform guard, guard or replace it",
         "`{0}` runs on macOS, where it {1}, {2}",
@@ -136,7 +136,7 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
         "Members that break Rhino on macOS run after a platform test that excludes macOS, or in members and assemblies whose platform attributes exclude it.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -182,7 +182,7 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
                 && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
                 && !Containers(analysis.ContainingSymbol).Any(Excluding)
                 && !flow.Guarded(operation, (condition, holds) => Excludes(condition, holds, analysis.CancellationToken), analysis.CancellationToken)
-                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
+                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                     : []);
         });
     }

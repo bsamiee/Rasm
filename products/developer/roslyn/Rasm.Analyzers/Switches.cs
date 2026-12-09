@@ -13,7 +13,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Closed = new(
+    private static readonly DiagnosticDescriptor s_closed = new(
         "RASM1101",
         "Catch-all arm over smart enum or union, call `Switch` or `Map`",
         "Catch-all arm over `{0}` hides unhandled cases, call generated `Switch` or `Map` with one argument per case",
@@ -23,7 +23,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         "Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm.",
         Link());
 
-    private static readonly DiagnosticDescriptor Covered = new(
+    private static readonly DiagnosticDescriptor s_covered = new(
         "RASM3002",
         "Catch-all arm over covered enum, delete the arm",
         "Catch-all arm over `{0}` matches no declared member, delete the arm",
@@ -33,7 +33,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         "Switch expressions over non-`[Flags]` enums with arms naming every member hold no catch-all arm.",
         Link());
 
-    private static readonly DiagnosticDescriptor Fallback = new(
+    private static readonly DiagnosticDescriptor s_fallback = new(
         "RASM3004",
         "Catch-all arm or fallback branch over enum, name each member",
         "Catch-all arm or fallback branch over `{0}` maps {1} to one result, name {1} in switch arms joined by `or` per shared result",
@@ -43,7 +43,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         "Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once two tests or all members but one are named.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Closed, Covered, Fallback];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_closed, s_covered, s_fallback];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -93,7 +93,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
                 if (operation is not ISwitchExpressionOperation { Value.Type: var type } || Exhaustible(type) is not { } subject) return [];
                 ImmutableHashSet<object?> named = [.. arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token))];
                 ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-                DiagnosticDescriptor rule = unnamed.IsEmpty ? Covered : Fallback;
+                DiagnosticDescriptor rule = unnamed.IsEmpty ? s_covered : s_fallback;
                 return named.IsEmpty ? [] : arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
                     .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)));
             }
@@ -111,7 +111,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
                 }
                 ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
                 return fallback is null || unnamed.IsEmpty || tests < 2 ? []
-                    : [Diagnostic.Create(Fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
+                    : [Diagnostic.Create(s_fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
             }
             Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
             Report<IOperation>(start, [OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
@@ -119,7 +119,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
                 IEnumerable<Diagnostic> enumerated = Enumerated(operation, arms, analysis.CancellationToken);
                 return Union(subject, analysis.CancellationToken) is ( { } owner, var names)
                     && arms.Any(arm => !CatchesAll(arm, analysis.CancellationToken) && ((arm.Test is { } test && test.DescendantsAndSelf().Any(names)) || (arm.Guard is { } guard && guard.DescendantsAndSelf().Any(names))))
-                    ? enumerated.Concat(arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(Closed, arm.Arm.Syntax.GetLocation(), owner.Name)))
+                    ? enumerated.Concat(arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(s_closed, arm.Arm.Syntax.GetLocation(), owner.Name)))
                     : enumerated;
             });
         });

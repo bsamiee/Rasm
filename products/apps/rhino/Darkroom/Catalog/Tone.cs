@@ -44,25 +44,25 @@ internal sealed partial class FilmicLook {
     public static readonly FilmicLook VeryLowContrast = new("very-low-contrast", Some("filmic_to_0-35_1-30.spi1d"));
     public static readonly FilmicLook Log = new("log", None);
 
-    private readonly Option<string> resource;
+    private readonly Option<string> _resource;
 
-    public Option<Lut1D> Curve => resource.Map(FormationTables.Curve);
+    public Option<Lut1D> Curve => _resource.Map(FormationTables.Curve);
 }
 
 [SmartEnum]
 internal sealed partial class AgXBase {
-    private static readonly DynamicRange Rec2100HlgRange = new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance);
+    private static readonly DynamicRange s_rec2100HlgRange = new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance);
 
     public static readonly AgXBase Rec1886 = new("AgX_Base_sRGB.cube", new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
     public static readonly AgXBase DisplayP3 = new("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886));
     public static readonly AgXBase Rec2020 = new("AgX_Base_Rec2020.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.Of(Rec2100HlgRange).ThrowIfFail()));
+    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.Of(s_rec2100HlgRange).ThrowIfFail()));
 
-    private readonly string resource;
+    private readonly string _resource;
 
     public ColorEncoding Signal { get; }
 
-    public ColorTransform Table => FormationTables.Table((resource, LutFormat.Cube));
+    public ColorTransform Table => FormationTables.Table((_resource, LutFormat.Cube));
 }
 
 [SmartEnum<string>]

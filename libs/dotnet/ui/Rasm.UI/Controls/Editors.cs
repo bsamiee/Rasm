@@ -16,7 +16,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Unit>> Edited) {
-    private static readonly PlotPlane.Track Track = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
+    private static readonly PlotPlane.Track s_track = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
 
     public Selection Selection { get; init; } = Selection.Empty;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
@@ -26,7 +26,7 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
             Selection = Selection,
             Selected = Selected,
             Handle = (key, at) => new View.Pin(at, new View.Box { Role = StyleRole.Stop, States = Selection.Holds(key) ? [StyleState.Selected] : [] }) { Align = UnitPoint.Center },
-        }.Drawn(Track, [Legend.Strip]) with {
+        }.Drawn(s_track, [Legend.Strip]) with {
             Sheet = Legend.Scaled(Value),
         };
 
@@ -108,7 +108,7 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         HashSet<StyleState> marks = Edit.Marked(Rest, Some(Value));
         View slid = new Handles<Seq<float>>(Value, Thumbs(plane), Edited) { Rest = Rest }.Drawn(plane,
             (filled ? [] : Seq(new View.Box { Role = Role }.Stretched(Along))) + Background
-            + (from first in ends.Head from last in ends.Last from span in Gauge.Span(Along, first, last, Gauge.Band with { Role = StyleRole.Span }) select span).ToSeq());
+            + (from first in ends.Head from last in ends.Last from span in Gauge.Span(Along, first, last, Gauge.s_band with { Role = StyleRole.Span }) select span).ToSeq());
         return (filled ? new View.Overlay(slid, Seq(Readout(axis, culture, marks)) + Entry(axis, culture).ToSeq()) { Role = Role, States = marks } : slid).Stretched(Along);
     }
 
@@ -191,11 +191,11 @@ public sealed record SwatchList(Seq<Unicolour> Colors, Selection Selection, Func
 }
 
 public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>> Edited) {
-    private static readonly AxisRange Turn = new(0f, 360f);
-    private static readonly ColorRamp Hues = new ColorRamp.Smooth(Fraction.Partition(4).Map(static at =>
-        new Stop(new ColorValue.Fixed(Colored(Turn.Span * (float)at, 1d, 1d, 1d)), at))) { Space = ColourSpace.Hsb };
-    private static readonly Material Shade = Spread(new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d)), new ColorValue.Fixed(Css.Black), PhysicalAxis.Vertical);
-    private static readonly StyleSheet Unspanned = new(HashMap((StyleRole.Span, ViewStyle.Unpainted)));
+    private static readonly AxisRange s_turn = new(0f, 360f);
+    private static readonly ColorRamp s_hues = new ColorRamp.Smooth(Fraction.Partition(4).Map(static at =>
+        new Stop(new ColorValue.Fixed(Colored(s_turn.Span * (float)at, 1d, 1d, 1d)), at))) { Space = ColourSpace.Hsb };
+    private static readonly Material s_shade = Spread(new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d)), new ColorValue.Fixed(Css.Black), PhysicalAxis.Vertical);
+    private static readonly StyleSheet s_unspanned = new(HashMap((StyleRole.Span, ViewStyle.Unpainted)));
 
     public bool Alpha { get; init; } = true;
     public Option<Unicolour> Rest { get; init; }
@@ -205,7 +205,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         double hue = double.IsNaN(read) ? 0d : read;
         double alpha = Value.Alpha.A;
         return new View.Flex(PhysicalAxis.Vertical,
-            Seq(Plane(hue, alpha), Tracked(Turn, hue, at => Colored(at, saturation, brightness, alpha), new Material.Gradient(Hues, new GradientShape.Linear(0f)), culture))
+            Seq(Plane(hue, alpha), Tracked(s_turn, hue, at => Colored(at, saturation, brightness, alpha), new Material.Gradient(s_hues, new GradientShape.Linear(0f)), culture))
             + (Alpha
                 ? Seq(Tracked(AxisRange.Unit, alpha, at => Colored(hue, saturation, brightness, at),
                     Spread(new ColorValue.Fixed(Colored(hue, saturation, brightness, 0d)), new ColorValue.Fixed(Colored(hue, saturation, brightness, 1d)), PhysicalAxis.Horizontal), culture))
@@ -218,7 +218,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
     private View Plane(double hue, double alpha) =>
         new Handles<Unicolour>(Value, Points<Unicolour>.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
             Rest = Rest,
-        }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), Shade])]) with {
+        }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), s_shade])]) with {
             Aspect = Factor.Unit,
             Width = Sizing.Grow.Unit,
         };
@@ -227,7 +227,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         new Slider(PhysicalAxis.Horizontal, domain, Seq((float)value), edit => Edited(edit.Choose(held => held.Head.Map(color)))) {
             Background = [Swatch.Patch([fill])],
         }.Drawn(culture) with {
-            Sheet = Unspanned,
+            Sheet = s_unspanned,
         };
 
     private static Fin<Unicolour> Parsed(string text) =>

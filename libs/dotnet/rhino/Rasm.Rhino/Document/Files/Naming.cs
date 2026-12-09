@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Document.Files;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class NamePart {
-    internal static readonly SearchValues<char> Reserved = SearchValues.Create([.. """*/:<"?>\|""", .. Enumerable.Range(0, 32).Select(static code => (char)code)]);
+    internal static readonly SearchValues<char> s_reserved = SearchValues.Create([.. """*/:<"?>\|""", .. Enumerable.Range(0, 32).Select(static code => (char)code)]);
 
     public static NamePart Ordinal(int position) => new(position.ToString(CultureInfo.InvariantCulture));
 
@@ -20,7 +20,7 @@ public sealed partial class NamePart {
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) {
         ReadOnlySpan<char> trimmed = value.AsSpan().Trim();
-        value = string.Create(trimmed.Length, trimmed, static (target, source) => source.ReplaceAny(target, Reserved, '_'));
+        value = string.Create(trimmed.Length, trimmed, static (target, source) => source.ReplaceAny(target, s_reserved, '_'));
         validationError = trimmed.Trim('.').IsEmpty ? Fault.Of(RhinoReason.Unqualified, value) : null;
     }
 }
@@ -35,7 +35,7 @@ public sealed partial class FileExtension {
     public static Fin<FileExtension> Validated(string value) => TryCreate(value, out FileExtension? extension, out Fault<RhinoReason>? fault) ? extension : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        validationError = value is [Mark, _, ..] && !value.AsSpan(1).ContainsAny(NamePart.Reserved) && !value.AsSpan(1).Contains(Mark) ? null : Fault.Of(RhinoReason.Unqualified, value);
+        validationError = value is [Mark, _, ..] && !value.AsSpan(1).ContainsAny(NamePart.s_reserved) && !value.AsSpan(1).Contains(Mark) ? null : Fault.Of(RhinoReason.Unqualified, value);
 }
 
 [ValueObject<int>]

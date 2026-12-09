@@ -15,7 +15,7 @@ public sealed partial class PresetName {
     public static Fin<PresetName> Validated(string value) => TryCreate(value, out PresetName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        (validationError, value) = value.TrimOrNullify() is { } trimmed && !trimmed.AsSpan().ContainsAny(NamePart.Reserved)
+        (validationError, value) = value.TrimOrNullify() is { } trimmed && !trimmed.AsSpan().ContainsAny(NamePart.s_reserved)
             ? (default(Fault<RhinoReason>?), trimmed)
             : (Fault.Of(RhinoReason.Unqualified, value), value);
 }

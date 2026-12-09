@@ -102,9 +102,9 @@ internal abstract partial record LayoutNode {
 }
 
 internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot) {
-    private readonly Option<SKMatrix> inverse = Some(SKMatrix.Identity);
+    private readonly Option<SKMatrix> _inverse = Some(SKMatrix.Identity);
 
-    internal SKMatrix Transform { get; init { field = value; inverse = value.Inverse; } } = SKMatrix.Identity;
+    internal SKMatrix Transform { get; init { field = value; _inverse = value.Inverse; } } = SKMatrix.Identity;
 
     internal static Place Root(LayoutNode layout, SKRect window) => new Place(SKPoint.Empty, window, None).Turned(layout);
 
@@ -119,7 +119,7 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
          where !Layouts.IsHandle(child)
          select (SKPoint)scroller.Axis.With(Vector2.Zero, -scroller.Value)).IfNone(SKPoint.Empty);
 
-    internal Option<SKPoint> Local(SKPoint at) => inverse.Map(held => held.MapPoint(at));
+    internal Option<SKPoint> Local(SKPoint at) => _inverse.Map(held => held.MapPoint(at));
 
     internal Option<PlotFrame> Plotted(LayoutNode layout) => layout.Plotted(Absolute(layout.Frame, Origin).Location) | Plot;
 

@@ -26,17 +26,17 @@ public static class Canvases {
 
     // --- [POLICIES]
 
-    private static readonly Seq<PropertyInfo> ActionProperties = toSeq(typeof(CanvasActions).GetProperties(BindingFlags.Public | BindingFlags.Instance));
+    private static readonly Seq<PropertyInfo> s_actionProperties = toSeq(typeof(CanvasActions).GetProperties(BindingFlags.Public | BindingFlags.Instance));
 
     public static IO<Unit> Restrict(Canvas canvas, Action<CanvasActions> restrict) =>
         from document in IO.lift(() => canvas.Document)
         from next in IO.lift(() => {
             CanvasActions actions = new();
-            ActionProperties.Iter(property => property.SetValue(actions, property.GetValue(canvas.AllowedActions)));
+            s_actionProperties.Iter(property => property.SetValue(actions, property.GetValue(canvas.AllowedActions)));
             restrict(actions);
             return actions;
         })
-        from allowed in ActionProperties.TraverseM(property =>
+        from allowed in s_actionProperties.TraverseM(property =>
             Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next))).As()
         from objects in Replaced(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, held => held && next.AllowObjectSelect)
         from wires in Replaced(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, held => held && next.AllowObjectSelect && next.AlloWireSelect)

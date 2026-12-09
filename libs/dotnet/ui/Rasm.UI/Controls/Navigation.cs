@@ -10,7 +10,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> Label, Func<Edit<Key>, IO<Unit>> Selected) {
-    private static readonly Key Folded = new Key.Named("overflow");
+    private static readonly Key s_folded = new Key.Named("overflow");
 
     public Option<Func<Key, GlyphSource>> Glyph { get; init; }
     public Option<Func<Key, View>> Face { get; init; }
@@ -36,7 +36,7 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
             choice.Drawn(hidden,
                 key => face(key) switch { var row => row with { Width = Sizing.Grow.Unit, Accessible = row.Accessible.Combine(new Accessible { Role = AccessRole.MenuItem }) } },
                 static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
-            Key = Folded,
+            Key = s_folded,
         };
 
     private Seq<View> Strips =>
@@ -78,14 +78,14 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 }
 
 public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, IO<Unit>> Pressed) {
-    private static readonly View Separator = new View.Box { Role = StyleRole.Chevron, Align = UnitPoint.Center };
+    private static readonly View s_separator = new View.Box { Role = StyleRole.Chevron, Align = UnitPoint.Center };
 
     public View Drawn =>
         new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, Path.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
             hidden is 0
                 ? Path.Map(Segment)
                 : toSeq(Enumerable.Take(Path.Skip(1), hidden)) switch {
-                    var folded => Path.Head.ToSeq().Map(Segment) + Seq(Tabs.Overflow(folded, new Part.Choice(folded, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)), Face), Separator) + Path.Skip(1 + hidden).Map(Segment),
+                    var folded => Path.Head.ToSeq().Map(Segment) + Seq(Tabs.Overflow(folded, new Part.Choice(folded, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)), Face), s_separator) + Path.Skip(1 + hidden).Map(Segment),
                 }))) {
             States = [StyleState.Borderless],
         };
@@ -94,7 +94,7 @@ public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, I
         Face(key) switch {
             var face => new View.Flex(PhysicalAxis.Horizontal,
                 Seq(new Part.Press(_ => Pressed(key)).Drawn(face with { Role = face.Role | Some(StyleRole.Button), States = Path.Last == Some(key) ? face.States.TryAdd(StyleState.Selected) : face.States }))
-                + (Path.Last == Some(key) ? [] : Seq(Separator))) {
+                + (Path.Last == Some(key) ? [] : Seq(s_separator))) {
                 Key = key,
             },
         };

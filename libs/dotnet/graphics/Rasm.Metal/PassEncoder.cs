@@ -56,15 +56,15 @@ public sealed class PassEncoder : IDisposable {
 
     private const int ShaperSide = 256;
 
-    private static readonly string? InstrumentationVersion = typeof(PassEncoder).Assembly.GetName().Version?.ToString();
-    private static readonly ActivitySource Activities = new(InstrumentationName, InstrumentationVersion);
-    private static readonly Meter Metrics = new(InstrumentationName, InstrumentationVersion);
-    private static readonly Histogram<double> GpuDuration = Metrics.CreateHistogram<double>("rasm.metal.gpu.duration", "s");
-    private static readonly Histogram<double> KernelDuration = Metrics.CreateHistogram<double>("rasm.metal.kernel.duration", "s");
-    private static readonly Counter<long> GpuFailures = Metrics.CreateCounter<long>("rasm.metal.gpu.failures");
+    private static readonly string? s_instrumentationVersion = typeof(PassEncoder).Assembly.GetName().Version?.ToString();
+    private static readonly ActivitySource s_activities = new(InstrumentationName, s_instrumentationVersion);
+    private static readonly Meter s_metrics = new(InstrumentationName, s_instrumentationVersion);
+    private static readonly Histogram<double> s_gpuDuration = s_metrics.CreateHistogram<double>("rasm.metal.gpu.duration", "s");
+    private static readonly Histogram<double> s_kernelDuration = s_metrics.CreateHistogram<double>("rasm.metal.kernel.duration", "s");
+    private static readonly Counter<long> s_gpuFailures = s_metrics.CreateCounter<long>("rasm.metal.gpu.failures");
 
-    private static readonly Dictionary<ulong, PassEncoder> Encoders = [];
-    private static readonly Lock Gate = new();
+    private static readonly Dictionary<ulong, PassEncoder> s_encoders = [];
+    private static readonly Lock s_gate = new();
 
     static PassEncoder() => MTLDevice.GetAllDevices(static (device, _) => Evict(device), out _);
 
@@ -94,11 +94,11 @@ public sealed class PassEncoder : IDisposable {
 
     public static IO<PassEncoder> For(IMTLDevice device) =>
         IO.lift(() => {
-            lock (Gate) {
-                Fin<PassEncoder> encoder = Encoders.TryGetValue(device.RegistryId, out PassEncoder? held)
+            lock (s_gate) {
+                Fin<PassEncoder> encoder = s_encoders.TryGetValue(device.RegistryId, out PassEncoder? held)
                     ? held
                     : Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => new PassEncoder(device, queue));
-                encoder.IfSucc(opened => Encoders[device.RegistryId] = opened);
+                encoder.IfSucc(opened => s_encoders[device.RegistryId] = opened);
                 return encoder;
             }
         });
@@ -133,7 +133,7 @@ public sealed class PassEncoder : IDisposable {
 
     private static Option<Activity> StartSpan(string operation) {
         Activity? prior = Activity.Current;
-        Activity? started = Activities.StartActivity(operation, ActivityKind.Internal, prior?.Context ?? default);
+        Activity? started = s_activities.StartActivity(operation, ActivityKind.Internal, prior?.Context ?? default);
         Activity.Current = prior;
         if (started is { IsAllDataRequested: true })
             return Some(started);
@@ -143,10 +143,10 @@ public sealed class PassEncoder : IDisposable {
 
     internal static void RecordMetrics(double gpuSeconds, double kernelSeconds, bool succeeded, string operation) {
         TagList tags = new() { { "operation", operation } };
-        GpuDuration.Record(gpuSeconds, in tags);
-        KernelDuration.Record(kernelSeconds, in tags);
+        s_gpuDuration.Record(gpuSeconds, in tags);
+        s_kernelDuration.Record(kernelSeconds, in tags);
         if (!succeeded)
-            GpuFailures.Add(1, in tags);
+            s_gpuFailures.Add(1, in tags);
     }
 
     // --- [CONTENT]
@@ -262,11 +262,11 @@ public sealed class PassEncoder : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        lock (Gate) {
+        lock (s_gate) {
             ulong id = Device.RegistryId;
-            if (!Encoders.TryGetValue(id, out PassEncoder? active) || !ReferenceEquals(active, this))
+            if (!s_encoders.TryGetValue(id, out PassEncoder? active) || !ReferenceEquals(active, this))
                 return;
-            Encoders.Remove(id);
+            s_encoders.Remove(id);
         }
 
         Oidn.Dispose();
@@ -281,8 +281,8 @@ public sealed class PassEncoder : IDisposable {
     }
 
     private static void Evict(IMTLDevice device) {
-        lock (Gate) {
-            if (Encoders.TryGetValue(device.RegistryId, out PassEncoder? evicted))
+        lock (s_gate) {
+            if (s_encoders.TryGetValue(device.RegistryId, out PassEncoder? evicted))
                 evicted.Dispose();
         }
     }
@@ -291,14 +291,14 @@ public sealed class PassEncoder : IDisposable {
 internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease) : MPSCommandBuffer(first) {
     private const long WatchdogBudget = 1L << 30;
 
-    private readonly Atom<Seq<IMTLCommandBuffer>> committed = Atom(Seq<IMTLCommandBuffer>());
-    private readonly Atom<Seq<Memo<Fin<Unit>>>> completions = Atom(Seq<Memo<Fin<Unit>>>());
-    private Action? onDrop;
-    private long spent;
+    private readonly Atom<Seq<IMTLCommandBuffer>> _committed = Atom(Seq<IMTLCommandBuffer>());
+    private readonly Atom<Seq<Memo<Fin<Unit>>>> _completions = Atom(Seq<Memo<Fin<Unit>>>());
+    private Action? _onDrop;
+    private long _spent;
 
     internal TextureLease Lease { get; } = lease;
 
-    internal void OnDrop(Action action) => onDrop = action;
+    internal void OnDrop(Action action) => _onDrop = action;
 
     public override void Commit() {
         ignore(Lease.Began());
@@ -307,19 +307,19 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
 
     public override void CommitAndContinue() {
         IMTLCommandBuffer segment = RootCommandBuffer;
-        ignore(committed.Swap(held => held.Add(segment)));
-        spent = 0L;
+        ignore(_committed.Swap(held => held.Add(segment)));
+        _spent = 0L;
         base.CommitAndContinue();
     }
 
-    internal IMTLCommandBuffer First => committed.Value.Head.IfNone(RootCommandBuffer);
+    internal IMTLCommandBuffer First => _committed.Value.Head.IfNone(RootCommandBuffer);
 
-    internal Unit Awaiting(Func<Fin<Unit>> completion) => ignore(completions.Swap(held => held.Add(memo(completion))));
+    internal Unit Awaiting(Func<Fin<Unit>> completion) => ignore(_completions.Swap(held => held.Add(memo(completion))));
 
     internal Unit Spent(long workUnits) {
-        if (spent > 0L && spent + workUnits > WatchdogBudget)
+        if (_spent > 0L && _spent + workUnits > WatchdogBudget)
             CommitAndContinue();
-        spent += workUnits;
+        _spent += workUnits;
         return unit;
     }
 
@@ -348,17 +348,17 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
     }
 
     internal Fin<Unit> Joined() {
-        Seq<IMTLCommandBuffer> segments = committed.Value;
+        Seq<IMTLCommandBuffer> segments = _committed.Value;
         segments.Iter(static segment => segment.WaitUntilCompleted());
         Fin<Unit> drained = segments.Find(static segment => segment.Status is not MTLCommandBufferStatus.Completed).Match<Fin<Unit>>(Some: static failed => Refused(failed), None: static () => unit);
-        return drained.Cons(completions.Value.Map(static completion => completion.Value).Strict()).Traverse(static result => result).As().Map(static _ => unit);
+        return drained.Cons(_completions.Value.Map(static completion => completion.Value).Strict()).Traverse(static result => result).As().Map(static _ => unit);
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing)
             ignore(Joined());
         if (Lease.Dropped(joined: disposing) && disposing)
-            Interlocked.Exchange(ref onDrop, value: null)?.Invoke();
+            Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
         base.Dispose(disposing);
     }
 
@@ -369,30 +369,30 @@ internal sealed class CommandStream(IMTLCommandBuffer first, TextureLease lease)
 internal sealed class CommandScope {
     private const int Pinned = int.MaxValue;
 
-    private readonly Option<FrameTextures> frame;
-    private readonly PassGraph graph;
-    private readonly TextureLease lease;
-    private readonly string operation;
-    private readonly int stages;
-    private readonly Option<IProgress<double>> progress;
-    private Activity? span;
-    private IMTLSharedEvent? signal;
-    private volatile bool abandoned;
-    private HashMap<UInt128, MPSImage> encoded = [];
-    private Seq<MPSTemporaryImage> held = [];
+    private readonly Option<FrameTextures> _frame;
+    private readonly PassGraph _graph;
+    private readonly TextureLease _lease;
+    private readonly string _operation;
+    private readonly int _stages;
+    private readonly Option<IProgress<double>> _progress;
+    private Activity? _span;
+    private IMTLSharedEvent? _signal;
+    private volatile bool _abandoned;
+    private HashMap<UInt128, MPSImage> _encoded = [];
+    private Seq<MPSTemporaryImage> _held = [];
 
     internal CommandScope(
         PassEncoder encoder, CommandStream buffer, Option<FrameTextures> frame, PassGraph graph, string operation, int stages, Option<Activity> span, Option<IProgress<double>> progress) {
         Encoder = encoder;
         Buffer = buffer;
-        this.frame = frame;
-        this.graph = graph;
-        lease = buffer.Lease;
-        this.operation = operation;
-        this.stages = stages;
-        this.progress = progress;
-        this.span = span.ValueUnsafe();
-        signal = progress.Bind(_ => Optional(encoder.Device.CreateSharedEvent())).ValueUnsafe();
+        this._frame = frame;
+        this._graph = graph;
+        _lease = buffer.Lease;
+        this._operation = operation;
+        this._stages = stages;
+        this._progress = progress;
+        this._span = span.ValueUnsafe();
+        _signal = progress.Bind(_ => Optional(encoder.Device.CreateSharedEvent())).ValueUnsafe();
     }
 
     internal CommandStream Buffer { get; }
@@ -400,7 +400,7 @@ internal sealed class CommandScope {
 
     // --- [IMAGES]
 
-    internal IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, ShaderCalls.Named(pass))));
+    internal IO<MPSImage> Image(PixelPass pass) => IO.lift(() => _encoded.Find(_graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, ShaderCalls.Named(pass))));
 
     internal IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels) =>
         IO.lift(TexturePool.Bounded(extent)).Map(bounded => TexturePool.Temporary(Buffer, bounded, readers, channels)).Owned(static image => {
@@ -417,47 +417,47 @@ internal sealed class CommandScope {
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Output output) =>
         toSeq(nodes.Index()).Fold(
             IO.pure(Option<MPSImage>.None),
-            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[input])).Map(static image => Some(image))))
+            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => _encoded[input])).Map(static image => Some(image))))
             .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Node)))));
 
     internal Error Abandon(Error error) {
-        abandoned = true;
-        if (Interlocked.Exchange(ref span, value: null) is { } active) {
+        _abandoned = true;
+        if (Interlocked.Exchange(ref _span, value: null) is { } active) {
             active.Failed(error);
             active.Dispose();
         }
-        Interlocked.Exchange(ref signal, value: null)?.Dispose();
+        Interlocked.Exchange(ref _signal, value: null)?.Dispose();
         return error;
     }
 
     internal void Drop() {
-        abandoned = true;
-        Interlocked.Exchange(ref span, value: null)?.Dispose();
-        Interlocked.Exchange(ref signal, value: null)?.Dispose();
+        _abandoned = true;
+        Interlocked.Exchange(ref _span, value: null)?.Dispose();
+        Interlocked.Exchange(ref _signal, value: null)?.Dispose();
     }
 
     internal Unit Finished() {
-        TextureLease leased = lease;
+        TextureLease leased = _lease;
         IMTLCommandBuffer first = Buffer.First;
         string deviceName = Encoder.Device.Name;
-        string op = operation;
-        int count = stages;
+        string op = _operation;
+        int count = _stages;
         Buffer.AddScheduledHandler(_ => leased.Began());
         Buffer.AddCompletedHandler(done => {
             bool succeeded = done.Status is MTLCommandBufferStatus.Completed;
             leased.Completed(succeeded);
             if (!succeeded)
-                abandoned = true;
+                _abandoned = true;
             double gpu = double.Max(done.GpuEndTime - first.GpuStartTime, 0d);
             double kernel = double.Max(done.KernelEndTime - first.KernelStartTime, 0d);
             PassEncoder.RecordMetrics(gpu, kernel, succeeded, op);
-            if (Interlocked.Exchange(ref span, value: null) is { } active) {
+            if (Interlocked.Exchange(ref _span, value: null) is { } active) {
                 active.SetTag("metal.device", deviceName).SetTag("metal.stages", count).SetTag("metal.gpu.duration_s", gpu).SetTag("metal.kernel.duration_s", kernel);
                 if (!succeeded)
                     active.Failed(CommandStream.Refused(done));
                 active.Dispose();
             }
-            Interlocked.Exchange(ref signal, value: null)?.Dispose();
+            Interlocked.Exchange(ref _signal, value: null)?.Dispose();
         });
         return unit;
     }
@@ -529,18 +529,18 @@ internal sealed class CommandScope {
         select destination;
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
-        encoded = encoded.AddOrUpdate(digest, image);
+        _encoded = _encoded.AddOrUpdate(digest, image);
         Signal(stage);
         return image;
     }
 
     private void Signal(int stage) {
-        if (signal is not { } shared || progress.Case is not IProgress<double> reporter)
+        if (_signal is not { } shared || _progress.Case is not IProgress<double> reporter)
             return;
         ulong value = (ulong)(stage + 1);
-        double fraction = (double)(stage + 1) / stages;
+        double fraction = (double)(stage + 1) / _stages;
         shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => {
-            if (!abandoned)
+            if (!_abandoned)
                 reporter.Report(fraction);
         });
         Buffer.EncodeSignal(shared, value);
@@ -551,17 +551,17 @@ internal sealed class CommandScope {
     private Seq<(MPSTemporaryImage Image, nuint Count)> Pin(Seq<MPSImage> inputs) {
         Seq<(MPSTemporaryImage Image, nuint Count)> counts = toSeq(inputs.OfType<MPSTemporaryImage>()).Distinct().Map(static image => (Image: image, Count: image.ReadCount)).Strict();
         counts.Iter(static entry => entry.Image.ReadCount = Pinned);
-        held = counts.Map(static entry => entry.Image).Strict();
+        _held = counts.Map(static entry => entry.Image).Strict();
         return counts;
     }
 
     private Unit Release(Seq<(MPSTemporaryImage Image, nuint Count)> counts) {
-        held = [];
+        _held = [];
         return counts.Iter(static entry => entry.Image.ReadCount = entry.Count - 1);
     }
 
     private Unit Read(MPSImage image) {
-        if (image is MPSTemporaryImage temporary && !held.Exists(pinned => ReferenceEquals(pinned, temporary)) && temporary.ReadCount > 0)
+        if (image is MPSTemporaryImage temporary && !_held.Exists(pinned => ReferenceEquals(pinned, temporary)) && temporary.ReadCount > 0)
             temporary.ReadCount -= 1;
         return unit;
     }
@@ -578,13 +578,13 @@ internal sealed class CommandScope {
             None: () => node.Key.Match(Some: key => Leased(key, shape), None: () => Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image)));
 
     private IO<MPSImage> Leased(TextureKey key, TensorImage shape) =>
-        IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => lease.Made(key, texture))).Bind(static texture => texture.Wrap());
+        IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _lease.Made(key, texture))).Bind(static texture => texture.Wrap());
 
     private static IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
         target.Colored.Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));
 
     private IO<MPSImage> Bound(Work work, object subject, Option<Output> output) =>
-        IO.lift(frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Wrap()).Bind(image => Placed(image, output));
+        IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Wrap()).Bind(image => Placed(image, output));
 
     private IO<MPSImage> Placed(MPSImage image, Option<Output> output) =>
         output.Bind(static root => root.Switch<Option<MPSImage>>(frame: static frame => frame.Target, readBack: static _ => None)).Match(
@@ -596,7 +596,7 @@ internal sealed class CommandScope {
     // --- [TEXTURES]
 
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made) =>
-        IO.lift(() => lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => lease.Made(key, texture))));
+        IO.lift(() => _lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _lease.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source) =>
         Content(TextureKey.Pass(digest), source.Switch(Encoder.Textures,
@@ -643,7 +643,7 @@ internal sealed class CommandScope {
         IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> textures, Option<PixelExtent> codedExtent = default, Option<IMTLBuffer> inputBuffer = default) =>
         (from pieces in IO.lift(Pieces(pipeline, dispatch, destination, codedExtent))
          from handles in Handles(dispatch.Parameters.Bindings)
-         let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.Span) + Parameters.Span - 1) / Parameters.Span * Parameters.Span
+         let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.s_span) + Parameters.s_span - 1) / Parameters.s_span * Parameters.s_span
          from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, destination, textures, dispatch.Parameters.Bytes, length, handles, inputBuffer))
          select issued).Bracket();
 

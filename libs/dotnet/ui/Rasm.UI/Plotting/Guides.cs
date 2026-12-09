@@ -26,9 +26,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     // --- [GUTTERS]
 
-    private static readonly Key Grids = new Key.Named("grid");
-    private static readonly Key Labels = new Key.Named("guides");
-    private static readonly View Container = new View.Box();
+    private static readonly Key s_grids = new Key.Named("grid");
+    private static readonly Key s_labels = new Key.Named("guides");
+    private static readonly View s_container = new View.Box();
 
     internal static Gutter Empty { get; } = new(Vector2.Zero, Vector2.Zero);
 
@@ -80,10 +80,10 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         Seq<LayoutNode> grids = toSeq(from marked in marks
                                       from role in Seq(StyleRole.Grid, StyleRole.GridFine)
                                       select (View)new View.Mark(new Figure.Grid(marked.Guide.Along) { Major = role == StyleRole.Grid, Spacing = Some(marked.Spacing) }) { Role = role })
-            .Map((node, index) => Built(available, layout.Path.Add(Grids).Add(new Key.Ordinal((uint)index)), node, earlier));
-        Seq<LayoutNode> members = Contained(layout, Grids, grids.Map(grid => Layouts.Framed(available.Pass, grid, Local(data, content))))
+            .Map((node, index) => Built(available, layout.Path.Add(s_grids).Add(new Key.Ordinal((uint)index)), node, earlier));
+        Seq<LayoutNode> members = Contained(layout, s_grids, grids.Map(grid => Layouts.Framed(available.Pass, grid, Local(data, content))))
             + Layouts.Pins(available, data, callers, plot.Plane.In(data).Point, (room, member) => Layouts.Framed(room.Pass, member, data))
-            + Contained(layout, Labels, marks.Bind(marked => marked.Placements(plot.Plane, data, gap)).Map(placement => Layouts.Framed(available.Pass, placement.Layout, Local(placement.Frame, content))));
+            + Contained(layout, s_labels, marks.Bind(marked => marked.Placements(plot.Plane, data, gap)).Map(placement => Layouts.Framed(available.Pass, placement.Layout, Local(placement.Frame, content))));
         return layout with { Data = data, Members = members, Children = members };
     }
 
@@ -114,12 +114,12 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         float apart = toSeq(frame.Points(labels.Map(label => guide.Anchor(plot.Plane, label.Value))).Map(at => guide.Along.Of(at)).Window(2).Select(static pair => MathF.Abs(pair[1] - pair[0]))).Min(float.PositiveInfinity);
         float fitted = refit && widest > apart ? widest : spacing;
         Seq<(float Value, LayoutNode Layout)> kept = fitted > spacing ? Label(available, guide, axis, fitted / pixels, offset, earlier) : labels;
-        return new Marked(guide, fitted, kept, guide.Title.Map(title => Built(available, available.Layout.Path.Add(Labels).Add(new Key.Ordinal(offset + (uint)kept.Count)),
+        return new Marked(guide, fitted, kept, guide.Title.Map(title => Built(available, available.Layout.Path.Add(s_labels).Add(new Key.Ordinal(offset + (uint)kept.Count)),
             new View.Text([title]) { Role = StyleRole.Caption, Align = UnitPoint.Center, Transform = Rotation(guide.TitleAngle) }, earlier)));
     }
 
     private static Seq<(float Value, LayoutNode Layout)> Label(AvailableSpace available, Guide guide, Axis axis, float least, uint offset, Seq<LayoutNode> earlier) =>
-        axis.Ticks(least).Filter(static tick => tick.Major).Map((tick, index) => (tick.Value, Built(available, available.Layout.Path.Add(Labels).Add(new Key.Ordinal(offset + (uint)index)),
+        axis.Ticks(least).Filter(static tick => tick.Major).Map((tick, index) => (tick.Value, Built(available, available.Layout.Path.Add(s_labels).Add(new Key.Ordinal(offset + (uint)index)),
             new View.Text([guide.Label(axis, tick.Value, available.Pass.Culture)]) { Role = StyleRole.Tick, Align = UnitPoint.Center, Transform = Rotation(guide.Angle) }, earlier)));
 
     private static (LayoutNode Layout, SKRect Frame, SKRect Reach) Placement(LayoutNode layout, float degrees, Vector2 near, PhysicalAxis cross, float outward) {
@@ -138,9 +138,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         Layouts.Built(available.Pass, available.Layout.Inner, path, node, Layouts.Held(available.Pass, earlier, path));
 
     private static Seq<LayoutNode> Contained(LayoutNode plot, Key key, Seq<LayoutNode> children) =>
-        children.IsEmpty ? [] : [new LayoutNode.Box { Path = plot.Path.Add(key), View = Container, Cascade = plot.Inner, Inner = plot.Inner, Style = plot.Inner.Enclosing, Frame = plot.ContentBox, Members = children, Children = children }];
+        children.IsEmpty ? [] : [new LayoutNode.Box { Path = plot.Path.Add(key), View = s_container, Cascade = plot.Inner, Inner = plot.Inner, Style = plot.Inner.Enclosing, Frame = plot.ContentBox, Members = children, Children = children }];
 
     private static SKRect Local(SKRect rect, SKRect content) => SKRect.Create(rect.Location - content.Location, rect.Size);
 
-    private static bool Generated(LayoutNode member) => member.Path.Last.Exists(static last => last == Grids || last == Labels);
+    private static bool Generated(LayoutNode member) => member.Path.Last.Exists(static last => last == s_grids || last == s_labels);
 }

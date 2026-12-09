@@ -122,7 +122,7 @@ internal static class Exports {
 
     private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
         from state in ChainState.Read(doc)
-        from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.Lens.Id), LensProfile.Default))
+        from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
         from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
         from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent)
@@ -150,7 +150,7 @@ internal static class Exports {
         from extent in SaveSource.Extent(doc)
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
-        from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.ImageFormation.Id), ImageFormation.Default))
+        from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.s_imageFormation.Id), ImageFormation.Default))
         let context = ChainScene.Empty.Context(extent, [], None, integration)
         let stops = (Low: -16f, High: 8f)
         from view in IO.lift((formation.View as ToneMapping.AgXFalseColor ?? ToneMapping.AgXFalseColor.Default).Transform(context, formation.Device))

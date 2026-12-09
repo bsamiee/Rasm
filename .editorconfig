@@ -56,6 +56,51 @@ csharp_new_line_before_members_in_object_initializers = false
 csharp_new_line_before_open_brace = none
 csharp_new_line_between_query_expression_clauses = false
 
+# --- [NAMING]
+
+dotnet_naming_rule.constants.severity = error
+dotnet_naming_rule.constants.style = pascal_case
+dotnet_naming_rule.constants.symbols = constants
+dotnet_naming_rule.instance_fields.severity = error
+dotnet_naming_rule.instance_fields.style = underscore_camel_case
+dotnet_naming_rule.instance_fields.symbols = instance_fields
+dotnet_naming_rule.interfaces.severity = error
+dotnet_naming_rule.interfaces.style = i_pascal_case
+dotnet_naming_rule.interfaces.symbols = interfaces
+dotnet_naming_rule.locals.severity = error
+dotnet_naming_rule.locals.style = camel_case
+dotnet_naming_rule.locals.symbols = locals
+dotnet_naming_rule.members.severity = error
+dotnet_naming_rule.members.style = pascal_case
+dotnet_naming_rule.members.symbols = members
+dotnet_naming_rule.static_fields.severity = error
+dotnet_naming_rule.static_fields.style = s_camel_case
+dotnet_naming_rule.static_fields.symbols = static_fields
+dotnet_naming_rule.type_parameters.severity = error
+dotnet_naming_rule.type_parameters.style = t_pascal_case
+dotnet_naming_rule.type_parameters.symbols = type_parameters
+dotnet_naming_style.camel_case.capitalization = camel_case
+dotnet_naming_style.i_pascal_case.capitalization = pascal_case
+dotnet_naming_style.i_pascal_case.required_prefix = I
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+dotnet_naming_style.s_camel_case.capitalization = camel_case
+dotnet_naming_style.s_camel_case.required_prefix = s_
+dotnet_naming_style.t_pascal_case.capitalization = pascal_case
+dotnet_naming_style.t_pascal_case.required_prefix = T
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_symbols.constants.applicable_kinds = field, local
+dotnet_naming_symbols.constants.required_modifiers = const
+dotnet_naming_symbols.instance_fields.applicable_accessibilities = private, internal, private_protected
+dotnet_naming_symbols.instance_fields.applicable_kinds = field
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+dotnet_naming_symbols.locals.applicable_kinds = parameter, local
+dotnet_naming_symbols.members.applicable_kinds = namespace, class, struct, enum, delegate, method, property, event, field, local_function
+dotnet_naming_symbols.static_fields.applicable_accessibilities = private, internal, private_protected
+dotnet_naming_symbols.static_fields.applicable_kinds = field
+dotnet_naming_symbols.static_fields.required_modifiers = static
+dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
+
 [tests/**/*.cs]
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using

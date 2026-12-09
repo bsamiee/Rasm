@@ -12,7 +12,7 @@ public sealed class BooleansTests {
 
     [Fact]
     public Task DifferenceOfACornerOverlapIsOneValidSolidWithTheOverlapRemoved() =>
-        Corner.SampleAsync(static async corner => {
+        s_corner.SampleAsync(static async corner => {
             using Brep kept = new Box(new BoundingBox(Point3d.Origin, corner.Extent)).ToBrep();
             using Brep cutter = new Box(new BoundingBox(corner.Cut, corner.Cut + new Vector3d(corner.Extent))).ToBrep();
             Grouped<Brep, int> solid = Assert.Single(await RhinoHost.RunAsync(Booleans.Solid(ModelGrid.Model, new Boolean<Brep>(SetOperation.Difference, [kept], [cutter]), manifoldOnly: true)));
@@ -31,7 +31,7 @@ public sealed class BooleansTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<(Point3d Extent, Point3d Cut)> Corner =
+    private static readonly Gen<(Point3d Extent, Point3d Cut)> s_corner =
         from x in ModelGrid.Size
         from y in ModelGrid.Size
         from z in ModelGrid.Size

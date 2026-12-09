@@ -13,11 +13,11 @@ public sealed partial class LightingKey {
     public static readonly LightingKey MidKey = new(RgbModels.StandardRgb.ToLinear(0.22d), 3f, 0.42f);
     public static readonly LightingKey LowKey = new(double.NegativeInfinity, float.PositiveInfinity, float.PositiveInfinity);
 
-    private readonly double minimumMean;
-    private readonly float maximumRatio;
-    private readonly float maximumSplit;
+    private readonly double _minimumMean;
+    private readonly float _maximumRatio;
+    private readonly float _maximumSplit;
 
-    internal bool Holds(MeasuredValue.Lighting measured) => measured.MeanLuminance >= minimumMean && measured.Ratio <= maximumRatio && measured.Split <= maximumSplit;
+    internal bool Holds(MeasuredValue.Lighting measured) => measured.MeanLuminance >= _minimumMean && measured.Ratio <= _maximumRatio && measured.Split <= _maximumSplit;
 }
 
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {

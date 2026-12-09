@@ -217,42 +217,42 @@ public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args
 
 internal sealed record EventRow<TEvent>(Type Case, Func<Func<TEvent, IO<Unit>>, IO<Unit>> Attach);
 
-internal sealed record Pending<A>(long Since, Seq<A> Changes);
+internal sealed record Pending<T>(long Since, Seq<T> Changes);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Debouncer<A> : IDisposable {
+internal sealed class Debouncer<T> : IDisposable {
 
     // --- [STATE]
 
-    private readonly Ref<Option<Pending<A>>> held = Ref(Option<Pending<A>>.None);
-    private readonly TimeProvider clock;
-    private readonly TimeSpan quiet;
-    private readonly ITimer timer;
+    private readonly Ref<Option<Pending<T>>> _held = Ref(Option<Pending<T>>.None);
+    private readonly TimeProvider _clock;
+    private readonly TimeSpan _quiet;
+    private readonly ITimer _timer;
 
-    public Debouncer(TimeProvider clock, Duration quiet, Func<Seq<A>, IO<Unit>> deliver) =>
-        (this.clock, this.quiet, timer) = (clock, quiet.ToTimeSpan(), clock.CreateTimer(_ => Session.Run(Tick(deliver)), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
+    public Debouncer(TimeProvider clock, Duration quiet, Func<Seq<T>, IO<Unit>> deliver) =>
+        (this._clock, this._quiet, _timer) = (clock, quiet.ToTimeSpan(), clock.CreateTimer(_ => Session.Run(Tick(deliver)), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
 
     // --- [POSTING]
 
-    public IO<Unit> Post(A change) =>
-        from since in IO.lift(clock.GetTimestamp)
-        from posted in atomicIO(() => held.Swap(pending => Some(new Pending<A>(since, pending.ToSeq().Bind(static batch => batch.Changes).Add(change)))))
-        from armed in IO.lift(() => timer.Change(quiet, Timeout.InfiniteTimeSpan))
+    public IO<Unit> Post(T change) =>
+        from since in IO.lift(_clock.GetTimestamp)
+        from posted in atomicIO(() => _held.Swap(pending => Some(new Pending<T>(since, pending.ToSeq().Bind(static batch => batch.Changes).Add(change)))))
+        from armed in IO.lift(() => _timer.Change(_quiet, Timeout.InfiniteTimeSpan))
         select unit;
 
-    public void Dispose() => timer.Dispose();
+    public void Dispose() => _timer.Dispose();
 
-    private IO<Unit> Tick(Func<Seq<A>, IO<Unit>> deliver) =>
-        from now in IO.lift(clock.GetTimestamp)
+    private IO<Unit> Tick(Func<Seq<T>, IO<Unit>> deliver) =>
+        from now in IO.lift(_clock.GetTimestamp)
         from prior in atomicIO(() => {
-            Option<Pending<A>> pending = held.Value;
-            held.Value = pending.Filter(batch => clock.GetElapsedTime(batch.Since, now) < quiet);
+            Option<Pending<T>> pending = _held.Value;
+            _held.Value = pending.Filter(batch => _clock.GetElapsedTime(batch.Since, now) < _quiet);
             return pending;
         })
-        from fired in prior.Traverse(batch => clock.GetElapsedTime(batch.Since, now) switch {
-            var elapsed when elapsed >= quiet => deliver(batch.Changes),
-            var elapsed => IO.lift(() => timer.Change(quiet - elapsed, Timeout.InfiniteTimeSpan)).Map(unit),
+        from fired in prior.Traverse(batch => _clock.GetElapsedTime(batch.Since, now) switch {
+            var elapsed when elapsed >= _quiet => deliver(batch.Changes),
+            var elapsed => IO.lift(() => _timer.Change(_quiet - elapsed, Timeout.InfiniteTimeSpan)).Map(unit),
         }).As()
         select unit;
 }

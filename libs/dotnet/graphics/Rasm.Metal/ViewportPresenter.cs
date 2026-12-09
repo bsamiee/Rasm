@@ -15,20 +15,20 @@ public readonly record struct PresentTarget(MTLPixelFormat Color0, MTLPixelForma
 public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     private const int PipelineCapacity = 32;
 
-    private readonly PipelineCache functions = new(device);
-    private readonly IScopedCache<PresentTarget, IMTLRenderPipelineState> pipelines =
+    private readonly PipelineCache _functions = new(device);
+    private readonly IScopedCache<PresentTarget, IMTLRenderPipelineState> _pipelines =
         new ConcurrentLruBuilder<PresentTarget, IMTLRenderPipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
-    private readonly bool supports32BitFloatFiltering = device.Supports32BitFloatFiltering;
+    private readonly bool _supports32BitFloatFiltering = device.Supports32BitFloatFiltering;
 
     // --- [DRAWING]
 
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, float opacity = 1f, bool flipY = false) =>
-        PipelineCache.Cached(pipelines, target, () => CreatePipeline(target)).Map(held => {
+        PipelineCache.Cached(_pipelines, target, () => CreatePipeline(target)).Map(held => {
             using Lifetime<IMTLRenderPipelineState> pipeline = held;
             PresentUniforms uniforms = new() {
                 Opacity = opacity,
                 Flipped = flipY.Flag,
-                SoftwareLinear = (!supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
+                SoftwareLinear = (!_supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
             };
             encoder.SetRenderPipelineState(pipeline.Value);
             encoder.SetFragmentTexture(source, 0);
@@ -41,8 +41,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         });
 
     private Fin<IMTLRenderPipelineState> CreatePipeline(PresentTarget target) =>
-        from vertex in functions.Function(typeof(ViewportPresenter).Assembly, "present_vertex")
-        from fragment in functions.Function(typeof(ViewportPresenter).Assembly, "present_fragment")
+        from vertex in _functions.Function(typeof(ViewportPresenter).Assembly, "present_vertex")
+        from fragment in _functions.Function(typeof(ViewportPresenter).Assembly, "present_fragment")
         from state in BuildPipeline(vertex, fragment, target)
         select state;
 
@@ -73,7 +73,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        pipelines.Clear();
-        functions.Dispose();
+        _pipelines.Clear();
+        _functions.Dispose();
     }
 }

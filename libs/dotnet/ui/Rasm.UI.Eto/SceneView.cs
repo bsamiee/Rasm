@@ -17,11 +17,11 @@ public sealed class SceneView : Drawable {
     // --- [STATE]
 
     private sealed class Backing(SKImageInfo format) : IDisposable {
-        private Option<Bitmap> held;
+        private Option<Bitmap> _held;
 
         internal Unit Blit(Graphics graphics, SKSurface surface, Size logical, float scale) {
             Size pixels = Size.Ceiling(logical * scale);
-            Bitmap target = held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels));
+            Bitmap target = _held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels));
             using (BitmapData data = target.Lock()) {
                 (int reads, int rows, int last) = data.Flipped ? (pixels.Height, 1, pixels.Height - 1) : (1, pixels.Height, 0);
                 Range(0, reads).ForAll(row => surface.ReadPixels(format.WithSize(pixels.Width, rows), data.Data + ((last - row) * data.ScanWidth), data.ScanWidth, 0, row));
@@ -34,13 +34,13 @@ public sealed class SceneView : Drawable {
         private Bitmap Allocated(Size pixels) {
             Dispose();
             Bitmap made = new(pixels, PixelFormat.Format32bppRgba);
-            held = made;
+            _held = made;
             return made;
         }
 
         public void Dispose() {
-            held.Iter(static bitmap => bitmap.Dispose());
-            held = None;
+            _held.Iter(static bitmap => bitmap.Dispose());
+            _held = None;
         }
     }
 
@@ -59,50 +59,50 @@ public sealed class SceneView : Drawable {
         }
     }
 
-    private readonly SceneHost host;
-    private readonly StyleSheet sheet;
-    private readonly Action<Error> faulted;
-    private readonly SKImageInfo format;
-    private readonly Backing backing;
-    private readonly PixelLayout layout = new();
-    private readonly UITimer frames;
-    private PlacedControls<Placed> controls;
-    private HashMap<Seq<Key>, Popped> popups;
-    private Option<Func<Duration, IO<Unit>>> ticking;
+    private readonly SceneHost _host;
+    private readonly StyleSheet _sheet;
+    private readonly Action<Error> _faulted;
+    private readonly SKImageInfo _format;
+    private readonly Backing _backing;
+    private readonly PixelLayout _layout = new();
+    private readonly UITimer _frames;
+    private PlacedControls<Placed> _controls;
+    private HashMap<Seq<Key>, Popped> _popups;
+    private Option<Func<Duration, IO<Unit>>> _ticking;
 
     public SceneView(StyleSheet sheet, TimeProvider clock, Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
-        (this.sheet, this.faulted) = (sheet, faulted);
+        (this._sheet, this._faulted) = (sheet, faulted);
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
-            format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
+            _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
                 data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
-        backing = new Backing(format);
-        host = new SceneHost(new SceneBackend(format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info), Invalidated, Linked) { Applied = Applied }, clock, embedded);
-        controls = new PlacedControls<Placed>(Added, Moved, Removed);
-        frames = new UITimer((_, _) => Run(ticking.Map(tick => host.Now.Bind(tick)).IfNone(IO.pure(unit)))) { Interval = frame.TotalSeconds };
-        Content = layout;
+        _backing = new Backing(_format);
+        _host = new SceneHost(new SceneBackend(_format, static info => SKSurface.Create(info) is { } made ? made : Fault.Of(UIReason.Refused, info), Invalidated, Linked) { Applied = Applied }, clock, embedded);
+        _controls = new PlacedControls<Placed>(Added, Moved, Removed);
+        _frames = new UITimer((_, _) => Run(_ticking.Map(tick => _host.Now.Bind(tick)).IfNone(IO.pure(unit)))) { Interval = frame.TotalSeconds };
+        Content = _layout;
         CanFocus = true;
     }
 
     public Func<Hosted.Slot, Option<AutomationElement>, IO<Control>> Slotted { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
 
-    public Option<Mount> Current => host.Current;
+    public Option<Mount> Current => _host.Current;
 
     // --- [SESSIONS]
 
-    public IO<Unit> Show(View view) => host.Show(view);
+    public IO<Unit> Show(View view) => _host.Show(view);
 
     private IO<Unit> Rehosted =>
         from theme in IO.lift(Projection.Themed)
-        from hosted in host.Rehost(new Host(new SKSize(Width, Height), theme, Visibility.Of(Visible, HasFocus), Parent is Window ? StyleRole.Window : StyleRole.Panel, CultureInfo.CurrentUICulture), sheet)
+        from hosted in _host.Rehost(new Host(new SKSize(Width, Height), theme, Visibility.Of(Visible, HasFocus), Parent is Window ? StyleRole.Window : StyleRole.Panel, CultureInfo.CurrentUICulture), _sheet)
         select hosted;
 
-    private bool Received(InputEvent input) => host.Now.Bind(now => host.Receive(input, now)).RunSafe().IfFail(Faulted);
+    private bool Received(InputEvent input) => _host.Now.Bind(now => _host.Receive(input, now)).RunSafe().IfFail(Faulted);
 
     private Unit Run(IO<Unit> effect) => effect.RunSafe().Match(Succ: static _ => unit, Fail: error => Faulted(error) switch { _ => unit });
 
     private bool Faulted(Error error) {
-        faulted(error);
+        _faulted(error);
         return false;
     }
 
@@ -111,28 +111,28 @@ public sealed class SceneView : Drawable {
     private IO<Unit> Invalidated(Seq<SKRectI> damage) =>
         IO.lift(() => {
             damage.Iter(rect => Invalidate(new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height), invalidateChildren: false));
-            return popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
+            return _popups.Values.ToSeq().Iter(static held => held.Surface.Invalidate());
         });
 
     private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick) =>
         IO.lift(() => {
-            ticking = tick;
+            _ticking = tick;
             return fun((bool animating) => IO.lift(() => Animated(animating)));
         });
 
     private Unit Animated(bool animating) {
-        if (animating && !frames.Started) frames.Start();
-        if (!animating && frames.Started) frames.Stop();
+        if (animating && !_frames.Started) _frames.Start();
+        if (!animating && _frames.Started) _frames.Stop();
         return unit;
     }
 
     private IO<Unit> Applied(Mount mount) =>
-        from next in controls.Reconciled(mount)
+        from next in _controls.Reconciled(mount)
         from shown in IO.lift(() => {
-            controls = next;
+            _controls = next;
             Cursor = Projection.Pointer(mount.Cursor);
             ToolTip = mount.Help.ValueUnsafe();
-            popups = Reopened(mount);
+            _popups = Reopened(mount);
             return unit;
         })
         select shown;
@@ -144,13 +144,13 @@ public sealed class SceneView : Drawable {
             PixelLayout inner = new();
             inner.Add(control, slot.ControlRect.Left, slot.ControlRect.Top);
             Placed placed = new(new Panel { Content = inner }, inner, control);
-            layout.Add(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
+            _layout.Add(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
             return Sized(placed, slot);
         });
 
     private IO<Placed> Moved(Placed placed, Hosted.Slot slot) =>
         IO.lift(() => {
-            layout.Move(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
+            _layout.Move(placed.Clip, slot.ClipRect.Left, slot.ClipRect.Top);
             placed.Inner.Move(placed.Control, slot.ControlRect.Left, slot.ControlRect.Top);
             (from text in slot.Entry from box in Optional(placed.Control as TextBox) where !string.Equals(box.Text, text.Content, StringComparison.Ordinal) select (Box: box, text.Content)).Iter(static held => held.Box.Text = held.Content);
             return Sized(placed, slot);
@@ -158,7 +158,7 @@ public sealed class SceneView : Drawable {
 
     private IO<Unit> Removed(Placed placed) =>
         IO.lift(() => {
-            layout.Remove(placed.Clip);
+            _layout.Remove(placed.Clip);
             placed.Clip.Dispose();
             return unit;
         });
@@ -181,18 +181,18 @@ public sealed class SceneView : Drawable {
     }
 
     private Unit Edited(Seq<Key> path, EditPhase phase, string value) =>
-        Run(controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Map(edited => edited(Edit.Of(phase, value))).IfNone(IO.pure(unit)));
+        Run(_controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Map(edited => edited(Edit.Of(phase, value))).IfNone(IO.pure(unit)));
 
     // --- [POPUPS]
 
     private HashMap<Seq<Key>, Popped> Reopened(Mount mount) {
         HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => Optional(hosted as Hosted.Popup)).Map(static popup => (popup.Path, popup)));
-        popups.Filter((path, _) => !wanted.ContainsKey(path)).Values.ToSeq().Iter(static held => held.Dispose());
-        return wanted.Map((path, popup) => Framed(popups.Find(path).Map(held => held with { Popup = popup }).IfNone(() => Opened(popup))));
+        _popups.Filter((path, _) => !wanted.ContainsKey(path)).Values.ToSeq().Iter(static held => held.Dispose());
+        return wanted.Map((path, popup) => Framed(_popups.Find(path).Map(held => held with { Popup = popup }).IfNone(() => Opened(popup))));
     }
 
     private Popped Opened(Hosted.Popup popup) {
-        Popped held = new(popup, ParentWindow, format);
+        Popped held = new(popup, ParentWindow, _format);
         held.Form.Content = held.Surface;
         held.Surface.Paint += (_, args) => Painted(Some(popup.Path), held.Surface, args.Graphics, held.Backing);
         held.Surface.MouseDown += (_, args) => args.Handled = Pointed(args, EditPhase.Begin, 1, Some(popup.Path));
@@ -209,7 +209,7 @@ public sealed class SceneView : Drawable {
     }
 
     private bool Pointed(MouseEventArgs args, EditPhase phase, int clicks, Option<Seq<Key>> popup = default) =>
-        popup.Match(Some: path => popups.Find(path).Map(static held => held.Popup.Frame.Location), None: static () => Some(SKPoint.Empty))
+        popup.Match(Some: path => _popups.Find(path).Map(static held => held.Popup.Frame.Location), None: static () => Some(SKPoint.Empty))
             .Bind(origin => InputEvent.Pointed(Edit.Of(phase, new PointerSample(Projection.At(args.Location, origin))),
                 args.Buttons.HasFlag(MouseButtons.Primary), args.Buttons.HasFlag(MouseButtons.Alternate), clicks, Projection.Modifiers(args.Modifiers)))
             .Exists(Received);
@@ -218,12 +218,12 @@ public sealed class SceneView : Drawable {
 
     private Unit Painted(Option<Seq<Key>> popup, Control surface, Graphics graphics, Backing target) =>
         Run(Optional(surface.ParentWindow).Map(static window => window.LogicalPixelSize)
-            .Traverse(scale => host.Paint(scale, popup).Map(drawn => drawn.Iter(held => target.Blit(graphics, held, surface.Size, scale))))
+            .Traverse(scale => _host.Paint(scale, popup).Map(drawn => drawn.Iter(held => target.Blit(graphics, held, surface.Size, scale))))
             .As()
             .Map(static _ => unit));
 
     protected override void OnPaint(PaintEventArgs e) {
-        Painted(None, this, e.Graphics, backing);
+        Painted(None, this, e.Graphics, _backing);
         base.OnPaint(e);
     }
 
@@ -295,12 +295,12 @@ public sealed class SceneView : Drawable {
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            frames.Dispose();
-            Run(controls.Released);
-            popups.Values.ToSeq().Iter(static held => held.Dispose());
-            backing.Dispose();
-            layout.Dispose();
-            host.Dispose();
+            _frames.Dispose();
+            Run(_controls.Released);
+            _popups.Values.ToSeq().Iter(static held => held.Dispose());
+            _backing.Dispose();
+            _layout.Dispose();
+            _host.Dispose();
         }
         base.Dispose(disposing);
     }

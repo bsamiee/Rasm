@@ -67,7 +67,7 @@ public sealed record Search(Seq<string> Terms) {
 }
 
 public sealed record TextField(Option<string> Text, Func<Edit<string>, IO<Unit>> Edited) {
-    private static readonly Key Entry = new Key.Named("entry");
+    private static readonly Key s_entry = new Key.Named("entry");
 
     public Option<string> Placeholder { get; init; }
     public Option<StyleRole> Glyph { get; init; }
@@ -80,7 +80,7 @@ public sealed record TextField(Option<string> Text, Func<Edit<string>, IO<Unit>>
         new View.Flex(PhysicalAxis.Horizontal,
             Glyph.Map(static role => (View)new View.Box { Role = role, Align = UnitPoint.Center }).ToSeq()
             + Seq<View>(new View.Text(Text.ToSeq().Map(static text => (Span)text)) {
-                Key = Entry,
+                Key = s_entry,
                 MaxLines = MaxLines,
                 Placeholder = Placeholder,
                 Width = Sizing.Grow.Unit,

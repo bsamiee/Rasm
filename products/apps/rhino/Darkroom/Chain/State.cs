@@ -67,30 +67,30 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     // --- [CATALOG]
 
-    private static readonly Lazy<(HashMap<Guid, EffectKind> Kinds, ChainState Default)> Declared = new(static () => (
+    private static readonly Lazy<(HashMap<Guid, EffectKind> Kinds, ChainState Default)> s_declared = new(static () => (
         toHashMap(EffectKinds.Ordered.Map(static kind => (kind.Id, kind))),
         new ChainState([.. EffectKinds.Ordered.Filter(static kind => kind.Listed).Map(static kind => new ChainEntry(kind.Id, On: true, kind.Mix.IfNone(1f)))], ValueSet.Empty)));
 
-    internal static ChainState Default => Declared.Value.Default;
+    internal static ChainState Default => s_declared.Value.Default;
 
     // --- [CHAINS]
 
     private Fin<Seq<(EffectKind Kind, float Mix)>> Running =>
         Entries.Filter(static entry => entry.On).Traverse(static entry =>
-                Declared.Value.Kinds.Find(entry.Kind).ToFin(Fault.Of(DarkroomReason.Unlisted, entry.Kind)).Map(kind => (Kind: kind, entry.Mix))).As()
+                s_declared.Value.Kinds.Find(entry.Kind).ToFin(Fault.Of(DarkroomReason.Unlisted, entry.Kind)).Map(kind => (Kind: kind, entry.Mix))).As()
             .Map(static runs => toSeq(runs.OrderBy(static run => run.Kind.Stage)));
 
     internal Seq<GuideRole> Needs =>
         Running.Bind(runs => runs.Traverse(run => run.Kind.Guides(Values)).As()).Map(static needs => needs.Flatten().Distinct()).IfFail(static _ => Seq<GuideRole>());
 
-    private static readonly AtomHashMap<string, (DateTime Written, PixelFrame Value)> Images = AtomHashMap<string, (DateTime Written, PixelFrame Value)>();
-    private static readonly AtomHashMap<string, (DateTime Written, ColorTransform Value)> Luts = AtomHashMap<string, (DateTime Written, ColorTransform Value)>();
+    private static readonly AtomHashMap<string, (DateTime Written, PixelFrame Value)> s_images = AtomHashMap<string, (DateTime Written, PixelFrame Value)>();
+    private static readonly AtomHashMap<string, (DateTime Written, ColorTransform Value)> s_luts = AtomHashMap<string, (DateTime Written, ColorTransform Value)>();
 
     internal IO<ChainGraph> Graph(PixelPass input, PassContext context) =>
         from runs in IO.lift(Running)
         from files in IO.lift(runs.Traverse(run => run.Kind.Files(Values)).As())
-        from images in Cached(Images, files.Bind(static held => held.Images).Distinct(), static path => ImageDecoding.Read(path))
-        from luts in Cached(Luts, files.Bind(static held => held.Luts).Distinct(), LutFormat.Read)
+        from images in Cached(s_images, files.Bind(static held => held.Images).Distinct(), static path => ImageDecoding.Read(path))
+        from luts in Cached(s_luts, files.Bind(static held => held.Luts).Distinct(), LutFormat.Read)
         from graph in IO.lift(runs.FoldM(new ChainGraph([], input, context with { Images = images, Luts = luts }), (graph, run) =>
             run.Kind.Step(Values, run.Mix, graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
                 .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As())
@@ -133,9 +133,9 @@ internal static class EffectRow {
 internal static class StoredStates {
     private const string Discriminator = "$type";
 
-    private static readonly Seq<string> Wrapped = Seq(nameof(NoiseBasis.Voronoi), nameof(NoiseBasis.Perlin), nameof(NoiseBasis.Wave), nameof(NoiseBasis.Gabor)).Map(Text);
+    private static readonly Seq<string> s_wrapped = Seq(nameof(NoiseBasis.Voronoi), nameof(NoiseBasis.Perlin), nameof(NoiseBasis.Wave), nameof(NoiseBasis.Gabor)).Map(Text);
 
-    private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> Retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
+    private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> s_retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
         [(typeof(SceneExposure), "Meter")] = static _ => None,
         [(typeof(Denoise), nameof(Denoise.Quality))] = Renamed<object>([
             (0, nameof(DenoiseQuality.High)), ("Default", nameof(DenoiseQuality.High)), (4, nameof(DenoiseQuality.Fast)), (5, nameof(DenoiseQuality.Balanced)), (6, nameof(DenoiseQuality.High))]),
@@ -156,7 +156,7 @@ internal static class StoredStates {
                         let key = Placed(entry.Key, leaves)
                         where key == entry.Key || !stored.ContainsKey(key)
                         from text in key.Path.Skip(prefix.Count).Head
-                            .Bind(static field => Optional(Retyped.GetValueOrDefault((typeof(TState), field))))
+                            .Bind(static field => Optional(s_retyped.GetValueOrDefault((typeof(TState), field))))
                             .Match(Some: retype => retype(entry.Value), None: () => Some(entry.Value)).ToSeq()
                         select (key, text))).Recalled(owner, @default, prefix),
                 },
@@ -166,7 +166,7 @@ internal static class StoredStates {
     private static EntryKey Placed(EntryKey key, HashMap<EntryKey, string> leaves) =>
         toSeq(Range(0, key.Path.Count))
             .Find(depth => key.Path[depth] is not (Discriminator or nameof(NoiseBasis.Voronoi.Noise))
-                && leaves.Find(new EntryKey(key.Owner, key.Path.Take(depth).Add(Discriminator))).Exists(static type => Wrapped.Exists(wrapped => string.Equals(type, wrapped, StringComparison.Ordinal))))
+                && leaves.Find(new EntryKey(key.Owner, key.Path.Take(depth).Add(Discriminator))).Exists(static type => s_wrapped.Exists(wrapped => string.Equals(type, wrapped, StringComparison.Ordinal))))
             .Map(depth => key with { Path = key.Path.Take(depth) + nameof(NoiseBasis.Voronoi.Noise).Cons(key.Path.Skip(depth)) })
             .IfNone(key);
 

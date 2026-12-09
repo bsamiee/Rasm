@@ -17,13 +17,13 @@ public static class Appearances {
                 Row.Of("Prompt style", Appearance.PromptStyle, toSeq(CommandPromptStyle.Items).Map(static style => new ChoiceItem<CommandPromptStyle>(style, style.Name))),
                 Row.Of("Autocomplete commands", Appearance.AutocompleteCommands),
                 Row.Of("Fuzzy autocomplete", Appearance.FuzzyAutocomplete),
-                Row.Of("Toolbar icon size", Whole(Appearance.ToolBarImageSize), IconRange),
-                Row.Of("Tab icon size", Whole(Appearance.TabIconSize), IconRange),
-                Row.Of("Panel button size", Whole(Appearance.PanelButtonSize), IconRange),
+                Row.Of("Toolbar icon size", Whole(Appearance.ToolBarImageSize), s_iconRange),
+                Row.Of("Tab icon size", Whole(Appearance.TabIconSize), s_iconRange),
+                Row.Of("Panel button size", Whole(Appearance.PanelButtonSize), s_iconRange),
                 Row.Of("Sidebar", Toolbars.Sidebar))
             + extra);
 
-    private static readonly NumberRange IconRange = new(16d, 64d) { Step = Some(1d), Decimals = Some(0) };
+    private static readonly NumberRange s_iconRange = new(16d, 64d) { Step = Some(1d), Decimals = Some(0) };
 
     private static Preference<double> Whole(Preference<int> size) =>
         Preferences.Of(size.Read.Map(static held => (double)held), value => size.Write((int)Math.Round(value, MidpointRounding.ToEven)), Some(PreferenceRows.Signal(size)));

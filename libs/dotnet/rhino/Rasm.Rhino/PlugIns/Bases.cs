@@ -74,43 +74,43 @@ internal sealed class PlugInBody {
 
     // --- [STATE]
 
-    private readonly PlugIn host;
-    private readonly Assembly assembly;
-    private readonly PlugInDefinition definition;
-    private readonly ViewCatalog catalog;
-    private readonly Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> license;
-    private readonly Func<Command, bool> register;
+    private readonly PlugIn _host;
+    private readonly Assembly _assembly;
+    private readonly PlugInDefinition _definition;
+    private readonly ViewCatalog _catalog;
+    private readonly Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> _license;
+    private readonly Func<Command, bool> _register;
 
     public PlugInBody(PlugIn host, Type defined, PlugInDefinition definition, Seq<View> kindViews, Func<Command, bool> register, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> license) {
-        (this.host, assembly, this.definition, this.register, this.license) = (host, defined.Assembly, definition, register, license);
-        catalog = new ViewCatalog(definition, definition.Views.Concat(in kindViews));
+        (this._host, _assembly, this._definition, this._register, this._license) = (host, defined.Assembly, definition, register, license);
+        _catalog = new ViewCatalog(definition, definition.Views.Concat(in kindViews));
         Session.RunSafe(Session.Bind(host, defined), CancellationToken.None).ThrowIfFail();
     }
 
     // --- [MEMBERS]
 
     public PlugInMembers Members =>
-        (definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
-            definition.Published.ValueUnsafe(), definition.Help.IsSome, DisplayHelp,
+        (_definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
+            _definition.Published.ValueUnsafe(), _definition.Help.IsSome, DisplayHelp,
             static pages => Session.Run(ViewRegistration.OptionsDialogPages(pages)),
             static (doc, pages) => Session.Run(ViewRegistration.DocumentPropertiesDialogPages(doc, pages)),
             static collection => Session.Run(ViewRegistration.ObjectPropertiesPages(collection)),
             options => Session.Run(
                 from saved in IO.lift(() => Optional(options.RhinoDoc).Filter(_ => !options.WriteGeometryOnly && options.WriteUserData && !options.WriteSelectedObjectsOnly))
-                from filled in saved.Traverse(doc => Products.Each(definition.Frames.Map(frame => frame.Filled(doc, options)))).As()
+                from filled in saved.Traverse(doc => Products.Each(_definition.Frames.Map(frame => frame.Filled(doc, options)))).As()
                 select filled.Exists(static held => held.Exists(identity)),
                 failed: false),
-            (doc, archive, options) => Session.Operation($"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}", definition.Frames.TraverseM(frame => frame.Write(doc, archive, options)).As().Map(unit), unit),
+            (doc, archive, options) => Session.Operation($"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}", _definition.Frames.TraverseM(frame => frame.Write(doc, archive, options)).As().Map(unit), unit),
             (doc, archive, options) => Session.Operation(
                 $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Read)}",
-                IO.lift(() => options.OpenMode || options.NewMode).Bind(opened => when(opened, definition.Frames.TraverseM(frame => frame.Read(doc, archive)).As().Map(unit)).As()),
+                IO.lift(() => options.OpenMode || options.NewMode).Bind(opened => when(opened, _definition.Frames.TraverseM(frame => frame.Read(doc, archive)).As().Map(unit)).As()),
                 unit));
 
     private PlugInLoadTime LoadTime =>
-        definition.LoadTime.IfNone(() =>
-            definition.Modes.IsSome || !definition.Themes.IsEmpty ? PlugInLoadTime.AtStartup
-            : catalog.Rows.Exists(static view => view is View.Panel) ? PlugInLoadTime.WhenNeededOrTabbedDockBar
-            : catalog.Rows.Exists(static view => view is View.Page) ? PlugInLoadTime.WhenNeededOrOptionsDialog
+        _definition.LoadTime.IfNone(() =>
+            _definition.Modes.IsSome || !_definition.Themes.IsEmpty ? PlugInLoadTime.AtStartup
+            : _catalog.Rows.Exists(static view => view is View.Panel) ? PlugInLoadTime.WhenNeededOrTabbedDockBar
+            : _catalog.Rows.Exists(static view => view is View.Page) ? PlugInLoadTime.WhenNeededOrOptionsDialog
             : PlugInLoadTime.WhenNeeded);
 
     // --- [LIFECYCLE]
@@ -126,44 +126,44 @@ internal sealed class PlugInBody {
 
     private IO<Unit> Loading =>
         from composed in IO.lift(static () => Session.Logger)
-        from licensed in definition.License.TraverseM(held => Licensing.Request(held, license)).As()
-        from dependencies in PlugInRegistry.LoadPlugIns(definition.Dependencies)
-        from views in ViewCatalog.Load(catalog)
+        from licensed in _definition.License.TraverseM(held => Licensing.Request(held, _license)).As()
+        from dependencies in PlugInRegistry.LoadPlugIns(_definition.Dependencies)
+        from views in ViewCatalog.Load(_catalog)
         from rewrites in Subscriptions.On<DocumentSaveEventArgs>(static h => RhinoDoc.BeginSaveDocument += h, static h => RhinoDoc.BeginSaveDocument -= h).Documents()
             .Attach(static args => Optional(args.Document).Traverse(ArchivableDictionaries.Rewrite).As().Map(unit))
         from following in EffectList.Following
-        from endpoints in IO.lift(() => definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
-        from modes in definition.Modes.Traverse(DisplayModes.Declared).As()
-        from themes in when(!definition.Themes.IsEmpty, RhinoTheme.Following(definition.Themes)).As()
+        from endpoints in IO.lift(() => _definition.Endpoints.Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
+        from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
+        from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
         from rendering in Rendering
         from objects in CustomObjectRegistration
-        from loaded in definition.Load.TraverseM(identity).As()
+        from loaded in _definition.Load.TraverseM(identity).As()
         select unit;
 
     private IO<Unit> Rendering =>
-        IO.lift(() => new ScannedAssembly(assembly)).Bind(scanned => Products.Each(Seq(
-            IO.lift(() => RenderContent.RegisterContent(scanned, host.Id)).Map(unit),
-            IO.lift(() => PostEffect.RegisterPostEffect(scanned, host.Id)).Map(unit),
-            IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, host)),
-            IO.lift(() => RealtimeDisplayMode.RegisterDisplayModes(scanned, host.Id)).Map(unit),
-            IO.lift(() => LightManagerSupport.RegisterProviders(scanned, host.Id))))).Map(unit);
+        IO.lift(() => new ScannedAssembly(_assembly)).Bind(scanned => Products.Each(Seq(
+            IO.lift(() => RenderContent.RegisterContent(scanned, _host.Id)).Map(unit),
+            IO.lift(() => PostEffect.RegisterPostEffect(scanned, _host.Id)).Map(unit),
+            IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, _host)),
+            IO.lift(() => RealtimeDisplayMode.RegisterDisplayModes(scanned, _host.Id)).Map(unit),
+            IO.lift(() => LightManagerSupport.RegisterProviders(scanned, _host.Id))))).Map(unit);
 
-    private static readonly Seq<Type> CustomObjectBases = [typeof(CustomCurveObject), typeof(CustomMeshObject), typeof(CustomBrepObject), typeof(CustomPointObject)];
+    private static readonly Seq<Type> s_customObjectBases = [typeof(CustomCurveObject), typeof(CustomMeshObject), typeof(CustomBrepObject), typeof(CustomPointObject)];
 
     private IO<Unit> CustomObjectRegistration =>
-        Products.Each(PlugInRegistry.Types(assembly)
-                .Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && CustomObjectBases.Exists(type.IsSubclassOf))
+        Products.Each(PlugInRegistry.Types(_assembly)
+                .Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && s_customObjectBases.Exists(type.IsSubclassOf))
                 .Map(static type => use(IO.lift(() => Conversions.Required(Activator.CreateInstance(type) as RhinoObject, subject: type))).Bracket()))
             .Map(unit);
 
     private Unit Commands() =>
-        Session.Run(Products.Each(definition.Commands.Map((row, index) =>
+        Session.Run(Products.Each(_definition.Commands.Map((row, index) =>
             from command in IO.lift(row.Realized)
-            from registered in IO.lift(Fault.Unless(register(command), RhinoReason.Declined, row.EnglishName, index))
+            from registered in IO.lift(Fault.Unless(_register(command), RhinoReason.Declined, row.EnglishName, index))
             from configured in IO.lift(() => row.Configure(command))
             select configured)));
 
-    private bool DisplayHelp() => Session.Run(definition.Help.Map(static topic => topic.Show.Map(value: true)).IfNone(IO.pure(value: false)), failed: false);
+    private bool DisplayHelp() => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(value: true)).IfNone(IO.pure(value: false)), failed: false);
 }
 
 internal sealed class ScannedAssembly(Assembly assembly) : Assembly {

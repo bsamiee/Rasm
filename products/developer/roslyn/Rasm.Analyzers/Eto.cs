@@ -11,9 +11,9 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CachedInstanceAnalyzer : DiagnosticAnalyzer {
 
-    private static readonly ImmutableArray<string> Caches = ["Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors"];
+    private static readonly ImmutableArray<string> s_caches = ["Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors"];
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM2201",
         "Cached Eto instance disposed, read it without a release",
         "`{0}` disposes the instance `{1}` caches for every caller, read it without a release",
@@ -23,14 +23,14 @@ public sealed class CachedInstanceAnalyzer : DiagnosticAnalyzer {
         "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, and `SystemIcons` reach no `Dispose` call, `using`, or LanguageExt `use`, as Eto returns one cached instance to every caller.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<INamedTypeSymbol> caches = [.. Caches.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+            ImmutableArray<INamedTypeSymbol> caches = [.. s_caches.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
             if (caches.IsEmpty || Declared(start.Compilation, "M:System.IDisposable.Dispose").FirstOrDefault() is not { } dispose) return;
             LanguageExtTypes languageExt = LanguageExtTypes.For(start.Compilation);
             ImmutableArray<IMethodSymbol> uses = [.. Members(languageExt.Prelude, "use").Where(static method => method.Parameters.Length is 1)];
@@ -56,7 +56,7 @@ public sealed class CachedInstanceAnalyzer : DiagnosticAnalyzer {
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) =>
                 from disposed in Disposed(operation)
                 from cached in Cached(disposed, analysis.CancellationToken).Take(1)
-                select Diagnostic.Create(Rule, disposed.Syntax.GetLocation(), disposed.Syntax, Label(cached)));
+                select Diagnostic.Create(s_rule, disposed.Syntax.GetLocation(), disposed.Syntax, Label(cached)));
         });
     }
 }

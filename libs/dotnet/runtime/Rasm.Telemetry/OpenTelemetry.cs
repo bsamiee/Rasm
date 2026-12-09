@@ -61,13 +61,13 @@ public static class ConfiguredExporterExtensions {
 
     private const string NoValue = "none";
 
-    private static readonly FrozenDictionary<string, Option<TextMapPropagator>> PropagatorKinds = new Dictionary<string, Option<TextMapPropagator>>(StringComparer.OrdinalIgnoreCase) {
+    private static readonly FrozenDictionary<string, Option<TextMapPropagator>> s_propagatorKinds = new Dictionary<string, Option<TextMapPropagator>>(StringComparer.OrdinalIgnoreCase) {
         ["tracecontext"] = Some<TextMapPropagator>(new TraceContextPropagator()),
         ["baggage"] = Some<TextMapPropagator>(new BaggagePropagator()),
         [NoValue] = None,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly string AcceptedPropagators = string.Join(", ", PropagatorKinds.Keys);
+    private static readonly string s_acceptedPropagators = string.Join(", ", s_propagatorKinds.Keys);
 
     // --- [EXPORTERS]
 
@@ -106,8 +106,8 @@ public static class ConfiguredExporterExtensions {
         if (names.IsEmpty)
             return;
         Seq<(string Name, Option<Option<TextMapPropagator>> Found)> parsed =
-            names.Map(static name => (name, PropagatorKinds.TryGetValue(name, out Option<TextMapPropagator> found) ? Some(found) : None)).Strict();
-        parsed.Filter(static row => row.Found.IsNone).Iter(row => services.AddSingleton(new SettingRejection("OTEL_PROPAGATORS", row.Name, AcceptedPropagators)));
+            names.Map(static name => (name, s_propagatorKinds.TryGetValue(name, out Option<TextMapPropagator> found) ? Some(found) : None)).Strict();
+        parsed.Filter(static row => row.Found.IsNone).Iter(row => services.AddSingleton(new SettingRejection("OTEL_PROPAGATORS", row.Name, s_acceptedPropagators)));
         Seq<Option<TextMapPropagator>> valid = parsed.Choose(static row => row.Found).Strict();
         if (valid.IsEmpty)
             return;
@@ -123,7 +123,7 @@ public static class ConfiguredExporterExtensions {
 }
 
 public static class ProcessEnvironment {
-    private static readonly SearchValues<char> NormalizedChars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+    private static readonly SearchValues<char> s_normalizedChars = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
 
     static ProcessEnvironment() => RuntimeHelpers.RunClassConstructor(typeof(Sdk).TypeHandle);
 
@@ -142,7 +142,7 @@ public static class ProcessEnvironment {
         string raw = program.Match(Some: held => $"{held}_{name}", None: () => name);
         if (raw.Length is 0)
             return "_";
-        if (!char.IsAsciiDigit(raw[0]) && !raw.AsSpan().ContainsAnyExcept(NormalizedChars))
+        if (!char.IsAsciiDigit(raw[0]) && !raw.AsSpan().ContainsAnyExcept(s_normalizedChars))
             return raw;
         int prefix = char.IsAsciiDigit(raw[0]) ? 1 : 0;
         return string.Create(raw.Length + prefix, (raw, prefix), static (buffer, state) => {

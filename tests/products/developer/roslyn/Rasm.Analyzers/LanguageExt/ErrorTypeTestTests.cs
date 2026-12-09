@@ -11,7 +11,7 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
 
     // --- [EXPECTED]
 
-    private static readonly DiagnosticResult Reported = new("RASM1003", DiagnosticSeverity.Error);
+    private static readonly DiagnosticResult s_reported = new("RASM1003", DiagnosticSeverity.Error);
 
     // --- [TYPE_TESTS]
 
@@ -31,10 +31,10 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             internal static bool Boxed(object value) => value is Expected;
         }
         """,
-        Reported.WithLocation(0).WithArguments("error", "Expected"),
-        Reported.WithLocation(1).WithArguments("error", "Expected"),
-        Reported.WithLocation(2).WithArguments("error", "Expected"),
-        Reported.WithLocation(3).WithArguments("error"));
+        s_reported.WithLocation(0).WithArguments("error", "Expected"),
+        s_reported.WithLocation(1).WithArguments("error", "Expected"),
+        s_reported.WithLocation(2).WithArguments("error", "Expected"),
+        s_reported.WithLocation(3).WithArguments("error"));
 
     [Fact]
     public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
@@ -54,7 +54,7 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|#0:item is Expected|});
         }
         """,
-        Reported.WithLocation(0).WithArguments("item", "Expected"));
+        s_reported.WithLocation(0).WithArguments("item", "Expected"));
 
     [Fact]
     public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
@@ -76,6 +76,6 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             }
         }
         """,
-        Reported.WithLocation(0).WithArguments("error", "Expected"),
-        Reported.WithLocation(1).WithArguments("error", "Expected"));
+        s_reported.WithLocation(0).WithArguments("error", "Expected"),
+        s_reported.WithLocation(1).WithArguments("error", "Expected"));
 }

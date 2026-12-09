@@ -12,8 +12,8 @@ namespace Rasm.Analyzers;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class LanguageExtTypes {
-    private static readonly ConditionalWeakTable<Compilation, LanguageExtTypes> Compilations = new();
-    private readonly ImmutableArray<IMethodSymbol> narrowings;
+    private static readonly ConditionalWeakTable<Compilation, LanguageExtTypes> s_compilations = new();
+    private readonly ImmutableArray<IMethodSymbol> _narrowings;
 
     private LanguageExtTypes(WellKnownTypeProvider types) {
         Prelude = types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude");
@@ -32,7 +32,7 @@ internal sealed class LanguageExtTypes {
         ApplicativeExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.ApplicativeExtensions");
         OptionExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.OptionExtensions");
         UnsafeValueAccessExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions");
-        narrowings = [.. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
+        _narrowings = [.. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
             .Where(method => method.Parameters.Skip(1).All(parameter => Same(parameter.Type, Lower)))];
     }
 
@@ -70,15 +70,15 @@ internal sealed class LanguageExtTypes {
 
     internal INamedTypeSymbol? UnsafeValueAccessExtensions { get; }
 
-    internal static LanguageExtTypes For(Compilation compilation) => Compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
+    internal static LanguageExtTypes For(Compilation compilation) => s_compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
 
     internal ImmutableArray<IMethodSymbol> Methods(params string[] names) => Root is null ? [] : [.. Root.GetTypeMembers().SelectMany(type => Members(type, names))];
 
     internal IOperation? Narrowed(IOperation operation) =>
         operation switch {
-            IInvocationOperation call when Parameterless(call) && Among(call.TargetMethod, narrowings) => Receiver(call),
-            IUnaryOperation { OperatorMethod: { } method } unary when Among(method, narrowings) => unary.Operand,
-            IBinaryOperation { OperatorMethod: { } method } binary when Among(method, narrowings) => binary.LeftOperand,
+            IInvocationOperation call when Parameterless(call) && Among(call.TargetMethod, _narrowings) => Receiver(call),
+            IUnaryOperation { OperatorMethod: { } method } unary when Among(method, _narrowings) => unary.Operand,
+            IBinaryOperation { OperatorMethod: { } method } binary when Among(method, _narrowings) => binary.LeftOperand,
             _ => null,
         };
 }
@@ -90,7 +90,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1001",
         "Explicit result lift, write the value",
         "`{0}` restates implicit conversion of `{1}` to `{2}`, write `{1}`",
@@ -100,7 +100,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
         "Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -155,7 +155,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                     from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts.Length is 1 ? [] : lifts.Aggregate(
                         ImmutableArray<(IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)>.Empty,
                         (held, next) => Removable(scope.Key, calls, held.Add(next), block.CancellationToken) ?? held))
-                    select Diagnostic.Create(Rule, lift.Lift.Syntax.GetLocation(), lift.Lift.Syntax, lift.Value, lift.Target.ToDisplayString(Shown));
+                    select Diagnostic.Create(s_rule, lift.Lift.Syntax.GetLocation(), lift.Lift.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown));
                 foreach (Diagnostic diagnostic in found) block.ReportDiagnostic(diagnostic);
             });
         });
@@ -239,7 +239,7 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
 
     private const string Description = "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`.";
 
-    private static readonly DiagnosticDescriptor Narrowing = new(
+    private static readonly DiagnosticDescriptor s_narrowing = new(
         "RASM1003",
         Title,
         "Narrowing `{0}` to `{1}` misses errors inside `ManyErrors`, call `{0}.IsType<{1}>()` or bind fields through `{0}.Filter<{1}>().Head is {1} <name>`",
@@ -249,7 +249,7 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
         Description,
         Link());
 
-    private static readonly DiagnosticDescriptor Reflected = new(
+    private static readonly DiagnosticDescriptor s_reflected = new(
         "RASM1003",
         Title,
         "`{0}.GetType()` misses errors inside `ManyErrors`, call `{0}.IsType<E>()` per case type `E` or bind fields through `{0}.Filter<E>().Head is E <name>`",
@@ -259,7 +259,7 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
         Description,
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Narrowing, Reflected];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_narrowing, s_reflected];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -311,8 +311,8 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
                 start,
                 [OperationKind.IsType, OperationKind.IsPattern, OperationKind.Conversion, OperationKind.Invocation, OperationKind.SwitchExpression, OperationKind.Switch],
                 (operation, _) => Tests(operation).Where(test => !Leaf(test.Tested)).Select(static test => test.Type is { } type
-                    ? Diagnostic.Create(Narrowing, test.Site.Syntax.GetLocation(), test.Tested.Syntax, type.ToDisplayString(Shown))
-                    : Diagnostic.Create(Reflected, test.Site.Syntax.GetLocation(), test.Tested.Syntax)));
+                    ? Diagnostic.Create(s_narrowing, test.Site.Syntax.GetLocation(), test.Tested.Syntax, type.ToDisplayString(s_shown))
+                    : Diagnostic.Create(s_reflected, test.Site.Syntax.GetLocation(), test.Tested.Syntax)));
         });
     }
 }
@@ -322,7 +322,7 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1004",
         "`Fin` round trip through `Validation`, delete both conversions",
         "`{0}` round-trips `Fin` through `Validation`, delete each `{1}()` and the closing `{2}()`",
@@ -332,7 +332,7 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
         "Compose `Fin` operands as `Fin` over a parameterless `Validation` round trip, direct or through `Apply`, `Traverse`, or `TraverseM`.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -362,7 +362,7 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
                 Source(exit, validation, fin) is { } inner && Hops(inner, ImmutableArray<IOperation>.Empty, analysis.CancellationToken) is { IsEmpty: false } hops
                 && (Source(inner, kind, validation) ?? inner) is IInvocationOperation named
                     ? [Diagnostic.Create(
-                        Rule,
+                        s_rule,
                         Named(exit),
                         [.. hops.Select(static hop => hop.Syntax.GetLocation()), exit.Syntax.GetLocation()],
                         named.TargetMethod.Name,
@@ -378,7 +378,7 @@ public sealed class SeqSpreadAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1005",
         "`Seq` accumulator copied per step, call `Add`",
         "`{0}` copies `{1}` on every step, write `{1}.Add({2})`",
@@ -388,7 +388,7 @@ public sealed class SeqSpreadAnalyzer : DiagnosticAnalyzer {
         "`Seq` fold accumulators and loop locals append through `Add` in place of `[.. <seq>, <item>]`.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -405,7 +405,7 @@ public sealed class SeqSpreadAnalyzer : DiagnosticAnalyzer {
                 Same(collection.Type, seq) && collection.Elements is { Length: 2 } elements && elements[0] is ISpreadOperation { Operand: var spread } && elements[1] is not ISpreadOperation
                 && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
                 && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held)))
-                    ? [Diagnostic.Create(Rule, collection.Syntax.GetLocation(), collection.Syntax, held.Name, elements[1].Syntax)]
+                    ? [Diagnostic.Create(s_rule, collection.Syntax.GetLocation(), collection.Syntax, held.Name, elements[1].Syntax)]
                     : []);
         });
     }
@@ -416,7 +416,7 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1007",
         "Redundant `As` or downcast operator, delete the narrowing",
         "`{0}` narrows `{1}` to itself, write `{2}`",
@@ -426,7 +426,7 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
         "Delete `As()`, unary `+`, and `>> lower` narrowings of a `K<F, A>` conversion returning the converted value's type.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -436,7 +436,7 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, _) =>
                 package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
                 && Same(trait, kind) && SymbolEqualityComparer.Default.Equals(held, operation.Type)
-                    ? [Diagnostic.Create(Rule, Named(operation), operation.Syntax, held.ToDisplayString(Shown), narrowed.Syntax)]
+                    ? [Diagnostic.Create(s_rule, Named(operation), operation.Syntax, held.ToDisplayString(s_shown), narrowed.Syntax)]
                     : []);
         });
     }
@@ -447,7 +447,7 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Passed = new(
+    private static readonly DiagnosticDescriptor s_passed = new(
         "RASM1008",
         "`Match` passing one case through, call the one-handler member",
         "`{0}` returns `{1}` value unchanged, write `{2}`",
@@ -457,7 +457,7 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
         "Call a member taking the non-identity handler alone with `Match` result type over `Match` with an identity handler.",
         Link());
 
-    private static readonly DiagnosticDescriptor Nullable = new(
+    private static readonly DiagnosticDescriptor s_nullable = new(
         "RASM1009",
         "`Option` to nullable outside its conversion member, call `ValueUnsafe` or `ToNullable` by element kind",
         "`Option` value `{0}` reaches a nullable outside its conversion member, write `{1}`",
@@ -467,7 +467,7 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
         "`Option` converts to a nullable through `ValueUnsafe` for a reference element and `ToNullable` for a value element. `Match`, `Case` casts, and `IsSome` or `IsNone` conditionals restate the conversion, and `ValueUnsafe` on a value element returns `default` for `None`.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Passed, Nullable];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_passed, s_nullable];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -526,21 +526,21 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
                 ITypeSymbol element = owner.TypeArguments[0];
                 object[] unwrapped = Read(receiver, element);
                 if (optional && Among(call.TargetMethod, fallbacks) && handled.Length is 1 && Empty(handled[0].Value) && Nulled(element, call.Type))
-                    return (Nullable, unwrapped);
+                    return (s_nullable, unwrapped);
                 if (handled.Length is not 2 || !Among(call.TargetMethod, matches)) return null;
                 IArgumentOperation? kept = handled.FirstOrDefault(argument => Identity(argument.Value) is not null);
                 IArgumentOperation other = handled.First(argument => argument != kept);
                 return (kept, optional && Empty(other.Value) && Nulled(element, call.Type)) switch {
-                    (not null, true) => (Nullable, unwrapped),
+                    (not null, true) => (s_nullable, unwrapped),
                     (null, _) when optional && handled.FirstOrDefault(static argument => !Empty(argument.Value) && argument.Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }) is { } mapped
                         && handled.Any(static argument => Empty(argument.Value))
                         && call.Type is { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } =>
-                        (Nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(Shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
+                        (s_nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
                     ( { Value: var value, Parameter: var parameter }, false) when SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
                         && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
                             && SymbolEqualityComparer.IncludeNullability.Equals(member.Parameters[0].Type, other.Parameter!.Type)
                             && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
-                        (Passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
+                        (s_passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
                     _ => null,
                 };
             }
@@ -549,15 +549,15 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
                     IInvocationOperation call when Handled(call) is { } handled => [Diagnostic.Create(handled.Rule, call.Syntax.GetLocation(), handled.Arguments)],
                     IInvocationOperation { TargetMethod.TypeArguments: { Length: 1 } elements } call when Same(call.TargetMethod, unsafeValue) && elements[0].IsValueType
                         && elements[0].OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T && Receiver(call) is { } holder =>
-                        [Diagnostic.Create(Nullable, call.Syntax.GetLocation(), Read(holder, elements[0]))],
+                        [Diagnostic.Create(s_nullable, call.Syntax.GetLocation(), Read(holder, elements[0]))],
                     IConversionOperation { IsImplicit: false, Type: { } target } cast when Stripped(cast.Operand) is IPropertyReferenceOperation { Instance: { } holder, Property.ContainingType: var owner } read
                         && Same(read.Property, matched) && Nulled(owner.TypeArguments[0], target) =>
-                        [Diagnostic.Create(Nullable, cast.Syntax.GetLocation(), Read(holder, owner.TypeArguments[0]))],
+                        [Diagnostic.Create(s_nullable, cast.Syntax.GetLocation(), Read(holder, owner.TypeArguments[0]))],
                     IConditionalOperation { Condition: IPropertyReferenceOperation { Instance: { } tested, Property.ContainingType: var owner } test, WhenTrue: var present, WhenFalse: { } absent } conditional
                         when ((Same(test.Property, some) && Unwraps(present, tested, analysis.CancellationToken) && Empty(absent))
                                 || (Same(test.Property, none) && Unwraps(absent, tested, analysis.CancellationToken) && Empty(present)))
                             && Nulled(owner.TypeArguments[0], conditional.Type) =>
-                        [Diagnostic.Create(Nullable, conditional.Syntax.GetLocation(), Read(tested, owner.TypeArguments[0]))],
+                        [Diagnostic.Create(s_nullable, conditional.Syntax.GetLocation(), Read(tested, owner.TypeArguments[0]))],
                     _ => [],
                 });
         });
@@ -569,7 +569,7 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1011",
         "`IO.lift` thunk, `IO.pure` value, or `Pure` value returned from a continuation, write the value",
         "`{0}` continuation returns `{1}`, write `{2}`",
@@ -579,7 +579,7 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
         "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -640,7 +640,7 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
                         (FormattableString.Invariant($"{((InvocationExpressionSyntax)step.Syntax).Expression}({shown})"), ImmutableDictionary<string, string?>.Empty, step.Syntax.GetLocation()),
                     _ => null,
                 };
-                return written is { } found ? [Diagnostic.Create(Rule, found.Location, found.Properties, bind.TargetMethod.Name, step.Syntax, found.Text)] : [];
+                return written is { } found ? [Diagnostic.Create(s_rule, found.Location, found.Properties, bind.TargetMethod.Name, step.Syntax, found.Text)] : [];
             });
         });
     }
@@ -651,7 +651,7 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1012",
         "`Map` then `Flatten`, call `Bind`",
         "`{0}` spells `Bind` as `Map` then `Flatten`, call `Bind` with a lambda return type over untyped parameters (`Fin<T> (x) => …`)",
@@ -661,7 +661,7 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
         "LanguageExt `Map` over a one-parameter function followed by `Flatten` restates `Bind`, a lambda return type over untyped parameters binds the continuation once against the `Bind` overloads.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -674,7 +674,7 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
                 Parameterless(flatten) && Among(flatten.TargetMethod, flattens) && Receiver(flatten) is { } receiver && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps)
                 && map.Arguments.Where(argument => argument.Value != Receiver(map)).ToImmutableArray() is { Length: 1 } stepped
                 && stepped[0].Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }
-                    ? [Diagnostic.Create(Rule, flatten.Syntax.GetLocation(), flatten.Syntax)]
+                    ? [Diagnostic.Create(s_rule, flatten.Syntax.GetLocation(), flatten.Syntax)]
                     : []);
         });
     }
@@ -685,7 +685,7 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private static readonly DiagnosticDescriptor s_rule = new(
         "RASM1013",
         "`Catch` predicate bypassed by an evaluated failure, apply it through `@catch`",
         "`Catch` ignores its predicate for an evaluated failure, use `| @catch(...)`",
@@ -695,7 +695,7 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
         "`IO` failure cases bypass the predicate passed to `Catch`, the catch operator applies the predicate before invoking recovery.",
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [s_rule];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -733,7 +733,7 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
                 && call.Arguments.FirstOrDefault(argument => Among(argument.Parameter, predicates)) is { } predicate
                 && !(Lambda(predicate.Value) is { } function && Sole(function.Body)?.ConstantValue is { HasValue: true, Value: true })
                 && Evaluated(source, analysis.CancellationToken)
-                    ? [Diagnostic.Create(Rule, call.Syntax.GetLocation())]
+                    ? [Diagnostic.Create(s_rule, call.Syntax.GetLocation())]
                     : []);
         });
     }

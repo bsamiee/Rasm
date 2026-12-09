@@ -61,11 +61,11 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
 
 public abstract record Measure(Seq<MeasureComponent> Components);
 
-public sealed record Measure<A>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, A> Read, Action<A, Span<double>> Write) : Measure(Components) {
-    public Measure<B> Map<B>(Func<A, B> to, Func<B, A> from) =>
+public sealed record Measure<T>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, T> Read, Action<T, Span<double>> Write) : Measure(Components) {
+    public Measure<TResult> Map<TResult>(Func<T, TResult> to, Func<TResult, T> from) =>
         new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
 
-    public Measure<(A First, B Second)> Zip<B>(Measure<B> other) =>
+    public Measure<(T First, TOther Second)> Zip<TOther>(Measure<TOther> other) =>
         new(Components + other.Components,
             values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
             (pair, values) => {
@@ -73,7 +73,7 @@ public sealed record Measure<A>(Seq<MeasureComponent> Components, Func<ReadOnlyS
                 other.Write(pair.Second, values[Components.Count..]);
             });
 
-    public Measure<A> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
+    public Measure<T> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,9 +82,9 @@ public static class Measures {
 
     // --- [RANGES]
 
-    private static readonly NumberRange Everywhere = new(double.MinValue, double.MaxValue);
-    private static readonly NumberRange Unit = new(0d, 1d);
-    private static readonly ValueFormat Percent = new ValueFormat.Number { Factor = 100d, Suffix = "%" };
+    private static readonly NumberRange s_everywhere = new(double.MinValue, double.MaxValue);
+    private static readonly NumberRange s_unit = new(0d, 1d);
+    private static readonly ValueFormat s_percent = new ValueFormat.Number { Factor = 100d, Suffix = "%" };
 
     // --- [NUMBERS]
 
@@ -100,7 +100,7 @@ public static class Measures {
 
     // --- [CHOICES]
 
-    public static Measure<A> Choice<A>(Seq<A> items, Func<A, string> label) where A : notnull =>
+    public static Measure<T> Choice<T>(Seq<T> items, Func<T, string> label) where T : notnull =>
         Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
             .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.TakeWhile(held => !held.Equals(item)).Count);
 
@@ -112,7 +112,7 @@ public static class Measures {
         Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
 
     public static Measure<Point3d> Point { get; } =
-        Length(Everywhere).Zip(Length(Everywhere)).Zip(Length(Everywhere))
+        Length(s_everywhere).Zip(Length(s_everywhere)).Zip(Length(s_everywhere))
             .Map(static held => new Point3d(held.First.First, held.First.Second, held.Second), static at => ((at.X, at.Y), at.Z));
 
     public static Measure<Vector3d> Vector { get; } = Point.Map(static at => (Vector3d)at, static along => (Point3d)along);
@@ -123,7 +123,7 @@ public static class Measures {
     // --- [COLORS]
 
     public static Measure<Unicolour> Color { get; } =
-        Angle(new NumberRange(0d, Math.Tau), DimensionStyle.AngleDisplayFormat.DecimalDegrees).Zip(Number(Unit, Percent)).Zip(Number(Unit, Percent)).Zip(Number(Unit, Percent))
+        Angle(new NumberRange(0d, Math.Tau), DimensionStyle.AngleDisplayFormat.DecimalDegrees).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent)).Zip(Number(s_unit, s_percent))
             .Map(static held => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(held.First.First.First), held.First.First.Second, held.First.Second, held.Second),
                 static color => (((double.DegreesToRadians(color.Hsb.H), color.Hsb.S), color.Hsb.B), color.Alpha.A));
 }

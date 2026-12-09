@@ -15,12 +15,12 @@ public static class Handles {
 
     public static WidgetStyle Diamond { get; } = new() { Point = PointStyle.DiamondControlPoint };
 
-    private static readonly Primitive Origin = new Primitive.Path(new Place(0d, 0d, 0d));
+    private static readonly Primitive s_origin = new Primitive.Path(new Place(0d, 0d, 0d));
 
     // --- [GRIPS]
 
     public static Part Grip(Drag drag) =>
-        new(Origin) {
+        new(s_origin) {
             Role = WidgetRole.Handle,
             Style = drag.Motions.Last.Exists(static motion => Discrete(motion.By)) ? Diamond : WidgetStyle.Empty,
             Frame = new PartFrame.Model(drag.Motions.Head.Map(PlaneOf).IfNone(Plane.WorldXY)),
@@ -54,7 +54,7 @@ public static class Handles {
                        }).IfNone(Widget.Empty)
                        + component.Range.Rest.Map(rest =>
                            new Part(Stop(grip, motion, component, rest)) { Role = WidgetRole.Tick, Group = Some(grip), Motions = outer, Shown = Some(Engaged(grip)) }
-                           + new Part(Origin) { Role = WidgetRole.Modified, Group = Some(grip), Frame = grip.Frame, Motions = grip.Motions, Shown = Some(1d - motion.By[0].Is(rest)) })
+                           + new Part(s_origin) { Role = WidgetRole.Modified, Group = Some(grip), Frame = grip.Frame, Motions = grip.Motions, Shown = Some(1d - motion.By[0].Is(rest)) })
                            .IfNone(Widget.Empty)
                        + component.Soft.Map(soft =>
                            new Part(Span(grip, motion, component, (soft.Min, motion.By[0]))) { Role = WidgetRole.Guide, Group = Some(grip), Motions = outer, Shown = Some(motion.By[0] < soft.Min) }

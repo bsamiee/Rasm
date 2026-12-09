@@ -41,7 +41,7 @@ public sealed partial class LutFormat {
     public static readonly LutFormat KeyShotLookup = Lookup("keyshot-lookup", static edge => Some(edge * edge), static (row, run, _, edge) => (edge * (edge - 1 - row)) + (edge * edge * run));
     public static readonly LutFormat DirectDrawSurface = new(Dds, $".{Dds}", Volume, static (_, _, _) => Fault.Of(ImagingReason.Unsupported, Dds));
 
-    private static readonly SearchValues<char> Blanks = SearchValues.Create(" \t\r\n");
+    private static readonly SearchValues<char> s_blanks = SearchValues.Create(" \t\r\n");
 
     private const string Dds = "dds";
     private const int Codes = ushort.MaxValue + 1;
@@ -61,7 +61,7 @@ public sealed partial class LutFormat {
     private const string Csp3D = "3D";
     private const string MetadataBegin = "BEGIN METADATA";
     private const string MetadataEnd = "END METADATA";
-    private static readonly (Vector3 Low, Vector3 High) UnitDomain = (Vector3.Zero, Vector3.One);
+    private static readonly (Vector3 Low, Vector3 High) s_unitDomain = (Vector3.Zero, Vector3.One);
 
     public string Extension { get; }
 
@@ -82,7 +82,7 @@ public sealed partial class LutFormat {
     private static Fin<Lut1D> ParseSpi1d(string text) =>
         from scan in Scan.Of(text, [Version, From, Length, Components, "{", "}"])
         from stated in (scan.Stated(Version, static value => value is "1" ? Some(unit) : None), scan.Stated(From, Interval), scan.Stated(Length, Single<int>), scan.Stated(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3)))
-            .Apply(static (_, domain, length, width) => (Domain: domain.IfNone(UnitDomain), Length: length, Width: width))
+            .Apply(static (_, domain, length, width) => (Domain: domain.IfNone(s_unitDomain), Length: length, Width: width))
             .As()
         from shape in (stated.Length.ToFin(Fault.Of(ImagingReason.Missing, Length)), stated.Width.ToFin(Fault.Of(ImagingReason.Missing, Components)))
             .Apply(static (length, width) => (Length: length, Width: width)).As()
@@ -114,7 +114,7 @@ public sealed partial class LutFormat {
                     for (int run = 0; run < runs; run++)
                         MemoryMarshal.Cast<RgbaVector, float>(owned.DangerousGetPixelRowMemory(row).Span.Slice(run * edge, edge)).AsSpan2D(edge, 4)[.., ..3]
                             .CopyTo(samples.AsSpan(3 * start(row, run, runs, edge), 3 * edge).AsSpan2D(edge, 3));
-                return Lattice(edge, samples, UnitDomain);
+                return Lattice(edge, samples, s_unitDomain);
             }),
             (table, name, metadata) => Written(
                 from cube in table.Steps is [ColorTransform.Cube held] && Coded(held.Lattice) ? Some(held.Lattice) : None
@@ -175,11 +175,11 @@ public sealed partial class LutFormat {
             .ToFin(Fault.Of(ImagingReason.Malformed, SpiLut, scan.Line(1)))
         from _ in scan.Table(2, 6, Cubed(size))
         from samples in Placed(scan, size)
-        from table in Lattice(size, samples, UnitDomain)
+        from table in Lattice(size, samples, s_unitDomain)
         select table;
 
     private static Option<string> RenderSpi3d(ColorTransform table, string name) =>
-        from lattice in table.Steps is [ColorTransform.Cube { Lattice: var held }] && (held.DomainMinimum, held.DomainMaximum) == UnitDomain ? Some(held) : None
+        from lattice in table.Steps is [ColorTransform.Cube { Lattice: var held }] && (held.DomainMinimum, held.DomainMaximum) == s_unitDomain ? Some(held) : None
         select Indexed(new StringBuilder().Append(CultureInfo.InvariantCulture, $"{SpiLut} 1.0\n3 3\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice).ToString();
 
     private static Fin<ColorTransform> ParseSpiMatrix(string text) =>
@@ -201,7 +201,7 @@ public sealed partial class LutFormat {
         from bits in (stated | Inferred(TensorPrimitives.Max(rows.Span))).ToFin(Fault.Of(ImagingReason.Range, TensorPrimitives.Max(rows.Span)))
         from levels in Quantizer.Validated(1 << bits)
         from _ in Fault.Unless(TensorPrimitives.IsIntegerAll(rows.Span) && TensorPrimitives.Min(rows.Span) >= 0f, ImagingReason.Malformed, TensorPrimitives.Min(rows.Span))
-        from table in Lattice(size, Transposed(rows.Span, size, 1f / levels.MaxCode), UnitDomain)
+        from table in Lattice(size, Transposed(rows.Span, size, 1f / levels.MaxCode), s_unitDomain)
         select table;
 
     private static Option<string> Render3dl(ColorTransform table, string name) =>
@@ -226,7 +226,7 @@ public sealed partial class LutFormat {
         let domain = linear
             ? (Across(prelut.Channels, static held => held.Inputs[0] - (held.Outputs[0] * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0]))),
                Across(prelut.Channels, static held => held.Inputs[0] + ((1f - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0]))))
-            : UnitDomain
+            : s_unitDomain
         from body in cube ? Lattice(shape.Edge, rows, domain) : Curve(rows, domain)
         from shaper in linear || prelut.Channels.ForAll(static held => held.Inputs.AsSpan().SequenceEqual(held.Outputs)) ? Option<ColorTransform>.None : Splined(prelut.Channels).Map(Some)
         select ColorTransform.Of([.. shaper.ToSeq(), body]);
@@ -234,7 +234,7 @@ public sealed partial class LutFormat {
     private static Option<string> RenderCsp(ColorTransform table, string name) =>
         Parts(table).Map(parts => {
             StringBuilder text = new StringBuilder().Append(CultureInfo.InvariantCulture, $"{CspLut}\n{(parts.Lattice.IsSome ? Csp3D : Csp1D)}\n\n{MetadataBegin}\n{name}\n{MetadataEnd}\n\n");
-            (Vector3 low, Vector3 high) = parts.Lattice.Match(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum), static () => UnitDomain);
+            (Vector3 low, Vector3 high) = parts.Lattice.Match(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum), static () => s_unitDomain);
             for (int channel = 0; channel < 3; channel++) {
                 (float[] inputs, float[] outputs) = (parts.Curve.Case, parts.Lattice.IsSome) switch {
                     (Lut1D shaper, true) => (Ramp(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel]), Normalized(shaper.Channel(channel), low[channel], high[channel])),
@@ -325,22 +325,22 @@ public sealed partial class LutFormat {
         });
 
     private static Fin<ColorTransform> Volume(ReadOnlyMemory<byte> bytes) {
-        const int header = 148;
-        const uint sharedExponent = 67;
+        const int Header = 148;
+        const uint SharedExponent = 67;
         ReadOnlySpan<byte> file = bytes.Span;
-        (int height, int width, int depth, uint format) = file.Length < header || !file.StartsWith("DDS "u8) || !file[84..].StartsWith("DX10"u8)
+        (int height, int width, int depth, uint format) = file.Length < Header || !file.StartsWith("DDS "u8) || !file[84..].StartsWith("DX10"u8)
             ? (0, 0, 0, 0u)
             : (BinaryPrimitives.ReadInt32LittleEndian(file[12..]), BinaryPrimitives.ReadInt32LittleEndian(file[16..]), BinaryPrimitives.ReadInt32LittleEndian(file[24..]), BinaryPrimitives.ReadUInt32LittleEndian(file[128..]));
-        return Fault.Unless(width > 0 && width == height && width == depth && format is sharedExponent && file.Length >= header + (sizeof(uint) * Cubed(width)), ImagingReason.Unsupported, (file.Length, width, height, depth, format))
+        return Fault.Unless(width > 0 && width == height && width == depth && format is SharedExponent && file.Length >= Header + (sizeof(uint) * Cubed(width)), ImagingReason.Unsupported, (file.Length, width, height, depth, format))
             .Bind(_ => {
                 float[] samples = GC.AllocateUninitializedArray<float>(3 * (int)Cubed(width));
                 Span<Vector3> nodes = MemoryMarshal.Cast<float, Vector3>(samples.AsSpan());
-                ReadOnlySpan<byte> texels = bytes.Span[header..];
+                ReadOnlySpan<byte> texels = bytes.Span[Header..];
                 for (int node = 0; node < nodes.Length; node++)
                     nodes[node] = BinaryPrimitives.ReadUInt32LittleEndian(texels[(sizeof(uint) * node)..]) switch {
                         var texel => new Vector3(BitHelper.ExtractRange(texel, 0, 9), BitHelper.ExtractRange(texel, 9, 9), BitHelper.ExtractRange(texel, 18, 9)) * float.ScaleB(1f, (int)BitHelper.ExtractRange(texel, 27, 5) - 24),
                     };
-                return Lattice(width, samples, UnitDomain);
+                return Lattice(width, samples, s_unitDomain);
             });
     }
 
@@ -394,7 +394,7 @@ public sealed partial class LutFormat {
     private static bool Uniform(Vector3 minimum, Vector3 maximum) => minimum == new Vector3(minimum.X) && maximum == new Vector3(maximum.X);
 
     private static StringBuilder Bounded(StringBuilder text, Option<string> range, Vector3 minimum, Vector3 maximum) =>
-        (minimum, maximum) == UnitDomain ? text : range.Match(
+        (minimum, maximum) == s_unitDomain ? text : range.Match(
             Some: keyword => text.Append(CultureInfo.InvariantCulture, $"{keyword} {minimum.X} {maximum.X}\n"),
             None: () => text.Append(CultureInfo.InvariantCulture, $"{DomainMin} {Spaced(minimum)}\n{DomainMax} {Spaced(maximum)}\n"));
 
@@ -404,7 +404,7 @@ public sealed partial class LutFormat {
     private static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, LutInterpolation interpolation = LutInterpolation.Tetrahedral) =>
         Lut3D.From(size, rows, domain.Low, domain.High).Map(lattice => (ColorTransform)new ColorTransform.Cube(lattice, interpolation));
 
-    private static bool Coded(Lut3D lattice) => (lattice.DomainMinimum, lattice.DomainMaximum) == UnitDomain && !lattice.Data.ContainsAnyExceptInRange(0f, 1f);
+    private static bool Coded(Lut3D lattice) => (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain && !lattice.Data.ContainsAnyExceptInRange(0f, 1f);
 
     private static Matrix4x4 Homogeneous(ReadOnlySpan<float> values, int columns) {
         Matrix4x4 rows = Matrix4x4.Identity;
@@ -441,7 +441,7 @@ public sealed partial class LutFormat {
     }
 
     private static bool Appended<T>(ReadOnlySpan<char> text, List<T> values) where T : struct, INumberBase<T> {
-        foreach (System.Range token in text.SplitAny(Blanks)) {
+        foreach (System.Range token in text.SplitAny(s_blanks)) {
             if (text[token].IsEmpty)
                 continue;
             if (!T.TryParse(text[token], NumberStyles.Float, CultureInfo.InvariantCulture, out T value))
@@ -480,7 +480,7 @@ public sealed partial class LutFormat {
                     continue;
                 }
                 values.RemoveRange(start, values.Count - start);
-                int split = line.IndexOfAny(Blanks) is var at and >= 0 ? at : line.Length;
+                int split = line.IndexOfAny(s_blanks) is var at and >= 0 ? at : line.Length;
                 string word = line[..split].ToString();
                 if ((keywords.IsEmpty ? Some(word) : keywords.Find(known => string.Equals(known, word, StringComparison.OrdinalIgnoreCase))).Filter(key => !stated.ContainsKey(key)).Case is not string key)
                     return Fault.Of(ImagingReason.Malformed, word, number);

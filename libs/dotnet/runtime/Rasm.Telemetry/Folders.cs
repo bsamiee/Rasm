@@ -25,14 +25,14 @@ public sealed partial class UserFolder {
 
     private static UserFolder Rendered(string kind) => new(OutputSetting, root => Path.Join(root, kind), name => Path.Join(Cached(name), kind));
 
-    private readonly string setting;
+    private readonly string _setting;
 
     // --- [PATHS]
 
-    private static readonly Lazy<Seq<string>> Settings = new(static () => toSeq(Items.Select(static folder => folder.setting).Distinct(StringComparer.Ordinal)));
+    private static readonly Lazy<Seq<string>> s_settings = new(static () => toSeq(Items.Select(static folder => folder._setting).Distinct(StringComparer.Ordinal)));
 
     public string Of(IConfiguration settings, string name) =>
-        Optional(settings[setting]).Filter(Path.IsPathFullyQualified).Match(Some: Within, None: () => Fallback(name));
+        Optional(settings[_setting]).Filter(Path.IsPathFullyQualified).Match(Some: Within, None: () => Fallback(name));
 
     [UseDelegateFromConstructor]
     private partial string Within(string root);
@@ -41,7 +41,7 @@ public sealed partial class UserFolder {
     private partial string Fallback(string name);
 
     internal static Seq<SettingRejection> Rejected(IConfiguration settings) =>
-        Settings.Value.Choose(variable =>
+        s_settings.Value.Choose(variable =>
             Optional(settings[variable]).Filter(static text => !Path.IsPathFullyQualified(text)).Map(text => new SettingRejection(variable, text, "a fully qualified folder path")));
 
     // --- [DEFAULTS]

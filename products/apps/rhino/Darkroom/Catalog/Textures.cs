@@ -20,8 +20,8 @@ internal sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Heig
 
 internal sealed record NoiseTexture(
     NoiseSource Noise, FieldPlacement Placement, float Warp, NoiseBasis WarpBasis, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<NoiseTexture> {
-    private static readonly Octaves VoronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
-    private static readonly Polynomial Smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
+    private static readonly Octaves s_voronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
+    private static readonly Polynomial s_smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
 
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
@@ -42,11 +42,11 @@ internal sealed record NoiseTexture(
     };
 
     public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with {
-        Noise = TurbulentNoise.Noise with { Basis = new NoiseBasis.Voronoi(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, VoronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f)) },
+        Noise = TurbulentNoise.Noise with { Basis = new NoiseBasis.Voronoi(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, s_voronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f)) },
     };
 
     public static NoiseTexture Sparkle { get; } = VoronoiNoise with {
-        Noise = VoronoiNoise.Noise with { Basis = new NoiseBasis.Voronoi(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, VoronoiOctaves, VoronoiFeature.F1, 1f, 1f, 1f)) },
+        Noise = VoronoiNoise.Noise with { Basis = new NoiseBasis.Voronoi(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, s_voronoiOctaves, VoronoiFeature.F1, 1f, 1f, 1f)) },
     };
 
     public static NoiseTexture VoronoiCells { get; } = Default with {
@@ -79,7 +79,7 @@ internal sealed record NoiseTexture(
         var (cover, tint) => Default with {
             Noise = NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2.48f, 0f, 12.4f), 7.25f, Fractal.Fbm, 0f, 1f)), Evolution = 0.15f },
             Warp = 0.0566f,
-            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)Smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
+            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)s_smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
             Layer = GeneratedLayer.Added,
         },
     };

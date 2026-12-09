@@ -7,22 +7,22 @@ namespace Rasm.Rhino.Viewport;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class ZBuffer {
-    private readonly ZBufferCapture capture;
-    private readonly Rectangle frame;
+    private readonly ZBufferCapture _capture;
+    private readonly Rectangle _frame;
 
-    private ZBuffer(ZBufferCapture capture, Rectangle frame) => (this.capture, this.frame) = (capture, frame);
+    private ZBuffer(ZBufferCapture capture, Rectangle frame) => (this._capture, this._frame) = (capture, frame);
 
     public IO<Option<(int Hits, float Near, float Far)>> Range =>
-        IO.lift(() => capture.HitCount() switch {
-            > 0 and var hits => Some((Hits: hits, Near: capture.MinZ(), Far: capture.MaxZ())),
+        IO.lift(() => _capture.HitCount() switch {
+            > 0 and var hits => Some((Hits: hits, Near: _capture.MinZ(), Far: _capture.MaxZ())),
             _ => None,
         });
 
-    public IO<Bitmap> Grayscale => Products.Of(capture.GrayscaleDib);
+    public IO<Bitmap> Grayscale => Products.Of(_capture.GrayscaleDib);
 
     public IO<Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)>> Samples(Seq<System.Drawing.Point> pixels) =>
-        IO.lift(() => Products.Each(pixels, (pixel, index) => Fault.Unless(frame.Contains(pixel), RhinoReason.OutOfRange, pixel, index))
-            .Map(_ => pixels.Map(pixel => (Pixel: pixel, Depth: capture.ZValueAt(pixel.X, pixel.Y), World: capture.WorldPointAt(pixel.X, pixel.Y))).Strict()));
+        IO.lift(() => Products.Each(pixels, (pixel, index) => Fault.Unless(_frame.Contains(pixel), RhinoReason.OutOfRange, pixel, index))
+            .Map(_ => pixels.Map(pixel => (Pixel: pixel, Depth: _capture.ZValueAt(pixel.X, pixel.Y), World: _capture.WorldPointAt(pixel.X, pixel.Y))).Strict()));
 
     public static IO<TValue> Capture<TValue>(RhinoViewport viewport, Action<ZBufferCapture> setup, Func<ZBuffer, IO<TValue>> body) =>
         (from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))

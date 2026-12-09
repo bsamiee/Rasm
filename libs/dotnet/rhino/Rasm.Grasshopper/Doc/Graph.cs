@@ -27,14 +27,14 @@ public sealed class WireGraph {
 
     // --- [CONSTRUCTION]
 
-    private readonly IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components;
-    private readonly HashMap<Guid, string> labels;
+    private readonly IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> _components;
+    private readonly HashMap<Guid, string> _labels;
 
     private WireGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> graph, HashMap<Guid, string> labels) {
         Graph = graph;
-        this.labels = labels;
-        components = graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
-        Ranks = Ranked(components);
+        this._labels = labels;
+        _components = graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
+        Ranks = Ranked(_components);
 
         static HashMap<Guid, int> Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> dag)
             where TVertex : IVertexSet<Guid> where TEdge : IEdge<TVertex> {
@@ -68,13 +68,13 @@ public sealed class WireGraph {
     // --- [QUERIES]
 
     public Seq<Seq<Guid>> Cycles() =>
-        toSeq(components.Vertices)
+        toSeq(_components.Vertices)
             .Filter(static component => component.EdgeCount > 0)
             .Map(static component => toSeq(component.Vertices).Strict())
             .Strict();
 
     public Seq<SEquatableEdge<Guid>> Redundant() =>
-        toSeq(components.Edges.Except(components.ComputeTransitiveReduction().Edges))
+        toSeq(_components.Edges.Except(_components.ComputeTransitiveReduction().Edges))
             .Bind(static edge => toSeq(edge.Edges))
             .Strict();
 
@@ -86,16 +86,16 @@ public sealed class WireGraph {
     public string Dot() =>
         Graph.ToGraphviz(algorithm => {
             algorithm.GraphFormat.RankDirection = GraphvizRankDirection.LR;
-            algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = labels[args.Vertex];
+            algorithm.FormatVertex += (_, args) => args.VertexFormat.Label = _labels[args.Vertex];
         });
 
     // --- [LAYERS]
 
     public Seq<Seq<Guid>> Layers() {
-        if (components.IsEdgesEmpty)
+        if (_components.IsEdgesEmpty)
             return Graph.IsVerticesEmpty ? [] : Seq(toSeq(Graph.Vertices));
         HashMap<Guid, int> order = toHashMap(Graph.Vertices.Select(static (vertex, index) => (vertex, index)));
-        return Ordered(components);
+        return Ordered(_components);
 
         Seq<Seq<Guid>> Ordered<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
             where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {

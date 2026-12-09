@@ -10,7 +10,7 @@ namespace MsbuildAnalyzer.Tests;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class TempWorkspace : IDisposable {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("nx-dotnet-");
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("nx-dotnet-");
 
     // --- [FILES]
 
@@ -25,31 +25,31 @@ public sealed class TempWorkspace : IDisposable {
         """;
 
     public TempWorkspace Write(string path, string text) {
-        FileInfo file = new(Path.Combine(root.FullName, path));
+        FileInfo file = new(Path.Combine(_root.FullName, path));
         file.Directory?.Create();
         File.WriteAllText(file.FullName, text);
         return this;
     }
 
-    public string Located(string path) => Path.Combine(root.FullName, path);
+    public string Located(string path) => Path.Combine(_root.FullName, path);
 
     public string Read(string path) => File.ReadAllText(Located(path));
 
     // --- [ANALYSIS]
 
-    internal Report Analyze(params ReadOnlySpan<string> files) => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(Run(string.Join('\n', files), root.FullName), Program.Json));
+    internal Report Analyze(params ReadOnlySpan<string> files) => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(Run(string.Join('\n', files), _root.FullName), Program.s_json));
 
     public static string Run(string input, params ReadOnlySpan<string> arguments) =>
         Launched(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments]);
 
     public ImmutableArray<string> Written(params ReadOnlySpan<string> arguments) {
         FrozenSet<string> before = Files().ToFrozenSet(StringComparer.Ordinal);
-        Launched(root.FullName, "", arguments);
+        Launched(_root.FullName, "", arguments);
         return [.. Files().Where(file => !before.Contains(file))];
     }
 
     private string[] Files() =>
-        [.. root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(root.FullName, file.FullName).Replace('\\', '/'))];
+        [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
 
     private static string Launched(string folder, string input, ReadOnlySpan<string> arguments) {
         using Process process = new() { StartInfo = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
@@ -70,21 +70,21 @@ public sealed class TempWorkspace : IDisposable {
 
     // --- [LIFECYCLE]
 
-    public void Dispose() => root.Delete(recursive: true);
+    public void Dispose() => _root.Delete(recursive: true);
 }
 
 public abstract class Analyzed : IDisposable {
-    private readonly Lazy<Report> report;
+    private readonly Lazy<Report> _report;
 
     protected Analyzed(params ReadOnlySpan<(string Path, string Text)> files) {
         foreach ((string path, string text) in files) Workspace.Write(path, text);
         string[] paths = [.. files.ToArray().Select(static file => file.Path)];
-        report = new(() => Workspace.Analyze(paths));
+        _report = new(() => Workspace.Analyze(paths));
     }
 
     protected TempWorkspace Workspace { get; } = new();
 
-    internal Report Report => report.Value;
+    internal Report Report => _report.Value;
 
     internal Node Node(string file) =>
         Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]

@@ -209,13 +209,13 @@ public sealed class QueueTests {
         ChainFrame second = first with { Scene = new ChainScene { Time = Some(Duration.FromSeconds(5)) } };
         PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
 
-        (Option<Duration> Earlier, Option<Duration> Later) = first.Scoped(firstKey => second.Scoped(secondKey =>
+        (Option<Duration> earlier, Option<Duration> later) = first.Scoped(firstKey => second.Scoped(secondKey =>
             from later in ChainFrame.Bound(state with { Frame = Some(secondKey) }, extent)
             from earlier in ChainFrame.Bound(state with { Frame = Some(firstKey) }, extent)
             select (Earlier: earlier.Scene.Time, Later: later.Scene.Time))).Run();
 
-        Assert.Equal(Some(Duration.FromSeconds(2)), Earlier);
-        Assert.Equal(Some(Duration.FromSeconds(5)), Later);
+        Assert.Equal(Some(Duration.FromSeconds(2)), earlier);
+        Assert.Equal(Some(Duration.FromSeconds(5)), later);
     }
 
     [Fact]
