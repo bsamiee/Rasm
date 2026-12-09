@@ -33,6 +33,20 @@ public sealed partial class Tolerances {
             : Fault.Of(RhinoReason.OutOfRange, (absolute, relative, angle));
 }
 
+[ValueObject<Length>(SkipFactoryMethods = true, KeyMemberName = nameof(Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
+public sealed partial class Resolution {
+    public static Fin<Resolution> Validated(Length length) =>
+        Fault.Unless(QuantityValue.IsFinite(length.Value) && length > Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
+
+    public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit) =>
+        new(display is DistanceDisplayMode.Decimal
+            ? Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit)
+            : Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)));
+
+    public int Precision(bool fractional, LengthUnit spaceUnit) =>
+        LanguageExt.List.unfold(0, digits => Of(fractional ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, digits, spaceUnit).Length > Length ? Some((digits, digits + 1)) : None).Count();
+}
+
 [ComplexValueObject(SkipToString = true)]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class UnitsAndTolerances {
@@ -41,7 +55,7 @@ public sealed partial class UnitsAndTolerances {
     public DistanceDisplayMode Display { get; }
     public int Precision { get; }
 
-    public Length Resolution => Quantities.Resolution(Display, Precision, LengthUnit);
+    public Resolution Resolution => Resolution.Of(Display, Precision, LengthUnit);
 
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{LengthUnit.Symbol} {Tolerances} {Display} {Precision}");
 
@@ -104,20 +118,10 @@ public sealed partial class Space {
 public static class Quantities {
     public static QuantityValue Exact(double value) => QuantityValue.FromDoubleRounded(value, 17);
 
-    public static Length From(double value, LengthUnit spaceUnit) => Scaled(Exact(value), spaceUnit);
+    public static Length From(double value, LengthUnit spaceUnit) => From(Exact(value), spaceUnit);
+
+    public static Length From(QuantityValue value, LengthUnit spaceUnit) => Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
 
     public static double As(Length length, LengthUnit spaceUnit) =>
         (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
-
-    public static Length Resolution(DistanceDisplayMode display, int precision, LengthUnit spaceUnit) =>
-        display is DistanceDisplayMode.Decimal
-            ? Scaled(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit)
-            : Length.FromInches(QuantityValue.FromTerms(1, 1L << precision));
-
-    public static int Precision(bool fractional, Length resolution, LengthUnit spaceUnit) =>
-        LanguageExt.List.unfold(0, digits =>
-            Resolution(fractional ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, digits, spaceUnit) > resolution ? Some((digits, digits + 1)) : None).Count();
-
-    private static Length Scaled(QuantityValue value, LengthUnit spaceUnit) =>
-        Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
 }

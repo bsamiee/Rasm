@@ -131,6 +131,7 @@ public static class DimensionStyles {
     public static RowEdit<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics) =>
         Rows.Write<DimensionStyle>(staged =>
             (from advance in Advance(staged)
+             from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
              let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits)
              from paper in use(() => LengthValue.Create(1d, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
              from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
@@ -148,13 +149,13 @@ public static class DimensionStyles {
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
                      (Page(metrics.ExtensionGap), Page(metrics.ExtensionOvershoot), Page(metrics.ReferenceLineLength));
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
-                     Digits(staged.DimensionLengthDisplay, metrics.Resolution, staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber)),
-                     Digits(staged.AlternateDimensionLengthDisplay, metrics.Resolution, staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber)));
+                     Digits(staged.DimensionLengthDisplay, resolution, staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber)),
+                     Digits(staged.AlternateDimensionLengthDisplay, resolution, staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber)));
              })
              select written).Bracket());
 
-    private static int Digits(DimensionStyle.LengthDisplay display, Length resolution, UnitSystem system) =>
-        Quantities.Precision(display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches, resolution, LengthUnit.FromKnownUnitSystem(system));
+    private static int Digits(DimensionStyle.LengthDisplay display, Resolution resolution, UnitSystem system) =>
+        resolution.Precision(display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches, LengthUnit.FromKnownUnitSystem(system));
 
     private static IO<double> Advance(DimensionStyle staged) =>
         (from probe in use(() => staged.Duplicate())

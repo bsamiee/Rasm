@@ -40,7 +40,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
         Spanned(Decades(QuantityValue.FromPowerOfTen(1, -decimals)), static count => count.ToDouble(), format, span);
 
     public static Seq<Graduation> Stations(UnitsAndTolerances units, double span, double interval) =>
-        Number(Quantities.Precision(fractional: false, units.Resolution, units.LengthUnit), span, new ValueFormat.Split(Piece(interval, "+")));
+        Number(units.Resolution.Precision(fractional: false, units.LengthUnit), span, new ValueFormat.Split(Piece(interval, "+")));
 
     // --- [LENGTHS]
 
@@ -52,10 +52,10 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
         units.Display switch {
             DistanceDisplayMode.Decimal => Number(units.Precision, span, s_lengths),
             DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches =>
-                (Least: Quantities.Resolution(DistanceDisplayMode.Fractional, units.Precision, units.LengthUnit).Inches, Foot: Length.FromFeet(1).Inches) switch {
+                (Least: units.Resolution.Length.Inches, Foot: Length.FromFeet(1).Inches) switch {
                     var (least, foot) => Spanned(
                         Enumerable.Range(1, units.Precision).Reverse()
-                            .Select(halving => (Count: Quantities.Resolution(DistanceDisplayMode.Fractional, halving, units.LengthUnit).Inches, Divisions: 2))
+                            .Select(halving => (Count: Resolution.Of(DistanceDisplayMode.Fractional, halving, units.LengthUnit).Length.Inches, Divisions: 2))
                             .Concat(s_inches)
                             .Append((foot, 12))
                             .Select(row => Divided(row, least))

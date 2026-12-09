@@ -14,7 +14,7 @@ internal static class ArchHandles {
 
     public static Widget Of(WidgetState<ArchState> arch) {
         Tolerances tolerances = arch.Tolerances.Tolerances;
-        double resolution = Quantities.As(arch.Tolerances.Resolution, arch.Tolerances.LengthUnit);
+        double resolution = Quantities.As(arch.Tolerances.Resolution.Length, arch.Tolerances.LengthUnit);
         Plane frame = arch.Value.Span.Frame;
         Plane side = arch.Value.Frame.Plane;
         Arch kind = arch.Value.Choice.Type;
