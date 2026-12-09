@@ -67,9 +67,10 @@ Runner choice sets CPU, disk, OS, cost, and what state survives between jobs, sp
 2. Size tool sets to the 14 GB a standard runner guarantees, as a full disk loses the job's logs
 3. Free preinstalled SDKs a job replaces in a background step (`/usr/local/lib/android`, `/usr/share/dotnet`, `/opt/ghc`), with `df -h /` lines
 4. Keep Windows work, tools, and caches on `D:`, and mount a Dev Drive on larger Windows runners, which lack one
-5. Pin Xcode by path (`sudo xcode-select -s /Applications/Xcode_<version>.app`), as an image default moves between releases
-6. Read a paid label from a repository variable (`runs-on: ${{ vars.<NAME> }}`), so a budget stop swaps it with no edit
-7. Choose dated labels (`ubuntu-26.04`) over `-latest`, as a moving image changes a job with no workflow change to review
+5. Select Xcode through `maxim-lobanov/setup-xcode` (`xcode-version: latest`, prereleases included), as an image default moves between releases
+6. Run `xcodebuild -downloadComponent MetalToolchain` where `xcrun metal --version` fails, as images install it for stable Xcode alone
+7. Read a paid label from a repository variable (`runs-on: ${{ vars.<NAME> }}`), so a budget stop swaps it with no edit
+8. Choose dated labels (`ubuntu-26.04`) over `-latest`, as a moving image changes a job with no workflow change to review
 
 Account facts:
 - Concurrency -> 20 jobs and 5 macOS jobs at once on Free, standard and larger macOS sharing the 5
