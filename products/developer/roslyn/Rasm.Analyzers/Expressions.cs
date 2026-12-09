@@ -122,14 +122,12 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
                 SyntaxKind.StringLiteralExpression,
                 SyntaxKind.Utf8StringLiteralExpression,
                 SyntaxKind.InterpolatedStringText);
-            Report<IOperation>(start, [OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
+            Report<IOperation>(start, [OperationKind.Conversion, OperationKind.Invocation], s_rule, (operation, _) =>
                 operation switch {
                     IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: var code } => code,
                     IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, spellings) => Stripped(arguments[0].Value),
                     _ => null,
-                } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } }
-                    ? [Diagnostic.Create(s_rule, operation.Syntax.GetLocation(), operation.Syntax)]
-                    : []);
+                } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } });
         });
     }
 }

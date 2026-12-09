@@ -670,12 +670,10 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
             LanguageExtTypes package = LanguageExtTypes.For(start.Compilation);
             (ImmutableArray<IMethodSymbol> maps, ImmutableArray<IMethodSymbol> flattens) = (package.Methods("Map"), package.Methods("Flatten"));
             if (maps.IsEmpty || flattens.IsEmpty) return;
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], (flatten, _) =>
+            Report<IInvocationOperation>(start, [OperationKind.Invocation], s_rule, (flatten, _) =>
                 Parameterless(flatten) && Among(flatten.TargetMethod, flattens) && Receiver(flatten) is { } receiver && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps)
                 && map.Arguments.Where(argument => argument.Value != Receiver(map)).ToImmutableArray() is { Length: 1 } stepped
-                && stepped[0].Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }
-                    ? [Diagnostic.Create(s_rule, flatten.Syntax.GetLocation(), flatten.Syntax)]
-                    : []);
+                && stepped[0].Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 });
         });
     }
 }
