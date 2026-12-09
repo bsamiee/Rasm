@@ -174,7 +174,7 @@ internal sealed class ScannedAssembly(Assembly assembly) : Assembly {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class FileFormats {
+internal static class FileFormat {
 
     // --- [MEMBERS]
 
@@ -200,7 +200,7 @@ internal static class FileFormats {
 
     private static T Run<TOptions, T>(IterableNE<FileFormat<TOptions>> formats, int index, string path, RhinoDoc doc, TOptions options, T done, T cancelled, T failed) where TOptions : class =>
         Session.Operation(
-            $"{nameof(FileFormat<>)}.{nameof(FileFormat<>.Run)}",
+            $"{nameof(FileFormat)}.{nameof(Run)}",
             (from format in IO.lift(() => Conversions.Required(toSeq(formats).At(index), index))
              from ran in format.Run(path, doc, options)
              select done)
@@ -231,13 +231,13 @@ public static partial class PlugInShell {
 
     public static (PlugInMembers PlugIn, (Func<FileReadOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile, Action<string, string> DisplayOptionsDialog) Formats) Import<TDefinition>(
         FileImportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileReadOptions>> =>
-        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormats.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
-            FileFormats.Members(TDefinition.Definition.Formats, done: true, cancelled: false, failed: false));
+        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
+            FileFormat.Members(TDefinition.Definition.Formats, done: true, cancelled: false, failed: false));
 
     public static (PlugInMembers PlugIn, (Func<FileWriteOptions, FileTypeList> AddFileTypes, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile, Action<string, string> DisplayOptionsDialog) Formats, bool ShouldDisplayOptionsDialog) Export<TDefinition>(
         FileExportPlugIn host, Func<Command, bool> registerCommand, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> getLicense) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> =>
-        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormats.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
-            FileFormats.Members(TDefinition.Definition.Formats, WriteFileResult.Success, WriteFileResult.Cancel, WriteFileResult.Failure),
+        (new PlugInBody(host, typeof(TDefinition), TDefinition.Definition.PlugIn, FileFormat.Dialogs(TDefinition.Definition.Formats), registerCommand, getLicense).Members,
+            FileFormat.Members(TDefinition.Definition.Formats, WriteFileResult.Success, WriteFileResult.Cancel, WriteFileResult.Failure),
             TDefinition.Definition.Formats.Exists(static format => format.Options.IsSome));
 
     // --- [RENDERERS]
