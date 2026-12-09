@@ -9,7 +9,6 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
-#include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -47,36 +46,18 @@ struct Band {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabular, double scale, double spacing, double baseline) -> Line_metrics {
-    ON_TextBox box;
-    ON_SimpleArray<const ON_FontGlyph*> found;
-    const int lines = ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
-    const bool laid = lines > 0 && box.IsSet();
-    const std::span<const ON_FontGlyph* const> glyphs =
-        laid && lines == 1 ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
-    const auto numeral = [](const ON_FontGlyph* glyph) { return glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
-    const auto width = [&tabular, &numeral](const ON_FontGlyph* glyph) { return numeral(glyph) ? tabular.value_or(glyph->GlyphBox().m_advance.i) : glyph->GlyphBox().m_advance.i; };
-    const std::span<const ON_FontGlyph* const> cells =
-        std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || (tabular && std::ranges::any_of(glyphs, numeral))) ? glyphs : std::span<const ON_FontGlyph* const>{};
-    std::vector<double> starts(cells.size());
-    std::transform_exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0, std::plus{}, [scale, &width](const ON_FontGlyph* glyph) { return scale * width(glyph); });
-    const double left = laid ? scale * box.m_bbmin.i : 0.0;
-    const double right = !cells.empty() ? starts.back() + (scale * width(cells.back())) + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
-    return Line_metrics{
-        .line =
-            Line{
-                .text = std::move(text),
-                .positions = std::views::zip(std::views::indices(cells.size()), cells, starts)
-                             | std::views::transform([&](const auto& glyph) {
-                                   const auto& [index, held, start] = glyph;
-                                   return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (0.5 * scale * (width(held) - held->GlyphBox().m_advance.i)), 0.0};
-                               })
-                             | std::ranges::to<std::vector>(),
-                .origin = ON_2dVector{0.0, -baseline},
-            },
-        .min = ON_2dPoint{std::min(left, 0.0), (scale * font.FontMetrics().Descent()) - baseline},
-        .max = ON_2dPoint{right, (scale * font.FontMetrics().Ascent()) - baseline},
-    };
+auto lines_of(std::wstring_view text, std::vector<std::wstring_view> lines) -> std::vector<std::wstring_view> {
+    const auto end = std::ranges::find_if(text, [](wchar_t point) { return ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); });
+    const std::wstring_view after{std::ranges::next(end, 1, text.end()), text.end()};
+    lines.emplace_back(text.begin(), end);
+    return end == text.end()
+               ? std::move(lines)
+               : lines_of(after.substr(!after.empty() && ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(*end), static_cast<ON__UINT32>(after.front())) ? 1U : 0U), std::move(lines));
+}
+
+auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
+    return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
+           * ON_Xform::DiagonalTransformation(1.0, -1.0, 1.0);
 }
 
 auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
@@ -96,65 +77,53 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
     }
 }
 
-auto bands_of(int image, int from, int to, int corner) -> std::array<Band, 3> {
-    const int edge = (image - 1) / 2;
-    const int outer = std::max(0, std::min(corner, (to - from) / 2));
-    return {
-        {
-            {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
-            {.source = edge, .source_size = image - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
-            {.source = image - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
-        },
-    };
-}
-
-auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, int corner) -> void {
-    const std::array<Band, 3> columns = bands_of(bitmap.width, frame.left, frame.right, corner);
-    for (const auto [down, caches] : std::views::zip(bands_of(bitmap.height, frame.top, frame.bottom, corner), bitmap.slices)) {
-        for (const auto [across, cache] : std::views::zip(columns, caches)) {
-            if (down.source_size > 0 && across.source_size > 0 && down.destination_size > 0 && across.destination_size > 0) {
-                const std::size_t offset = (static_cast<std::size_t>(down.source) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * 4U);
-                engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
-                                  across.source_size,
-                                  down.source_size,
-                                  CRhinoDisplayEngine::PixelFormat::BGRA8,
-                                  across.destination,
-                                  down.destination,
-                                  across.destination_size,
-                                  down.destination_size,
-                                  bitmap.row_stride,
-                                  false,
-                                  &cache);
-            }
-        }
-    }
-}
-
 }
 
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, rasm_rhino_style_flags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const double leading = scale * font.FontMetrics().LineSpace();
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U)
-                                      | std::views::transform([&font](ON__UINT32 point) {
-                                            const ON_FontGlyph* const glyph = font.CodePointGlyph(point);
-                                            return glyph == nullptr ? std::nullopt : std::optional{glyph->GlyphBox().m_advance.i};
-                                        })
-                                      | std::views::join
-                                      | std::ranges::to<std::vector>();
-    const std::optional<int> tabular = numerals.empty() || std::ranges::min(numerals) == std::ranges::max(numerals) ? std::nullopt : std::optional{std::ranges::max(numerals)};
-    ON_wString cased = magic_enum::enum_flags_test(flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
-    if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
-        for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
-            cased.Replace(breaking, L"\n");
-        }
-    }
-    const std::wstring_view whole{static_cast<const wchar_t*>(cased), static_cast<std::size_t>(cased.Length())};
+    const auto digits = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U);
+    const std::vector<int> numerals =
+        digits
+        | std::views::transform([&font](ON__UINT32 point) { return borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; }); })
+        | std::views::join
+        | std::ranges::to<std::vector>();
+    const std::optional<int> tabular = std::ranges::adjacent_find(numerals, std::ranges::not_equal_to{}) == numerals.end() ? std::nullopt : std::optional{std::ranges::max(numerals)};
+    const auto numeral = [&digits](const ON_FontGlyph* glyph) { return std::ranges::contains(digits, glyph->CodePoint()); };
+    const auto width = [&tabular, &numeral](const ON_FontGlyph* glyph) { return numeral(glyph) ? tabular.value_or(glyph->GlyphBox().m_advance.i) : glyph->GlyphBox().m_advance.i; };
+    const ON_wString cased = magic_enum::enum_flags_test(flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    const std::wstring_view whole{cased.Array(), cased.UnsignedLength()};
     std::vector<Line_metrics> measured =
-        std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n'))
+        std::views::zip(std::views::iota(0UZ), whole.empty() ? std::vector<std::wstring_view>{} : lines_of(whole, {}))
         | std::views::transform([&](const auto& row) {
               const auto& [index, line] = row;
-              return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, tabular, scale, tracking, static_cast<double>(index) * leading);
+              ON_wString held{line.data(), static_cast<int>(line.size())};
+              ON_TextBox box;
+              ON_SimpleArray<const ON_FontGlyph*> found;
+              const int lines = ON_FontGlyph::GetGlyphList(held.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
+              const bool laid = lines > 0 && box.IsSet();
+              const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(
+                  lines == 1 && laid && found.UnsignedCount() == held.UnsignedLength() && (std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, numeral))) ? found.UnsignedCount() : 0U);
+              std::vector<double> starts(cells.size());
+              std::transform_exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0, std::plus{}, [&](const ON_FontGlyph* glyph) { return (scale * width(glyph)) + tracking; });
+              const double baseline = static_cast<double>(index) * scale * font.FontMetrics().LineSpace();
+              return Line_metrics{
+                  .line =
+                      Line{
+                          .text = std::move(held),
+                          .positions = std::views::zip(cells, starts)
+                                       | std::views::transform([&](const auto& cell) {
+                                             const auto& [glyph, start] = cell;
+                                             return ON_2dPoint{start + (0.5 * scale * (width(glyph) - glyph->GlyphBox().m_advance.i)), 0.0};
+                                         })
+                                       | std::ranges::to<std::vector>(),
+                          .origin = ON_2dVector{0.0, -baseline},
+                      },
+                  .min = ON_2dPoint{laid ? std::min(scale * box.m_bbmin.i, 0.0) : 0.0, (scale * font.FontMetrics().Descent()) - baseline},
+                  .max = ON_2dPoint{!cells.empty() ? starts.back() + (scale * width(cells.back()))
+                                    : laid         ? scale * box.m_bbmax.i
+                                                   : 0.0,
+                                    (scale * font.FontMetrics().Ascent()) - baseline},
+              };
           })
         | std::ranges::to<std::vector>();
     const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const Line_metrics& line) {
@@ -198,8 +167,41 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
         cast.InflateRect(spread, spread);
         return pixels_of(cast);
     }();
+    const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
+        const int edge = (size - 1) / 2;
+        const int outer = std::max(0, std::min(corner, (to - from) / 2));
+        return {
+            {
+                {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
+                {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
+                {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
+            },
+        };
+    };
     image->get().visit(Overloaded{
-        [&](Bitmap& bitmap) { draw_nine_slice(*engine, bitmap, frame, corner); },
+        [&](Bitmap& bitmap) {
+            const std::array<Band, 3> rows = bands(bitmap.height, frame.top, frame.bottom);
+            const std::array<Band, 3> columns = bands(bitmap.width, frame.left, frame.right);
+            for (const auto [cell, cache] : std::views::zip(std::views::indices(rows.size() * columns.size()), bitmap.slices | std::views::join)) {
+                const Band& down = rows[cell / columns.size()];
+                const Band& across = columns[cell % columns.size()];
+                if (down.source_size > 0 && across.source_size > 0 && down.destination_size > 0 && across.destination_size > 0) {
+                    const int first = bitmap.bottom_up ? bitmap.height - down.source - down.source_size : down.source;
+                    engine->DrawBitmap(
+                        std::span{bitmap.pixels}.subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * 4U)).data(),
+                        across.source_size,
+                        down.source_size,
+                        bitmap.format,
+                        across.destination,
+                        down.destination,
+                        across.destination_size,
+                        down.destination_size,
+                        bitmap.row_stride,
+                        bitmap.bottom_up,
+                        &cache);
+                }
+            }
+        },
         [](const Svg&) { __builtin_verbose_trap("rasm-rhino", "shadow image not a bitmap"); },
     });
 }
@@ -211,29 +213,23 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
         return;
     }
     const auto height = static_cast<float>(run.height);
-    const auto placed = [at, angle](ON_2dVector offset) {
-        ON_2dVector screen{offset.x, -offset.y};
-        screen.Rotate(-angle);
-        return at + screen;
-    };
+    const ON_Xform xform = text_xform_of(at, angle);
     for (const Line& line : run.lines) {
         if (line.positions.empty()) {
-            engine->DrawString(line.text.Array(), ink, placed(line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
-        }
-        for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), static_cast<std::size_t>(line.text.Length())}, line.positions)) {
-            const std::array<wchar_t, 2> glyph{character, L'\0'};
             engine->DrawString(
-                glyph.data(), ink, placed(line.origin + ON_2dVector{position}), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
+                line.text.Array(), ink, xform * ON_2dPoint{line.origin}, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
+        }
+        for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), line.text.UnsignedLength()}, line.positions)) {
+            const std::array<wchar_t, 2> glyph{character, L'\0'};
+            engine->DrawString(glyph.data(), ink, xform * (position + line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
         }
     }
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor {
     const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
-    const ON_2dPoint low = run.min - inset;
-    const ON_2dPoint high = run.max + inset;
-    ON_BoundingBox box{ON_3dPoint{at.x + low.x, at.y - high.y, 0.0}, ON_3dPoint{at.x + high.x, at.y - low.y, 0.0}};
-    box.Transform(ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}));
+    ON_BoundingBox box{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
+    box.Transform(text_xform_of(at, angle));
     return {.at = at, .angle = angle, .box = box};
 }
 
