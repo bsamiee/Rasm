@@ -567,6 +567,22 @@ internal static class ShaderCalls {
                         [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
                 },
             },
+            particles: static (extent, particles) => Particled(particles, extent),
+            filmDamage: static (extent, damage) => Kernel(
+                new PixelKernel<Damage_marks>(new Damage_marks {
+                    specks = Spotted(damage.Specks), dirt = Spotted(damage.Dirt), blotches = Spotted(damage.Blotches), scratches = ParameterMaps.Map(damage.Scratches),
+                    scratch_count = damage.ScratchCount, scratch_width = damage.ScratchWidth, scratch_drift = damage.ScratchDrift, hairs = ParameterMaps.Map(damage.Hairs),
+                    hair_share = damage.HairCount * damage.HairLength * damage.HairLength / ((float)extent.Width * extent.Height), hair_width = damage.HairWidth, hair_length = damage.HairLength,
+                    hair_curl = damage.HairCurl, hair_drift = damage.HairDrift, strand_octaves = NoiseBasis.Perlin.Default.Noise.Octaves.Parameters,
+                    site_octaves = NoiseBasis.Perlin.Plain.Noise.Octaves.Parameters, site_exponent = NoiseBasis.Voronoi.Default.Noise.Exponent,
+                    site_randomness = NoiseBasis.Voronoi.Default.Noise.Randomness,
+                }) { Tables = [s_quadrature] },
+                [damage.Input]),
+            flicker: static (_, flicker) => Kernel(
+                new PixelKernel<Flicker_gain>(new Flicker_gain {
+                    depth = flicker.Depth, position = flicker.Position, octaves = NoiseBasis.Perlin.Default.Noise.Octaves.Parameters, seed = flicker.Seed.Parameters,
+                }),
+                [flicker.Input]),
             rampGradient: static (_, gradient) => Kernel(
                 new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, None)),
             stripes: static (_, stripes) => Kernel(
@@ -596,6 +612,40 @@ internal static class ShaderCalls {
                 Taps = sync.JitterTaps.Length, Tables = [PixelTable.Row([.. sync.JitterTaps.Select(static tap => new Vector4((float)tap, 0f, 0f, 0f))])],
             }, []));
 
+    private static Work.Kernel Particled(ProceduralField.Particles particles, PixelExtent extent) {
+        Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> lattices = particles.Lattices(extent);
+        PixelTable lattice = PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan());
+        PixelExtent motes = PixelExtent.Validated(
+            int.CreateSaturating(lattices.Fold(0d, static (width, held) => width + ((double)held.Window.Z * held.Window.W))), ((extent.Height - 1) / ProceduralField.Particles.Band) + 1).ThrowIfFail();
+        Particle_parameters parameters = new() {
+            wind = particles.Wind.Parameters, glint = s_glint, cells = Celled(particles.Cells), iris = particles.Aperture.Parameters, seed = particles.Seed.Parameters,
+            velocity = particles.Velocity, time = (float)particles.Time, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
+            turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
+            incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
+            band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
+        };
+        return Kernel(
+            new PixelKernel<Particle_layer>(new Particle_layer { particles = parameters }) {
+                Taps = (long)motes.Width * (particles.Nodes.Count + 1), Tables = [lattice, PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))]), s_quadrature],
+            },
+            [
+                new PixelPass.Sorted(
+                    new PixelPass.Kernel(
+                        new PixelKernel<Dust_field>(new Dust_field { particles = parameters, width = (uint)extent.Width, height = (uint)extent.Height }) { Taps = lattices.Count, Tables = [lattice] }, [],
+                        motes),
+                    s_descending),
+                Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
+            ]);
+    }
+
+    private static Spot_parameters Spotted(SpotMarks spots) => new() { mark = ParameterMaps.Map(spots.Mark), cells = Celled(spots.Cells) };
+
+    private static Cell_parameters Celled(PointCells cells) =>
+        new() {
+            spacing = cells.Spacing, density = cells.Density, size = cells.Size, variation = cells.Variation, spread = cells.Spread, softness = cells.Softness, randomness = PointCells.Randomness,
+            largest = PointCells.Largest, disc = s_disc,
+        };
+
     // --- [TABLES]
 
     private static readonly ConditionalWeakTable<ColorRamp, PixelPass> s_ramps = [];
@@ -603,6 +653,9 @@ internal static class ShaderCalls {
     private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly PixelTable s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
+    private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
+    private static readonly rasm_metal_iris_parameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
     private static readonly rasm_metal_noise_source_parameters s_glint =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters;
     private static readonly rasm_metal_noise_source_parameters s_shapeGate =

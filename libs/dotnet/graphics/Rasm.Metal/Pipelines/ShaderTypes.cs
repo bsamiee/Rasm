@@ -354,6 +354,8 @@ internal static partial class ParameterMaps {
 
     internal static partial Bright_pass_parameters Map(PositionalOperation.BrightPass source);
 
+    internal static partial Mark_parameters Map(FilmMark source);
+
     [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
     internal static partial Bolt_path Map(ProceduralField.Bolt source);
 
