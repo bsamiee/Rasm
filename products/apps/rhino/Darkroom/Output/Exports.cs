@@ -139,8 +139,8 @@ internal static class Exports {
                 OptionSpec.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
             ],
         }))
-        let pass = chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed)
-        from frame in PassEncoder.Rendered(pass, extent)
+        let lighting = chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting)
+        from frame in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(lighting, chosen.Seed)), extent)
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 

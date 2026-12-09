@@ -477,6 +477,12 @@ internal static class ShaderCalls {
         generated.Field.Switch(
             depthMeters: static depth => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
             unitNormals: static normals => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
+            referenceScene: static scene => scene.Highlights switch {
+                var highlights => Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting) with { highlights = (uint)highlights.Count }) {
+                    Taps = 1L + (2L * highlights.Count),
+                    Tables = [PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])],
+                }, []),
+            },
             normals: static normals => new Work.Kernel(Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals))),
             tiled: static tiled => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
                 tile = bind(new TextureBinding.Pass(tiled.Tile)), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag, seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new rasm_metal_seed_parameters()),

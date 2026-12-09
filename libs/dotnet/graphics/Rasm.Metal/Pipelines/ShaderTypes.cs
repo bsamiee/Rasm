@@ -338,6 +338,9 @@ internal static partial class ParameterMaps {
 
     internal static partial Bright_pass_parameters Map(PositionalOperation.BrightPass source);
 
+    [MapperIgnoreTarget(nameof(Reference_scene.highlights), Justification = "Counted from ProceduralField.ReferenceScene in ShaderCalls")]
+    internal static partial Reference_scene Map(ReferenceLighting source);
+
     [MapProperty(nameof(PositionalOperation.Snow.HumPhase), nameof(Snow_parameters.hum_phase))]
     internal static partial Snow_parameters Map(PositionalOperation.Snow source);
 

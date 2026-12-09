@@ -1,7 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
-using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 
 namespace Darkroom.Output;
 
@@ -23,30 +23,6 @@ internal sealed partial class Gel {
     public static readonly Gel Teal = new(new Vector3(0.2f, 0.72f, 0.72f));
 
     public Vector3 Color { get; }
-}
-
-internal sealed record Highlight(Vector2 Center, float Sharpness, float Intensity, Vector3 Color);
-
-internal sealed record ReferenceLighting {
-    public float Level { get; init; } = 0.08f;
-    public Vector2 Gradient { get; init; }
-    public Vector3 Tint { get; init; } = Vector3.One;
-    public Seq<Highlight> Highlights { get; init; }
-    public float Rim { get; init; }
-    public float Vignette { get; init; }
-    public float Blinds { get; init; }
-    public int Dapples { get; init; }
-
-    public PixelPass Pass(PixelExtent extent, int seed) {
-        Xoshiro256StarStar random = new(seed, threadSafe: false);
-        Seq<Highlight> highlights = Highlights + toSeq(Range(0, Dapples)).Map(_ => new Highlight(
-            new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict();
-        PixelTable table = PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero]);
-        Reference_scene parameters = new() {
-            tint = Tint, level = Level, gradient = Gradient, rim = Rim, vignette = Vignette, blinds = Blinds, highlights = (uint)highlights.Count,
-        };
-        return new PixelPass.Kernel(new PixelKernel<Reference_scene>(parameters) { Taps = 1L + (2L * parameters.highlights), Tables = [table] }, [], extent);
-    }
 }
 
 [SmartEnum<string>]

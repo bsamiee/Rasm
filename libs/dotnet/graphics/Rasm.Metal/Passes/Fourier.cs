@@ -106,6 +106,7 @@ internal static class Fourier {
         pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
             depthMeters: static (_, depth) => Unsupported(depth),
             unitNormals: static (_, normals) => Unsupported(normals),
+            referenceScene: static (_, scene) => Unsupported(scene),
             normals: static (_, normals) => Unsupported(normals),
             tiled: static (_, tiled) => Unsupported(tiled),
             spectral: static (state, spectral) => Speckled(state.Scope, spectral, state.Extent, state.Destination),

@@ -20,6 +20,19 @@ public sealed partial class LightingKey {
     internal bool Holds(MeasuredValue.Lighting measured) => measured.MeanLuminance >= _minimumMean && measured.Ratio <= _maximumRatio && measured.Split <= _maximumSplit;
 }
 
+public sealed record Highlight(Vector2 Center, float Sharpness, float Intensity, Vector3 Color);
+
+public sealed record ReferenceLighting {
+    public float Level { get; init; } = 0.08f;
+    public Vector2 Gradient { get; init; }
+    public Vector3 Tint { get; init; } = Vector3.One;
+    public Seq<Highlight> Highlights { get; init; }
+    public float Rim { get; init; }
+    public float Vignette { get; init; }
+    public float Blinds { get; init; }
+    public int Dapples { get; init; }
+}
+
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
     public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working) =>
         toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
