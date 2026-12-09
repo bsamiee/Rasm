@@ -775,7 +775,7 @@ url = "https://github.com/DopplerHQ/cli/releases/download/3.77.1/doppler_3.77.1_
 url_api = "https://api.github.com/repos/DopplerHQ/cli/releases/assets/666340960"
 
 [[tools.dotnet]]
-version = "11.0.100"
+version = "11.0.101"
 backend = "core:dotnet"
 specifiers = ["latest"]
 
