@@ -35,12 +35,6 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
                 from delivered in unless(repeat, deliver(args)).As()
                 select unit)
             select attached);
-
-    public HostEvent<Seq<TArgs>> Debounced(Duration quiet, TimeProvider clock) =>
-        new(Label, deliver =>
-            from debouncer in use(() => new Debouncer<TArgs>(clock, quiet, deliver))
-            from attached in Attach(debouncer.Post)
-            select attached);
 }
 
 public sealed record DocumentEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit>> Attach, Func<TArgs, Option<uint>> Serial)
@@ -217,45 +211,7 @@ public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args
 
 internal sealed record EventRow<TEvent>(Type Case, Func<Func<TEvent, IO<Unit>>, IO<Unit>> Attach);
 
-internal sealed record Pending<T>(long Since, Seq<T> Changes);
-
 // --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class Debouncer<T> : IDisposable {
-
-    // --- [STATE]
-
-    private readonly Ref<Option<Pending<T>>> _held = Ref(Option<Pending<T>>.None);
-    private readonly TimeProvider _clock;
-    private readonly TimeSpan _quiet;
-    private readonly ITimer _timer;
-
-    public Debouncer(TimeProvider clock, Duration quiet, Func<Seq<T>, IO<Unit>> deliver) =>
-        (_clock, _quiet, _timer) = (clock, quiet.ToTimeSpan(), clock.CreateTimer(_ => Session.Run(Tick(deliver)), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
-
-    // --- [POSTING]
-
-    public IO<Unit> Post(T change) =>
-        from since in IO.lift(_clock.GetTimestamp)
-        from posted in atomicIO(() => _held.Swap(pending => Some(new Pending<T>(since, pending.ToSeq().Bind(static batch => batch.Changes).Add(change)))))
-        from armed in IO.lift(() => _timer.Change(_quiet, Timeout.InfiniteTimeSpan))
-        select unit;
-
-    public void Dispose() => _timer.Dispose();
-
-    private IO<Unit> Tick(Func<Seq<T>, IO<Unit>> deliver) =>
-        from now in IO.lift(_clock.GetTimestamp)
-        from prior in atomicIO(() => {
-            Option<Pending<T>> pending = _held.Value;
-            _held.Value = pending.Filter(batch => _clock.GetElapsedTime(batch.Since, now) < _quiet);
-            return pending;
-        })
-        from fired in prior.Traverse(batch => _clock.GetElapsedTime(batch.Since, now) switch {
-            var elapsed when elapsed >= _quiet => deliver(batch.Changes),
-            var elapsed => IO.lift(() => _timer.Change(_quiet - elapsed, Timeout.InfiniteTimeSpan)).Map(unit),
-        }).As()
-        select unit;
-}
 
 internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
     protected override void OnMouseMove(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Move, e));
