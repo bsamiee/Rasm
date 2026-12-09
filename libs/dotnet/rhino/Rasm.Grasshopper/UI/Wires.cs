@@ -91,13 +91,11 @@ public sealed class StraightRoute : IWireRoute {
 }
 
 public sealed class OrthogonalRoute : IWireRoute {
-    private const float Slope = 0.01f;
-
     public static Polyline Route(PointF source, PointF target) => Route(source, target, stub: 60f, flat: 3f);
 
     public static Polyline Route(PointF source, PointF target, float stub, float flat) =>
         [.. ((target.X >= source.X, Math.Abs(target.Y - source.Y)) switch {
-            (true, var rise) when rise < flat || rise < Slope * (target.X - source.X) => Seq(source, target),
+            (true, var rise) when rise < flat || rise < 0.01f * (target.X - source.X) => Seq(source, target),
             (true, _) => ((source.X + target.X) / 2f) switch {
                 var middle => Seq(source, new PointF(middle, source.Y), new PointF(middle, target.Y), target),
             },

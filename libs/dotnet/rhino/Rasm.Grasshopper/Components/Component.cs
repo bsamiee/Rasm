@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Animation;
 using Grasshopper2.Components;
@@ -40,8 +41,12 @@ public interface IComponentDefinition<TSelf> where TSelf : Component<TSelf>, ICo
 
 public sealed record Modularity(string Category, Color Colour, bool Hidden);
 
-internal sealed record PortSide(
-    string VisibleKey, Seq<IParameter> Saved, Func<ModularList> Parameters, Action<IParameter, Requirement, Option<Modularity>> Add, Action<IParameter> Remove, Func<IParameter, int> IndexOf);
+internal sealed record PortSide(Seq<IParameter> Saved, Func<ModularList> Parameters, Action<IParameter, Requirement, Option<Modularity>> Add, Action<IParameter> Remove, Func<IParameter, int> IndexOf) {
+    public string VisibleKey => IoKey(Parameters());
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IoKey")]
+    private static extern string IoKey(ModularList list);
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -160,7 +165,6 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         ModularInputAdder input = new(new InputAdder(owner));
         ModularOutputAdder output = new(new OutputAdder(owner));
         _inputs = new PortSide(
-            "InputVisibleList",
             toSeq(owner.Parameters.Inputs).Strict(),
             () => owner.ModularInputs,
             (parameter, requirement, modularity) => modularity.Match(
@@ -172,7 +176,6 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
             parameter => owner.Parameters.RemoveInput(parameter, undo: null),
             owner.Parameters.IndexOfInput);
         _outputs = new PortSide(
-            "OutputVisibleList",
             toSeq(owner.Parameters.Outputs).Strict(),
             () => owner.ModularOutputs,
             (parameter, _, modularity) => modularity.Match(
