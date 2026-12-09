@@ -404,15 +404,15 @@ auto check_images(const Pool<Image>& images, Rows rows) -> std::expected<Rows, R
 
 // --- [POOLS]
 
-template <typename Element>
-auto pool_of(const rasm_rhino_display_list& list [[clang::lifetimebound]], rasm_rhino_display_pool pool) noexcept -> std::expected<std::span<const Element>, Refusal> {
-    const rasm_rhino_span& span = list.pools[pool];
+template <rasm_rhino_display_pool Pool, typename Element>
+auto pool_of(const rasm_rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, Refusal> {
+    const rasm_rhino_span& span = list.pools[Pool];
     return elements_of(static_cast<const Element*>(span.data), span.count);
 }
 
 template <rasm_rhino_display_pool Pool, auto Column, typename Value = std::ranges::range_value_t<decltype(std::declval<const Rows&>().*Column)>, typename Element = Value>
 auto copy(const rasm_rhino_display_list& list, Rows& rows) -> std::expected<void, Refusal> {
-    return pool_of<Element>(list, Pool).transform([&rows](std::span<const Element> elements) {
+    return pool_of<Pool, Element>(list).transform([&rows](std::span<const Element> elements) {
         rows.*Column = elements | std::views::transform([](const Element& element) { return std::bit_cast<Value>(element); }) | std::ranges::to<std::vector>();
     });
 }
@@ -472,7 +472,7 @@ auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::share
 }
 
 auto adopt_geometries(Rows rows, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
-    return pool_of<const void*>(list, rasm_rhino_display_pool_geometries)
+    return pool_of<rasm_rhino_display_pool_geometries, const void*>(list)
         .and_then([prior](std::span<const void* const> pointers) {
             return decode_each(std::views::indices(pointers.size()), [prior, pointers](std::size_t index) {
                 return pointers[index] != nullptr                  ? adopt(*static_cast<const ON_Geometry*>(pointers[index]), std::type_identity<Geometry>{})
@@ -547,9 +547,9 @@ auto font_of(const Rows& rows, const rasm_rhino_font& font) -> std::expected<std
 }
 
 auto decode_text(Rows rows, const rasm_rhino_display_list& list) -> std::expected<Rows, Refusal> {
-    return pool_of<rasm_rhino_font>(list, rasm_rhino_display_pool_fonts)
+    return pool_of<rasm_rhino_display_pool_fonts, rasm_rhino_font>(list)
         .and_then([&rows, &list](std::span<const rasm_rhino_font> fonts) {
-            return pool_of<std::uint16_t>(list, rasm_rhino_display_pool_characters)
+            return pool_of<rasm_rhino_display_pool_characters, std::uint16_t>(list)
                 .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
                 .and_then([&rows, fonts](std::flat_map<std::uint64_t, ON_wString> strings) {
                     rows.strings = std::move(strings);
