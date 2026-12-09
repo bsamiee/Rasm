@@ -53,7 +53,7 @@ internal static partial class Catalog {
         Project Load(string path, ImmutableDictionary<string, string> properties) =>
             Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context });
         Seq<(ProjectElement Element, string Written, string Id, Option<Consumer> Consumer)> read =
-            from project in Workspace.SolutionProjects(solution)
+            from project in Workspace.SolutionProjects(SolutionFile.Parse(solution))
             let outer = Load(project, Workspace.Defaults)
             let locked = Locked(outer)
             from evaluated in toSeq(outer.GetPropertyValue("TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) switch {

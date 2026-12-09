@@ -143,10 +143,7 @@ internal static partial class Workspace {
             [.. reads.Read.Order(StringComparer.OrdinalIgnoreCase)]);
     }
 
-    public static Seq<string> SolutionProjects(string solution) =>
-        SolutionProjects(SolutionFile.Parse(solution));
-
-    private static Seq<string> SolutionProjects(SolutionFile solution) =>
+    public static Seq<string> SolutionProjects(SolutionFile solution) =>
         toSeq(solution.ProjectsInOrder).Filter(static project => project.ProjectType is SolutionProjectType.KnownToBeMSBuildFormat).Map(static project => project.AbsolutePath);
 
     private static Fin<Solution> ReadSolution(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection) {
