@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rhino;
 using Rhino.DocObjects;
@@ -134,10 +133,7 @@ public static class Rows {
         new(new Step<T>(row => IO.lift(() => {
             write(row, value);
             return row;
-        }), (member, line)), Some<Func<T, bool>>(row => (read(row), value) switch {
-            (Color held, Color wanted) => Conversions.Same(held, wanted),
-            var (held, wanted) => EqualityComparer<TValue>.Default.Equals(held, wanted),
-        }));
+        }), (member, line)), Some<Func<T, bool>>(row => Conversions.Same(read(row), value)));
 
     public static RowEdit<T> Write<T>(Func<T, IO<Unit>> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
         new(new Step<T>(row => write(row).Map(_ => row), (member, line)), None);

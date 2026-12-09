@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Drawing;
 using System.Text.Json;
 using LanguageExt.ClassInstances;
 using Rasm.Rhino.Viewport;
@@ -14,9 +12,6 @@ namespace Rasm.Rhino.Persistence;
 public sealed class Preference<T> {
 
     // --- [STATE]
-
-    private static readonly Func<T, T, bool> s_same =
-        typeof(T) == typeof(Color) ? (Func<T, T, bool>)(object)new Func<Color, Color, bool>(Conversions.Same) : EqualityComparer<T>.Default.Equals;
 
     private readonly Func<T, IO<Unit>> _write;
     private readonly Option<HostEvent<Unit>> _signal;
@@ -45,7 +40,7 @@ public sealed class Preference<T> {
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Attach(_ => Read.Bind(react));
 
     private IO<Unit> Replaced(T prior, T value) =>
-        unless(s_same(prior, value), _write(value) >> when(_signal.IsNone, IO.lift(() => Written?.Invoke(this, EventArgs.Empty))).As()).As();
+        unless(Conversions.Same(prior, value), _write(value) >> when(_signal.IsNone, IO.lift(() => Written?.Invoke(this, EventArgs.Empty))).As()).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

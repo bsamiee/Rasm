@@ -81,22 +81,16 @@ internal sealed class TypeConverterJson<T> : JsonConverter<T> {
 }
 
 internal sealed class LanguageExtConverterFactory : JsonConverterFactory {
-    private static readonly FrozenDictionary<Type, MethodInfo> s_converters = new Dictionary<Type, MethodInfo> {
-        [typeof(Option<>)] = new Func<JsonConverter>(OptionOf<Unit>).Method.GetGenericMethodDefinition(),
-        [typeof(Lst<>)] = new Func<JsonConverter>(LstOf<Unit>).Method.GetGenericMethodDefinition(),
-        [typeof(HashMap<,>)] = new Func<JsonConverter>(HashMapOf<Unit, Unit>).Method.GetGenericMethodDefinition(),
+    private static readonly FrozenDictionary<Type, Type> s_converters = new Dictionary<Type, Type> {
+        [typeof(Option<>)] = typeof(OptionJson<>),
+        [typeof(Lst<>)] = typeof(LstJson<>),
+        [typeof(HashMap<,>)] = typeof(HashMapJson<,>),
     }.ToFrozenDictionary();
 
     public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && s_converters.ContainsKey(typeToConvert.GetGenericTypeDefinition());
 
     public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
-        (JsonConverter?)s_converters[typeToConvert.GetGenericTypeDefinition()].MakeGenericMethod(typeToConvert.GetGenericArguments()).Invoke(obj: null, parameters: null);
-
-    private static OptionJson<T> OptionOf<T>() => new();
-
-    private static LstJson<T> LstOf<T>() => new();
-
-    private static HashMapJson<TKey, TValue> HashMapOf<TKey, TValue>() where TKey : notnull => new();
+        (JsonConverter?)Activator.CreateInstance(s_converters[typeToConvert.GetGenericTypeDefinition()].MakeGenericType(typeToConvert.GetGenericArguments()));
 }
 
 internal sealed class OptionJson<T> : JsonConverter<Option<T>> {

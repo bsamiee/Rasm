@@ -75,7 +75,7 @@ public sealed record ArchiveGraph(ArrayBidirectionalGraph<ComponentIdentity, Com
         };
 
     public HashMap<RelationKind, int> Coverage =>
-        toHashMap(Components.Edges.CountBy(static edge => edge.Kind).Select(static count => (count.Key, count.Value)));
+        LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
 }
 
 public sealed record ObjectFinding(Guid Id, Option<string> Log);

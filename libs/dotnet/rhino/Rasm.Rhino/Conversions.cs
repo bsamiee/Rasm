@@ -109,7 +109,8 @@ public static class Conversions {
     public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
         string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));
 
-    public static bool Same(Color held, Color wanted) => held.ToArgb() == wanted.ToArgb();
+    public static bool Same<T>(T held, T wanted) =>
+        (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
 
     // --- [HOOKS]
 
