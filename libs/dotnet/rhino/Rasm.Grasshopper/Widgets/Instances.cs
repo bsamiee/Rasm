@@ -16,9 +16,11 @@ using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Doc;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Persistence;
 using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.Widgets;
 using Rhino;
+using Wacton.Unicolour;
 using WidgetAddress = (int Twig, int Item);
 
 namespace Rasm.Grasshopper.Widgets;
@@ -193,7 +195,27 @@ internal sealed class WidgetInstances<TState>(
     private Seq<DeclaredProperty<TState>> Declarations(TState state, UnitsAndTolerances tolerances) => s_declare((state, tolerances, definition));
 
     private IO<Instance<TState>> Presented(Instance<TState> row, UnitsAndTolerances tolerances) =>
-        IO.lift(() => row with { Presence = Presences.Of(owner, inputs, Declarations(row.State, tolerances), presence(row.State), row.Tint) });
+        IO.lift(() => (Guises: owner.Document?.Display.Guises ?? Defaults.UserDefault, Stated: presence(row.State)) switch {
+            var (guises, stated) => row with {
+                Presence = stated with {
+                    Visible = stated.Visible
+                        && owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
+                        && (display.DrawWires || display.DrawMeshes)
+                        && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible),
+                    Locked = stated.Locked + Declarations(row.State, tolerances)
+                        .Map(static (property, position) => (Property: property, Position: position))
+                        .Filter(bound => inputs.Exists(port => port.Driven && bound.Property
+                            .Set(bound.Property.State, bound.Property.Measure.Components.Map((component, at) => bound.Property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
+                            .Match(Succ: next => !port.Same(bound.Property.State, next), Fail: static _ => false)))
+                        .Map(static bound => bound.Position),
+                    StyleSheet = Tinted((row.Tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
+                        .Combine(stated.StyleSheet)
+                        .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty),
+                },
+            },
+        });
+
+    private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 
     // --- [KNOBS]
 
@@ -289,7 +311,17 @@ internal sealed class WidgetInstances<TState>(
         from document in IO.lift(Conversions.Required(owner.Document, subject: owner.Nomen.Name))
         from kept in Products.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
         from cleared in Products.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
-        from dressed in Presences.Changes(owner, document).Attach(_ => Dressed)
+        from dressed in Subscriptions.Merged(
+                Subscriptions.Inline<ObjectEventArgs>(h => owner.SelectedChanged += h, h => owner.SelectedChanged -= h).Signal,
+                Subscriptions.Inline<ObjectEventArgs>(h => owner.ActivityChanged += h, h => owner.ActivityChanged -= h).Signal,
+                Subscriptions.Inline<ObjectEventArgs>(h => owner.DisplayChanged += h, h => owner.DisplayChanged -= h).Signal,
+                Subscriptions.Inline<DocumentStateEventArgs>(h => document.StateChanged += h, h => document.StateChanged -= h).Signal,
+                Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)
+                    .DistinctUntilChanged(
+                        static _ => unit,
+                        _ => (document.Display.Enabled, document.Display.OnlySelected, document.Display.DrawWires, document.Display.DrawMeshes, document.Display.Guises, Defaults.UserDefault))
+                    .Signal)
+            .Attach(_ => Dressed)
         select unit;
 
     private IO<Unit> Dressed =>
