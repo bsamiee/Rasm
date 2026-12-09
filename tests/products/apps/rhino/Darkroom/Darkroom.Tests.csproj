@@ -17,16 +17,9 @@
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
-    <PropertyGroup Label="Metal Validation" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
-        <Configurations>$(Configurations);metal-validation</Configurations>
-        <MetalValidation Condition="'$(Configuration)' == 'metal-validation'">true</MetalValidation>
+    <PropertyGroup Label="Metal Validation">
+        <MetalValidation>$(DebugSymbols)</MetalValidation>
     </PropertyGroup>
-
-    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
-
-    <ItemDefinitionGroup Label="Metal Validation" Condition="'$(Configuration)' == 'metal-validation'">
-        <ProjectReference SetConfiguration="Configuration=Release" />
-    </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
