@@ -163,11 +163,11 @@ Target and attachment decide what an agent hears:
 
 What each kind of application reports:
 
-| [INDEX] | [APPLICATION]        | [NOTICES]                                                 |
-| :-----: | :------------------- | :-------------------------------------------------------- |
-|  [01]   | Target               | Everything: windows, dialogs, hides, announcements, exits |
-|  [02]   | Attached, not target | Dialogs, consent prompts, hangs and their reports, exits  |
-|  [03]   | Not attached         | Nothing                                                   |
+| [INDEX] | [APPLICATION]        | [NOTICES]                                                                                  |
+| :-----: | :------------------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | Target               | Everything: windows, dialogs, hides, announcements, exits                                  |
+|  [02]   | Attached, not target | Windows and dialogs with text and buttons, consent prompts, hangs and their reports, exits |
+|  [03]   | Not attached         | Nothing                                                                                    |
 
 Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches the target alone. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
 
