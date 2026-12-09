@@ -263,23 +263,21 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     internal static WidgetTransition ValueTransition { get; } = Over(150d);
 
-    private static readonly WidgetStyle s_disabledDelta = new() {
-        Fill = Toward(Ground, 0.7d),
-        Stroke = Toward(Ground, 0.7d),
-        Ink = Toward(Ground, 0.7d),
-        Halo = Toward(Ground, 0.7d),
-        Opacity = Some<Scalar>(0.48d),
+    private static readonly WidgetStyle s_states = Toward(Ground, 0.7d) switch {
+        var dimmed => new() {
+            Transition = ValueTransition,
+            States = HashMap(
+                (WidgetStyleState.Disabled, new WidgetStyle { Fill = dimmed, Stroke = dimmed, Ink = dimmed, Halo = dimmed, Opacity = Some<Scalar>(0.48d) }),
+                (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(Feedback), Dash = (3d, 2d), WidthFactor = 1.5d, Transition = Over(80d) })),
+        },
     };
 
-    private static readonly WidgetStyle s_faultedDelta = new() { Stroke = Some<WidgetPaint>(Feedback), Dash = (3d, 2d), WidthFactor = 1.5d, Transition = Over(80d) };
-
-    internal static readonly WidgetStyle s_viewportStates = new() {
+    internal static readonly WidgetStyle s_viewportStates = s_states.Combine(new WidgetStyle {
         Halo = Some<WidgetPaint>(GroundHalo),
         HaloWidth = 1d,
         InactiveOpacity = 0.32d,
         InactiveWidth = 0.75d,
         GhostedOpacity = 0.40d,
-        Transition = ValueTransition,
         States = HashMap(
             (WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1.5d, Transition = Over(120d) }),
             (WidgetStyleState.Pressed, new WidgetStyle { WidthFactor = 1.5d, Stroke = Some<WidgetPaint>(Feedback), Transition = Over(80d) }),
@@ -289,27 +287,22 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
                 HaloWidth = 2d,
                 Transition = Over(120d),
             }),
-            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d) }),
-            (WidgetStyleState.Disabled, s_disabledDelta),
-            (WidgetStyleState.Faulted, s_faultedDelta)),
-    };
+            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d) })),
+    });
 
-    internal static readonly WidgetStyle s_panelStates = new() {
+    internal static readonly WidgetStyle s_panelStates = s_states.Combine(new WidgetStyle {
         Ink = Some<WidgetPaint>(Ink),
         Extent = Some<Scalar>(22d),
         FontSize = Some<Scalar>(12d),
         InactiveOpacity = 0.32d,
         GhostedOpacity = 0.40d,
-        Transition = Over(150d),
         States = HashMap(
             (WidgetStyleState.Hover, new WidgetStyle { Fill = Toward(Ink, 0.06d), Stroke = Toward(Ink, 0.06d), Transition = Over(120d) }),
             (WidgetStyleState.Pressed, new WidgetStyle { Fill = Toward(Ink, 0.12d), Stroke = Toward(Ink, 0.12d), Transition = Over(80d) }),
-            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Transition = Over(100d) }),
-            (WidgetStyleState.Disabled, s_disabledDelta),
-            (WidgetStyleState.Faulted, s_faultedDelta)),
-    };
+            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Transition = Over(100d) })),
+    });
 
-    internal static readonly WidgetStyle s_floatingStates = new() {
+    internal static readonly WidgetStyle s_floatingStates = s_states.Combine(new WidgetStyle {
         Fill = Some<WidgetPaint>(PanelGround.With(Alpha(0.92d))),
         Stroke = Some<WidgetPaint>(PanelInk.With(Alpha(0.14d))),
         Ink = Some<WidgetPaint>(PanelInk),
@@ -318,9 +311,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         Inset = new Vector2d(6d, 3d),
         Gap = 12d,
         FontSize = Some<Scalar>(12d),
-        Transition = Over(150d),
-        States = HashMap((WidgetStyleState.Disabled, s_disabledDelta), (WidgetStyleState.Faulted, s_faultedDelta)),
-    };
+    });
 
     private static readonly Seq<WidgetRole> s_stroked = [WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview];
 
