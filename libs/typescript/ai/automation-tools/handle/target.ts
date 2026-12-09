@@ -115,10 +115,10 @@ const ended =
             Stream.mapEffect((standing) => encodeEnded({ application, ...Option.match(standing, { onNone: () => ({}), onSome: Struct.pick(['state']) }) }).pipe(Effect.orDie)),
         );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
-    const [watched, handle] = yield* Effect.all([Watches, Server.Handle]);
+    const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
     const before = yield* handle.get(Key);
     yield* retarget(({ attached, seen, opened }) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(attached, row.url.href), seen: HashMap.set(seen, instance, row.url.href), opened: HashSet.add(opened, instance) }));
-    return yield* Effect.onError(watched(instance), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'opened'])));
+    return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'opened'])));
 });
 const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     const [{ running }, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
