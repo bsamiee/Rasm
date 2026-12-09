@@ -579,19 +579,17 @@ internal static class ShaderCalls {
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
             stMap: static (_, stMap) => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
                 .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
-            noiseLayer: static (_, layer) => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default), Turns: layer.Vortex.IfNone(VortexField.Default).Spin * layer.Time) switch {
-                var (vortex, envelope, turns) => ((turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, layer.Time, -turns) % 1d)) switch {
-                    var phase => Kernel(
-                        new PixelKernel<Noise_layer>(new Noise_layer {
-                            noise = layer.Source.Parameters(layer.Time).ThrowIfFail(),
-                            warp_basis = layer.Warp is 0f ? default : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time).ThrowIfFail(),
-                            frame = layer.Frame, seed = layer.Seed.Parameters, colors = (uint)layer.Colors.Samples.Length, warp = layer.Warp, has_vortex_shape = layer.Vortex.IsSome.Flag,
-                            arms = vortex.Arms, twist = (float)vortex.Twist.Radians, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = (float)(phase - double.Floor(phase)),
-                            has_envelope = layer.Envelope.IsSome.Flag, envelope = new Vector2(envelope.Width, envelope.Height), has_extinction = layer.Extinction.IsSome.Flag,
-                            extinction = layer.Extinction.IfNone(0f),
-                        }),
-                        [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
-                },
+            noiseLayer: static (_, layer) => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default)) switch {
+                var (vortex, envelope) => Kernel(
+                    new PixelKernel<Noise_layer>(new Noise_layer {
+                        noise = layer.Source.Parameters(layer.Time).ThrowIfFail(),
+                        warp_basis = layer.Warp is 0f ? default : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time).ThrowIfFail(),
+                        frame = layer.Frame, seed = layer.Seed.Parameters, colors = (uint)layer.Colors.Samples.Length, warp = layer.Warp, has_vortex_shape = layer.Vortex.IsSome.Flag,
+                        arms = vortex.Arms, twist = (float)vortex.Twist.Radians, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = vortex.Turns(layer.Time),
+                        has_envelope = layer.Envelope.IsSome.Flag, envelope = new Vector2(envelope.Width, envelope.Height), has_extinction = layer.Extinction.IsSome.Flag,
+                        extinction = layer.Extinction.IfNone(0f),
+                    }),
+                    [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
             },
             particles: static (extent, particles) => Particled(particles, extent),
             filmDamage: static (extent, damage) => Kernel(
