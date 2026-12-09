@@ -14,6 +14,15 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
+      "GraphShape": {
+        "type": "Direct",
+        "requested": "[1.2.1, )",
+        "resolved": "1.2.1",
+        "contentHash": "FOa1AGPTtYEcYV0JTa+OHX0VvmMv3aJx0dnwto+qpggFX8VUYqmjr1C2e2aCcINxAd6HZpurc22QbSNoMi+ULg==",
+        "dependencies": {
+          "QuikGraph": "2.3.0"
+        }
+      },
       "HarfBuzzSharp": {
         "type": "Direct",
         "requested": "[15.0.0.100, )",

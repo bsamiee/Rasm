@@ -1,6 +1,6 @@
 using System.Numerics;
+using GraphShape.Algorithms.Layout;
 using QuikGraph;
-using QuikGraph.Algorithms;
 using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Input;
@@ -233,24 +233,20 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     // --- [LAYOUT]
 
     private HashMap<Key, Vector2> Layered(Seq<Node> nodes, Seq<Key> keys) {
-        HashMap<Key, int> ranks = Ranks(keys);
-        return nodes.Map(node => (node.Key, Rank: ranks[node.Key], Size: Size(node))).Fold((Ends: HashMap<int, float>(), At: HashMap<Key, Vector2>()), (held, placed) =>
-            held.Ends.Find(placed.Rank).IfNone(0f) switch {
-                var start => (
-                    held.Ends.AddOrUpdate(placed.Rank, start + Flow.Cross.Of(placed.Size) + Row.Y),
-                    held.At.AddOrUpdate(placed.Key, Flow.Cross.With(
-                        Flow.With(Vector2.Zero, Directed(Flow, 2f * placed.Rank * Flow.Of(placed.Size), Flow.Of(placed.Size))),
-                        Directed(Flow.Cross, start, Flow.Cross.Of(placed.Size))))),
-            }).At;
-    }
-
-    private HashMap<Key, int> Ranks(Seq<Key> keys) {
         HashSet<Key> known = toHashSet(keys);
-        ILookup<Key, Wire> outgoing = Wires.Filter(wire => known.Contains(wire.From.Node) && known.Contains(wire.To.Node)).ToLookup(static wire => wire.From.Node);
-        return Arrangements.Ranked(keys.ToBidirectionalGraph(key => outgoing[key].Select(wire => new SEquatableEdge<Key>(key, wire.To.Node)), allowParallelEdges: false)
-                .CondensateStronglyConnected<Key, SEquatableEdge<Key>, AdjacencyGraph<Key, SEquatableEdge<Key>>>())
-            .AsIterable()
-            .Fold(HashMap<Key, int>(), static (ranks, entry) => toSeq(entry.Key.Vertices).Fold(ranks, (all, vertex) => all.Add(vertex, entry.Value)));
+        ILookup<Key, Key> targets = Wires.Filter(wire => wire.From.Node != wire.To.Node && known.Contains(wire.From.Node) && known.Contains(wire.To.Node)).ToLookup(static wire => wire.From.Node, static wire => wire.To.Node);
+        SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout = new(
+            keys.ToBidirectionalGraph(key => targets[key].Distinct().Select(target => new SEquatableEdge<Key>(key, target)), allowParallelEdges: false),
+            nodes.ToDictionary(static node => node.Key, node => Size(node) switch { var size => new GraphShape.Size(size.X, size.Y) }),
+            new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Row), SliceGap = Row.Y }) {
+            Rand = new Random(0),
+        };
+        layout.Compute();
+        return toHashMap(nodes.Map(node => (Size: Size(node), Center: layout.VerticesPositions[node.Key]) switch {
+            var held => (node.Key, new Vector2(
+                Directed(PhysicalAxis.Horizontal, (float)held.Center.X - (held.Size.X / 2f), held.Size.X),
+                Directed(PhysicalAxis.Vertical, (float)held.Center.Y - (held.Size.Y / 2f), held.Size.Y))),
+        }));
     }
 
     private Seq<Slot> Slots(Node node, SKRect box) =>

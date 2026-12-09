@@ -155,7 +155,8 @@ public static class Arrangements {
         return (Fault.Unless(graph.IsDirectedAcyclicGraph(), UIReason.Order, flows.Count), Fault.Unless(toHashSet(flows.Map(static flow => flow.Key)).Count == flows.Count, UIReason.Repeated, flows.Count))
             .Apply(static (_, _) => unit).As().Map(_ => {
                 SKRect box = frame.Box;
-                HashMap<Key, int> depths = Ranked(graph);
+                HashMap<Key, int> depths = toSeq(graph.SourceFirstBidirectionalTopologicalSort()).Fold(HashMap<Key, int>(), (ranks, vertex) =>
+                    ranks.Add(vertex, toSeq(graph.InEdges(vertex)).Fold(0, (rank, edge) => int.Max(rank, ranks[edge.Source] + 1))));
                 float Total(Func<Key, Seq<Flow>> linked, Key key) => linked(key).Sum(static flow => flow.Weight);
                 HashMap<Key, float> values = toHashMap(keys.Map(key => (key, float.Max(Total(Outgoing, key), Total(Incoming, key)))));
                 Seq<Seq<Key>> columns = toSeq(keys.GroupBy(key => depths[key]).OrderBy(static column => column.Key).Select(static column => toSeq(column)));
@@ -227,10 +228,6 @@ public static class Arrangements {
                 return new Network(arcs, ribbons);
             });
     }
-
-    internal static HashMap<TVertex, int> Ranked<TVertex, TEdge>(IBidirectionalGraph<TVertex, TEdge> graph) where TEdge : IEdge<TVertex> =>
-        toSeq(graph.SourceFirstBidirectionalTopologicalSort()).Fold(HashMap<TVertex, int>(), (ranks, vertex) =>
-            ranks.Add(vertex, toSeq(graph.InEdges(vertex)).Fold(0, (rank, edge) => int.Max(rank, ranks[edge.Source] + 1))));
 
     private static Seq<Vector2> Bend(float from, float to, float radius) {
         (Vector2 start, Vector2 end) = (Circled(from, radius), Circled(to, radius));
