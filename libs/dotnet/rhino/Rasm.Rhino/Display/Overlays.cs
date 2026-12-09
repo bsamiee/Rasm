@@ -177,14 +177,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
 
     public static RenderState Bias(ZBiasMode mode) => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode);
 
-    public static RenderState Clipped(Plane plane) => new((pipeline, draw) => {
-        int index = pipeline.AddClippingPlane(plane.Origin, plane.Normal);
-        try {
-            draw(pipeline);
-        } finally {
-            pipeline.RemoveClippingPlane(index);
-        }
-    });
+    public static RenderState Clipped(Plane plane) => Pushed(pipeline => pipeline.AddClippingPlane(plane.Origin, plane.Normal), static (pipeline, index) => pipeline.RemoveClippingPlane(index));
 
     [SupportedOSPlatform("macos27.0")]
     public static RenderState Projection(ViewportInfo viewport) => Framed(viewport, None, flags: default);
@@ -217,33 +210,27 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
     public static Action<DisplayPipeline> Around(Seq<RenderState> states, Action<DisplayPipeline> draw) =>
         states.FoldBack(draw, static (inner, state) => state.Around(inner));
 
-    private static RenderState Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop) =>
+    private static RenderState Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop) =>
         new((pipeline, draw) => {
-            push(pipeline);
+            T held = push(pipeline);
             try {
                 draw(pipeline);
             } finally {
-                pop(pipeline);
+                pop(pipeline, held);
             }
         });
 
+    private static RenderState Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop) => Pushed(fun(push), (pipeline, _) => pop(pipeline));
+
     private static RenderState Replaced<T>(Func<DisplayPipeline, T> read, Action<DisplayPipeline, T> write, T value) =>
-        new((pipeline, draw) => {
-            T prior = read(pipeline);
-            try {
-                write(pipeline, value);
-                draw(pipeline);
-            } finally {
-                write(pipeline, prior);
-            }
-        });
+        Pushed(pipeline => (Prior: read(pipeline), Written: fun(write)(pipeline, value)).Prior, write);
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, rasm_rhino_frame_push_flags flags, [CallerMemberName] string member = "") =>
         Ref(value: false) switch {
-            var reported => new((pipeline, draw) => {
+            var reported => Pushed(pipeline => {
                 pipeline.Flush();
-                Option<nint> prior = Overlay.Drawn(reported, Native.Invoke<nint>(pipeline.Viewport.Id, (_, held) => {
+                return Overlay.Drawn(reported, Native.Invoke<nint>(pipeline.Viewport.Id, (_, held) => {
                     using SimpleArrayGeometryPointer? listed = lights.Map(static list => new SimpleArrayGeometryPointer(list)).ValueUnsafe();
                     return NativeMethods.rasm_rhino_display_frame_push(
                         (void*)Interop.NativeNonConstPointer(pipeline),
@@ -252,12 +239,9 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
                         flags,
                         (rasm_rhino_prior_frame**)held);
                 }).Map(static held => Some(held)), Option<nint>.None, member);
-                try {
-                    draw(pipeline);
-                } finally {
-                    pipeline.Flush();
-                    prior.Iter(held => Overlay.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)held)), unit, member));
-                }
+            }, (pipeline, prior) => {
+                pipeline.Flush();
+                prior.Iter(held => Overlay.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)held)), unit, member));
             }),
         };
 }
