@@ -111,13 +111,6 @@ public sealed partial class LutFormat {
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
 
-    private static Fin<Seq<ColorTransform.Cdl>> Corrections(XDocument document) =>
-        from corrections in toSeq(document.Descendants()).Filter(static element => element.Name.LocalName is CorrectionNode)
-            .Traverse(static correction => CorrectionValues(correction).Map(static values => new ColorTransform.Cdl(CdlStyle.FwdNoClamp, values.Slope, values.Offset, values.Power, values.Saturation)))
-            .As()
-        from _ in Fault.Unless(!corrections.IsEmpty, ImagingReason.Missing, CorrectionNode)
-        select corrections;
-
     private static LutFormat ProcessList(string key, bool ctf) =>
         Xml(key,
             document =>
@@ -135,7 +128,9 @@ public sealed partial class LutFormat {
 
     private static LutFormat Correction(string key, Seq<string> ancestors) =>
         Xml(key,
-            static document => Corrections(document).Map(static corrections => (ColorTransform)corrections[0]),
+            static document => toSeq(document.Descendants()).Find(static element => element.Name.LocalName is CorrectionNode).ToFin(Fault.Of(ImagingReason.Missing, CorrectionNode))
+                .Bind(CorrectionValues)
+                .Map(static values => (ColorTransform)new ColorTransform.Cdl(CdlStyle.FwdNoClamp, values.Slope, values.Offset, values.Power, values.Saturation)),
             (table, name) => table.Steps is [ColorTransform.Cdl cdl] && (cdl.Style == CdlStyle.Fwd || cdl.Style == CdlStyle.FwdNoClamp)
                 ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor) => new XElement(s_asc + ancestor, inner)))
                 : None);
