@@ -8,7 +8,6 @@ import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
-import { Yaml } from 'effect/encoding';
 import { CommandLine } from 'effect/process';
 import which from 'which';
 
@@ -17,6 +16,7 @@ import which from 'which';
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
+const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -32,7 +32,7 @@ const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schem
 
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
-        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults'], Schema.String),
+        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
         ...Struct.Record(['frameworks', 'benchmarks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
         projectType: Schema.Literals(['application', 'library']),
@@ -55,13 +55,6 @@ const Report = Schema.fromJsonString(
 );
 
 const ChecksumRow = Schema.TemplateLiteralParser([Schema.String.check(Schema.isPattern(/^[\dA-F]{64}$/u)), '  ', Schema.String]);
-
-const YakManifest = Schema.Struct({
-    name: Schema.NonEmptyString,
-    version: Schema.NonEmptyString,
-    authors: Schema.Array(Schema.String),
-    description: Schema.String,
-});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -142,22 +135,8 @@ const plugin = createPlugin({
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
                     const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish}: ${error.message}`)));
                     const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => paths.isContained(at) && at !== '.'));
-                    const manifests = Array.dedupe(report.nodes.map(({ file }) => posix.join(posix.dirname(file), 'manifest.yml')));
-                    const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed, ...manifests]).map(escapeGlob))).flat());
+                    const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed]).map(escapeGlob))).flat());
                     const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
-                    const yaks = Record.fromEntries(
-                        yield* Effect.filterMapEffect(
-                            track(manifests),
-                            (file) =>
-                                Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) =>
-                                    Yaml.parse(text).pipe(
-                                        Result.flatMap(Schema.decodeUnknownResult(YakManifest)),
-                                        Result.map(({ name, version }) => [posix.dirname(file), { name, versioned: !version.startsWith('$') }] as const),
-                                    ),
-                                ),
-                            { concurrency: 'unbounded' },
-                        ),
-                    );
                     const located = report.nodes.map((node) => ({
                         ...node,
                         root: posix.dirname(node.file),
@@ -167,20 +146,17 @@ const plugin = createPlugin({
                         ),
                     }));
                     const foreign = new Set(located.filter(({ platforms }) => Option.exists(platforms, (supported) => !supported.includes(platform))).map(Struct.get('root')));
-                    const nodes = located.map((node, index) => {
-                        const yak = Option.fromUndefinedOr(yaks[node.root]);
-                        return {
-                            ...node,
-                            index,
-                            yak,
-                            released: (node.versioned && (node.packable || node.publishable || Option.isSome(yak))) || Option.exists(yak, Struct.get('versioned')),
-                            inputs: track(node.inputs),
-                            testInputs: track(node.testInputs),
-                            references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
-                            test: node.test && !foreign.has(node.root),
-                            benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks,
-                        };
-                    });
+                    const nodes = located.map((node, index) => ({
+                        ...node,
+                        index,
+                        yak: node.publishable && YAK_EXTENSIONS.has(node.targetExt),
+                        released: node.versioned && (node.packable || node.publishable),
+                        inputs: track(node.inputs),
+                        testInputs: track(node.testInputs),
+                        references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
+                        test: node.test && !foreign.has(node.root),
+                        benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks,
+                    }));
                     const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                     const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
                     const references = Graph.fromSnapshot({
@@ -278,7 +254,7 @@ const plugin = createPlugin({
                                 const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = Record.fromIterableWith(node.packages, (reference) => [reference.id, formatExternalName(reference)] as const);
                                 const archives = [
-                                    ...(node.packable && Option.isNone(node.yak)
+                                    ...(node.packable && !node.yak
                                         ? [
                                               {
                                                   marked: {},
@@ -292,7 +268,7 @@ const plugin = createPlugin({
                                               },
                                           ]
                                         : []),
-                                    ...Option.toArray(node.yak).map(({ name }) => ({
+                                    ...(node.yak ? [node.name] : []).map((name) => ({
                                         marked: { technology: 'yak' },
                                         extension: 'yak',
                                         pack: {
@@ -340,7 +316,7 @@ const plugin = createPlugin({
                                             name: node.name,
                                             projectType: node.projectType,
                                             metadata: {
-                                                technologies: ['dotnet', node.language, ...node.yak.pipe(Option.as('yak'), Option.toArray)],
+                                                technologies: ['dotnet', node.language, ...(node.yak ? ['yak'] : [])],
                                                 platforms: Option.getOrUndefined(node.platforms),
                                                 ...(hosted && { host: node.testHost }),
                                             },
@@ -349,12 +325,9 @@ const plugin = createPlugin({
                                                 release: {
                                                     version: {
                                                         versionActionsOptions: {
-                                                            manifests: [...(node.versioned ? [posix.basename(node.file)] : []), ...(Option.exists(node.yak, Struct.get('versioned')) ? ['manifest.yml'] : [])],
+                                                            manifests: node.versioned ? [posix.basename(node.file)] : [],
                                                             releases,
-                                                            ...node.yak.pipe(
-                                                                Option.map(({ name }) => ({ yak: { name, ...(options.yakSource !== undefined && { source: options.yakSource }) } })),
-                                                                Option.getOrUndefined,
-                                                            ),
+                                                            ...(node.yak && { yak: { ...(options.yakSource !== undefined && { source: options.yakSource }) } }),
                                                         },
                                                     },
                                                 },
@@ -462,7 +435,7 @@ const plugin = createPlugin({
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked[id]).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
-                                    ...stamped([node.file, ...report.evaluated, ...node.locks, ...closure.flatMap((each) => [each.file, posix.join(each.root, 'manifest.yml')])]),
+                                    ...stamped([node.file, ...report.evaluated, ...node.locks, ...closure.map(Struct.get('file'))]),
                                     ...(listings.length > 0 && { listings }),
                                     installed: Array.dedupe([...stamps.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]),
                                 };

@@ -47,6 +47,7 @@ const test = it
                 testPackages: [],
                 environment: [],
                 runtime: [],
+                targetExt: '.dll',
                 checks: [],
                 releases: null,
                 ...node,

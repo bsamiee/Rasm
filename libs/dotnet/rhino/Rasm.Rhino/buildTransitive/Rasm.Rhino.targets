@@ -110,6 +110,29 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="WriteYakManifest" AfterTargets="ComputeFilesToPublish" Condition="'$(TargetExt)' == '.rhp'">
+        <PropertyGroup>
+            <_YakManifest>$(_PlugInAssetDir)manifest.yml</_YakManifest>
+            <_YakDescription>$(Description.Replace(`'`, `''`))</_YakDescription>
+        </PropertyGroup>
+        <ItemGroup>
+            <_YakAuthor Include="$(Authors)" />
+            <_YakManifestLine Include="$([MSBuild]::Escape(`name: $(AssemblyName)`))" />
+            <_YakManifestLine Include="$([MSBuild]::Escape(`version: $(Version)`))" />
+            <_YakManifestLine Include="authors:" />
+            <_YakManifestLine Include="@(_YakAuthor->'- %(Identity)')" />
+            <_YakManifestLine Include="$([MSBuild]::Escape(`description: '$(_YakDescription)'`))" />
+            <_YakManifestLine Include="$([MSBuild]::Escape(`license: $(PackageLicenseExpression)`))" Condition="'$(PackageLicenseExpression)' != ''" />
+            <_YakManifestLine Include="$([MSBuild]::Escape(`url: $(PackageProjectUrl)`))" Condition="'$(PackageProjectUrl)' != ''" />
+            <_YakManifestLine Include="icon: $([System.IO.Path]::GetFileName('$(_PlugInPackageIcon)'))" />
+        </ItemGroup>
+        <WriteLinesToFile File="$(_YakManifest)" Lines="@(_YakManifestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <ResolvedFileToPublish Include="$(_YakManifest)" RelativePath="$([System.IO.Path]::GetFileName('$(_YakManifest)'))" CopyToPublishDirectory="PreserveNewest" />
+            <FileWrites Include="$(_YakManifest)" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="ListPlugInShells">
         <ItemGroup>
             <PlugInShell Include="$(PlugInShell)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" />

@@ -16,10 +16,6 @@
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RuiWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Yak Package">
-        <None Update="manifest.yml" CopyToPublishDirectory="PreserveNewest" />
-    </ItemGroup>
-
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="BuildPlugInRui" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferenceCopyLocalPaths);@(ReferencePath);@(RuiWriter);$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_PlugInRuiStamp)">
