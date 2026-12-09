@@ -1,4 +1,3 @@
-cmake_policy(VERSION 4.5)
 cmake_diagnostic(SET CMD_UNINITIALIZED SEND_ERROR)
 
 # --- [RESULTS] --------------------------------------------------------------------------
@@ -11,6 +10,11 @@ endforeach()
 foreach(settings IN ITEMS Base Debug Release)
     find_file(rhino_sdk_cpp_${settings}_XCCONFIG NAMES ${settings}.xcconfig PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES XCConfig NO_DEFAULT_PATH NO_CACHE)
 endforeach()
+set(rhino_sdk_cpp_VERSION "")
+if(rhino_sdk_cpp_VERSION_HEADER)
+    file(STRINGS "${rhino_sdk_cpp_VERSION_HEADER}" rhino_sdk_cpp_VERSION REGEX "^#define VERSION_WITH_PERIODS ")
+    string(REGEX REPLACE "^#define VERSION_WITH_PERIODS +" "" rhino_sdk_cpp_VERSION "${rhino_sdk_cpp_VERSION}")
+endif()
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
     rhino_sdk_cpp
@@ -62,7 +66,6 @@ block(SCOPE_FOR VARIABLES)
         target_precompile_headers(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
         target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<BOOL:$<TARGET_PROPERTY:DISABLE_PRECOMPILE_HEADERS>>>:-include${header}>")
     endforeach()
-    target_link_options(rhino_sdk_cpp::RhCore INTERFACE -fobjc-link-runtime)
     target_link_libraries(rhino_sdk_cpp::RhCore INTERFACE rhino_sdk_cpp::OpenNURBS)
     target_link_libraries(rhino_sdk_cpp::RhMaterialEditor INTERFACE rhino_sdk_cpp::RhCore)
 endblock()

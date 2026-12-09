@@ -16,7 +16,7 @@ enable_language(C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(rhino_sdk_cpp CONFIG REQUIRED)
+find_package(rhino_sdk_cpp REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
 find_package(boost_scope CONFIG REQUIRED)
 find_library(app_kit AppKit NO_CACHE REQUIRED)
