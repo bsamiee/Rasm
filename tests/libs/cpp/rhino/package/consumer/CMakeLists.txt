@@ -18,7 +18,7 @@ foreach(extension IN ITEMS c cpp)
         CONFIGURE
         OUTPUT "${source}"
         CONTENT
-            "${included}\n\nint main() {\n    const RasmRhinoUuid host = {};\n    RasmRhinoSession* session = nullptr;\n    return rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, host, &session) == RasmRhinoStatusDone;\n}\n"
+            "${included}\n\nint main() {\n    const rasm_rhino_uuid host = {};\n    rasm_rhino_session* session = nullptr;\n    return rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, host, &session) == rasm_rhino_status_done;\n}\n"
         @ONLY
     )
     add_executable(consumer_${extension} "${source}")
