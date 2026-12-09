@@ -6,7 +6,8 @@ Covers C++ and Objective-C++ against the Rhino C++ SDK, each fact read from an S
 
 Rhino units compile with the settings McNeel's `XCConfig` files of `rhino_sdk_cpp` give plug-ins, and one SDK tag exists per Rhino build:
 - Rhino loads `/usr/lib/libc++.1.dylib` and SDK headers pass `std::shared_ptr` and `std::vector`, so units build with Apple clang against that library, never a private one
-- RhinoCommon's NuGet release moves apart from the SDK tag, so a native feature requires the tag's Rhino release
+- RhinoCommon publishes release candidates no SDK tag matches, so a project compiling both pins one build both publish, its oldest supported Rhino
+- SDK tags spell the last version field in five digits (`v9.0.26300.09401`), where NuGet drops leading zeros (`9.0.26300.9401`)
 - `Base.xcconfig` compiles every source as Objective-C++ under ARC with `-fno-operator-names`, so every Rhino unit is a `.mm` file
 - `-fno-operator-names` keeps `or` from being a reserved word, so code spells `&&`, `||`, and `!`
 - Units precompile `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order, and `RhRdkHeaders.h` brings `<Metal/Metal.h>`
