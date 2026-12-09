@@ -173,46 +173,30 @@ internal static partial class Layouts {
         SKRect box = framed.ContentBox;
         AvailableSpace available = new(pass, framed, along, along.Of(box.Location), along.Of(box.Size));
         return along.Switch(
-            (Room: available, Layout: available.Layout.View.SwitchPartially(
-                available,
-                @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
-                flex: static (held, flex) => Flexed(held, flex) switch {
-                    var placed => Shown(held.Layout, Gutter.Shared(held, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line)),
-                },
-                grid: static (held, grid) => Lattice.Of(held.Layout, grid) switch {
-                    var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
-                },
-                lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
-                overlay: static (held, _) => Shown(held.Layout, held.Layout.Members.Match(
-                    Empty: static () => Seq<LayoutNode>(),
-                    Tail: (baseNode, above) => held.Layout.ContentBox switch {
-                        var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
-                            var placed => Filled(held, baseNode).Cons(Pins(held, box, above, at => placed.MapPoint(at), Layered)),
-                        },
-                    })),
-                choice: static (held, choice) => Chosen(held, choice),
-                scroll: static (held, scroll) => Scrolled(held, scroll),
-                plot: static (held, plot) => Gutter.Empty.Plot(held, plot))),
-            horizontal: static held => held.Layout.Switch(
-                held.Room,
-                box: static (_, box) => (LayoutNode)box,
-                text: static (available, wrapped) => wrapped.Typeset.Width.CompareTo(available.Space) is 0
-                    ? wrapped
-                    : wrapped with {
-                        Typeset = available.Pass.Prior.Find(wrapped.Path)
-                            .Bind(static held => held.TextNode)
-                            .Map(static held => held.Typeset)
-                            .Filter(held => held.Width.CompareTo(available.Space) is 0 && held.Text.Equals(wrapped.Typeset.Text) && held.Style.Equals(wrapped.Typeset.Style))
-                            .IfNone(() => Typesetting.Set(available.Pass.Shaping, wrapped.Typeset.Text, wrapped.Inner, wrapped.Typeset.Style, available.Space, available.Pass.Culture)),
-                    }) switch {
-                        var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
-                    },
+            (Room: available, Layout: Arranged(available)),
+            horizontal: static held => Wrapped(held.Room, held.Layout) switch {
+                var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
+            },
             vertical: static held => held.Layout.Switch(
                 box: static box => (LayoutNode)box,
                 text: static text => text.ContentBox switch {
                     var box => text with { Origin = new SKPoint(box.Left, box.Top + (float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Typeset.Text.Align.Y)) },
                 }));
     }
+
+    private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout) =>
+        layout.Switch(
+            available,
+            box: static (_, box) => (LayoutNode)box,
+            text: static (available, wrapped) => wrapped.Typeset.Width.CompareTo(available.Space) is 0
+                ? wrapped
+                : wrapped with {
+                    Typeset = available.Pass.Prior.Find(wrapped.Path)
+                        .Bind(static held => held.TextNode)
+                        .Map(static held => held.Typeset)
+                        .Filter(held => held.Width.CompareTo(available.Space) is 0 && held.Text.Equals(wrapped.Typeset.Text) && held.Style.Equals(wrapped.Typeset.Style))
+                        .IfNone(() => Typesetting.Set(available.Pass.Shaping, wrapped.Typeset.Text, wrapped.Inner, wrapped.Typeset.Style, available.Space, available.Pass.Culture)),
+                });
 
     private static Option<float> Baseline(LayoutNode layout, Baseline baseline) =>
         toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f), static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))
@@ -237,6 +221,22 @@ internal static partial class Layouts {
         float extent = Cross(child, available.Along, space);
         return Placed(available.Pass, child, available.Along, start + ((space - extent) * align), extent);
     }
+
+    private static LayoutNode Arranged(AvailableSpace available) =>
+        available.Layout.View.SwitchPartially(
+            available,
+            @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
+            flex: static (held, flex) => Flexed(held, flex) switch {
+                var placed => Shown(held.Layout, Gutter.Shared(held, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line)),
+            },
+            grid: static (held, grid) => Lattice.Of(held.Layout, grid) switch {
+                var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
+            },
+            lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
+            overlay: static (held, _) => Shown(held.Layout, Overlaid(held)),
+            choice: static (held, choice) => Chosen(held, choice),
+            scroll: static (held, scroll) => Scrolled(held, scroll),
+            plot: static (held, plot) => Gutter.Empty.Plot(held, plot));
 
     private static Seq<(LayoutNode Child, int Line)> Flexed(AvailableSpace available, View.Flex flex) {
         LayoutNode layout = available.Layout;
@@ -296,6 +296,15 @@ internal static partial class Layouts {
                 available,
                 horizontal: static held => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
                 vertical: static held => held.Layout with { Children = held.Layout.Children.Map(child => Filled(held, child)) });
+
+    private static Seq<LayoutNode> Overlaid(AvailableSpace available) =>
+        available.Layout.Members.Match(
+            Empty: static () => Seq<LayoutNode>(),
+            Tail: (baseNode, above) => available.Layout.ContentBox switch {
+                var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
+                    var placed => Filled(available, baseNode).Cons(Pins(available, box, above, at => placed.MapPoint(at), Layered)),
+                },
+            });
 
     internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<LayoutNode> members, Func<Vector2, SKPoint> at, Func<AvailableSpace, LayoutNode, LayoutNode> unpinned) =>
         members.Map(member => member.View.Pinned.Match(

@@ -249,41 +249,21 @@ internal static class Dispatch {
             select mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => value));
 
         private Mount Bubbled(Gesture.Perform gesture) =>
-            (from toward in gesture.Act.Toward
-             where toward.Along == PhysicalAxis.Horizontal
-             from focus in mount.Focused
-             from layout in mount.Scene.Index.Find(focus)
-             from plot in Optional(layout.View as View.Plot)
-             where plot.Crosshair.IsSome
-             let was = mount.Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
-             let read = layout.Preorder.Choose(held =>
-                 from series in held.View.Key
-                 from figure in held.View.Traced
-                 let data = figure.Data
-                 let last = data.Count - 1
-                 let current = was.Find(series)
-                 let at = int.Clamp(toward.Granularity.Distance(1f, int.Max(1, data.Filter(point => plot.Plane.Contains(PhysicalAxis.Horizontal, None, point.Value.X)).Count)).Match(
-                     Some: stride => current.Map(point => point.Index + (toward.Sign * (int)stride)).IfNone(toward.Sign > 0 ? 0 : last),
-                     None: () => toward.Sign > 0 ? last : 0), 0, int.Max(0, last))
-                 from datum in data.Find(point => point.Index == at)
-                 from spoken in AutomationElement.Joined(held.View.Accessible.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, mount.Host.Culture)))
-                 select (Series: series, Datum: datum, Spoken: spoken))
-             where !read.IsEmpty
-             select mount with {
-                 Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))),
-                 Output = new Output([], [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Some(Seq<IO<Unit>>())),
-             }).IfNone(() => mount.Routing.Focus.Match(
+            mount.Walked(gesture.Act).IfNone(() => mount.Routing.Focus.Match(
                     Some: focus => mount.Chained(mount.Scene.Owners(focus.Element).Map(owner => (Owner: owner, Hit: focus.Element)), Some(focus.Element), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)),
                     None: () => mount.Unhandled)
-                .Otherwise(next => gesture.Act.SwitchPartially(
-                    next,
-                    @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
-                    confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
-                        .Find(layout => layout.Style.States.Contains(StyleState.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
-                        .Match(Some: target => held.Addressed(new Gesture.Perform(Act.Press), target.Path), None: () => held.Unhandled),
-                    cancel: static held => held.Dismissible.Last.Match(Some: layer => held.Closed([layer]).Handled, None: () => held.Unhandled),
-                    next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
-                    previous: static held => held.Traversing(held.Focused, -1, held.Host.Cycles))));
+                .Otherwise(next => next.Defaulted(gesture.Act)));
+
+        private Mount Defaulted(Act act) =>
+            act.SwitchPartially(
+                mount,
+                @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
+                confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
+                    .Find(layout => layout.Style.States.Contains(StyleState.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
+                    .Match(Some: target => held.Addressed(new Gesture.Perform(Act.Press), target.Path), None: () => held.Unhandled),
+                cancel: static held => held.Dismissible.Last.Match(Some: layer => held.Closed([layer]).Handled, None: () => held.Unhandled),
+                next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
+                previous: static held => held.Traversing(held.Focused, -1, held.Host.Cycles));
 
         private Mount NavigatedSpatially(Bearing toward) =>
             mount.Traversed(
@@ -312,5 +292,33 @@ internal static class Dispatch {
                                  select (Layer: held, Depth: prefix.Count)).Head).Match(
                 Some: anchored => mount.FirstHandled(chain.TakeWhile(link => link.Owner.Path.Count > anchored.Depth), ask).Otherwise(next => next.Toggled(anchored.Layer, at)),
                 None: () => mount.FirstHandled(chain, ask));
+
+        // --- [DATUM]
+
+        private Option<Mount> Walked(Act act) =>
+            from toward in act.Toward
+            where toward.Along == PhysicalAxis.Horizontal
+            from focus in mount.Focused
+            from layout in mount.Scene.Index.Find(focus)
+            from plot in Optional(layout.View as View.Plot)
+            where plot.Crosshair.IsSome
+            let was = mount.Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
+            let read = layout.Preorder.Choose(held =>
+                from series in held.View.Key
+                from figure in held.View.Traced
+                let data = figure.Data
+                let last = data.Count - 1
+                let current = was.Find(series)
+                let at = int.Clamp(toward.Granularity.Distance(1f, int.Max(1, data.Filter(point => plot.Plane.Contains(PhysicalAxis.Horizontal, None, point.Value.X)).Count)).Match(
+                    Some: stride => current.Map(point => point.Index + (toward.Sign * (int)stride)).IfNone(toward.Sign > 0 ? 0 : last),
+                    None: () => toward.Sign > 0 ? last : 0), 0, int.Max(0, last))
+                from datum in data.Find(point => point.Index == at)
+                from spoken in AutomationElement.Joined(held.View.Accessible.Label.ToSeq().Add(plot.Plane.Spoken(datum.Value, mount.Host.Culture)))
+                select (Series: series, Datum: datum, Spoken: spoken))
+            where !read.IsEmpty
+            select mount with {
+                Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))),
+                Output = new Output([], [new AccessibilityNotice.Announced(mount.Host.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), Interrupts: false)], Some(Seq<IO<Unit>>())),
+            };
     }
 }

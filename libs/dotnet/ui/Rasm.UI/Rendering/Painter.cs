@@ -152,16 +152,7 @@ internal static class Painter {
         if (!casts.IsEmpty) canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Cast(casts), Flags = pass.Cache.Precision });
         layout.Switch(
             (Canvas: canvas, Pass: pass, Context: context, Under: layout.Inner.Background),
-            box: static (held, box) => box.View.SwitchPartially(
-                (held.Canvas, held.Pass, Layout: box, held.Context, held.Under),
-                mark: static (held, mark) => held.Context.Plot.Iter(plot => Marks.Mark(held.Canvas, held.Pass, held.Layout, held.Context, held.Pass.Animations.Figures.Find(held.Layout.Path).Map(figure => figure.At(held.Pass.Now)).IfNone(mark.Figure), plot)),
-                glyph: static (held, glyph) => held.Pass.Cache.Art(held.Layout, glyph.Art).Iter(media => {
-                    SKRect fitted = media.Fitted(held.Layout.ContentBox);
-                    media.Draw(held.Canvas, SKRect.Create(held.Context.Pen(held.Layout.Style).Snapped(fitted.Location), fitted.Size),
-                        held.Pass.Cache.Tint(media, glyph.Art, () => held.Context.Color(held.Layout.Style.Text, held.Layout).Map(resolved => held.Layout.Cascade.Theme.Legible(held.Layout.Style, held.Under, resolved, Tone.Border))));
-                }),
-                image: static (held, image) => Image(held.Canvas, held.Pass, held.Layout, held.Context, image),
-                slot: static (held, _) => held.Canvas.DrawRect(SKRect.Create(held.Layout.Frame.Size), s_clearPaint)),
+            box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
             text: static (held, text) => {
                 if (text.View is View.Text { Edited.IsSome: true }) held.Canvas.DrawRect(SKRect.Create(text.Frame.Size), s_clearPaint);
                 else DrawText(held.Canvas, held.Pass, text, held.Context, held.Under);
@@ -278,6 +269,18 @@ internal static class Painter {
     // --- [FADE]
 
     // --- [CONTENT]
+
+    private static void Contained(SKCanvas canvas, Pass pass, LayoutNode.Box layout, Context context, SKColorF under) =>
+        layout.View.SwitchPartially(
+            (Canvas: canvas, Pass: pass, Layout: layout, Context: context, Under: under),
+            mark: static (held, mark) => held.Context.Plot.Iter(plot => Marks.Mark(held.Canvas, held.Pass, held.Layout, held.Context, held.Pass.Animations.Figures.Find(held.Layout.Path).Map(figure => figure.At(held.Pass.Now)).IfNone(mark.Figure), plot)),
+            glyph: static (held, glyph) => held.Pass.Cache.Art(held.Layout, glyph.Art).Iter(media => {
+                SKRect fitted = media.Fitted(held.Layout.ContentBox);
+                media.Draw(held.Canvas, SKRect.Create(held.Context.Pen(held.Layout.Style).Snapped(fitted.Location), fitted.Size),
+                    held.Pass.Cache.Tint(media, glyph.Art, () => held.Context.Color(held.Layout.Style.Text, held.Layout).Map(resolved => held.Layout.Cascade.Theme.Legible(held.Layout.Style, held.Under, resolved, Tone.Border))));
+            }),
+            image: static (held, image) => Image(held.Canvas, held.Pass, held.Layout, held.Context, image),
+            slot: static (held, _) => held.Canvas.DrawRect(SKRect.Create(held.Layout.Frame.Size), s_clearPaint));
 
     private static void DrawText(SKCanvas canvas, Pass pass, LayoutNode.Text layout, Context context, SKColorF under) =>
         context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, Tone.Text)).Iter(legible => {

@@ -173,24 +173,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 }).As()),
                 None: static () => IO.pure(unit))) {
                 Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, order => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden))),
-            }.Drawn(heads, Lined), [new View.Layer(new View.Flex(PhysicalAxis.Vertical, Columns.Map(column => (View)new View.Flex(PhysicalAxis.Horizontal,
-                Seq(Arranged.Match(
-                    Some: arranged => new Toggle(!column.Hidden, Arranging<bool>(arranged, shown => Changed(column.Key, held => held with { Hidden = !shown }))) { Content = [column.Header] }.Drawn,
-                    None: () => column.Header) with {
-                    Width = Sizing.Grow.Unit,
-                })
-                + Sorted.Filter(_ => column.Order.IsSome || column.Text.IsSome).Map(sorted =>
-                    new Part.Press(_ => sorted(Edit.Of(EditPhase.Commit, Cycled(column.Key)))).Drawn(new View.Box { Role = StyleRole.Sorter, States = Direction(column.Key) })).ToSeq()
-                + Arranged.Map(arranged => new Toggle(column.Pinned, Arranging<bool>(arranged, pinned => Changed(column.Key, held => held with { Pinned = pinned }))) {
-                    Kind = ToggleKind.Button,
-                    Content = [new View.Box { Role = StyleRole.Pin }],
-                }.Drawn).ToSeq()) {
-                Key = column.Key,
-                Width = Sizing.Grow.Unit,
-            })) {
-                Role = StyleRole.Menu,
-                Accessible = new Accessible { Role = AccessRole.List },
-            }) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
+            }.Drawn(heads, Lined), [new View.Layer(Menu) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
             : Lined(heads);
     }
 
@@ -221,6 +204,26 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             Width = Sizing.Fit.Content,
             Height = Sizing.Grow.Unit,
             Align = new UnitPoint(Fraction.MaxValue, Fraction.Half),
+        };
+
+    private View.Flex Menu =>
+        new(PhysicalAxis.Vertical, Columns.Map(column => (View)new View.Flex(PhysicalAxis.Horizontal,
+            Seq(Arranged.Match(
+                Some: arranged => new Toggle(!column.Hidden, Arranging<bool>(arranged, shown => Changed(column.Key, held => held with { Hidden = !shown }))) { Content = [column.Header] }.Drawn,
+                None: () => column.Header) with {
+                Width = Sizing.Grow.Unit,
+            })
+            + Sorted.Filter(_ => column.Order.IsSome || column.Text.IsSome).Map(sorted =>
+                new Part.Press(_ => sorted(Edit.Of(EditPhase.Commit, Cycled(column.Key)))).Drawn(new View.Box { Role = StyleRole.Sorter, States = Direction(column.Key) })).ToSeq()
+            + Arranged.Map(arranged => new Toggle(column.Pinned, Arranging<bool>(arranged, pinned => Changed(column.Key, held => held with { Pinned = pinned }))) {
+                Kind = ToggleKind.Button,
+                Content = [new View.Box { Role = StyleRole.Pin }],
+            }.Drawn).ToSeq()) {
+            Key = column.Key,
+            Width = Sizing.Grow.Unit,
+        })) {
+            Role = StyleRole.Menu,
+            Accessible = new Accessible { Role = AccessRole.List },
         };
 
     // --- [ARRANGEMENT]

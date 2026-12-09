@@ -93,21 +93,22 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
     private Reply Continued(TState state, bool dragging) {
         Seq<(int Index, IO<Unit> Effect)> moved = Indexed.Filter(held => !held.Receiver.Same(Last, state))
             .Choose(held => held.Receiver.Emit(Edit.Of(Opened.Contains(held.Index) ? EditPhase.Preview : EditPhase.Begin, state)).Map(effect => (held.Index, effect)));
-        return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }) switch {
-            var next => new Track(gesture => next.Step(next.Start, gesture).Match(Some: held => next.Continued(held, Drags(gesture)), None: () => next.Continued(next.Last, next.Dragging)),
-                gesture => next.Released(next.Step(next.Start, gesture).IfNone(next.Last)) switch {
-                    var state => next.Indexed.Choose(held => !held.Receiver.Same(next.Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
-                        : next.Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
-                        : None),
-                },
-                () => next.Indexed.Filter(held => next.Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
-                Cursor = next.Dragging && next.Cursor == CursorShape.Grab ? CursorShape.Grabbing : next.Cursor,
-                Detent = next.Detent(next.Last),
-                Preview = next.Preview(next.Last),
-                Lifted = next.Dragging ? next.Lifted(next.Last) : None,
-            },
-        }));
+        return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }).Track));
     }
+
+    private Track Track =>
+        new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)),
+            gesture => Released(Step(Start, gesture).IfNone(Last)) switch {
+                var state => Indexed.Choose(held => !held.Receiver.Same(Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
+                    : Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
+                    : None),
+            },
+            () => Indexed.Filter(held => Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
+            Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
+            Detent = Detent(Last),
+            Preview = Preview(Last),
+            Lifted = Dragging ? Lifted(Last) : None,
+        };
 
     private static bool Drags(Gesture gesture) => gesture is Gesture.Press { Dragged.IsSome: true };
 }

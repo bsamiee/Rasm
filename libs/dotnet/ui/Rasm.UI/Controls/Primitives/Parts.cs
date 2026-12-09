@@ -427,8 +427,8 @@ public abstract record Part {
             from reply in (Spanning(text) with {
                 Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
                     (var start, var end, <= 1) => new TextRange(start, end),
-                    (var start, var end, 2) => toSeq(text.Typeset.Source.WordBoundaryIndicies) switch {
-                        var stops => new TextRange(stops.Filter(stop => stop <= int.Min(start, end)).Last.IfNone(0), stops.Find(stop => stop > int.Max(start, end)).IfNone(text.Typeset.Source.Length)),
+                    (var start, var end, 2) => (Low: int.Min(start, end), High: int.Max(start, end), Stops: toSeq(text.Typeset.Source.WordBoundaryIndicies)) switch {
+                        var word => new TextRange(word.Stops.Filter(stop => stop <= word.Low).Last.IfNone(0), word.Stops.Find(stop => stop > word.High).IfNone(text.Typeset.Source.Length)),
                     },
                     _ => Whole(text),
                 }),
