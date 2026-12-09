@@ -67,11 +67,9 @@ typedef struct Signal_color {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto folded_entry(const rasm_metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
-
 inline auto lattice_node(const device Cube_parameters& parameters, const int3 node) -> float3 {
     const int size = int(parameters.size);
-    return folded_entry(parameters.lattice, uint(node.x + size * (node.y + size * node.z))).rgb;
+    return table_entry(parameters.lattice, uint(node.x + size * (node.y + size * node.z))).rgb;
 }
 
 inline auto cube_trilinear(const device Cube_parameters& parameters, const int3 node, const float3 fraction) -> float3 {
@@ -109,7 +107,7 @@ inline auto cube_applied(const float3 color, const device Cube_parameters& param
     }
 }
 
-inline auto curve_entry(const device Channel_curve_parameters& parameters, const uint index) -> float3 { return folded_entry(parameters.table, index).rgb; }
+inline auto curve_entry(const device Channel_curve_parameters& parameters, const uint index) -> float3 { return table_entry(parameters.table, index).rgb; }
 
 inline auto half_coded(const device Channel_curve_parameters& parameters, const uint channel, const float value) -> float {
     constexpr float limit = float(metal::numeric_limits<half>::max());

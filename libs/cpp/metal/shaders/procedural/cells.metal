@@ -76,7 +76,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                              constant Mosaic_sites& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 pixels = float2(output.get_width(), output.get_height());
-    const float4 site = basis_sample(parameters.cells, float4((float2(position) + 0.5F - pixels / 2.0F) / parameters.pitch, 0.0F, 0.0F), seeded(parameters.seed)).site;
+    const float4 site = basis_sample(parameters.cells, float4(pixel_offset(position, pixels) / parameters.pitch, 0.0F, 0.0F), seeded(parameters.seed)).site;
     const int2 source = metal::clamp(int2(metal::floor(site.xy * parameters.pitch + pixels / 2.0F)), int2(0), int2(pixels) - 1);
     output.write(associated(float4(unassociated(input.read(uint2(source))).rgb, input.read(position).a)), position);
 }
@@ -87,7 +87,7 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                                 constant Halftone_plates& parameters [[buffer(0)]],
                                 const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unassociated(input.read(position));
-    const float2 point = float2(position) + 0.5F - float2(output.get_width(), output.get_height()) / 2.0F;
+    const float2 point = pixel_offset(position, float2(output.get_width(), output.get_height()));
     const float4 levels = halftone_levels(parameters.separation, color.rgb, float3(parameters.luminance));
     const float3 transmitted =
         halftone_plate(parameters, point, levels.x, parameters.cyan, float3(1.0F, 0.0F, 0.0F)) * halftone_plate(parameters, point, levels.y, parameters.magenta, float3(0.0F, 1.0F, 0.0F))
@@ -97,11 +97,10 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
 
 [[kernel]] void
 glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
-    const uint columns = means.get_width();
-    const float ink = means.read(uint2(position.x % columns, position.x / columns)).a;
+    const float ink = table_entry(means, position.x).a;
     uint rank = 0U;
     for (uint other = 0U; other < output.get_width(); ++other) {
-        const float held = means.read(uint2(other % columns, other / columns)).a;
+        const float held = table_entry(means, other).a;
         rank += (other < position.x ? held <= ink : held < ink) ? 1U : 0U;
     }
     output.write(float4(float(position.x), 0.0F, 0.0F, 1.0F), uint2(rank, 0U));

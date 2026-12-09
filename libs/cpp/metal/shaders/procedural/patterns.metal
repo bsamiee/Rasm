@@ -22,21 +22,19 @@ struct Brick_cell {
 
 // --- [SUMS]
 
-inline auto ramp_bin(const rasm_metal_table_texture bins, const uint bin) -> float4 { return bins.read(uint2(bin % bins.get_width(), bin / bins.get_width())); }
-
 inline auto ramp_blocks(const rasm_metal_table_texture totals, const rasm_metal_table_texture groups, const uint first, const uint last) -> float4 {
     const uint width = totals.get_width();
     const uint lead = metal::min(last, (first / width + 1U) * width);
     const uint tail = metal::max(lead, last / width * width);
     float4 sum = float4(0.0F);
     for (uint block = first; block < lead; ++block) {
-        sum += ramp_bin(totals, block);
+        sum += table_entry(totals, block);
     }
     for (uint group = lead / width; group < tail / width; ++group) {
         sum += groups.read(uint2(width - 1U, group));
     }
     for (uint block = tail; block < last; ++block) {
-        sum += ramp_bin(totals, block);
+        sum += table_entry(totals, block);
     }
     return sum;
 }
@@ -50,7 +48,7 @@ ramp_span(const rasm_metal_table_texture bins, const rasm_metal_table_texture wi
         return within.read(end) - within.read(start);
     }
     const float4 tail = end.y < bins.get_height() ? within.read(end) : float4(0.0F);
-    return (ramp_bin(totals, start.y) - within.read(start)) + ramp_blocks(totals, groups, start.y + 1U, end.y) + tail;
+    return (table_entry(totals, start.y) - within.read(start)) + ramp_blocks(totals, groups, start.y + 1U, end.y) + tail;
 }
 
 inline auto ramp_segment(const rasm_metal_table_texture bins,
@@ -65,27 +63,27 @@ inline auto ramp_segment(const rasm_metal_table_texture bins,
     }
     const uint first = uint(metal::floor(low));
     const uint last = uint(metal::floor(high));
-    const float4 lead = ramp_bin(bins, first) * ((metal::min(high, float(first + 1U)) - low) / total);
+    const float4 lead = table_entry(bins, first) * ((metal::min(high, float(first + 1U)) - low) / total);
     const float4 middle = last > first + 1U ? ramp_span(bins, within, totals, groups, first + 1U, last) / total : float4(0.0F);
-    const float4 tail = last > first && high > float(last) ? ramp_bin(bins, last) * ((high - float(last)) / total) : float4(0.0F);
+    const float4 tail = last > first && high > float(last) ? table_entry(bins, last) * ((high - float(last)) / total) : float4(0.0F);
     return lead + middle + tail;
 }
 
 inline auto ramp_cell_mean(const rasm_metal_table_texture bins, const float position, const float footprint, const bool periodic) -> float4 {
-    const uint count = bins.get_width() * bins.get_height();
+    const uint count = table_size(bins);
     const uint last = count - 1U;
     const float texel = (periodic ? position - metal::floor(position) : metal::saturate(position)) * float(count);
     const uint at = metal::min(uint(texel), last);
     const float fraction = texel - float(at);
     const float width = footprint * float(count);
     if (width == 0.0F) {
-        return ramp_bin(bins, at);
+        return table_entry(bins, at);
     }
     const float before = metal::max(0.5F - fraction / width, 0.0F);
     const float after = metal::max(0.5F - (1.0F - fraction) / width, 0.0F);
     const uint previous = at == 0U ? (periodic ? last : 0U) : at - 1U;
     const uint next = at == last ? (periodic ? 0U : last) : at + 1U;
-    return ramp_bin(bins, at) * (1.0F - before - after) + ramp_bin(bins, previous) * before + ramp_bin(bins, next) * after;
+    return table_entry(bins, at) * (1.0F - before - after) + table_entry(bins, previous) * before + table_entry(bins, next) * after;
 }
 
 inline auto ramp_mean(const rasm_metal_table_texture bins,
@@ -94,12 +92,12 @@ inline auto ramp_mean(const rasm_metal_table_texture bins,
                       const rasm_metal_table_texture groups,
                       const float position,
                       const float footprint) -> float4 {
-    const uint count = bins.get_width() * bins.get_height();
+    const uint count = table_size(bins);
     if (footprint * float(count) <= 1.0F) {
         return ramp_cell_mean(bins, position, footprint, false);
     }
-    const float4 first = ramp_bin(bins, 0U);
-    const float4 last = ramp_bin(bins, count - 1U);
+    const float4 first = table_entry(bins, 0U);
+    const float4 last = table_entry(bins, count - 1U);
     if (metal::isinf(footprint)) {
         return (first + last) / 2.0F;
     }
@@ -118,7 +116,7 @@ inline auto ramp_periodic_mean(const rasm_metal_table_texture bins,
                                const rasm_metal_table_texture groups,
                                const float position,
                                const float footprint) -> float4 {
-    const uint count = bins.get_width() * bins.get_height();
+    const uint count = table_size(bins);
     if (footprint * float(count) <= 1.0F) {
         return ramp_cell_mean(bins, position, footprint, true);
     }

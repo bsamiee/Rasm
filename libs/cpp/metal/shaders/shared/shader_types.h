@@ -88,6 +88,14 @@ inline auto transform(const rasm_metal_packed_float3x2 matrix) -> metal::float3x
 
 inline auto grid_position(const uint2 within, constant rasm_metal_grid_origin& origin) -> uint2 { return within + uint2(origin.x, origin.y); }
 
+inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return float2(position) + 0.5F - extent / 2.0F; }
+
+inline auto device_point(const uint2 position, const float2 extent) -> float2 { return float2(2.0F, -2.0F) * pixel_offset(position, extent) / extent; }
+
+inline auto table_size(const rasm_metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
+
+inline auto table_entry(const rasm_metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
+
 inline auto unassociated(const float4 stored) -> float4 { return stored.a > 0.0F && stored.a < 1.0F ? float4(stored.rgb / stored.a, stored.a) : stored; }
 
 inline auto associated(const float4 straight) -> float4 { return straight.a > 0.0F && straight.a < 1.0F ? float4(straight.rgb * straight.a, straight.a) : straight; }

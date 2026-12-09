@@ -15,8 +15,6 @@ auto inside(const Sample_region region, const uint2 position) -> bool {
 
 auto sampled(const float4 texel, const uint32_t stored) -> float4 { return stored != 0 ? unassociated(texel) : texel; }
 
-auto placed(const uint2 position, const uint2 extent) -> float2 { return float2(2.0F, -2.0F) * (float2(position) + 0.5F) / float2(extent) + float2(-1.0F, 1.0F); }
-
 // --- [REDUCTIONS]
 
 auto reduced(const Reduction reduction, const metal::texture2d<float, metal::access::read> values) -> float4 {
@@ -193,7 +191,7 @@ auto cell(const float2 place, const int2 plot) -> float {
         output.write(float4(0.0F), position);
         return;
     }
-    const float3 value = parameters.placed != 0 ? float3(placed(position, uint2(output.get_width(), output.get_height())), 0.0F) : sample.read(position).rgb;
+    const float3 value = parameters.placed != 0 ? float3(device_point(position, float2(output.get_width(), output.get_height())), 0.0F) : sample.read(position).rgb;
     output.write(float4(value * weight, weight), position);
 }
 

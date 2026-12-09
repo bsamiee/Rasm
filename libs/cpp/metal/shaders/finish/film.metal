@@ -17,8 +17,8 @@ inline auto marked(const float4 color, const float2 mark) -> float4 { return met
 
 // --- [FIELDS]
 
-inline auto scratches(constant Damage_marks& marks, const uint field, const float2 pixel, const float width) -> float2 {
-    const float across = pixel.x / (2.0F * width) * marks.scratch_count;
+inline auto scratches(constant Damage_marks& marks, const uint field, const float2 offset, const float width) -> float2 {
+    const float across = offset.x / width * marks.scratch_count;
     const float4 site =
         voronoi_sample(rasm_metal_voronoi_feature_code_f1, 2, float4(across, marks.scratch_drift, 0.0F, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 0U))
             .site;
@@ -26,8 +26,8 @@ inline auto scratches(constant Damage_marks& marks, const uint field, const floa
     return float2(coverage, uniforms(int4(metal::floor(site)), branch(field, 1U)).x < marks.scratches.white ? coverage : 0.0F);
 }
 
-inline auto hairs(constant Damage_marks& marks, const uint field, const float2 pixel) -> float2 {
-    const float4 strand = float4(pixel / (2.0F * marks.hair_length), 0.0F, 0.0F);
+inline auto hairs(constant Damage_marks& marks, const uint field, const float2 offset) -> float2 {
+    const float4 strand = float4(offset / marks.hair_length, 0.0F, 0.0F);
     const float2 curl = marks.hair_curl * float2(fbm(2, strand, marks.strand_octaves, branch(field, 0U)), fbm(2, strand, marks.strand_octaves, branch(field, 1U)));
     const Noise_sample edge = voronoi_sample(
         rasm_metal_voronoi_feature_code_distance_to_edge, 3, float4(strand.xy + curl, marks.hair_drift, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 2U));
@@ -50,12 +50,12 @@ inline auto spots(const Spot_parameters spot, const uint index, const float2 poi
                              constant Damage_marks& marks [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const float2 pixel = 2.0F * float2(position) + 1.0F - extent;
+    const float2 offset = pixel_offset(position, extent);
     const float side = metal::min(extent.x, extent.y);
-    const float2 point = pixel / (2.0F * side);
+    const float2 point = offset / side;
     const float2 scratched =
-        marks.scratch_count > 0.0F && mark_shown(marks.scratches.likelihood, mark_shot(marks.scratches.seed, 3U)) ? scratches(marks, mark_unheld(marks.scratches, 3U), pixel, extent.x) : float2(0.0F);
-    const float2 haired = marks.hair_share > 0.0F && mark_shown(marks.hairs.likelihood, mark_shot(marks.hairs.seed, 4U)) ? hairs(marks, mark_unheld(marks.hairs, 4U), pixel) : float2(0.0F);
+        marks.scratch_count > 0.0F && mark_shown(marks.scratches.likelihood, mark_shot(marks.scratches.seed, 3U)) ? scratches(marks, mark_unheld(marks.scratches, 3U), offset, extent.x) : float2(0.0F);
+    const float2 haired = marks.hair_share > 0.0F && mark_shown(marks.hairs.likelihood, mark_shot(marks.hairs.seed, 4U)) ? hairs(marks, mark_unheld(marks.hairs, 4U), offset) : float2(0.0F);
     const float4 spotted =
         marked(marked(marked(frame.read(position), spots(marks.specks, 0U, point, side, rule)), spots(marks.dirt, 1U, point, side, rule)), spots(marks.blotches, 2U, point, side, rule));
     output.write(marked(marked(spotted, scratched), haired), position);

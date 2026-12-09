@@ -61,14 +61,9 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 
 [[stitchable]] auto matte(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const device Matte_parameters& parameters = parameters_of<Matte_parameters>(step);
-    const uint width = parameters.table.get_width();
-    const uint count = width * parameters.table.get_height();
+    const uint count = table_size(parameters.table);
     const float id = color.r;
-    if (!(id >= 0.0F && id <= float(count) && metal::fract(id) == 0.0F)) {
-        return float4(0.0F);
-    }
-    const uint index = uint(id);
-    return index < count ? parameters.table.read(uint2(index % width, index / width)) : float4(0.0F);
+    return id >= 0.0F && id <= float(count) && metal::fract(id) == 0.0F && uint(id) < count ? table_entry(parameters.table, uint(id)) : float4(0.0F);
 }
 
 [[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {

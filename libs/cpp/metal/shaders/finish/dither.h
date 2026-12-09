@@ -86,18 +86,17 @@ inline auto triangular(const float3 draw, const float3 code, const float max_cod
 // --- [PALETTES]
 
 inline auto palette_spread(const rasm_metal_table_texture entries) -> float {
-    const uint colors = entries.get_width() * entries.get_height();
+    const uint colors = table_size(entries);
     const float side = metal::powr(float(colors), 1.0F / 3.0F);
     const uint root = uint(metal::round(side));
     return metal::floor(255.0F / metal::max(1.0F, (root * root * root == colors ? float(root) : side) - 1.0F)) / 255.0F;
 }
 
 inline auto nearest_entry(const rasm_metal_table_texture entries, const float3 color) -> float3 {
-    const uint2 extent = uint2(entries.get_width(), entries.get_height());
     float3 nearest = entries.read(uint2(0U)).rgb;
     float least = metal::distance_squared(color, nearest);
-    for (uint at = 1U; at < extent.x * extent.y; ++at) {
-        const float3 entry = entries.read(uint2(at % extent.x, at / extent.x)).rgb;
+    for (uint at = 1U; at < table_size(entries); ++at) {
+        const float3 entry = table_entry(entries, at).rgb;
         const float distance = metal::distance_squared(color, entry);
         nearest = distance < least ? entry : nearest;
         least = metal::min(distance, least);

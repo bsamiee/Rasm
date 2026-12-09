@@ -9,7 +9,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto glass_cell(const Surface_parameters surface, const uint2 position, const float2 extent) -> float2 {
-    return (float2(position) + 0.5F - 0.5F * extent) / (metal::min(extent.x, extent.y) * surface.scale);
+    return pixel_offset(position, extent) / (metal::min(extent.x, extent.y) * surface.scale);
 }
 
 inline auto glass_edge(const float width, const float inside) -> float { return width > 0.0F ? metal::smoothstep(0.0F, width, inside) : inside > 0.0F ? 1.0F : 0.0F; }

@@ -10,7 +10,7 @@
                                 constant rasm_metal_grid_origin& origin [[buffer(1)]],
                                 const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    const float2 point = ((2.0F * float2(position) + 1.0F) / float2(output.get_width(), output.get_height()) - 1.0F) * float2(1.0F, -1.0F);
+    const float2 point = device_point(position, float2(output.get_width(), output.get_height()));
     float3 light = (parameters.level + metal::max(metal::dot(point + 1.0F, float2(parameters.gradient)) / 2.0F, 0.0F)) * float3(parameters.tint);
     for (uint highlight = 0; highlight < parameters.highlights; ++highlight) {
         const uint entry = 2U * highlight;
