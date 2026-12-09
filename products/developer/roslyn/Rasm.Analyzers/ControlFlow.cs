@@ -209,8 +209,10 @@ internal sealed class ControlFlow {
     }
 
     internal sealed class Scope {
+        private readonly ControlFlowGraph _graph;
+
         internal Scope(ControlFlowGraph graph, CancellationToken token) {
-            Graph = graph;
+            _graph = graph;
             Events = [.. graph.Blocks.Select(block => ImmutableArray.CreateRange(block.Operations.Append(block.BranchValue).OfType<IOperation>().SelectMany(value => Operations(value, token))))];
             Positions = Events.SelectMany(static (events, block) => events.Select((value, before) => (value.Syntax.Span, Block: block, Before: before)))
                 .ToLookup(static point => point.Span, static point => (point.Block, point.Before));
@@ -271,8 +273,6 @@ internal sealed class ControlFlow {
             Predecessors = [.. predecessors.Select(static values => ImmutableArray.CreateRange(values))];
         }
 
-        internal ControlFlowGraph Graph { get; }
-
         internal ImmutableArray<ImmutableArray<IOperation>> Events { get; }
 
         internal ILookup<TextSpan, (int Block, int Before)> Positions { get; }
@@ -294,7 +294,7 @@ internal sealed class ControlFlow {
 
         internal ImmutableHashSet<int> Open(Func<Value, bool, bool> guards, CancellationToken token) =>
             [.. Trace<int, int>([0], ordinal => {
-                BasicBlock block = Graph.Blocks[ordinal];
+                BasicBlock block = _graph.Blocks[ordinal];
                 bool Closed(ControlFlowBranch branch) =>
                     block is { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } condition }
                     && StatesByBlock[ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == (block.ConditionKind is ControlFlowConditionKind.WhenTrue)));

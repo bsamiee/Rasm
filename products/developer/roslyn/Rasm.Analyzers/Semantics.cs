@@ -166,16 +166,6 @@ internal static class Semantics {
     internal static IOperation? Receiver(IInvocationOperation call) =>
         call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
 
-    internal static IOperation? Expressed(IOperation block) =>
-        block switch {
-            IFieldInitializerOperation { Value: var value } => value,
-            IMethodBodyOperation { BlockBody: { } body } => Expressed(body),
-            IMethodBodyOperation { BlockBody: null, ExpressionBody: { } body } => Expressed(body),
-            IBlockOperation { Operations: { Length: 1 } held } when held[0] is IReturnOperation { ReturnedValue: { } value } => value,
-            IBlockOperation { Operations: { IsEmpty: false } held } when held[0] is IExpressionStatementOperation { Operation: var value } && held.Skip(1).All(static rest => rest.IsImplicit) => value,
-            _ => null,
-        };
-
     internal static bool Parameterless(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
     internal static IOperation Root(IOperation operation) {

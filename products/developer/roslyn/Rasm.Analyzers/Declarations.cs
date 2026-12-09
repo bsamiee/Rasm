@@ -389,6 +389,18 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
         });
     }
 
+    // --- [BODIES]
+
+    private static IOperation? Expressed(IOperation block) =>
+        block switch {
+            IFieldInitializerOperation { Value: var value } => value,
+            IMethodBodyOperation { BlockBody: { } body } => Expressed(body),
+            IMethodBodyOperation { BlockBody: null, ExpressionBody: { } body } => Expressed(body),
+            IBlockOperation { Operations: { Length: 1 } held } when held[0] is IReturnOperation { ReturnedValue: { } value } => value,
+            IBlockOperation { Operations: { IsEmpty: false } held } when held[0] is IExpressionStatementOperation { Operation: var value } && held.Skip(1).All(static rest => rest.IsImplicit) => value,
+            _ => null,
+        };
+
     // --- [SCOPES]
 
     private static IEnumerable<string> Bound(SyntaxNode node) =>

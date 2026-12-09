@@ -28,12 +28,12 @@ internal sealed class LanguageExtTypes {
         Kind = types.GetOrCreateTypeByMetadataName("LanguageExt.Traits.K`2");
         Error = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.Error");
         ManyErrors = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.ManyErrors");
-        Lower = types.GetOrCreateTypeByMetadataName("LanguageExt.Lower");
         ApplicativeExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.ApplicativeExtensions");
         OptionExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.OptionExtensions");
         UnsafeValueAccessExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions");
+        INamedTypeSymbol? lower = types.GetOrCreateTypeByMetadataName("LanguageExt.Lower");
         _narrowings = [.. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
-            .Where(method => method.Parameters.Skip(1).All(parameter => Same(parameter.Type, Lower)))];
+            .Where(method => method.Parameters.Skip(1).All(parameter => Same(parameter.Type, lower)))];
     }
 
     internal INamespaceSymbol? Root => Prelude?.ContainingNamespace;
@@ -61,8 +61,6 @@ internal sealed class LanguageExtTypes {
     internal INamedTypeSymbol? Error { get; }
 
     internal INamedTypeSymbol? ManyErrors { get; }
-
-    internal INamedTypeSymbol? Lower { get; }
 
     internal INamedTypeSymbol? ApplicativeExtensions { get; }
 
