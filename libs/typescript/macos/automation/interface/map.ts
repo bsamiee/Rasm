@@ -1,6 +1,7 @@
 import { type UserInfo, userInfo } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
+import type { Engine } from '@rasm/database/dialects/engine';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Layer, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
@@ -15,6 +16,7 @@ import { Element } from '#/interface/element';
 
 type Container = typeof Entry.Type;
 type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
+type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
 type Change = Data.TaggedEnum<{
     Appeared: { readonly at: string };
     Changed: { readonly at: string };
@@ -404,7 +406,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof application
         });
     });
     static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
-        const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>()]);
+        const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Storage>()]);
         const state = yield* SynchronizedRef.make(loaded);
         const session = new Session({ bundle, language, user, state, sql, services });
         return {
@@ -426,24 +428,10 @@ class Session {
     readonly #user: UserInfo<string>;
     readonly #state: SynchronizedRef.SynchronizedRef<InterfaceMap>;
     readonly #sql: SqlClient.SqlClient;
-    readonly #services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>;
+    readonly #services: Context.Context<Storage>;
     readonly present: Effect.Effect<InterfaceMap>;
 
-    constructor({
-        bundle,
-        language,
-        user,
-        state,
-        sql,
-        services,
-    }: {
-        readonly bundle: string;
-        readonly language: string;
-        readonly user: UserInfo<string>;
-        readonly state: SynchronizedRef.SynchronizedRef<InterfaceMap>;
-        readonly sql: SqlClient.SqlClient;
-        readonly services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>;
-    }) {
+    constructor({ bundle, language, user, state, sql, services }: { readonly bundle: string; readonly language: string; readonly user: UserInfo<string>; readonly state: SynchronizedRef.SynchronizedRef<InterfaceMap>; readonly sql: SqlClient.SqlClient; readonly services: Context.Context<Storage> }) {
         this.#bundle = bundle;
         this.#language = language;
         this.#user = user;
@@ -505,7 +493,7 @@ const describedControls = Optic.id<InterfaceDescription>()
     .forEach((container) => container.key('controls'));
 const controlOptions = Optic.id<InterfaceDescription['containers'][number]['controls'][number]>().optionalKey('options').notUndefined();
 const makeStore = Effect.gen(function* () {
-    const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>()]);
+    const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => InterfaceMap.open(identifier, language) });
     const driven: RcMap.RcMap<Watched, Effect.Success<ReturnType<typeof InterfaceMap.open>>, Effect.Error<ReturnType<typeof InterfaceMap.open>>> = yield* RcMap.make({
         lookup: ({ instance, ...application }: Watched) => {
