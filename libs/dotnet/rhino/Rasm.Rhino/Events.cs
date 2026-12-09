@@ -464,9 +464,9 @@ public static class Subscriptions {
                     On<FileSystemEventHandler, FileSystemEventArgs>(h => watcher.Created += h, h => watcher.Created -= h, static handler => handler.Invoke),
                     On<FileSystemEventHandler, FileSystemEventArgs>(h => watcher.Deleted += h, h => watcher.Deleted -= h, static handler => handler.Invoke),
                     On<RenamedEventHandler, FileSystemEventArgs>(h => watcher.Renamed += h, h => watcher.Renamed -= h, static handler => handler.Invoke))
-                .TraverseM(row => row.Attach(args => deliver(Right(args)))).As()
+                .TraverseM(row => row.Attach(args => deliver(args))).As()
             from failed in On<ErrorEventHandler, ErrorEventArgs>(h => watcher.Error += h, h => watcher.Error -= h, static handler => handler.Invoke)
-                .Attach(args => deliver(Left(args)))
+                .Attach(args => deliver(args))
             from enabled in IO.lift(() => {
                 filters.Iter(watcher.Filters.Add);
                 watcher.EnableRaisingEvents = true;

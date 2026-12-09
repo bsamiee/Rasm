@@ -57,9 +57,9 @@ public static class Session {
 
     // --- [LIFECYCLE]
 
-    public static IO<Unit> Bind(PlugIn plugIn, Type definition) => Open(Right(plugIn), definition);
+    public static IO<Unit> Bind(PlugIn plugIn, Type definition) => Open(plugIn, definition);
 
-    public static IO<Unit> Bind(Skin skin, Type definition) => Open(Left(skin), definition);
+    public static IO<Unit> Bind(Skin skin, Type definition) => Open(skin, definition);
 
     public static IO<Unit> Close =>
         (from taken in s_state.Exchange(static _ => None)

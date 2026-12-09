@@ -82,8 +82,8 @@ public sealed record ChannelMapping(int Channel, TextureMapping Mapping) {
         });
 
     private static Fin<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Copied(CachedTextureCoordinates? cached) =>
-        Optional(cached).Traverse(static held => Fault.Unless(held.Dim is 2 or 3, RhinoReason.Unsupported, held.Dim).Map(_ => Conversions.Rows(held) switch {
-            var points when held.Dim is 2 => (Either<Seq<Point2d>, Seq<Point3d>>)new Either<Seq<Point2d>, Seq<Point3d>>.Left(points.Map(static point => new Point2d(point.X, point.Y))),
-            var points => new Either<Seq<Point2d>, Seq<Point3d>>.Right(points),
+        Optional(cached).Traverse(static held => Fault.Unless(held.Dim is 2 or 3, RhinoReason.Unsupported, held.Dim).Map(Either<Seq<Point2d>, Seq<Point3d>> (_) => Conversions.Rows(held) switch {
+            var points when held.Dim is 2 => points.Map(static point => new Point2d(point.X, point.Y)),
+            var points => points,
         })).As();
 }
