@@ -14,7 +14,7 @@ namespace Arches;
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Load = [Hosts.Follow(ArchObjects.Definition, ArchHandles.Of)],
+        Load = [Hosts.Follow(ArchState.Definition, ArchHandles.Of)],
         Commands = [ArchCommand.Definition],
         Toolbars = new CommandAppearance(nameof(Arches), nameof(Arches)) switch {
             var appearance => new RuiFile {

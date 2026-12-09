@@ -91,7 +91,7 @@ internal static class ArchCommand {
         };
 
     private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageTransitions<ArchStage, Unit> transitions, ArchState arch) =>
-        Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchObjects.Definition.Add(doc, arch, None, None))
+        Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchState.Definition.Add(doc, arch, None, None))
             .Bracket()
             .Bind(_ => transitions.Done(unit));
 

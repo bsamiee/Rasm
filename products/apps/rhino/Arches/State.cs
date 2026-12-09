@@ -1,4 +1,6 @@
+using Rasm.Rhino;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Objects;
 using Rasm.Rhino.Persistence;
 
 namespace Arches;
@@ -60,6 +62,24 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
     // --- [DOCUMENTS]
 
     public static DictionaryCodec<ArchState> Codec { get; } = ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 1);
+
+    public static ObjectDefinition<ArchState> Definition { get; } =
+        new(Codec, static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) => (arch.Span.Frame, Up: xform * arch.Span.Frame.YAxis) switch {
+            var (frame, up) =>
+                from span in ArchSpan.Validated(xform * arch.Span.Start, xform * arch.Span.End, Vector3d.CrossProduct(xform * frame.XAxis, up))
+                let placed = span.Frame
+                let scale = up * placed.YAxis
+                from keystone in arch.Body.Keystone.Traverse(held => Keystone.Validated(held.Width, held.Projection * scale)).As()
+                from body in ArchBody.Validated(arch.Body.Ring * scale, arch.Body.Depth * (xform * frame.ZAxis * placed.ZAxis), arch.Body.Voussoirs, keystone)
+                select arch with { Span = span, Rise = arch.Rise * scale, Body = body },
+        }) {
+            Shell = static geometry => geometry switch {
+                Curve curve => new ArchProfile(curve),
+                Brep brep => new ArchSolid(brep),
+                _ => Fault.Of(RhinoReason.Unsupported, geometry.ObjectType),
+            },
+            Description = Some(("arch", "arches")),
+        };
 
     // --- [RISE]
 
