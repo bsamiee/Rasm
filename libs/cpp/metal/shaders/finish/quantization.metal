@@ -162,7 +162,7 @@ inline auto jpeg_encoded(const Jpeg_color_code color, const float3 straight) -> 
     const float3 rgb = metal::floor(metal::clamp(straight, 0.0F, 1.0F) * 255.0F + 0.5F);
     switch (color) {
     case jpeg_color_code_luminance:
-        return float4(0.299F * rgb.r + 0.587F * rgb.g + 0.114F * rgb.b, 0.0F, 0.0F, 0.0F);
+        return float4(jpeg_ycbcr(rgb).x, 0.0F, 0.0F, 0.0F);
     case jpeg_color_code_ratio444:
     case jpeg_color_code_ratio422:
     case jpeg_color_code_ratio420:

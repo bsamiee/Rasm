@@ -9,6 +9,20 @@ typedef enum Lower_segment_code {
     lower_segment_code_power,
 } Lower_segment_code;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constexpr constant float st2084_m1 = 2610.0F / 16384.0F;
+constexpr constant float st2084_m2 = 2523.0F / 4096.0F * 128.0F;
+constexpr constant float st2084_c1 = 3424.0F / 4096.0F;
+constexpr constant float st2084_c2 = 2413.0F / 4096.0F * 32.0F;
+constexpr constant float st2084_c3 = 2392.0F / 4096.0F * 32.0F;
+constexpr constant float st2084_peak = 10000.0F;
+constexpr constant float hlg_a = 0.17883277F;
+constexpr constant float hlg_b = 0.28466892F;
+constexpr constant float hlg_c = 0.55991073F;
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Log_curve_parameters {
@@ -136,34 +150,14 @@ inline auto transfer_gamma_applied(const float3 color, const device Transfer_gam
     return exponent_curve(color, float3(parameters.exponent), float3(parameters.offset), parameters.offset > 0.0F, false, false, parameters.transfer.inverted != 0U);
 }
 
-inline auto st2084_encode(const float3 value) -> float3 {
-    constexpr float m1 = 2610.0F / 16384.0F;
-    constexpr float m2 = 2523.0F / 4096.0F * 128.0F;
-    constexpr float c1 = 3424.0F / 4096.0F;
-    constexpr float c2 = 2413.0F / 4096.0F * 32.0F;
-    constexpr float c3 = 2392.0F / 4096.0F * 32.0F;
-    const float3 response = metal::powr(metal::max(value, 0.0F), m1);
-    return metal::powr((c1 + c2 * response) / (1.0F + c3 * response), m2);
-}
-
-inline auto st2084_decode(const float3 code) -> float3 {
-    constexpr float m1 = 2610.0F / 16384.0F;
-    constexpr float m2 = 2523.0F / 4096.0F * 128.0F;
-    constexpr float c1 = 3424.0F / 4096.0F;
-    constexpr float c2 = 2413.0F / 4096.0F * 32.0F;
-    constexpr float c3 = 2392.0F / 4096.0F * 32.0F;
-    const float3 response = metal::powr(metal::max(code, 0.0F), 1.0F / m2);
-    return metal::powr(metal::max(response - c1, 0.0F) / (c2 - c3 * response), 1.0F / m1);
-}
-
 inline auto pq_encoded(const float3 light, const device Dynamic_range_parameters& range) -> float3 {
-    constexpr float peak = 10000.0F;
-    return st2084_encode(light * (range.white / peak));
+    const float3 response = metal::powr(metal::max(light * (range.white / st2084_peak), 0.0F), st2084_m1);
+    return metal::powr((st2084_c1 + st2084_c2 * response) / (1.0F + st2084_c3 * response), st2084_m2);
 }
 
 inline auto pq_decoded(const float3 code, const device Dynamic_range_parameters& range) -> float3 {
-    constexpr float peak = 10000.0F;
-    return st2084_decode(code) * (peak / range.white);
+    const float3 response = metal::powr(metal::max(code, 0.0F), 1.0F / st2084_m2);
+    return metal::powr(metal::max(response - st2084_c1, 0.0F) / (st2084_c2 - st2084_c3 * response), 1.0F / st2084_m1) * (st2084_peak / range.white);
 }
 
 inline auto transfer_pq_applied(const float3 color, const device Transfer_pq_parameters& parameters) -> float3 {
@@ -171,19 +165,11 @@ inline auto transfer_pq_applied(const float3 color, const device Transfer_pq_par
 }
 
 inline auto hlg_oetf(const float3 light) -> float3 {
-    constexpr float a = 0.17883277F;
-    constexpr float b = 0.28466892F;
-    constexpr float c = 0.55991073F;
     const float3 bounded = metal::max(light, 0.0F);
-    return metal::select(a * metal::log(12.0F * bounded - b) + c, metal::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
+    return metal::select(hlg_a * metal::log(12.0F * bounded - hlg_b) + hlg_c, metal::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
 }
 
-inline auto hlg_inverse_oetf(const float3 code) -> float3 {
-    constexpr float a = 0.17883277F;
-    constexpr float b = 0.28466892F;
-    constexpr float c = 0.55991073F;
-    return metal::select((metal::exp((code - c) / a) + b) / 12.0F, code * code / 3.0F, code <= 0.5F);
-}
+inline auto hlg_inverse_oetf(const float3 code) -> float3 { return metal::select((metal::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F); }
 
 inline auto transfer_hlg_applied(const float3 color, const device Transfer_hlg_parameters& parameters) -> float3 {
     constexpr float black = 1e-4F;

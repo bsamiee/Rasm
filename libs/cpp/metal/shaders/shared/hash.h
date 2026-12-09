@@ -47,9 +47,14 @@ inline auto hashed(const int4 cell, const uint field) -> uint3 {
     return pcg3d(uint3(words.xy, pcg3d(uint3(words.zw, field)).x));
 }
 
+template <int Lanes>
+inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec<float, Lanes> {
+    return (metal::vec<float, Lanes>(words >> 9U) + 0.5F) / 0x1p23F;
+}
+
 inline auto uniforms(const int4 cell, const uint field) -> float4 {
     const uint3 words = hashed(cell, field);
-    return (float4(uint4(words, pcg3d(words).x) >> 9U) + 0.5F) / 8388608.0F;
+    return unit_draws(uint4(words, pcg3d(words).x));
 }
 
 // --- [QUANTILES]

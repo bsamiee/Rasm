@@ -1,6 +1,9 @@
 #pragma once
 
 #include "metal/shaders/shared/shader_types.h"
+#ifdef __METAL_VERSION__
+#include "metal/shaders/shared/hash.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,7 +73,7 @@ inline auto white_draws(const uint2 position) -> float3 {
     const uint3 column = position.x ^ (uint3(0U, 1U, 2U) * scale);
     const uint3 line = uint3(position.y);
     const uint3 mixed = scale * ((scale * ((column >> 1U) ^ line)) ^ ((scale * ((line >> 1U) ^ column)) >> 3U));
-    return (float3(mixed >> 9U) + 0.5F) / 8388608.0F;
+    return unit_draws(mixed);
 }
 
 inline auto blue_draws(const rasm_metal_table_texture codes, const uint2 position) -> float3 {

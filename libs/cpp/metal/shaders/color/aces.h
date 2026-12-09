@@ -1,6 +1,9 @@
 #pragma once
 
 #include "metal/shaders/shared/shader_types.h"
+#ifdef __METAL_VERSION__
+#include "metal/shaders/color/transfers.h"
+#endif
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +23,6 @@ constexpr constant float aces_gray_luminance = 10.013F;
 constexpr constant float aces_gray_shift = 0.14F;
 constexpr constant float aces_roof_low = 128.0F;
 constexpr constant float aces_roof_high = 896.0F;
-constexpr constant float aces_st2084_peak = 10000.0F;
 constexpr constant float aces_chroma_compress = 2.4F;
 constexpr constant float aces_chroma_compress_factor = 3.3F;
 constexpr constant float aces_chroma_expand = 1.3F;
@@ -156,7 +158,7 @@ inline auto aces_odt_parameters(const device Aces_tables& rendering) -> Aces_odt
     const metal::float3x3 aab(float3(2.0F * a, c, c / 9.0F), float3(a, -12.0F / 11.0F * c, c / 9.0F), float3(a / 20.0F, c / 11.0F, -2.0F / 9.0F * c));
     const float peak = rendering.peak;
     const float ceiling = peak / aces_reference_luminance;
-    const float hit = metal::mix(aces_roof_low, aces_roof_high, metal::log(ceiling) / metal::log(aces_st2084_peak / aces_reference_luminance));
+    const float hit = metal::mix(aces_roof_low, aces_roof_high, metal::log(ceiling) / metal::log(st2084_peak / aces_reference_luminance));
     const float m1 = 0.5F * (ceiling + metal::sqrt(ceiling * (ceiling + 4.0F * aces_tonescale_flare)));
     const float gray = aces_gray_luminance / aces_reference_luminance * (1.0F + metal::log2(ceiling) * aces_gray_shift);
     const float lifted = metal::powr(0.5F * (gray + metal::sqrt(gray * (gray + 4.0F * aces_tonescale_flare))) / (m1 / metal::powr(hit / m1 / (hit / m1 + 1.0F), aces_tonescale_contrast)),
