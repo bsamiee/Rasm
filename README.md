@@ -123,7 +123,8 @@ Ecosystem details where a host or tool decides:
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `http:rhino-sdk-cpp` installs the exact build `RhinoSdkVersion` names, a build RhinoCommon and the C++ SDK both publish
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch` (keyword enum members escaped, `flag_enum` as `[Flags]`)
+- `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch`
+- `.config/patches/ClangSharp.patch` escapes keyword enum members, strips enum names from members in any case, and binds `flag_enum` as `[Flags]`
 - On macOS, `libClangSharp` builds against `conda:clangdev` of ClangSharp's LLVM major and loads its `libclang`, as NuGet's build links Homebrew zstd
 - Edits to `.config/patches/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
