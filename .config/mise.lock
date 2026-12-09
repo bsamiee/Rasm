@@ -691,6 +691,11 @@ version = "11.0.100"
 backend = "core:dotnet"
 specifiers = ["latest"]
 
+[[tools.dotnet]]
+version = "10.0.405"
+backend = "core:dotnet"
+specifiers = ["10"]
+
 [[tools."dotnet:dotnet-counters"]]
 version = "10.0.750501"
 backend = "dotnet:dotnet-counters"

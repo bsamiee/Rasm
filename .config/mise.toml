@@ -258,7 +258,7 @@ cmake                         = "latest"
 "conda:clangxx"               = { os = ["macos"], version = "latest" }
 "conda:pkgconf"               = "latest"
 "conda:sqlite"                = { os = ["windows"], version = "latest" }
-dotnet                        = "latest"
+dotnet                        = ["latest", '{{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RepoTargetFramework>net([0-9]+)[.].*", rep="$1") }}']
 "github:llvm/llvm-project"    = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
 "github:microsoft/vcpkg-tool" = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
 "http:clangsharp"             = { bin_path = "bin", depends = ["dotnet"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set remove = "rmdir /s /q" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set remove = "rm -rf" %}{% endif %}git -C "{{ at }}" apply "{{ config_root }}/.config/patches/ClangSharp.patch" && dotnet publish "{{ at }}/sources/ClangSharpPInvokeGenerator" -c Release -p:PublishAot=false -o "{{ at }}/bin" && {{ remove }} "{{ at }}/artifacts"''', strip_components = 1, url = "https://github.com/dotnet/ClangSharp/archive/refs/tags/v{{ version }}.tar.gz", version = "latest", version_expr = 'fromJSON(body) | map({ trimPrefix(#.name, "v") }) | sortVersions()', version_list_url = "https://api.github.com/repos/dotnet/ClangSharp/tags?per_page=100" }

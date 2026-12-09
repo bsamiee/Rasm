@@ -28,7 +28,6 @@
     <PropertyGroup Label="Target Framework">
         <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Target framework of libraries that load into Rhino -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
-        <RollForward>Major</RollForward>
         <LangVersion>preview</LangVersion>
     </PropertyGroup>
 
