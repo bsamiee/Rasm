@@ -33,6 +33,15 @@ public abstract partial record RigTarget {
     public sealed record Subjects(IterableNE<Guid> Ids) : RigTarget;
 
     public sealed record Fixed(Point3d Focus, double Radius) : RigTarget;
+
+    public IO<Fixed> Resolved(RhinoDoc doc) =>
+        Switch(
+            doc,
+            subjects: static (document, subjects) =>
+                from found in new ObjectTarget.Ids(toSeq(subjects.Ids)).Objects(document)
+                from box in Products.Accepted(() => (RhinoObject.GetTightBoundingBox(found, out BoundingBox bounds), bounds))
+                select new Fixed(box.Center, box.Diagonal.Length / 2d),
+            @fixed: static (_, held) => IO.pure(held));
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -42,44 +51,29 @@ public abstract partial record RigBasis {
     public sealed record View(ViewportTarget Target) : RigBasis;
 
     public sealed record Frame(Guid Object) : RigBasis;
-}
 
-public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, double Level, Angle Rotation, Angle Elevation, Seq<RigLight> Lights);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class LightRigs {
-
-    // --- [TARGETS]
-
-    public static IO<RigTarget.Fixed> Target(RhinoDoc doc, RigTarget target) =>
-        target.Switch(
-            doc,
-            subjects: static (document, subjects) =>
-                from found in new ObjectTarget.Ids(toSeq(subjects.Ids)).Objects(document)
-                from box in Products.Accepted(() => (RhinoObject.GetTightBoundingBox(found, out BoundingBox bounds), bounds))
-                select new RigTarget.Fixed(box.Center, box.Diagonal.Length / 2d),
-            @fixed: static (_, held) => IO.pure(held));
-
-    public static IO<Plane> Basis(RhinoDoc doc, RigBasis basis, Point3d focus) =>
-        basis.Switch(
+    public IO<Plane> At(RhinoDoc doc, Point3d focus) =>
+        Switch(
             (Document: doc, Focus: focus),
             world: static (state, _) => IO.pure(new Plane(state.Focus, Vector3d.XAxis, Vector3d.ZAxis)),
             view: static (state, view) => Viewports.With(state.Document, view.Target, static row => Products.Accepted(() => (row.Viewport.GetCameraFrame(out Plane frame), frame)))
                 .Map(frame => new Plane(state.Focus, frame.XAxis, frame.YAxis)),
             frame: static (state, frame) => IO.lift(() => Conversions.Required(state.Document.Objects.FindId(frame.Object)).Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
                 .Map(axes => new Plane(state.Focus, axes.XAxis, axes.ZAxis)));
+}
+
+public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, double Level, Angle Rotation, Angle Elevation, Seq<RigLight> Lights) {
 
     // --- [PLACEMENT]
 
-    public static Seq<(string Slot, LightSpec Spec)> Placed(LightRig rig, RigTarget.Fixed target, Plane basis, double metersPerUnit) =>
-        (Transform.Rotation(rig.Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
-            * Transform.Rotation(-rig.Elevation.Radians.ToDouble(), basis.XAxis, basis.Origin)
+    public Seq<(string Slot, LightSpec Spec)> Placed(RigTarget.Fixed target, Plane basis, double metersPerUnit) =>
+        (Transform.Rotation(Rotation.Radians.ToDouble(), basis.YAxis, basis.Origin)
+            * Transform.Rotation(-Elevation.Radians.ToDouble(), basis.XAxis, basis.Origin)
             * Transform.PlaneToPlane(Plane.WorldXY, basis)) switch {
-                var placing => rig.Lights.Map(light => (light.Slot, Spec: Positioned(rig, light, target, placing, metersPerUnit))).Strict(),
+                var placing => Lights.Map(light => (light.Slot, Spec: Positioned(light, target, placing, metersPerUnit))).Strict(),
             };
 
-    private static LightSpec Positioned(LightRig rig, RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) =>
+    private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) =>
         (Reach: light.Distance * target.Radius,
          Facing: placing
              * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
@@ -94,44 +88,44 @@ public static class LightRigs {
                         spotLight: static (state, spot) => (new LightShape.SpotLight(state.At, state.Aim, spot.Angle, spot.HotSpot, state.Side / 2d, CameraRelative: false), state.Gain),
                         directionalLight: static (state, _) => (new LightShape.DirectionalLight(state.At, state.Aim, state.Size, CameraRelative: false), 1d),
                         rectangularLight: static (state, _) => (new LightShape.RectangularLight(state.At - (state.Across / 2d) - (state.Rise / 2d), state.Across, state.Rise, state.Aim), state.Gain)) switch {
-                            var (shape, scaled) => new LightSpec(Some(light.Name), Enabled: true, shape, light.Color, rig.Level * double.Exp2(light.Stops) * scaled, light.Power, light.ShadowIntensity, light.Falloff),
+                            var (shape, scaled) => new LightSpec(Some(light.Name), Enabled: true, shape, light.Color, Level * double.Exp2(light.Stops) * scaled, light.Power, light.ShadowIntensity, light.Falloff),
                         },
                      },
              };
 
     // --- [RECONCILIATION]
 
-    public static IO<Committed<Seq<(string Slot, Guid Id, bool Created)>>> Reconcile(RhinoDoc doc, LightRig rig, string undo, RedrawPolicy redraw) =>
+    public IO<Committed<Seq<(string Slot, Guid Id, bool Created)>>> Reconcile(RhinoDoc doc, string undo, RedrawPolicy redraw) =>
         Commits.Commit(doc, undo, redraw,
-            from target in Target(doc, rig.Target)
-            from basis in Basis(doc, rig.Basis, target.Focus)
-            from placed in Lights.Reconcile(doc, rig.Name, Placed(rig, target, basis, RhinoMath.MetersPerUnit(doc.ModelUnitSystem)))
+            from target in Target.Resolved(doc)
+            from basis in Basis.At(doc, target.Focus)
+            from placed in Objects.Lights.Reconcile(doc, Name, Placed(target, basis, RhinoMath.MetersPerUnit(doc.ModelUnitSystem)))
             from grouped in unless(placed.ForAll(static row => !row.Created), Grouped(doc, placed.Map(static row => row.Id))).As()
             select placed);
 
     private static IO<Unit> Grouped(RhinoDoc doc, Seq<Guid> ids) =>
         (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
          from lights in use(static () => new LightArray())
-         from found in ids.TraverseM(id => Lights.Found(doc, id)).As()
+         from found in ids.TraverseM(id => Objects.Lights.Found(doc, id)).As()
          from appended in IO.lift(() => found.Iter(row => lights.Append(row.LightGeometry)))
          from joined in IO.lift(() => client.GroupLights(lights))
          select unit).Bracket();
 
     // --- [FOLLOWING]
 
-    public static IO<Unit> Follow(RhinoDoc doc, LightRig rig, string undo, RedrawPolicy redraw) =>
-        rig.Target.Switch(
-            (Document: doc, Rig: rig, Undo: undo, Redraw: redraw),
-            subjects: static (state, subjects) => Following(state.Document, state.Rig, subjects, state.Undo, state.Redraw),
+    public IO<Unit> Follow(RhinoDoc doc, string undo, RedrawPolicy redraw) =>
+        Target.Switch(
+            (Document: doc, Rig: this, Undo: undo, Redraw: redraw),
+            subjects: static (state, subjects) => state.Rig.Following(state.Document, subjects, state.Undo, state.Redraw),
             @fixed: static (_, _) => IO.pure(unit));
 
-    private static IO<Unit> Following(RhinoDoc doc, LightRig rig, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw) =>
-        from initial in Target(doc, subjects)
+    private IO<Unit> Following(RhinoDoc doc, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw) =>
+        from initial in subjects.Resolved(doc)
         from previous in IO.lift(() => Ref(initial))
         from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
-            from target in Target(doc, subjects)
+            from target in subjects.Resolved(doc)
             from prior in previous.Exchange(_ => target)
-            from reconciled in when(prior != target, Reconcile(doc, rig, undo, redraw).Map(unit)).As()
+            from reconciled in when(prior != target, Reconcile(doc, undo, redraw).Map(unit)).As()
             select unit)
         select unit;
 
