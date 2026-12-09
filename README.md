@@ -115,7 +115,7 @@ Ecosystem details where a host or tool decides:
 - Each uv root resolves one Python range, Blender roots pin Blender's minor, Pixi supplies sdist native libs, and nested roots take `[deps.<root>]`
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Projects compiling Metal sources build on macOS alone; platform-limited projects record supported OSes in `metadata.platforms`
-- `pack` places each `NativeAsset` under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
+- `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
 - Rhino projects target `net10.0` while standalone tools target `net11.0`, defaulting to Release with embedded PDBs unless `-c debug` is requested
 - ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
 - Swift modules live in root `Package.swift` and build via `.config/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)

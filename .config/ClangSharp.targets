@@ -3,7 +3,6 @@
 
     <PropertyGroup Label="Bindings">
         <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
-        <NativeMember Condition="'$(NativeMember)' == ''"></NativeMember>
         <_BindingResourcesStamp>$(IntermediateOutputPath)bindings.resources</_BindingResourcesStamp>
         <_BindingVersionStamp>$(IntermediateOutputPath)bindings.version</_BindingVersionStamp>
         <_BindingLanguage>c</_BindingLanguage>

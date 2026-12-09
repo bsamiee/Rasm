@@ -106,8 +106,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeLibrary Include="$(_NativeLibrary)" />
         <BindingHeader Include="$(RepositoryRoot)$(NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" />
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
