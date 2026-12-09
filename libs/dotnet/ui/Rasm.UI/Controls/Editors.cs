@@ -101,7 +101,14 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     private View Shown(Axis axis, CultureInfo culture) {
         PlotPlane.Track plane = new(Along, axis);
         bool filled = Role != StyleRole.Track;
-        Seq<float> ends = Value is [var only] ? Seq(Origin.IfNone(axis.Domain.From), only) : Value;
+        (Seq<float> ends, Seq<View> entry) = Value is [var only]
+            ? (Seq(Origin.IfNone(axis.Domain.From), only), Seq<View>(new View.Layer(new TextField(axis.Formatted(only, culture),
+                edit => Edit.Typed(edit, text => axis.Parsed(Domain, text, culture).Map(typed => Seq(Quantized(typed))), Edited)).Drawn) {
+                Side = UnitPoint.Center,
+                Align = UnitPoint.Center,
+                Trigger = new Trigger.Press(),
+            }))
+            : (Value, []);
         HashSet<StyleState> marks = Edit.Marked(Rest, Some(Value));
         View slid = new Handles<Seq<float>>(Value, Thumbs(plane), Edited) { Rest = Rest }.Drawn(plane,
             (filled ? [] : Seq(new View.Box { Role = Role }.Stretched(Along))) + Background
@@ -111,18 +118,8 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
             MaxLines = 1,
             Align = UnitPoint.Center,
             States = marks,
-        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center })) + Entry(axis, culture).ToSeq()) { Role = Role, States = marks } : slid).Stretched(Along);
+        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center })) + entry) { Role = Role, States = marks } : slid).Stretched(Along);
     }
-
-    private Option<View> Entry(Axis axis, CultureInfo culture) =>
-        Value is [var only]
-            ? Some<View>(new View.Layer(new TextField(axis.Formatted(only, culture),
-                edit => Edit.Typed(edit, text => axis.Parsed(Domain, text, culture).Map(typed => Seq(Quantized(typed))), Edited)).Drawn) {
-                Side = UnitPoint.Center,
-                Align = UnitPoint.Center,
-                Trigger = new Trigger.Press(),
-            })
-            : None;
 
     private Points<Seq<float>> Thumbs(PlotPlane.Track plane) =>
         new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),

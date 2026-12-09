@@ -191,13 +191,6 @@ internal static class Typesetting {
             ? face
             : Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.States.Union(cascade.Enclosing.States)))) with { Language = span.Language, Span = span.Part.Map(_ => head) };
 
-    private static Option<(TextRange Range, SKColorF Color)> Selected(View.Text text, Cascade cascade) =>
-        from range in text.Selected
-        let style = cascade.Resolve(StyleRole.Selection, [])
-        from fill in style.Solid
-        from color in cascade.Theme.Color(fill, style)
-        select (range, color);
-
     // --- [RUNS]
 
     private const int TextPresentation = 0xFE0E;
@@ -280,7 +273,13 @@ internal static class Typesetting {
             Typeset.Line line = Positioned(plan, held.Y);
             return (held.Lines.Add(line), held.Y + line.Metrics.Height);
         }).Lines;
-        return new Typeset(shaping, text, style, width, minimum, Selected(text, cascade), source, lines, clipped || lines.Exists(line => line.Width > available));
+        return new Typeset(shaping, text, style, width, minimum,
+            from range in text.Selected
+            let selection = cascade.Resolve(StyleRole.Selection, [])
+            from fill in selection.Solid
+            from color in cascade.Theme.Color(fill, selection)
+            select (range, color),
+            source, lines, clipped || lines.Exists(line => line.Width > available));
 
         (int Start, int End, Seq<Typeset.Run> Runs) Elision((int Start, int End, Seq<Typeset.Run> Runs) chunk) {
             (int end, int measure) = text.MaxLines.Exists(static max => max is 1)

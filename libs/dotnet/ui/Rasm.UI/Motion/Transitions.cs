@@ -188,16 +188,13 @@ internal sealed record Animations {
     internal (Animations Animations, Seq<SKRect> Damage) Fading(Scene prior, Scene scene, HashSet<InteractionState> was, HashSet<InteractionState> active, Duration now) {
         HashSet<InteractionState> changed = was.SymmetricExcept(active);
         return (this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => scene.Index.ContainsKey(key.Path)), (fades, key) => Faded(scene, fades, key, active, now)) },
-            Repainted(prior, scene, was.Union(active).Union(toHashSet(Fades.Filter(fade => !fade.Settled(now)).Keys)), changed));
+            from key in toSeq(was.Union(active).Union(toHashSet(Fades.Filter(fade => !fade.Settled(now)).Keys)))
+            let current = Bounds(scene, key)
+            let earlier = Bounds(prior, key).Bind(static held => held.Beyond)
+            let beyond = current.Bind(static held => held.Beyond)
+            from damage in toSeq(((changed.Contains(key) ? current.Map(static held => held.Damage).ToSeq() : []) + (earlier == beyond ? [] : Seq(earlier, beyond).Somes())).Distinct())
+            select damage);
     }
-
-    private static Seq<SKRect> Repainted(Scene prior, Scene scene, HashSet<InteractionState> states, HashSet<InteractionState> changed) =>
-        from key in toSeq(states)
-        let now = Bounds(scene, key)
-        let was = Bounds(prior, key).Bind(static held => held.Beyond)
-        let beyond = now.Bind(static held => held.Beyond)
-        from damage in toSeq(((changed.Contains(key) ? now.Map(static held => held.Damage).ToSeq() : []) + (was == beyond ? [] : Seq(was, beyond).Somes())).Distinct())
-        select damage;
 
     private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, Duration now) {
         TimingCurve curve = Bounds(scene, key).Map(static held => held.Transition).IfNone(new TimingCurve.Instant());

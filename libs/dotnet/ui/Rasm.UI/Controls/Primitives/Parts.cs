@@ -280,7 +280,13 @@ public abstract record Part {
                 scroll: static (held, wheel) => held.Viewport.Wheeled(held.Frame, wheel, held.Metrics, notch: true),
                 perform: static (held, perform) => perform.Act.SwitchPartially(
                     (held.Viewport, held.Frame, held.Center, Notch: held.Metrics[Metric.Notch], Extent: held.Metrics[Metric.Extent], Fine: perform.Modifiers.Primary ? held.Metrics[Metric.Fine] : 1f),
-                    @default: static (state, act) => act.Toward.Map(toward => state.Viewport.Navigated(state.Frame, state.Center, toward, state.Extent)),
+                    @default: static (state, act) => act.Toward.Map<Func<PlotPlane, Option<PlotPlane>>>(toward => start => toward.Granularity.Distance(state.Extent, state.Frame.Pixels(toward.Along)).Match(
+                        Some: distance => state.Viewport.Panned(state.Frame, start, state.Center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), state.Center),
+                        None: () => from bound in state.Viewport.Bounds.Bind(bounds => bounds.Dimension(toward.Along))
+                                    from held in start.Dimension(toward.Along)
+                                    where state.Viewport.Free.Contains(toward.Along)
+                                    from plane in start.Shifted(toward.Along.With(Vector2.Zero, toward.Sign * state.Frame.Sign(toward.Along) > 0 ? bound.Domain.High - held.Domain.High : bound.Domain.Low - held.Domain.Low))
+                                    select plane)),
                     increment: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, -state.Fine)),
                     decrement: static state => Some(state.Viewport.Notched(state.Frame, state.Center, state.Notch, state.Fine)),
                     reset: static state => Some<Func<PlotPlane, Option<PlotPlane>>>(start => state.Viewport.Cycled(state.Frame, start))))
@@ -331,15 +337,6 @@ public abstract record Part {
 
         private Func<PlotPlane, Option<PlotPlane>> Notched(PlotFrame frame, SKPoint about, float notch, float notches) =>
             start => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow(notch, notches)));
-
-        private Func<PlotPlane, Option<PlotPlane>> Navigated(PlotFrame frame, SKPoint center, Bearing toward, float step) =>
-            start => toward.Granularity.Distance(step, frame.Pixels(toward.Along)).Match(
-                Some: distance => Panned(frame, start, center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), center),
-                None: () => from bound in Bounds.Bind(bounds => bounds.Dimension(toward.Along))
-                            from held in start.Dimension(toward.Along)
-                            where Free.Contains(toward.Along)
-                            from plane in start.Shifted(toward.Along.With(Vector2.Zero, toward.Sign * frame.Sign(toward.Along) > 0 ? bound.Domain.High - held.Domain.High : bound.Domain.Low - held.Domain.Low))
-                            select plane);
 
         private Option<PlotPlane> Fitted(PlotFrame frame, PlotPlane start, Figure.Region box) {
             Seq<(PlaneAxis Free, AxisRange Target)> targets = start.Dimensions.Map(free => (free, free.Along.Map(horizontal: box.First, vertical: box.Second).IfNone(free.Axis.Domain)));

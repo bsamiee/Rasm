@@ -28,7 +28,7 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
     private static Trampoline<Seq<AutomationElement>> Described(Scene scene, LayoutNode layout, Option<PartOwner> owning, Accessible inherited, Func<Seq<AutomationElement>, Trampoline<Seq<AutomationElement>>> complete) {
         Seq<PlacedLayer> anchoring = scene.Anchoring(layout.Path);
         Accessible anchored = anchoring.Choose(held => held.Layer.Trigger.Bind(static trigger => trigger.AnchorRole).Map(role => new Accessible { Role = role, Expanded = scene.Open.Contains(held.Layout.Path) })).Fold(Accessible.Empty, static (held, next) => held.Combine(next));
-        Accessible accessible = Charted(layout.View.Accessible.Combine(anchored).Combine(owning.IsSome ? Accessible.Empty : layout.View.Link.IsSome ? new Accessible { Role = AccessRole.Link } : layout.View.SwitchPartially(
+        Accessible described = layout.View.Accessible.Combine(anchored).Combine(owning.IsSome ? Accessible.Empty : layout.View.Link.IsSome ? new Accessible { Role = AccessRole.Link } : layout.View.SwitchPartially(
             (Scene: scene, Layout: layout),
             @default: static (_, _) => Accessible.Empty,
             layer: static (_, layer) => new Accessible { Role = layer.Modal ? AccessRole.Dialog : layer.Trigger.Exists(static trigger => trigger.Acts.IsEmpty) ? AccessRole.Tooltip : AccessRole.Popover },
@@ -41,7 +41,17 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
                 .IfNone(Accessible.Empty),
             text: static (_, text) => new Accessible { Role = AccessRole.Text, Label = text.Content },
             glyph: static (_, glyph) => Pictured(glyph),
-            image: static (_, image) => Pictured(image))), layout);
+            image: static (_, image) => Pictured(image)));
+        Accessible accessible = (from chart in described.Chart
+                                 from frame in layout.Plotted(SKPoint.Empty)
+                                 let spacing = layout.Within(StyleRole.Tick).Metrics[Metric.Spacing]
+                                 select described with {
+                                     Chart = chart with {
+                                         Axes = chart.Axes.Map(axis => frame.Plane.Dimensions.Find(held => held.Axis == axis.Axis)
+                                             .Map(held => axis with { Gridlines = held.Axis.Ticks(spacing / frame.Pixels(held.Along)).Filter(static tick => tick.Major).Map(static tick => tick.Value) })
+                                             .IfNone(axis)),
+                                     },
+                                 }).IfNone(described);
         Accessible passed = accessible.Role.IsSome ? Accessible.Empty : new Accessible { Label = accessible.Label, Help = accessible.Help, Shortcut = accessible.Shortcut }.Combine(inherited);
         return Projected(scene, layout.Children, owning, passed, nested => Trampoline.More(() => complete((nested + Spanned(scene, layout)) switch {
             var children => (from role in accessible.Role
@@ -60,19 +70,6 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
             let role = span.Role.Exists(static held => held == StyleRole.Link) ? AccessRole.Link : AccessRole.Button
             select new AutomationElement(owner.Path, role, new Accessible { Role = role, Label = string.Concat(laid.Value.Map(static run => Utf32Utils.FromUtf32(run.Text))).Trim() },
                 Offered(scene, owner, owner.Path), layout.Style.States.Union(span.States), owner.Bounds, []))).IfNone([]);
-
-    private static Accessible Charted(Accessible accessible, LayoutNode layout) =>
-        (from chart in accessible.Chart
-         from frame in layout.Plotted(SKPoint.Empty)
-         let spacing = layout.Within(StyleRole.Tick).Metrics[Metric.Spacing]
-         select accessible with {
-             Chart = chart with {
-                 Axes = chart.Axes.Map(described => frame.Plane.Dimensions.Find(held => held.Axis == described.Axis)
-                     .Map(held => described with { Gridlines = held.Axis.Ticks(spacing / frame.Pixels(held.Along)).Filter(static tick => tick.Major).Map(static tick => tick.Value) })
-                     .IfNone(described)),
-             },
-         })
-        .IfNone(accessible);
 
     private static Accessible Pictured(View node) => node.Accessible.Label.Map(static _ => new Accessible { Role = AccessRole.Image }).IfNone(Accessible.Empty);
 

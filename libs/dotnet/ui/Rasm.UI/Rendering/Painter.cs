@@ -168,7 +168,13 @@ internal static class Painter {
             });
         if (layout.Children.IsEmpty) return;
         Context inner = context with { Plot = pass.Animations.Planes.Find(layout.Path).Map(plane => plane.At(pass.Now).In(layout.Data)) | layout.Plotted(SKPoint.Empty) | context.Plot };
-        Option<SKPaint> fade = EdgeFade(pass, layout, local);
+        Option<SKPaint> fade = from edge in layout.View.Role.IsSome ? Some(layout.Style.Metrics[Metric.EdgeFade]) : None
+                               where edge > 0f
+                               from scroll in pass.Scene.Scroller(layout.Path)
+                               let hidden = (Before: scroll.Value > 0f, After: scroll.Value < scroll.Overflow.Max)
+                               let length = scroll.Axis.Of(local.Size)
+                               where (hidden.Before || hidden.After) && length > 0f
+                               select pass.Cache.FadeMask((local.Location, (SKPoint)scroll.Axis.With(local.Location, scroll.Axis.Of(local.Location) + length), hidden.Before, hidden.After, float.Min(edge, length / 2f) / length));
         if (fade.IsSome) canvas.SaveLayer(local, paint: null);
         toSeq(layout.Children.GroupAdjacent(child => layout.View.Clips(child.View))).Iter(run => {
             using SKAutoCanvasRestore clipped = new(canvas, doSave: run.Key);
@@ -270,15 +276,6 @@ internal static class Painter {
     }
 
     // --- [FADE]
-
-    private static Option<SKPaint> EdgeFade(Pass pass, LayoutNode layout, SKRect viewport) =>
-        from fade in layout.View.Role.IsSome ? Some(layout.Style.Metrics[Metric.EdgeFade]) : None
-        where fade > 0f
-        from scroll in pass.Scene.Scroller(layout.Path)
-        let hidden = (Before: scroll.Value > 0f, After: scroll.Value < scroll.Overflow.Max)
-        let length = scroll.Axis.Of(viewport.Size)
-        where (hidden.Before || hidden.After) && length > 0f
-        select pass.Cache.FadeMask((viewport.Location, (SKPoint)scroll.Axis.With(viewport.Location, scroll.Axis.Of(viewport.Location) + length), hidden.Before, hidden.After, float.Min(fade, length / 2f) / length));
 
     // --- [CONTENT]
 

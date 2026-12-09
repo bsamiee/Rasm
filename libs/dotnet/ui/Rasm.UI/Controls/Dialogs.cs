@@ -122,14 +122,11 @@ public sealed record Toasts(Seq<Toast> Shown, Func<Key, IO<Unit>> Dismissed) {
     public UnitPoint Corner { get; init; } = new(Fraction.MaxValue, Fraction.MaxValue);
     public int Limit { get; init; } = 3;
 
-    public View.Layer Drawn => new(new View.Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Map(Toasted)) { Align = Corner }) { Anchor = None, Side = Corner, Align = Corner };
-
-    private View Toasted(Toast toast) =>
-        new View.Plot(PlotPlane.Cartesian.Unit, [
-            new Handles<bool>(Value: true, s_swiped, edit => when(edit.Phase == EditPhase.Commit && edit.Value.Exists(static shown => !shown), Dismissed(toast.Key)).As()).Drawn(PlotPlane.Cartesian.Unit, []),
-            new View.Flex(PhysicalAxis.Horizontal, [toast.Content]) { Role = Role, Accessible = new Accessible { Role = AccessRole.Status, Interrupts = Some(value: false) } },
-        ]) {
-            Key = toast.Key,
-            Expires = toast.Lifetime.Map(lifetime => new Expiry(lifetime, Dismissed(toast.Key))),
-        };
+    public View.Layer Drawn => new(new View.Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Map<View>(toast => new View.Plot(PlotPlane.Cartesian.Unit, [
+        new Handles<bool>(Value: true, s_swiped, edit => when(edit.Phase == EditPhase.Commit && edit.Value.Exists(static shown => !shown), Dismissed(toast.Key)).As()).Drawn(PlotPlane.Cartesian.Unit, []),
+        new View.Flex(PhysicalAxis.Horizontal, [toast.Content]) { Role = Role, Accessible = new Accessible { Role = AccessRole.Status, Interrupts = Some(value: false) } },
+    ]) {
+        Key = toast.Key,
+        Expires = toast.Lifetime.Map(lifetime => new Expiry(lifetime, Dismissed(toast.Key))),
+    })) { Align = Corner }) { Anchor = None, Side = Corner, Align = Corner };
 }
