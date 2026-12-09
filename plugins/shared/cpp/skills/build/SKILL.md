@@ -53,7 +53,9 @@ Each setting has one layer, and a setting restated in another layer splits from 
 
 - `CMAKE_PROJECT_INCLUDE` runs after each `project()`, and `cmake_language(DEFER CALL <function>)` in it runs once the member declared its targets
 - Members gate on a feature before `project()`, as `CMAKE_DISABLE_FIND_PACKAGE_<Package>` skips only a `find_package` without `REQUIRED`
-- `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses `$<LINK_LIBRARY:FRAMEWORK,<name>>`, so frameworks take `target_link_options` (`SHELL:-framework <name>`)
+- Members holding a header-only target every tree reads declare it after `project()`, then gate the rest and enable its languages
+- `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a framework name and `$<LINK_LIBRARY:FRAMEWORK,<name>>`, and accepts a path
+- Members link the path `find_library(<variable> <Framework> NO_CACHE REQUIRED)` returns, which CMake passes as `-F` and `-framework`
 - CMake drops repeated options, so `-Xclang <a> -Xclang <b>` reaches clang as `-Xclang <a> <b>`, and each pair takes `SHELL:-Xclang <a>`
 - C++20 and later targets scan each source and build `std` per flag set, so workspaces without named modules set `CMAKE_CXX_SCAN_FOR_MODULES` OFF
 
