@@ -27,14 +27,8 @@ extension ApplicationSession {
         }
     }
 
-    private nonisolated func quit(
-        _ mode: QuitMode,
-        in dictionary: ScriptingDictionary?,
-        clock: some Clock<Duration> & Sendable = ContinuousClock(),
-    ) async throws(ApplicationFailure) -> InstanceState {
+    private nonisolated func quit(_ mode: QuitMode, in dictionary: ScriptingDictionary?) async throws(ApplicationFailure) -> InstanceState {
         let subject = "quit of \(instance.application.name)"
-        let deadline: Duration = .seconds(120)
-        let ends = clock.now.advanced(by: deadline)
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
                 command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
@@ -64,7 +58,7 @@ extension ApplicationSession {
                 if let closing, let every = AppleEventValue.Ordinal.every.specifier(DescType(cDocument)) {
                     await Result { () async throws(AppleEventFailure) in
                         let parameters: [AEKeyword: NSAppleEventDescriptor] = [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)]
-                        try await NSAppleEventDescriptor.send(event(AEEventClass(kAECoreSuite), AEEventID(kAEClose), parameters), within: deadline) { _ in }
+                        try await NSAppleEventDescriptor.send(event(AEEventClass(kAECoreSuite), AEEventID(kAEClose), parameters)) { _ in }
                     }
                 } else {
                     nil
@@ -76,7 +70,7 @@ extension ApplicationSession {
                     case (_, _):
                         await Result { () async throws(AppleEventFailure) in
                             let parameters: [AEKeyword: NSAppleEventDescriptor] = quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:]
-                            try await NSAppleEventDescriptor.send(event(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), parameters), within: deadline) { _ in }
+                            try await NSAppleEventDescriptor.send(event(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), parameters)) { _ in }
                         }
                 }
             let signal: Result<Int32?, ApplicationFailure> =
@@ -105,7 +99,6 @@ extension ApplicationSession {
             for await element in merge(
                 chain(await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) }, [Result<Message, ApplicationFailure>?.none].async),
                 refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
-                AsyncTimerSequence(interval: deadline, clock: clock).prefix(1).map { _ in Result<Message, ApplicationFailure>?.none },
             ) {
                 guard let message = try element?.get() else { break }
                 prompted = prompted || message[case: \.event]?.change.is(\.prompting) == true
@@ -113,17 +106,12 @@ extension ApplicationSession {
                 switch (state, mode == .forcing, sent) {
                     case (.exited(let termination), _, _):
                         if termination.report != nil || termination.exit.producesReport == false { return state }
-                        let remaining: Duration = clock.now.duration(to: ends)
-                        guard remaining > .zero else { return state }
-                        let drained: InstanceState? = await Task.withTimeout(remaining, clock: clock) {
-                            var latest: InstanceState = state
-                            for await next in await self.states() {
-                                latest = next
-                                if let ended = next[case: \.exited], ended.report != nil || ended.exit.producesReport == false { return latest }
-                            }
-                            return latest
+                        var latest: InstanceState = state
+                        for await next in await states() {
+                            latest = next
+                            if let ended = next[case: \.exited], ended.report != nil || ended.exit.producesReport == false { break }
                         }
-                        return drained ?? state
+                        return latest
                     case (.running(let running), false, _) where prompted || !running.prompting.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
                     case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
                     case (_, _, false):
