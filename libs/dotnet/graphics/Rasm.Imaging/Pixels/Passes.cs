@@ -59,7 +59,7 @@ public abstract record PixelKernel {
     public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
 
-    public static PixelKernel Named(Assembly library, string entry, long taps = 1L) => new NamedKernel(library, entry) { Taps = taps };
+    public static PixelKernel Named(Assembly library, string entry) => new NamedKernel(library, entry);
 
     private sealed record NamedKernel(Assembly LibraryValue, string EntryValue) : PixelKernel {
         public override string Entry => EntryValue;
