@@ -141,11 +141,11 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
             when(args.Key is Keys.Delete or Keys.Backspace, Removed(active, view).Bind(_ => IO.lift(() => { args.Handled = true; })).Bind(_ => shown)).As())
         from chooser in toSeq(first.Channels).Count is 1
             ? IO.pure(Option<CommandControl>.None)
-            : CommandRows.Button(new Command<Invoke>.Choice(new CommandAppearance("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
+            : CommandControl.Button(new Command<Invoke>.Choice(new CommandAppearance("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
                     new Command<Invoke>.Run(new CommandAppearance(channel.Name, channel.Caption), new Invoke.Effect(_ => Switched(latest, view, channel.Name).Bind(_ => shown))) {
                         Marked = new RowRule(_ => IO.lift(() => string.Equals(view.State.Channel.Name, channel.Name, StringComparison.Ordinal))),
                     })), IconSlot.Small, scope).Map(static held => Some(held))
-        from picker in first.Pick.Traverse(read => CommandRows.Button(
+        from picker in first.Pick.Traverse(read => CommandControl.Button(
                 new Command<Invoke>.Run(
                     new CommandAppearance("curve-pick", "Pick Point") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.SVGEditorEyeDropperSvg)) },
                     new Invoke.Effect(_ => read(view.State.Channel.Name).Bind(xs => Inserted(active, view, xs)).Bind(_ => shown))),

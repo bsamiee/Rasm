@@ -91,6 +91,6 @@ public sealed record CommandRow(Command<Invoke> Command) : IRow<CommandRow> {
 
     public static IO<RowCells> Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope) =>
         from first in latest
-        from button in CommandRows.Button(first.Command, IconSlot.PanelButton, scope)
+        from button in CommandControl.Button(first.Command, IconSlot.PanelButton, scope)
         select new RowCells(button.Control, button.Refresh);
 }

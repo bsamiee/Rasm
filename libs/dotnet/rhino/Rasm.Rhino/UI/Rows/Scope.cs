@@ -96,6 +96,8 @@ public sealed record RowScope {
 
     public Option<RhinoDoc> Document { get; }
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document));
+
+    public IO<bool> Holds(Option<RowRule> gate) => gate.Match(Some: rule => rule.Holds(this), None: static () => IO.pure(value: true));
     public Option<SettingsNode> Settings { get; private init; }
     public Option<HistoryBinding> History { get; private init; }
     public Option<Preference<HashSet<EntryKey>>> Locks { get; private init; }

@@ -43,7 +43,7 @@ internal sealed class RowTable {
     // --- [DISPLAY]
 
     public IO<Unit> Show(Seq<Row> rows) =>
-        (from shown in rows.TraverseM(row => CommandRows.Holds(row.Visible, _scope).Map(visible => Conversions.Present(visible, row))).As()
+        (from shown in rows.TraverseM(row => _scope.Holds(row.Visible).Map(visible => Conversions.Present(visible, row))).As()
          from prior in _state.ValueIO
          from current in Identified(shown.Somes()).TraverseM(entry => Placed(prior.Bodies.Find(entry.Id), entry.Row).Map(body => (entry.Id, Body: body))).As()
          from laid in Arranged(prior.Laid, current.Map(static held => held.Body.Value), prior.Laid.Map(static held => held.Beside).IfNone(noneValue: true))
@@ -61,7 +61,7 @@ internal sealed class RowTable {
         from body in held.Match(
             Some: existing => existing.Value.Restate(row).Scoped(existing.Scope).Map(_ => existing),
             None: () => Products.Owned(Realized(row)))
-        from enabled in CommandRows.Holds(row.Enabled, _scope)
+        from enabled in _scope.Holds(row.Enabled)
         from faced in IO.lift(() => {
             body.Value.Caption.Iter(label => (label.Text, label.Font, label.Enabled) = (LocalText.Of(row.Label).Local, row.Modified ? SystemFonts.Bold(SystemFonts.Label().Size) : SystemFonts.Label(), enabled));
             (body.Value.Control.Enabled, body.Value.Control.ToolTip) = (enabled, row.Help.Map(static help => LocalText.Of(help).Local).ValueUnsafe());

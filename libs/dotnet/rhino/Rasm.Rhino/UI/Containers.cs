@@ -89,7 +89,7 @@ internal static class Containers {
 
     private static IO<Control> Tiles(ContainerRow.Tiles tiles, RowScope scope) =>
         from row in use(static () => new TopRowButtonLayout { ItemPadding = RhinoLayout.Padding(RhinoLayout.PaddingType.ButtonRow) })
-        from cells in toSeq(tiles.Cells).TraverseM(command => CommandRows.Button(command, IconSlot.PanelButton, scope)).As()
+        from cells in toSeq(tiles.Cells).TraverseM(command => CommandControl.Button(command, IconSlot.PanelButton, scope)).As()
         from configured in IO.lift(() => cells.Iter(cell => row.Items.Add(cell.Control)))
         select (Control)row;
 }

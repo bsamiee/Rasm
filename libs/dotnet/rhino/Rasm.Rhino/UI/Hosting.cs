@@ -94,8 +94,8 @@ internal sealed class ViewBody {
     // --- [RULES]
 
     private IO<Unit> Evaluated =>
-        from shows in CommandRows.Holds(_row.Visible, Scope)
-        from enables in CommandRows.Holds(_row.Enabled, Scope)
+        from shows in Scope.Holds(_row.Visible)
+        from enables in Scope.Holds(_row.Enabled)
         from visible in _enclosing.Visibility
         from swapped in _hidden.SwapIO(_ => !shows)
         from fitted in SectionHolder.Fitted(Content)
@@ -315,7 +315,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage {
 
     private IO<Unit> Marked(ViewBody body) =>
         from pending in body.Scope.Pending
-        from shows in CommandRows.Holds(_row.Visible, body.Scope)
+        from shows in body.Scope.Holds(_row.Visible)
         from written in IO.lift(() => {
             Modified = pending;
             if (!shows) RemovePage();
@@ -360,7 +360,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
                 objects: static (state, _) => state.Objects(state.Args),
                 viewport: static (state, held) => Optional(state.Args.Viewport).Exists(port => held.ViewportTypes.Contains(port.ViewportType))))
             from shown in included
-                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => CommandRows.Holds(_row.Visible, scope))
+                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => scope.Holds(_row.Visible))
                 : IO.pure(value: false)
             select shown,
             failed: false);

@@ -323,7 +323,7 @@ internal static class Lists {
 
     internal static IO<(Option<Control> Pair, Seq<Seq<Command<Invoke>>> Menu, Func<Keys, IO<bool>> Keyed, IO<Unit> Refresh)> Commanded(
         Option<(Command<Invoke>.Run Add, Command<Invoke>.Run Remove)> pair, Seq<Command<Invoke>> commands, RowScope scope) =>
-        from paired in pair.Traverse(held => CommandRows.AddRemove(held.Add, held.Remove, scope)).As()
+        from paired in pair.Traverse(held => CommandControl.AddRemove(held.Add, held.Remove, scope)).As()
         let menu = pair.Map(static held => Seq<Command<Invoke>>(held.Add, held.Remove)).ToSeq().Add(commands)
         from keyed in CommandRows.Keyed(menu, scope)
         select (paired.Map(static held => held.Control), menu, keyed, paired.Map(static held => held.Refresh).IfNone(IO.pure(unit)));

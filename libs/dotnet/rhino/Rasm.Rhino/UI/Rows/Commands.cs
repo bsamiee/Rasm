@@ -56,7 +56,18 @@ public abstract partial record Command<TInvoke> where TInvoke : notnull {
     }
 }
 
-public sealed record CommandControl(Control Control, IO<Unit> Refresh);
+public sealed record CommandControl(Control Control, IO<Unit> Refresh) {
+    public static IO<CommandControl> Button(Command<Invoke> command, IconSlot slot, RowScope scope) => Hosted(scope, host => host.Presented(command, slot));
+
+    public static IO<CommandControl> Strip(Seq<Seq<Command<Invoke>>> groups, IconSlot slot, RowScope scope) => Hosted(scope, host => host.Strip(groups, slot));
+
+    public static IO<CommandControl> AddRemove(Command<Invoke>.Run add, Command<Invoke>.Run remove, RowScope scope) => Hosted(scope, host => host.AddRemove(add, remove));
+
+    private static IO<CommandControl> Hosted(RowScope scope, Func<CommandHost, IO<Control>> present) =>
+        from host in CommandHost.Open(scope)
+        from control in present(host)
+        select new CommandControl(control, host.Refresh);
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -96,7 +107,7 @@ internal sealed record CommandHost(RowScope Scope) {
             select enabled);
 
     private IO<IO<Unit>> Show(Option<RowRule> gate, Seq<Seq<Command<Invoke>>> groups) =>
-        Opened(groups).Map(menu => CommandRows.Holds(gate, Scope).Bind(holds => when(holds, IO.lift(menu.Show)).As()));
+        Opened(groups).Map(menu => Scope.Holds(gate).Bind(holds => when(holds, IO.lift(menu.Show)).As()));
 
     // --- [COMMANDS]
 
@@ -110,7 +121,7 @@ internal sealed record CommandHost(RowScope Scope) {
                        from check in Optional(command as CheckCommand)
                        select mark.Holds(Scope).Bind(holds => IO.lift(() => { check.Checked = holds; }))).IfNone(IO.pure(unit))
         let updated =
-            from holds in CommandRows.Holds(run.Enabled, Scope)
+            from holds in Scope.Holds(run.Enabled)
             from enabled in writeIO(allowed, holds)
             from marked in marking
             select holds
@@ -127,7 +138,7 @@ internal sealed record CommandHost(RowScope Scope) {
     private IO<Command> Gated(CommandAppearance appearance, Option<RowRule> gate) =>
         from command in IO.lift(static () => new Command())
         from applied in Applied(appearance, command, Keys.None)
-        from refreshed in Refreshed(CommandRows.Holds(gate, Scope).Bind(holds => IO.lift(() => { command.Enabled = holds; })), gate.ToSeq())
+        from refreshed in Refreshed(Scope.Holds(gate).Bind(holds => IO.lift(() => { command.Enabled = holds; })), gate.ToSeq())
         select command;
 
     private static IO<Unit> Applied(CommandAppearance appearance, Command command, Keys shortcut) =>
@@ -351,9 +362,6 @@ public static class CommandRows {
     public static IO<Unit> Pressed(Func<Keys, IO<bool>> keyed, KeyEventArgs args) =>
         keyed(args.KeyData).Bind(handled => IO.lift(() => { args.Handled = handled; }));
 
-    public static IO<bool> Holds(Option<RowRule> gate, RowScope scope) =>
-        gate.Match(Some: held => held.Holds(scope), None: static () => IO.pure(value: true));
-
     private static Seq<Command<Invoke>.Run> Runs(Seq<Seq<Command<Invoke>>> groups) =>
         groups.Flatten().Bind(static command => command.Switch(
             run: static run => Seq(run),
@@ -369,21 +377,4 @@ public static class CommandRows {
         from host in CommandHost.Open(scope)
         from filled in host.Filled(items, groups)
         select host.Refresh;
-
-    // --- [BUTTONS]
-
-    public static IO<CommandControl> Button(Command<Invoke> command, IconSlot slot, RowScope scope) =>
-        from host in CommandHost.Open(scope)
-        from control in host.Presented(command, slot)
-        select new CommandControl(control, host.Refresh);
-
-    public static IO<CommandControl> Strip(Seq<Seq<Command<Invoke>>> groups, IconSlot slot, RowScope scope) =>
-        from host in CommandHost.Open(scope)
-        from control in host.Strip(groups, slot)
-        select new CommandControl(control, host.Refresh);
-
-    public static IO<CommandControl> AddRemove(Command<Invoke>.Run add, Command<Invoke>.Run remove, RowScope scope) =>
-        from host in CommandHost.Open(scope)
-        from control in host.AddRemove(add, remove)
-        select new CommandControl(control, host.Refresh);
 }

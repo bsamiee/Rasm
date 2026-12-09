@@ -57,7 +57,7 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
         from escaped in Subscriptions.Inline<KeyEventArgs>(h => entry.Field.KeyDown += h, h => entry.Field.KeyDown -= h).Attach(args =>
             when(args.KeyData is Keys.Escape, IO.lift(() => { args.Handled = true; }) >> latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown).As())
         from picked in first.Browse.Traverse(browse =>
-            from button in CommandRows.Button(
+            from button in CommandControl.Button(
                 new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
                     new Invoke.Effect(held =>
                         from current in IO.lift(() => entry.Field.Text)

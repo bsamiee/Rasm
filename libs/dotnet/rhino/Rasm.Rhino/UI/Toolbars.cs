@@ -214,7 +214,7 @@ public static class Toolbars {
     private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(HashMap<Guid, MenuEntry.Item> items, CancellationToken live) =>
         (_, ui) => Session.Run(unless(live.IsCancellationRequested, items.Find(ui.MenuItemId).Traverse(item =>
             from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
-            from enabled in CommandRows.Holds(item.Run.Enabled, scope)
+            from enabled in scope.Holds(item.Run.Enabled)
             from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
             from written in IO.lift(() => {
                 (ui.Enabled, ui.Text) = (enabled, item.Run.Appearance.Text);

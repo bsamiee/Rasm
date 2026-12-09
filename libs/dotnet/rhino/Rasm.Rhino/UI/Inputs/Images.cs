@@ -88,7 +88,7 @@ public sealed record ImageRow(ReadoutSource<Loading<Bitmap>> Image) : IRow<Image
             (made, content) => held.SwapIO(state => state with { Image = content }).Bind(_ => Shown(made, scroll, readout, held)), scope)
         let shown = Shown(view, scroll, readout, held)
         let groups = Seq(toSeq(ImageZoom.Items).Map(zoom => Zoomed(held, shown, zoom)))
-        from strip in CommandRows.Strip(groups, IconSlot.PanelButton, scope)
+        from strip in CommandControl.Strip(groups, IconSlot.PanelButton, scope)
         from keyed in CommandRows.Keyed(groups, scope)
         from keys in Subscriptions.Inline<KeyEventArgs>(h => scroll.KeyDown += h, h => scroll.KeyDown -= h).Attach(args => CommandRows.Pressed(keyed, args))
         from sized in Subscriptions.On<EventArgs>(h => scroll.SizeChanged += h, h => scroll.SizeChanged -= h).Attach(_ => shown)

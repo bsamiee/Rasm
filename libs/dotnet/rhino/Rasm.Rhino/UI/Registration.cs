@@ -43,7 +43,7 @@ internal static class ViewRegistration {
 
     private static IO<Option<OptionsDialogPage>> Tree(View.Page row, Option<RhinoDoc> document) =>
         from scope in RowScope.Open(document, new CommitMode.Immediate())
-        from shown in CommandRows.Holds(row.Visible, scope)
+        from shown in scope.Holds(row.Visible)
         from page in shown
             ? from built in IO.lift(() => new DefinedOptionsPage(row, document))
               from children in row.SubPages.TraverseM(sub => Tree(sub, document)).As()

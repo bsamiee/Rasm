@@ -134,7 +134,7 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
                 from chosen in picked.SwapIO(_ => Some(int.Min(cut.Index, cut.Row.Colors.Count - 2)))
                 select unit).As()
             select unit)) { Enabled = new RowRule(_ => removable.Map(static cut => cut.IsSome)) }
-        from pair in CommandRows.AddRemove(add, remove, scope)
+        from pair in CommandControl.AddRemove(add, remove, scope)
         from body in Containers.Frame(() => new StackLayout(new StackLayoutItem(pair.Control, HorizontalAlignment.Left), new StackLayoutItem(strip, HorizontalAlignment.Stretch)) {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         })
@@ -196,7 +196,7 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
                 from handled in IO.lift(() => { args.Handled = true; })
                 from redrawn in shown
                 select unit).As())
-        from mode in CommandRows.Button(
+        from mode in CommandControl.Button(
             new Command<Invoke>.Choice(new CommandAppearance("gradient-mode", "Interpolation"), [
                 Moded(latest, "gradient-smooth", "Smooth", stepped: false),
                 Moded(latest, "gradient-stepped", "Stepped", stepped: true),
