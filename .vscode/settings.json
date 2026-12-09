@@ -1,7 +1,7 @@
 {
     // --- [WORKBENCH] -------------------------------------------------------------------
 
-    "chat.disableAIFeatures": false,
+    "chat.disableAIFeatures": true,
     "git.autoRepositoryDetection": false,
     "problems.showCurrentInStatus": true,
 
@@ -120,7 +120,6 @@
 
     // --- [DOTNET] ----------------------------------------------------------------------
 
-    "csharp.suppressBuildAssetsNotification": true,
     "dotnet.codeLens.enableReferencesCodeLens": false,
     "dotnet.defaultSolution": "Workspace.slnx",
     "dotnet.diagnostics.reportInformationAsHint": false,
