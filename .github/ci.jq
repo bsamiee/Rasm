@@ -1,11 +1,12 @@
 include "format";
+import "c-family" as $family {search: "./../.config"};
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 def triggers: {
     all: [
         "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml)",
-        "^\\.config/(mise\\.(toml|lock|(macos|linux|windows)\\.toml)|miserc\\.toml|hk\\.pkl)",
+        "^\\.config/(mise\\.(toml|lock|(macos|linux|windows)\\.toml)|miserc\\.toml|hk\\.pkl|c-family\\.json)",
         "^\\.github/(actions/|(ci|format)\\.jq$|workflows/ci\\.yml$)",
         "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep|oxlint))/"
     ],
@@ -14,7 +15,7 @@ def triggers: {
     node_workspace: ["^(pnpm-(lock|workspace)\\.yaml|tsconfig\\.base\\.json)$"],
     java: ["\\.java$", "^\\.config/(pmd\\.xml$|mise\\.ci-java\\.)"],
     cpp: [
-        "\\.(c|cc|cpp|cppm|cxx|h|hh|hpp|hxx|inl|ipp|ixx|m|mm|metal|tpp|cmake)$",
+        "\\.(\($family::family[0] | join("|"))|cmake)$",
         "(^|/)(CMakeLists\\.txt|CMakePresets\\.json|vcpkg(-configuration)?\\.json|\\.clang-(tidy|format)|\\.clangd)$",
         "^\\.config/(cmake/|mise\\.ci-cpp\\.)",
         "^products/developer/nx/cpp/"
