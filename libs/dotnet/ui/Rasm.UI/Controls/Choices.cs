@@ -111,15 +111,13 @@ public sealed record Tokens(Seq<Key> Items, Func<Key, View> Face, Selection Sele
     public View Drawn =>
         new View.Flex(PhysicalAxis.Horizontal,
             Seq(new Part.Choice(Items, Selection, Selected) { Reorder = Edited, Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)) } switch {
-                var choice => choice.Drawn(key => Chip(choice, key), static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }),
+                var choice => choice.Drawn(key => new View.Flex(PhysicalAxis.Horizontal, Face(key).Cons(choice.Dismiss(key).ToSeq())) { Role = StyleRole.Chip }, static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }),
             })
             + Entry.Map(static entry => entry.Drawn.WithState(StyleState.Borderless)).ToSeq()) {
             Role = StyleRole.Field,
             Width = Sizing.Grow.Unit,
             Wraps = true,
         };
-
-    private View.Flex Chip(Part.Choice choice, Key key) => new(PhysicalAxis.Horizontal, Face(key).Cons(choice.Dismiss(key).ToSeq())) { Role = StyleRole.Chip };
 }
 
 public sealed record Preset<T>(Key Key, string Label, T Value) where T : notnull;

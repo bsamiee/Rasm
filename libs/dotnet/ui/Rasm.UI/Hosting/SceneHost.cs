@@ -89,7 +89,7 @@ public sealed class SceneHost : IDisposable {
         Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Receive(input, at))));
 
     public IO<Unit> Released =>
-        from held in IO.lift(Taken)
+        from held in IO.lift(() => Stored(static held => (Session.Empty, held)))
         from cleared in IO.lift(() => Cleared(held))
         from stopped in held.Running.Traverse(static run => run(false)).As()
         select unit;
@@ -189,8 +189,6 @@ public sealed class SceneHost : IDisposable {
             return result;
         }
     }
-
-    private Session Taken() => Stored(static held => (Session.Empty, held));
 
     private Unit Cleared(Session held) {
         held.Current.Iter(mount => {

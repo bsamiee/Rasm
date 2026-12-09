@@ -210,7 +210,7 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
     private State Dragged(State start, Key key, Gesture.Press press, HitTarget aim, PlotFrame frame) =>
         start.Selection.Pressed(Keys(start.Value), key, press.Modifiers, press.Clicked) switch {
             var selection when press.Dragged.IsNone => start with { Selection = selection },
-            var selection => (Points.DraggedOut && Outside(frame, press, Metrics(aim.Owner.Layout, key)[Metric.Reach]) ? Points.Removed(start.Value, [key]) : None).Match(
+            var selection => (Points.DraggedOut && Metrics(aim.Owner.Layout, key)[Metric.Reach] is var reach && !SKRect.Inflate(frame.Box, reach, reach).Contains(press.At) ? Points.Removed(start.Value, [key]) : None).Match(
                 Some: removed => (start with { Selection = selection }).Rebuilt(removed),
                 None: () => Translated(start with { Selection = selection }, key, press, aim, frame)),
         };
@@ -227,8 +227,6 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         Option<Vector2> detent = targets is [var only] && !fine ? frame.Nearest(only.At, detents, metrics[Metric.Reach]).Bind(index => detents.At(index)) : None;
         return Moved(start, detent.Match(Some: to => targets.Map(target => target with { At = to }), None: () => targets), press.Modifiers) with { Detent = detent };
     }
-
-    private static bool Outside(PlotFrame frame, Gesture.Press press, float reach) => !SKRect.Inflate(frame.Box, reach, reach).Contains(press.At);
 
     private static Vector2 Geared(PlotFrame frame, Gesture.Press press, float gearing) =>
         frame.Plane.Dimensions.Fold(Vector2.Zero, (travel, free) => free.Along.With(travel, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along)));

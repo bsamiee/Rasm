@@ -171,7 +171,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead, Focus = lead }, edit => Sorted.Filter(_ => edit.Phase != EditPhase.Step).Match(
                 Some: sorted => sorted(edit.Map(next => Resorted(next, keys)).As()),
                 None: static () => IO.pure(unit))) {
-                Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, Reordered)),
+                Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, order => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden))),
             }.Drawn(heads, Lined), [new View.Layer(Menu) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
             : Lined(heads);
     }
@@ -240,8 +240,6 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Sort.Find(entry => entry.Column == key).Match(
             Some: entry => entry.Descending ? Sort.Filter(held => held.Column != key) : Sort.Map(held => held with { Descending = held.Descending || held.Column == key }),
             None: () => Sort.Add(new ColumnSort(key, Descending: false)));
-
-    private Seq<Column<TRow>> Reordered(Seq<Key> order) => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden);
 
     private Seq<Column<TRow>> Changed(Key key, Func<Column<TRow>, Column<TRow>> change) => Columns.Map(column => column.Key == key ? change(column) : column);
 

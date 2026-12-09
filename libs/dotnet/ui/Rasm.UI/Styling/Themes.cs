@@ -76,7 +76,7 @@ internal sealed partial class Tone {
     public static readonly Tone Text = Toned(1d, 1d, TextFloor, EnhancedFloor);
     public static readonly Tone Solid = new(GraphicFloor, TextFloor, static (seeds, _) => seeds.Accent);
     public static readonly Tone SolidHover = new(1d, 1d, static (_, tone) => Hovered(tone(Solid)));
-    public static readonly Tone Tint = new(1d, 1d, static (_, tone) => Pinned(tone(Active), tone(Solid)));
+    public static readonly Tone Tint = new(1d, 1d, static (_, tone) => (tone(Active), tone(Solid)) switch { var (lightness, hue) => new Unicolour(ColourSpace.Oklch, lightness.Oklch.L, hue.Oklch.C, hue.Oklch.H) });
     public static readonly Tone OnSolid = new(1d, 1d, static (seeds, tone) => seeds.Background.Contrast(tone(Solid)) >= seeds.Foreground.Contrast(tone(Solid)) ? seeds.Background : seeds.Foreground);
     public static readonly Tone Clear = new(1d, 1d, static (_, tone) => Faded(tone(Element), 0d));
     public static readonly Tone Muted = new(1d, 1d, static (seeds, _) => Faded(seeds.Foreground, DisabledAlpha));
@@ -102,8 +102,6 @@ internal sealed partial class Tone {
         double shift = HoverShift / (lightness + 0.1d);
         return new Unicolour(ColourSpace.Oklch, lightness > 0.4d ? lightness - shift : lightness + shift, chroma * HoverChroma, hue);
     }
-
-    private static Unicolour Pinned(Unicolour lightness, Unicolour hue) => new(ColourSpace.Oklch, lightness.Oklch.L, hue.Oklch.C, hue.Oklch.H);
 
     private static Unicolour Faded(Unicolour color, double alpha) => new(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B, alpha);
 }

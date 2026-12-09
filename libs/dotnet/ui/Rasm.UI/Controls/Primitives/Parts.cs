@@ -366,7 +366,7 @@ public abstract record Part {
 
         private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane) =>
             Bounds.Match(
-                    Some: bounds => plane.Shifted(plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta, Inside(held.Axis.Domain, bound.Domain))).IfNone(delta))),
+                    Some: bounds => plane.Shifted(plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta))),
                     None: () => Some(plane))
                 .Filter(held => (frame with { Plane = held }).Resolves);
 
@@ -378,8 +378,6 @@ public abstract record Part {
             let ratio = span / MathF.Abs(rest.Domain.Span)
             from room in Limits.Validated(Magnification.Min / ratio, float.Min(Magnification.Max / ratio, Bounds.Bind(bounds => bounds.Dimension(held.Along)).Map(bound => MathF.Abs(bound.Domain.Span) / span).IfNone(float.PositiveInfinity))).ToOption()
             select room;
-
-        private static float Inside(AxisRange domain, AxisRange bound) => float.Max(bound.Low - domain.Low, 0f) + float.Min(bound.High - domain.High, 0f);
 
         // --- [DRAWING]
 

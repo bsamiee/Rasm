@@ -150,7 +150,7 @@ internal sealed class Decoding {
         SvgDictionarySystemColorProvider colors = new(toSeq(Token.s_systemColors.AsIterable()).Choose(pair => key.Chrome.Find(pair.Value).Map(color => (Name: pair.Key, Color: (SKColor)color)))
             .ToDictionary(static pair => pair.Name, static pair => Drawn(pair.Color), StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
-        string css = string.Concat(key.Classes.AsIterable().Select(static pair => Rule(pair.Key, pair.Value)));
+        string css = string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture, $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{pair.Value.Alpha / 255f}}}")));
         SvgParameters parameters = new(Entities: null, Css: css.Length > 0 ? css : null, CurrentColor: key.Current.Map(Drawn).ToNullable());
         return Try.lift(() => Optional(SvgService.Open(held, parameters)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Bind(document =>
                 document.Descendants().OfType<SvgAnimationElement>().Any()
@@ -199,8 +199,6 @@ internal sealed class Decoding {
     }
 
     private static Color Drawn(SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
-
-    private static string Rule(string name, SKColor color) => string.Create(CultureInfo.InvariantCulture, $".{name}{{fill:#{color.Red:x2}{color.Green:x2}{color.Blue:x2};fill-opacity:{color.Alpha / 255f}}}");
 
     private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
         public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle) =>
