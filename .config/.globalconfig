@@ -34,6 +34,8 @@ dotnet_code_quality.CA2000.excluded_type_names_with_derived_types = T:Foundation
 
 # --- [IDE_ANALYZERS] --------------------------------------------------------------------
 
+dotnet_diagnostic.IDE0001.severity = error
+dotnet_diagnostic.IDE0002.severity = error
 dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `RASM3002` rejects discard arms when every enum member has an arm
