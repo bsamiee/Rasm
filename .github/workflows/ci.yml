@@ -144,9 +144,9 @@ jobs:
                       ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
                       ~/Library/Developer/Xcode/DerivedData/Rasm-*/SourcePackages
                       .cache/nx/workspace-data/xcode-packages
-                  key: xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode.xcconfig', 'Package.resolved') }}-${{ github.sha }}
+                  key: xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode/xcode.xcconfig', 'Package.resolved') }}-${{ github.sha }}
                   restore-keys: |-
-                      xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode.xcconfig', 'Package.resolved') }}-
+                      xcode-${{ runner.arch }}-${{ hashFiles('.config/xcode/xcode.xcconfig', 'Package.resolved') }}-
                       xcode-${{ runner.arch }}-
             - id: graph
               name: Restore Nx project graph cache

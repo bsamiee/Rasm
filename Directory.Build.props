@@ -32,9 +32,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment">
-        <XcodeConfigFile>$(RepositoryRoot).config/xcode.xcconfig</XcodeConfigFile>
+        <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
         <MetalIncludeRoot>$(RepositoryRoot)libs/cpp/</MetalIncludeRoot>
-        <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
+        <MetalConfigFile>$(RepositoryRoot).config/xcode/metal.cfg</MetalConfigFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">

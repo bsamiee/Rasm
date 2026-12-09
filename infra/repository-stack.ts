@@ -75,7 +75,7 @@ class Repository extends Data.Class<{
     static readonly read = Effect.gen(function* () {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const manifest = yield* Effect.flatMap(fs.readFileString(path.join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest));
-        const xcconfig = yield* fs.readFileString(path.join(workspaceRoot, '.config/sparkle.xcconfig'));
+        const xcconfig = yield* fs.readFileString(path.join(workspaceRoot, '.config/xcode/sparkle.xcconfig'));
         const { bootstrap } = yield* fs.readFileString(path.join(workspaceRoot, '.config/mise/config.runner.toml')).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Runner)));
         const [runner] = yield* Effect.fromOption(Option.liftPredicate(Record.keys(bootstrap.users), (users) => Predicate.isTupleOf(users, 1)));
         const { stdout } = yield* run(['git', 'ls-files', '-z', '--', '*.uproject'], { cwd: workspaceRoot });

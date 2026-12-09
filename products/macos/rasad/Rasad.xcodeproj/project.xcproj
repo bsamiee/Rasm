@@ -19,7 +19,7 @@
   "files": [
     { "path": "../../../.artifacts/swift/Rasad/AppIcon.icon", "target-membership": [ "Rasad/resources" ] },
     { "path": "../../../.artifacts/vite/@rasm/rasad/server", "target-membership": [ "Rasad/copy/Embed Server" ] },
-    { "path": "<PROJECT>/../../../.config/app.xcconfig" },
+    { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },
     {
       "kind": "group",
       "name": "Products",
@@ -69,8 +69,8 @@
       ],
       "build-settings": {
         "AUTOMATION_APPLE_EVENTS": "YES",
-        "CODE_SIGN_ENTITLEMENTS": "../../../.config/app.entitlements",
-        "INFOPLIST_FILE": "../../../.config/sparkle-info.plist",
+        "CODE_SIGN_ENTITLEMENTS": "../../../.config/xcode/app.entitlements",
+        "INFOPLIST_FILE": "../../../.config/xcode/sparkle-info.plist",
         "INFOPLIST_KEY_LSBackgroundOnly": "YES",
         "INFOPLIST_KEY_NSAppleEventsUsageDescription": "Rasad sends scripting commands to apps when an MCP client requests them.",
         "PRODUCT_BUNDLE_IDENTIFIER": "app.rasm.rasad",

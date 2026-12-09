@@ -21,7 +21,7 @@
     { "path": "../../../../.artifacts/vite/@rasm/atelier/server", "target-membership": [ "Atelier/copy/Embed Server" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/tsc", "target-membership": [ { "build-phase": "Atelier/copy/Embed Server", "code-sign-on-copy": true } ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/typescript/lib.d.ts", "target-membership": [ "Atelier/resources" ] },
-    { "path": "<PROJECT>/../../../../.config/app.xcconfig" },
+    { "path": "<PROJECT>/../../../../.config/xcode/app.xcconfig" },
     {
       "kind": "group",
       "name": "Products",
@@ -82,7 +82,7 @@
       ],
       "build-settings": {
         "AUTOMATION_APPLE_EVENTS": "YES",
-        "CODE_SIGN_ENTITLEMENTS": "../../../../.config/app.entitlements",
+        "CODE_SIGN_ENTITLEMENTS": "../../../../.config/xcode/app.entitlements",
         "INFOPLIST_FILE": "Info.plist",
         "INFOPLIST_KEY_LSBackgroundOnly": "YES",
         "INFOPLIST_KEY_NSAppleEventsUsageDescription": "Atelier runs scripting commands in Adobe apps when an MCP client requests them.",

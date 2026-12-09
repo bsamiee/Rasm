@@ -46,7 +46,7 @@ describe('pack', () => {
         });
         workspace.write({
             ...ARCHIVE,
-            '.config/ExportOptions.plist': '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>\n',
+            '.config/xcode/ExportOptions.plist': '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>\n',
         });
         Workspace.prependPath(join(workspace.root, '.bin'), {
             xcodebuild: String.raw`
@@ -80,7 +80,7 @@ printf 'dmg\n' > "$last"
         }).toStrictEqual({
             success: true,
             dmgExists: true,
-            usedPlist: join(workspace.root, '.config', 'ExportOptions.plist'),
+            usedPlist: join(workspace.root, '.config', 'xcode', 'ExportOptions.plist'),
             logged: [expect.stringMatching(/^skipped notarization of .*Viewer\.dmg: ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID not set$/u)],
         });
     });

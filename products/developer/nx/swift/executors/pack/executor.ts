@@ -7,7 +7,7 @@ import { runCommand } from '#/command';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_EXPORT_OPTIONS_PATH = join('.config', 'ExportOptions.plist');
+const DEFAULT_EXPORT_OPTIONS_PATH = join('.config', 'xcode', 'ExportOptions.plist');
 const NOTARY_CREDENTIALS = ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------

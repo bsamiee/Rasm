@@ -26,9 +26,9 @@ RHINO_SDK_CPP_ROOT = { tools = true, value = '{{ tools["http:rhino-sdk-cpp"]?.pa
 
 # --- [XCODE]
 
-MACOSX_DEPLOYMENT_TARGET = '{{ read_file(path=config_root ~ "/.config/xcode.xcconfig") | regex_replace(pattern="(?s).*MACOSX_DEPLOYMENT_TARGET *= *(\\S+).*", rep="$1") }}'
+MACOSX_DEPLOYMENT_TARGET = '{{ read_file(path=config_root ~ "/.config/xcode/xcode.xcconfig") | regex_replace(pattern="(?s).*MACOSX_DEPLOYMENT_TARGET *= *(\\S+).*", rep="$1") }}'
 SDKROOT                  = '{{ exec(command="xcrun --show-sdk-path 2>/dev/null || true", cache_duration="1h") }}'
-XCODE_XCCONFIG_FILE      = "{{ config_root }}/.config/xcode.xcconfig"
+XCODE_XCCONFIG_FILE      = "{{ config_root }}/.config/xcode/xcode.xcconfig"
 
 # --- [DEPS] -----------------------------------------------------------------------------
 

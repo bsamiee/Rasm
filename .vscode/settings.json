@@ -84,14 +84,14 @@
         "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
         "*.py": "${capture}.py.lock",
         ".gitignore": ".gitattributes, .gitmodules",
-        "c-family.json": "ClangSharp.*, metal.cfg",
+        "c-family.json": "ClangSharp.*",
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
         "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "config.toml": "config.*.toml, mise.lock, mise.*.lock",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
-        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts",
+        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts, swift-format.json, swiftlint.yml",
         "Info.plist": "*.entitlements",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json",
@@ -99,7 +99,7 @@
         "pixi.toml": "pixi.lock",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
-        "swiftlint.yml": "*.entitlements, *.plist, *.xcconfig, *.xctestplan, swift-format.json"
+        "xcode.xcconfig": "*.cfg, *.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
     },
 
     // --- [CLANGD] ----------------------------------------------------------------------
@@ -174,7 +174,7 @@
 
     // --- [METAL] -----------------------------------------------------------------------
 
-    "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
+    "metal-analyzer.compiler.extraFlags": ["--config", ".config/xcode/metal.cfg"],
     "metal-analyzer.serverPath": ".cache/mise-vscode/metal-analyzer",
 
     // --- [MISE] ------------------------------------------------------------------------

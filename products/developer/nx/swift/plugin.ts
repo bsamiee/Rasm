@@ -757,7 +757,7 @@ const base = createPlugin({
                                                 cache: true,
                                                 parallelism: false,
                                                 dependsOn: [buildTarget, `^${buildTarget}`],
-                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, paths.fileset(options.exportOptions ?? join('.config', 'ExportOptions.plist')), { env: 'ASC_API_KEY_ID' }],
+                                                inputs: [...buildInputs, { dependentTasksOutputFiles: '**/*' }, paths.fileset(options.exportOptions ?? join('.config', 'xcode', 'ExportOptions.plist')), { env: 'ASC_API_KEY_ID' }],
                                                 options: { exports: archived.map(({ devArchiveRun, packageDir }) => ({ run: devArchiveRun, outputDir: packageDir })), outputs: archived.map(Struct.get('zipOutput')), ...(options.exportOptions !== undefined && { exportOptions: options.exportOptions }) },
                                                 configurations: { release: { release: true, exports: archived.map(({ archive, packageDir }) => ({ archive, outputDir: packageDir })), outputs: archived.map(Struct.get('dmgOutput')) } },
                                                 metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },

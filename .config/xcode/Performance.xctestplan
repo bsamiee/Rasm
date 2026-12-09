@@ -12,14 +12,14 @@
   "testTargets": [
     {
       "target": {
-        "containerPath": "container:..",
+        "containerPath": "container:../..",
         "identifier": "DiagnosticsPerformanceTests",
         "name": "DiagnosticsPerformanceTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:..",
+        "containerPath": "container:../..",
         "identifier": "AutomationPerformanceTests",
         "name": "AutomationPerformanceTests"
       }

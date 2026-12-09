@@ -118,8 +118,8 @@ Ecosystem details where a host or tool decides:
 - `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
 - Rhino projects target `net10.0` while standalone tools target `net11.0`, defaulting to Release with embedded PDBs unless `-c debug` is requested
 - ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
-- Swift modules live in root `Package.swift` and build via `.config/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)
-- `.config/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/app.xcconfig`
+- Swift modules live in root `Package.swift` and build via `.config/xcode/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)
+- `.config/xcode/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `http:rhino-sdk-cpp` installs the exact build the lower bound of `RhinoSdkLine` names, a build RhinoCommon and the C++ SDK both publish
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code

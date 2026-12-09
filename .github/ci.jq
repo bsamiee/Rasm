@@ -24,7 +24,7 @@ def triggers: {
     dotnet: [
         "\\.(cs|fs|vb|csproj|fsproj|vbproj|slnx?|props|targets)$",
         "(^|/)(global\\.json|[Nn]u[Gg]et\\.[Cc]onfig|manifest\\.yml|packages\\.lock\\.json)$",
-        "^\\.config/((patches/)?ClangSharp|licenses/|mise/(config|mise)\\.ci-dotnet)",
+        "^\\.config/((patches/)?ClangSharp|licenses/|xcode/(metal\\.cfg|xcode\\.xcconfig)$|mise/(config|mise)\\.ci-dotnet)",
         "^(products|tests/products)/developer/nx/dotnet/"
     ],
     rust: [
@@ -55,9 +55,9 @@ def triggers: {
     ],
     apple: [
         "\\.swift$",
-        "(^|/)(Package\\.resolved|Info\\.plist|\\.swiftlint\\.yml|\\.swift-format)$",
+        "(^|/)(Package\\.resolved|Info\\.plist)$",
         "\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)",
-        "^\\.config/(ExportOptions\\.plist|mise/(config|mise)\\.ci-apple)",
+        "^\\.config/(xcode/|swift(lint\\.yml|-format\\.json)$|mise/(config|mise)\\.ci-apple)",
         "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/(harfbuzz|icu))|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
     ],
     unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/", "^\\.config/mise/(config|mise)\\.ci-unreal"]
