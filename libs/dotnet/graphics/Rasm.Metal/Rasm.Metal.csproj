@@ -17,7 +17,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-metal</_NativeLibrary>
-        <NativeMember>libs/cpp/metal/</NativeMember>
+        <NativeMember>libs/cpp/graphics/metal/</NativeMember>
         <_OidnLibrary>rasm-oidn</_OidnLibrary>
         <_OidnPort>oidn</_OidnPort>
         <_OidnInstalled>vcpkg_installed/xcode/</_OidnInstalled>

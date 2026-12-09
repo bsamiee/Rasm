@@ -13,6 +13,6 @@ find_library(metal_performance_shaders MetalPerformanceShaders NO_CACHE REQUIRED
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-metal SHARED denoise.mm interop.mm)
-target_sources(rasm-metal PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp" FILES bridge.h)
+target_sources(rasm-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES bridge.h)
 target_link_libraries(rasm-metal PRIVATE OpenImageDenoise::OpenImageDenoise "${metal_fx}" "${metal_performance_shaders}")
 set_target_properties(rasm-metal PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)

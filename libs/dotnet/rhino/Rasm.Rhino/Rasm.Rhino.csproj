@@ -12,7 +12,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-rhino</_NativeLibrary>
-        <NativeMember>libs/cpp/rhino/</NativeMember>
+        <NativeMember>libs/cpp/rhino/rhino/</NativeMember>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
