@@ -48,7 +48,10 @@ public sealed record Network(Seq<Arranged> Nodes, Seq<Arranged> Links) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class GeometryExtensions {
+public static class Arrangements {
+
+    // --- [GEOMETRY]
+
     extension(Geometry geometry) {
         public Seq<Figure.Path> Paths =>
             geometry switch {
@@ -74,9 +77,6 @@ public static class GeometryExtensions {
     extension(Seq<SKPoint> line) {
         internal Coordinate[] Coordinates => [.. line.Map(static at => at.Coordinate)];
     }
-}
-
-public static class Arrangements {
 
     // --- [HIERARCHIES]
 

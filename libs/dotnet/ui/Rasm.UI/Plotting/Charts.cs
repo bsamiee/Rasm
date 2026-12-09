@@ -70,8 +70,6 @@ public sealed partial class Stacking {
         return sums.Map(sum => Combined(sum, totals, TensorPrimitives.Divide)).Strict();
     }));
 
-    private delegate void Combine(ReadOnlySpan<float> left, ReadOnlySpan<float> right, Span<float> into);
-
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<Plotted>> Arranged(Seq<Plotted> series, PlotPlane plane);
 
@@ -96,7 +94,7 @@ public sealed partial class Stacking {
               select held.Plotted with { Figure = bars with { Domain = domain, Width = width } }
             : Fault.Of(UIReason.Range, held.Plotted.Key, held.Index)).As();
 
-    private static float[] Combined(float[] sum, ReadOnlySpan<float> values, Combine combine) {
+    private static float[] Combined(float[] sum, ReadOnlySpan<float> values, Action<ReadOnlySpan<float>, ReadOnlySpan<float>, Span<float>> combine) {
         float[] next = new float[sum.Length];
         combine(sum, values, next);
         return next;
