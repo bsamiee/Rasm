@@ -18,6 +18,7 @@ using QuikGraph.Graphviz;
 using QuikGraph.Graphviz.Dot;
 using Rasm.Grasshopper.UI;
 using Rasm.Rhino;
+using Rasm.Rhino.Blocks;
 
 namespace Rasm.Grasshopper.Doc;
 
@@ -27,14 +28,13 @@ public sealed class WireGraph {
 
     // --- [CONSTRUCTION]
 
-    private readonly IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> _components;
     private readonly HashMap<Guid, string> _labels;
 
     private WireGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> graph, HashMap<Guid, string> labels) {
         Graph = graph;
         _labels = labels;
-        _components = graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
-        Ranks = Ranked(_components);
+        Components = graph.Condensed;
+        Ranks = Ranked(Components);
 
         static HashMap<Guid, int> Ranked<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> dag)
             where TVertex : IVertexSet<Guid> where TEdge : IEdge<TVertex> {
@@ -45,6 +45,8 @@ public sealed class WireGraph {
     }
 
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph { get; }
+
+    public IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> Components { get; }
 
     public HashMap<Guid, int> Ranks { get; }
 
@@ -67,14 +69,8 @@ public sealed class WireGraph {
 
     // --- [QUERIES]
 
-    public Seq<Seq<Guid>> Cycles() =>
-        toSeq(_components.Vertices)
-            .Filter(static component => component.EdgeCount > 0)
-            .Map(static component => toSeq(component.Vertices).Strict())
-            .Strict();
-
     public Seq<SEquatableEdge<Guid>> Redundant() =>
-        toSeq(_components.Edges.Except(_components.ComputeTransitiveReduction().Edges))
+        toSeq(Components.Edges.Except(Components.ComputeTransitiveReduction().Edges))
             .Bind(static edge => toSeq(edge.Edges))
             .Strict();
 
@@ -92,10 +88,10 @@ public sealed class WireGraph {
     // --- [LAYERS]
 
     public Seq<Seq<Guid>> Layers() {
-        if (_components.IsEdgesEmpty)
+        if (Components.IsEdgesEmpty)
             return Graph.IsVerticesEmpty ? [] : Seq(toSeq(Graph.Vertices));
         HashMap<Guid, int> order = toHashMap(Graph.Vertices.Select(static (vertex, index) => (vertex, index)));
-        return Ordered(_components);
+        return Ordered(Components);
 
         Seq<Seq<Guid>> Ordered<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
             where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {

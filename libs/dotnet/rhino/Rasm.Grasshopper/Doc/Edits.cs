@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -5,7 +6,6 @@ using Grasshopper2.Diagnostics;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.Parameters;
-using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
@@ -80,10 +80,11 @@ public static class DocumentEdits {
                 ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
                 _ => AutoSaveReason.ObjectChanged,
             }));
-            if (record.Response.HasFlag(Effects.ExpireLayout) || record.Response.HasFlag(Effects.InvalidateLayout)) Optional(Editor.Instance).Iter(static editor => editor.Canvas.Invalidate());
-            if (record.Response.HasFlag(Effects.ExpireSolution) || record.Response.HasFlag(Effects.InvalidateSolution)) _ = document.Solution.Start();
-            if (record.Response.HasFlag(Effects.ExpireDisplay) || record.Response.HasFlag(Effects.InvalidateDisplay)) document.Display.UpdateDisplay();
+            AutoResponse(document.Undo, record.Response);
         }));
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern void AutoResponse(History history, Effects response);
 
     // --- [OBJECTS]
 

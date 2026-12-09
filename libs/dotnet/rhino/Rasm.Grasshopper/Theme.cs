@@ -96,20 +96,19 @@ public sealed record GrasshopperTheme(string Name) {
                     >> Apply.Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse))).Catch(error => IO.lift(() => s_applied.Remove(Name)) >> IO.fail<Unit>(error)).As()
                 : IO.lift(() => s_applied.Find(Name)).Bind(held => IO.lift(() => s_applied.Remove(Name)) >> held.IfNone(unitIO))
                     >> IO.lift(() => SkinServer.IsCurrent(Name)).Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()),
-            Some(Subscriptions.Inline<EventArgs>(static h => Settings.CanvasSkin.Changed += h, static h => Settings.CanvasSkin.Changed -= h).Signal));
+            Some(GrasshopperPreferences.Changed(Settings.CanvasSkin)));
 
     public IO<Unit> Scoped(Canvas canvas) =>
         from definition in IO.lift(() => Definition)
-        from restore in use(
-            Preference.Property<(Skin? Lit, Skin? Dim)>(
-                () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
-                skins => {
-                    canvas.SkinLit = skins.Lit;
-                    canvas.SkinDim = skins.Dim;
-                    canvas.Invalidate();
-                }).Swap((definition.ToSkin(PropertyId.Lit), definition.ToSkin(PropertyId.Dim))),
-            static restore => restore)
-        select unit;
+        from skinned in Products.Changed<(Skin? Lit, Skin? Dim)>(
+            () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
+            skins => {
+                canvas.SkinLit = skins.Lit;
+                canvas.SkinDim = skins.Dim;
+                canvas.Invalidate();
+            },
+            (definition.ToSkin(PropertyId.Lit), definition.ToSkin(PropertyId.Dim)))
+        select skinned;
 
     private IO<IO<Unit>> Apply =>
         from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
@@ -127,14 +126,13 @@ public sealed record GrasshopperTheme(string Name) {
 
     public static IO<Unit> Changed(Func<Skin, IO<Unit>> react) =>
         from armed in IO.lift(static () => SkinServer.Lit)
-        let current = IO.lift(static () => SkinServer.CurrentSkin).Bind(react)
-        from followed in Seq(
-                Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Attach(_ => current),
-                Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Attach(_ => current),
-                GrasshopperPreferences.Setting(Settings.DarkMode).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.Animations).Changed(_ => current))
-            .Concat(Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(face => GrasshopperPreferences.Setting(face).Changed(_ => current)))
-            .TraverseM(static subscription => subscription).As()
+        from followed in Subscriptions.Merged([
+                Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Signal,
+                Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Signal,
+                GrasshopperPreferences.Changed(Settings.DarkMode),
+                GrasshopperPreferences.Changed(Settings.Animations),
+                .. Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(GrasshopperPreferences.Changed)])
+            .Attach(_ => IO.lift(static () => SkinServer.CurrentSkin).Bind(react))
         select unit;
 
     // --- [DERIVATION]
