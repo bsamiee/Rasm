@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "terminal",
+    "displayName": "Terminal",
+    "description": "Shell history and agent session search through Atuin, with Zellij session hooks",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

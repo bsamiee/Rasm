@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "rhino",
+    "displayName": "Rhino",
+    "description": "Rhino sessions, Grasshopper 2 canvases, tests over RhinoCommon and Grasshopper, the C++ SDK, and debugging inside Rhino",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

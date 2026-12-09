@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "github",
+    "displayName": "GitHub",
+    "description": "GitHub Actions workflows, actions, runners, caches, tokens, releases, and run-history diagnosis",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

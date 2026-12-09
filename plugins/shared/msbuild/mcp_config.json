@@ -1,0 +1,9 @@
+{
+    "mcpServers": {
+        "binlog": {
+            "url": "http://127.0.0.1:7492/binlog-mcp?DOTNET_GCConserveMemory=5&DOTNET_CLI_TELEMETRY_OPTOUT=1&DOTNET_EnableDiagnostics_IPC=0",
+            "disabledTools": ["stop", "stop_instance"],
+            "timeoutSeconds": 600
+        }
+    }
+}

@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "dotnet",
+    "displayName": ".NET",
+    "description": "C# result and effect types, LanguageExt, Mapperly, memory, Thinktecture, UI, Roslyn navigation, and debugging",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

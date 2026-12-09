@@ -1,0 +1,10 @@
+{
+    "mcpServers": {
+        "claudeCodeDocs": {
+            "url": "https://code.claude.com/docs/mcp"
+        },
+        "openaiDeveloperDocs": {
+            "url": "https://developers.openai.com/mcp"
+        }
+    }
+}

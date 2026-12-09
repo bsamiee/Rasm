@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "rust",
+    "displayName": "Rust",
+    "description": "Rust algebraic types, results, traits, and async effects, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

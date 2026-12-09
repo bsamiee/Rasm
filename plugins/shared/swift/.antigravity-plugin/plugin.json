@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "swift",
+    "displayName": "Swift",
+    "description": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

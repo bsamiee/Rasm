@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "orchestrate",
+    "displayName": "Orchestrate",
+    "description": "Antigravity engineering standards, Goldfish plan audits, swarm hygiene, benchmark ratchets, Teamwork routing, and swarm notifications",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

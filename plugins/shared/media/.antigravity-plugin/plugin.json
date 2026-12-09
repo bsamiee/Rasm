@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "media",
+    "displayName": "Media",
+    "description": "Voicebox voice studio through MCP",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

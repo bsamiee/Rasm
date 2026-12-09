@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "search",
+    "displayName": "Search",
+    "description": "Dependency, GitHub, and web research, agent vendor docs, Are.na, NotebookLM, and ast-grep code search",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

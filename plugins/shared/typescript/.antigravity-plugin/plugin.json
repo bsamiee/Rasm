@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "typescript",
+    "displayName": "TypeScript",
+    "description": "TypeScript design with Effect, Schema, and algebraic data types, Effect domain families, Node runtime and packaging, HTTP/RPC/GraphQL/socket transport, UI and reactivity, Vitest and Playwright testing, and runtime and compiler debugging",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

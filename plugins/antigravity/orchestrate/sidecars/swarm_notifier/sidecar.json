@@ -1,0 +1,7 @@
+{
+    "display_name": "Swarm Notifier",
+    "description": "Sends native macOS notifications when any local App or CLI swarm posts a [stall] or final [done].",
+    "command": "node",
+    "args": ["main.js"],
+    "restart_policy": "on-failure"
+}

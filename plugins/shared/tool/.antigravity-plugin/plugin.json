@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "tool",
+    "displayName": "Tool",
+    "description": "Runtime debugging in JavaScript, TypeScript, Python, .NET, C, C++, Rust, and Swift, Ghidra analysis, host inspection, storage cleaning, network tuning, LAN inventory, tailnet, VPS, and VM networking, Mac applications through Rasad, signed-in Chrome, the paired iPhone, Raycast, Parallels Desktop, Superhuman Mail, AWS, and Google services",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

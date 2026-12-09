@@ -1,0 +1,9 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "msbuild",
+    "displayName": "MSBuild",
+    "description": "MSBuild evaluation, execution, packaging, and binary log diagnostics",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}
