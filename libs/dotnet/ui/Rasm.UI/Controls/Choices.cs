@@ -104,7 +104,7 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
         Face.Map(face => face(key)).IfNone(() => new View.Text(query.Marked(Text(key), culture)) { MaxLines = 1, Alignment = alignment, Align = UnitPoint.Center });
 }
 
-public sealed record Tokens(Seq<Key> Items, Func<Key, View> Face, Selection Selection, Func<Edit<Selection>, IO<Unit>> Selected) {
+public sealed record TokenField(Seq<Key> Items, Func<Key, View> Face, Selection Selection, Func<Edit<Selection>, IO<Unit>> Selected) {
     public Option<Func<Edit<Seq<Key>>, IO<Unit>>> Edited { get; init; }
     public Option<TextField> Entry { get; init; }
 
