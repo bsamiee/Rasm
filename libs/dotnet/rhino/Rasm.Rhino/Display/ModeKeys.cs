@@ -30,10 +30,10 @@ public sealed record ModeKey(Option<string> Section, string Name) {
 
     // --- [MODES]
 
-    internal static readonly ModeKey s_englishName = new(None, nameof(Name));
-    internal static readonly ModeKey s_order = new(None, nameof(s_order));
-    internal static readonly ModeKey s_derivedFrom = new(None, nameof(s_derivedFrom));
-    internal static readonly ModeKey s_addToMenu = new(None, nameof(s_addToMenu));
+    internal static readonly ModeKey s_englishName = new(None, "Name");
+    internal static readonly ModeKey s_order = new(None, "Order");
+    internal static readonly ModeKey s_derivedFrom = new(None, "DerivedFrom");
+    internal static readonly ModeKey s_addToMenu = new(None, "AddToMenu");
 
     // --- [TECHNICAL]
 
