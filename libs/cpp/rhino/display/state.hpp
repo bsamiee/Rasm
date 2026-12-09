@@ -26,16 +26,16 @@ namespace rasm::rhino::display {
 using Clock = std::chrono::steady_clock;
 
 enum class Claim : std::uint8_t {
-    Label,
-    Tick,
-    Readout,
-    Handle,
+    label,
+    tick,
+    readout,
+    handle,
 };
 
 enum class Verdict : std::uint8_t {
-    Pending,
-    Accepted,
-    Refused,
+    pending,
+    accepted,
+    refused,
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -91,7 +91,7 @@ using Geometry = std::variant<std::shared_ptr<const ON_Curve>,
                               std::shared_ptr<const ON_NurbsCage>,
                               std::shared_ptr<const ON_Viewport>>;
 
-struct PartFacts {
+struct Part_facts {
     std::vector<std::uint32_t> reads;
     std::vector<std::uint32_t> writes;
     std::optional<ON_Viewport> projection;
@@ -101,27 +101,27 @@ struct PartFacts {
 };
 
 struct Rows {
-    std::vector<RasmRhinoComponent> components;
+    std::vector<rasm_rhino_component> components;
     std::vector<double> values;
-    std::vector<RasmRhinoOperation> operations;
-    std::vector<RasmRhinoScalar> scalars;
-    std::vector<RasmRhinoPiece> pieces;
-    std::vector<RasmRhinoFormat> formats;
-    std::vector<RasmRhinoGraduation> graduations;
-    std::vector<RasmRhinoStop> stops;
-    std::vector<RasmRhinoGradient> gradients;
-    std::vector<RasmRhinoStyle> styles;
-    std::vector<RasmRhinoReadoutRun> readout_runs;
-    std::vector<RasmRhinoRail> rails;
-    std::vector<RasmRhinoMotion> motions;
-    std::vector<RasmRhinoJoin> joins;
-    std::vector<RasmRhinoDrag> drags;
-    std::vector<RasmRhinoPrimitive> primitives;
-    std::vector<RasmRhinoPart> parts;
-    std::vector<RasmRhinoCell> cells;
-    std::vector<RasmRhinoPanel> panels;
-    std::vector<RasmRhinoKeyEdit> keys;
-    std::vector<RasmRhinoRange> texts;
+    std::vector<rasm_rhino_operation> operations;
+    std::vector<rasm_rhino_scalar> scalars;
+    std::vector<rasm_rhino_piece> pieces;
+    std::vector<rasm_rhino_format> formats;
+    std::vector<rasm_rhino_graduation> graduations;
+    std::vector<rasm_rhino_stop> stops;
+    std::vector<rasm_rhino_gradient> gradients;
+    std::vector<rasm_rhino_style> styles;
+    std::vector<rasm_rhino_readout_run> readout_runs;
+    std::vector<rasm_rhino_rail> rails;
+    std::vector<rasm_rhino_motion> motions;
+    std::vector<rasm_rhino_join> joins;
+    std::vector<rasm_rhino_drag> drags;
+    std::vector<rasm_rhino_primitive> primitives;
+    std::vector<rasm_rhino_part> parts;
+    std::vector<rasm_rhino_cell> cells;
+    std::vector<rasm_rhino_panel> panels;
+    std::vector<rasm_rhino_key_edit> keys;
+    std::vector<rasm_rhino_range> texts;
     std::vector<ON_UUID> objects;
     std::vector<std::reference_wrapper<const ON_Font>> fonts;
     std::vector<Geometry> geometries;
@@ -129,15 +129,15 @@ struct Rows {
     std::vector<std::uint32_t> owners;
     std::vector<std::uint8_t> relative;
     std::vector<std::uint32_t> order;
-    std::vector<PartFacts> facts;
+    std::vector<Part_facts> facts;
     std::size_t stack;
     double longest_transition;
     double refresh;
     double scale;
-    RasmRhinoRange singular;
-    RasmRhinoRange plural;
-    RasmRhinoRange frame;
-    RasmRhinoPresenceFlags presence;
+    rasm_rhino_range singular;
+    rasm_rhino_range plural;
+    rasm_rhino_range frame;
+    rasm_rhino_presence_flags presence;
     std::uint32_t alternate;
 };
 
@@ -149,7 +149,7 @@ struct Value {
     double requested{};
     double from{};
     Clock::time_point changed{};
-    RasmRhinoTransition transition{};
+    rasm_rhino_transition transition{};
 };
 
 struct Press {
@@ -172,17 +172,17 @@ struct Interaction {
     friend auto operator==(const Interaction&, const Interaction&) -> bool = default;
 };
 
-struct MarkState {
+struct Mark_state {
     bool selected{};
     bool locked{};
 
-    friend auto operator==(const MarkState&, const MarkState&) -> bool = default;
+    friend auto operator==(const Mark_state&, const Mark_state&) -> bool = default;
 };
 
 struct Change {
     Clock::time_point at{};
-    RasmRhinoStyleState from{};
-    RasmRhinoStyleState to{};
+    rasm_rhino_style_state from{};
+    rasm_rhino_style_state to{};
 };
 
 // --- [BUILDS]
@@ -231,7 +231,7 @@ struct Marks {
     ON_SHA1_Hash dashed{};
 };
 
-struct PrimitiveCache {
+struct Primitive_cache {
     std::vector<Stroke> strokes{};
     std::vector<Run> runs{};
     std::optional<ON_Hatch> fill{};
@@ -257,7 +257,7 @@ struct Placement {
     double shown{};
     double opacity{};
     std::uint32_t copies{};
-    RasmRhinoStyleState state{};
+    rasm_rhino_style_state state{};
     bool visible{};
 };
 
@@ -278,8 +278,8 @@ struct Evaluation {
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
-    std::vector<PrimitiveCache> built{};
-    std::vector<PrimitiveCache> ghosted{};
+    std::vector<Primitive_cache> built{};
+    std::vector<Primitive_cache> ghosted{};
     std::vector<std::optional<Run>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<ON_3dPoint> points{};
@@ -299,7 +299,7 @@ struct Evaluation {
 
 class Host {
 public:
-    explicit Host(RasmRhinoHandle list) noexcept
+    explicit Host(rasm_rhino_handle list) noexcept
         : list_{list} {}
 
     Host(const Host&) = delete("host owns the SDK object drawing its list");
@@ -308,7 +308,7 @@ public:
     auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
     virtual ~Host();
 
-    auto list() const noexcept -> RasmRhinoHandle { return list_; }
+    auto list() const noexcept -> rasm_rhino_handle { return list_; }
 
     virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
@@ -317,19 +317,19 @@ public:
     virtual auto redefined() -> void {}
 
 private:
-    RasmRhinoHandle list_;
+    rasm_rhino_handle list_;
 };
 
 struct State;
 
 struct List {
     Rows rows{};
-    Registration<RasmRhinoDisplayCallbacks> registration;
+    Registration<rasm_rhino_display_callbacks> registration;
     std::weak_ptr<State> state{};
-    RasmRhinoHandle handle{};
+    rasm_rhino_handle handle{};
     std::vector<Value> values{};
     std::vector<Change> changes{};
-    std::vector<MarkState> marked{};
+    std::vector<Mark_state> marked{};
     std::vector<Evaluation> evaluations{};
     std::flat_map<std::uint64_t, Svg> images{};
     std::optional<Rows> pending{};
@@ -358,10 +358,10 @@ auto push(CRhinoDisplayPipeline& pipeline,
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) -> void;
 
-auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
+auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
 
-auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
+auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal>;
 
-auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal>;
+auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refusal>;
 
 }

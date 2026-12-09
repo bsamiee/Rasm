@@ -7,9 +7,9 @@ namespace Rasm.Rhino.Widgets;
 public record Property(Measure Measure, uint First, string Caption) {
     public Scalar this[int component] => new Scalar.Read(this, component);
 
-    public Scalar Initial(int component = 0) => new Scalar.Read(this, component) { Kind = RasmRhinoOperationKind.Initial };
+    public Scalar Initial(int component = 0) => new Scalar.Read(this, component) { Kind = rasm_rhino_operation_kind.initial };
 
-    public Scalar Requested(int component = 0) => new Scalar.Read(this, component) { Kind = RasmRhinoOperationKind.Requested };
+    public Scalar Requested(int component = 0) => new Scalar.Read(this, component) { Kind = rasm_rhino_operation_kind.requested };
 
     public Property Slice(int first, int count) => new(Measure with { Components = Measure.Components.Skip(first).Take(count) }, First + (uint)first, Caption);
 }
@@ -30,7 +30,7 @@ public abstract partial record Scalar {
     public sealed record Constant(double Value) : Scalar;
 
     public sealed record Read(Property Of, int At) : Scalar {
-        internal RasmRhinoOperationKind Kind { get; init; } = RasmRhinoOperationKind.Component;
+        internal rasm_rhino_operation_kind Kind { get; init; } = rasm_rhino_operation_kind.component;
     }
 
     public sealed record Placed(Part Of, int Axis) : Scalar;
@@ -38,9 +38,9 @@ public abstract partial record Scalar {
     public sealed record State(Part Of) : Scalar;
 
     public sealed record Applied : Scalar {
-        internal Applied(RasmRhinoOperationKind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
+        internal Applied(rasm_rhino_operation_kind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
 
-        internal RasmRhinoOperationKind Operation { get; }
+        internal rasm_rhino_operation_kind Operation { get; }
 
         internal Scalar Left { get; }
 
@@ -48,18 +48,18 @@ public abstract partial record Scalar {
     }
 
     public sealed record Uniform : Scalar {
-        internal Uniform(RasmRhinoOperationKind kind, ModifierKey modifier) => (Kind, Modifier) = (kind, modifier);
+        internal Uniform(rasm_rhino_operation_kind kind, ModifierKey modifier) => (Kind, Modifier) = (kind, modifier);
 
-        internal RasmRhinoOperationKind Kind { get; }
+        internal rasm_rhino_operation_kind Kind { get; }
 
         internal ModifierKey Modifier { get; }
     }
 
     // --- [UNIFORMS]
 
-    public static Scalar PointSize { get; } = new Uniform(RasmRhinoOperationKind.PointSize, ModifierKey.None);
+    public static Scalar PointSize { get; } = new Uniform(rasm_rhino_operation_kind.point_size, ModifierKey.None);
 
-    public static Scalar Held(ModifierKey modifier) => new Uniform(RasmRhinoOperationKind.Modifier, modifier);
+    public static Scalar Held(ModifierKey modifier) => new Uniform(rasm_rhino_operation_kind.modifier, modifier);
 
     // --- [CONVERSIONS]
 
@@ -73,17 +73,17 @@ public abstract partial record Scalar {
 
     // --- [OPERATORS]
 
-    public static Scalar operator +(Scalar left, Scalar right) => new Applied(RasmRhinoOperationKind.Add, left, right);
+    public static Scalar operator +(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.add, left, right);
 
-    public static Scalar operator -(Scalar left, Scalar right) => new Applied(RasmRhinoOperationKind.Subtract, left, right);
+    public static Scalar operator -(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.subtract, left, right);
 
-    public static Scalar operator -(Scalar value) => new Applied(RasmRhinoOperationKind.Subtract, 0d, value);
+    public static Scalar operator -(Scalar value) => new Applied(rasm_rhino_operation_kind.subtract, 0d, value);
 
-    public static Scalar operator *(Scalar left, Scalar right) => new Applied(RasmRhinoOperationKind.Multiply, left, right);
+    public static Scalar operator *(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.multiply, left, right);
 
-    public static Scalar operator /(Scalar left, Scalar right) => new Applied(RasmRhinoOperationKind.Divide, left, right);
+    public static Scalar operator /(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.divide, left, right);
 
-    public static Scalar operator <(Scalar left, Scalar right) => new Applied(RasmRhinoOperationKind.Less, left, right);
+    public static Scalar operator <(Scalar left, Scalar right) => new Applied(rasm_rhino_operation_kind.less, left, right);
 
     public static Scalar operator >(Scalar left, Scalar right) => right < left;
 
@@ -91,23 +91,23 @@ public abstract partial record Scalar {
 
     public static Scalar operator >=(Scalar left, Scalar right) => right <= left;
 
-    public Scalar Power(Scalar exponent) => new Applied(RasmRhinoOperationKind.Power, this, exponent);
+    public Scalar Power(Scalar exponent) => new Applied(rasm_rhino_operation_kind.power, this, exponent);
 
-    public Scalar Logarithm(Scalar @base) => new Applied(RasmRhinoOperationKind.Logarithm, this, @base);
+    public Scalar Logarithm(Scalar @base) => new Applied(rasm_rhino_operation_kind.logarithm, this, @base);
 
-    public Scalar Min(Scalar other) => new Applied(RasmRhinoOperationKind.Minimum, this, other);
+    public Scalar Min(Scalar other) => new Applied(rasm_rhino_operation_kind.minimum, this, other);
 
-    public Scalar Max(Scalar other) => new Applied(RasmRhinoOperationKind.Maximum, this, other);
+    public Scalar Max(Scalar other) => new Applied(rasm_rhino_operation_kind.maximum, this, other);
 
-    public Scalar Is(Scalar other) => new Applied(RasmRhinoOperationKind.Equal, this, other);
+    public Scalar Is(Scalar other) => new Applied(rasm_rhino_operation_kind.equal, this, other);
 
     public Scalar Choose(Scalar then, Scalar otherwise) => (this * then) + ((1d - this) * otherwise);
 
-    public Scalar Cosine(Scalar angle) => new Applied(RasmRhinoOperationKind.Cosine, this, angle);
+    public Scalar Cosine(Scalar angle) => new Applied(rasm_rhino_operation_kind.cosine, this, angle);
 
-    public Scalar Sine(Scalar angle) => new Applied(RasmRhinoOperationKind.Sine, this, angle);
+    public Scalar Sine(Scalar angle) => new Applied(rasm_rhino_operation_kind.sine, this, angle);
 
-    public Scalar Arctangent(Scalar x) => new Applied(RasmRhinoOperationKind.Arctangent, this, x);
+    public Scalar Arctangent(Scalar x) => new Applied(rasm_rhino_operation_kind.arctangent, this, x);
 }
 
 public sealed record Place(Scalar X, Scalar Y, Scalar Z) {

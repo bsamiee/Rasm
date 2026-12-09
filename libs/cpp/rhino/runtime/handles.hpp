@@ -29,14 +29,14 @@ public:
     // --- [HANDLES]
 
     struct Entry {
-        RasmRhinoHandle handle;
+        rasm_rhino_handle handle;
         std::reference_wrapper<const Value> value;
     };
 
-    template <std::invocable<RasmRhinoHandle> Make>
-        requires std::convertible_to<std::invoke_result_t<Make, RasmRhinoHandle>, std::expected<Value, Refusal>>
-    auto add(Make make) -> std::expected<RasmRhinoHandle, Refusal> {
-        return reserve().and_then([this, &make](RasmRhinoHandle handle) {
+    template <std::invocable<rasm_rhino_handle> Make>
+        requires std::convertible_to<std::invoke_result_t<Make, rasm_rhino_handle>, std::expected<Value, Refusal>>
+    auto add(Make make) -> std::expected<rasm_rhino_handle, Refusal> {
+        return reserve().and_then([this, &make](rasm_rhino_handle handle) {
             return std::expected<Value, Refusal>{std::invoke(std::move(make), handle)}
                 .transform([this, handle](Value&& value) noexcept {
                     slots_[handle.index].value.emplace(std::move(value));
@@ -49,19 +49,19 @@ public:
         });
     }
 
-    auto find(this auto& self [[clang::lifetimebound]], RasmRhinoHandle handle) noexcept {
+    auto find(this auto& self [[clang::lifetimebound]], rasm_rhino_handle handle) noexcept {
         using Found = std::expected<std::reference_wrapper<std::remove_reference_t<decltype(*self.slots_[handle.index].value)>>, Refusal>;
         if (handle.pool != self.serial_) {
-            return Found{std::unexpected{Refusal::Mismatched}};
+            return Found{std::unexpected{Refusal::mismatched}};
         }
         if (handle.index >= self.slots_.size()) {
-            return Found{std::unexpected{Refusal::Missing}};
+            return Found{std::unexpected{Refusal::missing}};
         }
         auto& slot = self.slots_[handle.index];
-        return slot.generation == handle.generation && slot.value ? Found{*slot.value} : Found{std::unexpected{Refusal::Missing}};
+        return slot.generation == handle.generation && slot.value ? Found{*slot.value} : Found{std::unexpected{Refusal::missing}};
     }
 
-    auto take(RasmRhinoHandle handle) noexcept -> std::expected<Value, Refusal> {
+    auto take(rasm_rhino_handle handle) noexcept -> std::expected<Value, Refusal> {
         return find(handle).transform([this, handle](Value& held) noexcept -> Value {
             Value taken = std::move(held);
             vacate(handle.index);
@@ -69,7 +69,7 @@ public:
         });
     }
 
-    auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
+    auto remove(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> {
         return take(handle).transform([](const Value&) noexcept {});
     }
 
@@ -88,15 +88,15 @@ private:
         std::optional<std::uint32_t> next;
     };
 
-    auto handle_at(std::uint32_t index) const noexcept -> RasmRhinoHandle { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
+    auto handle_at(std::uint32_t index) const noexcept -> rasm_rhino_handle { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
 
-    auto reserve() -> std::expected<RasmRhinoHandle, Refusal> {
+    auto reserve() -> std::expected<rasm_rhino_handle, Refusal> {
         if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
             slots_.emplace_back();
             free_ = static_cast<std::uint32_t>(slots_.size() - 1);
         }
         const std::optional<std::uint32_t> index = std::exchange(free_, free_ ? slots_[*free_].next : std::nullopt);
-        return index ? std::expected<RasmRhinoHandle, Refusal>{handle_at(*index)} : std::unexpected{Refusal::OutOfRange};
+        return index ? std::expected<rasm_rhino_handle, Refusal>{handle_at(*index)} : std::unexpected{Refusal::out_of_range};
     }
 
     auto vacate(std::uint32_t index) noexcept -> void {
@@ -116,4 +116,4 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto operator==(RasmRhinoHandle left, RasmRhinoHandle right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }
+constexpr auto operator==(rasm_rhino_handle left, rasm_rhino_handle right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }

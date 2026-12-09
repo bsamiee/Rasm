@@ -62,8 +62,8 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
     public HostEvent<TCase> Of<TCase>() where TCase : TEvent =>
         new EventFamily<TEvent>(Label, Subject, Rows.Filter(static row => row.Case == typeof(TCase))).Choose(static raised => raised is TCase found ? Some(found) : None);
 
-    internal EventFamily<TEvent> On<TCase>(RasmRhinoEventKind kind, Func<RasmRhinoEvent, Option<TCase>> decode) where TCase : TEvent =>
-        On(new HostEvent<RasmRhinoEvent>(Label, deliver => Subscriptions.Registered(kind, Subscriptions.Headless, Subject, Label, deliver)).Choose(decode));
+    internal EventFamily<TEvent> On<TCase>(rasm_rhino_event_kind kind, Func<rasm_rhino_event, Option<TCase>> decode) where TCase : TEvent =>
+        On(new HostEvent<rasm_rhino_event>(Label, deliver => Subscriptions.Registered(kind, Subscriptions.Headless, Subject, Label, deliver)).Choose(decode));
 
     internal EventFamily<TEvent> On<TCase>(HostEvent<TCase> host) where TCase : TEvent =>
         new(Label, Subject, Rows.Add(new EventRow<TEvent>(typeof(TCase), deliver => host.Attach(found => deliver(found)))));
@@ -73,27 +73,27 @@ public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs,
 
 [SmartEnum]
 public sealed partial class AliasChange {
-    public static readonly AliasChange Added = new(RasmRhinoAliasEvent.Added);
-    public static readonly AliasChange Deleted = new(RasmRhinoAliasEvent.Deleted);
-    public static readonly AliasChange Undeleted = new(RasmRhinoAliasEvent.Undeleted);
-    public static readonly AliasChange Modified = new(RasmRhinoAliasEvent.Modified);
-    public static readonly AliasChange Sorted = new(RasmRhinoAliasEvent.Sorted);
-    public static readonly AliasChange Current = new(RasmRhinoAliasEvent.Current);
+    public static readonly AliasChange Added = new(rasm_rhino_alias_event.added);
+    public static readonly AliasChange Deleted = new(rasm_rhino_alias_event.deleted);
+    public static readonly AliasChange Undeleted = new(rasm_rhino_alias_event.undeleted);
+    public static readonly AliasChange Modified = new(rasm_rhino_alias_event.modified);
+    public static readonly AliasChange Sorted = new(rasm_rhino_alias_event.sorted);
+    public static readonly AliasChange Current = new(rasm_rhino_alias_event.current);
 
-    internal RasmRhinoAliasEvent Lowered { get; }
+    internal rasm_rhino_alias_event Lowered { get; }
 }
 
 [SmartEnum]
 public sealed partial class RenderSetting {
-    public static readonly RenderSetting Dithering = new(RasmRhinoRenderingInfo.Dithering);
-    public static readonly RenderSetting CustomReflectiveEnvironment = new(RasmRhinoRenderingInfo.CustomReflectiveEnvironment);
-    public static readonly RenderSetting RhinoSettings = new(RasmRhinoRenderingInfo.RhinoSettings);
-    public static readonly RenderSetting BackgroundEnvironment = new(RasmRhinoRenderingInfo.BackgroundEnvironment);
-    public static readonly RenderSetting CustomSkylightEnvironment = new(RasmRhinoRenderingInfo.CustomSkylightEnvironment);
-    public static readonly RenderSetting GammaLinearWorkflow = new(RasmRhinoRenderingInfo.GammaLinearWorkflow);
-    public static readonly RenderSetting PostEffects = new(RasmRhinoRenderingInfo.PostEffects);
+    public static readonly RenderSetting Dithering = new(rasm_rhino_rendering_info.dithering);
+    public static readonly RenderSetting CustomReflectiveEnvironment = new(rasm_rhino_rendering_info.custom_reflective_environment);
+    public static readonly RenderSetting RhinoSettings = new(rasm_rhino_rendering_info.rhino_settings);
+    public static readonly RenderSetting BackgroundEnvironment = new(rasm_rhino_rendering_info.background_environment);
+    public static readonly RenderSetting CustomSkylightEnvironment = new(rasm_rhino_rendering_info.custom_skylight_environment);
+    public static readonly RenderSetting GammaLinearWorkflow = new(rasm_rhino_rendering_info.gamma_linear_workflow);
+    public static readonly RenderSetting PostEffects = new(rasm_rhino_rendering_info.post_effects);
 
-    internal RasmRhinoRenderingInfo Lowered { get; }
+    internal rasm_rhino_rendering_info Lowered { get; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -285,7 +285,7 @@ internal static unsafe class EventFields {
 
     // --- [READS]
 
-    extension(RasmRhinoEvent raised) {
+    extension(rasm_rhino_event raised) {
         public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(raised.document));
 
         public Option<RhinoObject> Object => Found(raised.serial);
@@ -301,11 +301,11 @@ internal static unsafe class EventFields {
         public Seq<int> Layers => [.. new ReadOnlySpan<int>(raised.layers, (int)raised.layer_count)];
 
         public RenderContentKind ContentKind =>
-            (RasmRhinoContentKind)raised.value switch {
-                RasmRhinoContentKind.Unset => RenderContentKind.None,
-                RasmRhinoContentKind.Material => RenderContentKind.Material,
-                RasmRhinoContentKind.Environment => RenderContentKind.Environment,
-                RasmRhinoContentKind.Texture => RenderContentKind.Texture,
+            (rasm_rhino_content_kind)raised.value switch {
+                rasm_rhino_content_kind.unset => RenderContentKind.None,
+                rasm_rhino_content_kind.material => RenderContentKind.Material,
+                rasm_rhino_content_kind.environment => RenderContentKind.Environment,
+                rasm_rhino_content_kind.texture => RenderContentKind.Texture,
             };
 
         // --- [ANSWERS]
@@ -361,111 +361,111 @@ public static class Subscriptions {
 
     // --- [FAMILIES]
 
-    internal const RasmRhinoHeadlessFlags Headless = RasmRhinoHeadlessFlags.Documents | RasmRhinoHeadlessFlags.Application;
+    internal const rasm_rhino_headless_flags Headless = rasm_rhino_headless_flags.documents | rasm_rhino_headless_flags.application;
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ObjectEvent> Objects =>
         new EventFamily<ObjectEvent>(nameof(Objects), None, [])
-            .On(RasmRhinoEventKind.UpdateObjectMesh, static raised => from owner in raised.Object select new ObjectEvent.MeshUpdated(owner, (MeshType)raised.value))
-            .On(RasmRhinoEventKind.ObjectReplaced, static raised => from added in raised.Object select new ObjectEvent.Replaced(EventFields.Found(raised.previous), added))
-            .On(RasmRhinoEventKind.ChangeObjectSelectState, static raised =>
+            .On(rasm_rhino_event_kind.update_object_mesh, static raised => from owner in raised.Object select new ObjectEvent.MeshUpdated(owner, (MeshType)raised.value))
+            .On(rasm_rhino_event_kind.object_replaced, static raised => from added in raised.Object select new ObjectEvent.Replaced(EventFields.Found(raised.previous), added))
+            .On(rasm_rhino_event_kind.change_object_select_state, static raised =>
                 Some(new ObjectEvent.SelectionChanged(raised.Serials.Take(raised.Split).Choose(EventFields.Found), raised.Serials.Skip(raised.Split).Choose(EventFields.Found))))
-            .On(RasmRhinoEventKind.UserDataTransformed, static raised => from owner in raised.Object select new ObjectEvent.UserDataTransformed(owner))
-            .On(RasmRhinoEventKind.CustomRenderMeshesChanged, static raised =>
+            .On(rasm_rhino_event_kind.user_data_transformed, static raised => from owner in raised.Object select new ObjectEvent.UserDataTransformed(owner))
+            .On(rasm_rhino_event_kind.custom_render_meshes_changed, static raised =>
                 from document in raised.Document
-                select new ObjectEvent.CustomRenderMeshesChanged(document, raised.Object, (RasmRhinoRenderMeshChange)raised.value is RasmRhinoRenderMeshChange.WholeDocument))
-            .On(RasmRhinoEventKind.DecalChanged, static raised =>
+                select new ObjectEvent.CustomRenderMeshesChanged(document, raised.Object, (rasm_rhino_render_mesh_change)raised.value is rasm_rhino_render_mesh_change.whole_document))
+            .On(rasm_rhino_event_kind.decal_changed, static raised =>
                 from owner in raised.Object select new ObjectEvent.DecalChanged(owner, Conversions.Present(raised.value), Conversions.Present(raised.previous)));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ViewEvent> Views =>
         new EventFamily<ViewEvent>(nameof(Views), None, [])
-            .On(RasmRhinoEventKind.DisplayModeSettingsChanged, static raised => Some(new ViewEvent.DisplayModeSettingsChanged(raised.id)))
-            .On(RasmRhinoEventKind.BeforePostReadViewUpdate, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag is not 0));
+            .On(rasm_rhino_event_kind.display_mode_settings_changed, static raised => Some(new ViewEvent.DisplayModeSettingsChanged(raised.id)))
+            .On(rasm_rhino_event_kind.before_post_read_view_update, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag is not 0));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RuiFileEvent> RuiFiles =>
         new EventFamily<RuiFileEvent>(nameof(RuiFiles), None, [])
-            .On(RasmRhinoEventKind.UiFileOpen, static raised => Some(new RuiFileEvent.Opened(raised.id)))
-            .On(RasmRhinoEventKind.UiFileClosed, static raised => Some(new RuiFileEvent.Closed(raised.id)))
-            .On(RasmRhinoEventKind.UiFileMacroNew, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroAdded(raised.id, macro))
-            .On(RasmRhinoEventKind.UiFileMacroDelete, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroDeleted(raised.id, macro))
-            .On(RasmRhinoEventKind.UiFileMacroModified, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroModified(raised.id, macro));
+            .On(rasm_rhino_event_kind.ui_file_open, static raised => Some(new RuiFileEvent.Opened(raised.id)))
+            .On(rasm_rhino_event_kind.ui_file_closed, static raised => Some(new RuiFileEvent.Closed(raised.id)))
+            .On(rasm_rhino_event_kind.ui_file_macro_new, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroAdded(raised.id, macro))
+            .On(rasm_rhino_event_kind.ui_file_macro_delete, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroDeleted(raised.id, macro))
+            .On(rasm_rhino_event_kind.ui_file_macro_modified, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroModified(raised.id, macro));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ApplicationEvent> Application =>
         new EventFamily<ApplicationEvent>(nameof(Application), None, [])
-            .On(RasmRhinoEventKind.LazyTimer, static _ => Some(new ApplicationEvent.LazyTimer()))
-            .On(RasmRhinoEventKind.ModelessUserInterfaceDocChanged, static raised => Some(new ApplicationEvent.ModelessDocumentChanged(raised.Document)))
-            .On(RasmRhinoEventKind.TargetDocChanged, static raised => Some(new ApplicationEvent.TargetDocumentChanged(raised.Document)))
-            .On(RasmRhinoEventKind.AliasTable, static raised =>
-                from change in toSeq(AliasChange.Items).Find(item => item.Lowered == (RasmRhinoAliasEvent)raised.value)
+            .On(rasm_rhino_event_kind.lazy_timer, static _ => Some(new ApplicationEvent.LazyTimer()))
+            .On(rasm_rhino_event_kind.modeless_user_interface_doc_changed, static raised => Some(new ApplicationEvent.ModelessDocumentChanged(raised.Document)))
+            .On(rasm_rhino_event_kind.target_doc_changed, static raised => Some(new ApplicationEvent.TargetDocumentChanged(raised.Document)))
+            .On(rasm_rhino_event_kind.alias_table, static raised =>
+                from change in toSeq(AliasChange.Items).Find(item => item.Lowered == (rasm_rhino_alias_event)raised.value)
                 select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag is not 0)) : None));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ContentEvent> Contents =>
         new EventFamily<ContentEvent>(nameof(Contents), None, [])
-            .On(RasmRhinoEventKind.ContentRenaming, static raised => Some(new ContentEvent.Renaming(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentNotesChanging, static raised => Some(new ContentEvent.NotesChanging(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentNotesChanged, static raised => Some(new ContentEvent.NotesChanged(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentTagsChanging, static raised => Some(new ContentEvent.TagsChanging(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentTagsChanged, static raised => Some(new ContentEvent.TagsChanged(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentSelection, static raised => Some(new ContentEvent.Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.id)))
-            .On(RasmRhinoEventKind.ContentAutoDeletion, static raised => from document in raised.Document select new ContentEvent.AutoDeletion(raised.id, document, raised.flag is not 0))
-            .On(RasmRhinoEventKind.ContentAddedByUser, static raised => from document in raised.Document select new ContentEvent.AddedByUser(raised.Ids, document, raised.flag is not 0))
-            .On(RasmRhinoEventKind.ContentFilterChanged, static raised => from document in raised.Document select new ContentEvent.FilterChanged(document, raised.Ids))
-            .On(RasmRhinoEventKind.ContentBlossomBegin, static raised => Some(new ContentEvent.BlossomBegan(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentBlossomEnd, static raised => Some(new ContentEvent.BlossomEnded(Conversions.Present(raised.id), raised.Document)))
-            .On(RasmRhinoEventKind.ContentGroupIdChanged, static raised =>
+            .On(rasm_rhino_event_kind.content_renaming, static raised => Some(new ContentEvent.Renaming(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_notes_changing, static raised => Some(new ContentEvent.NotesChanging(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_notes_changed, static raised => Some(new ContentEvent.NotesChanged(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_tags_changing, static raised => Some(new ContentEvent.TagsChanging(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_tags_changed, static raised => Some(new ContentEvent.TagsChanged(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_selection, static raised => Some(new ContentEvent.Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.id)))
+            .On(rasm_rhino_event_kind.content_auto_deletion, static raised => from document in raised.Document select new ContentEvent.AutoDeletion(raised.id, document, raised.flag is not 0))
+            .On(rasm_rhino_event_kind.content_added_by_user, static raised => from document in raised.Document select new ContentEvent.AddedByUser(raised.Ids, document, raised.flag is not 0))
+            .On(rasm_rhino_event_kind.content_filter_changed, static raised => from document in raised.Document select new ContentEvent.FilterChanged(document, raised.Ids))
+            .On(rasm_rhino_event_kind.content_blossom_begin, static raised => Some(new ContentEvent.BlossomBegan(raised.id, raised.Document)))
+            .On(rasm_rhino_event_kind.content_blossom_end, static raised => Some(new ContentEvent.BlossomEnded(Conversions.Present(raised.id), raised.Document)))
+            .On(rasm_rhino_event_kind.content_group_id_changed, static raised =>
                 raised.Ids is [var grouped, var previous] ? Some(new ContentEvent.GroupChanged(raised.id, raised.Document, grouped, previous)) : None)
-            .On(RasmRhinoEventKind.FactoryAdded, static raised => Some(new ContentEvent.FactoryAdded(raised.id, raised.ContentKind)))
-            .On(RasmRhinoEventKind.AllFactoriesAdded, static _ => Some(new ContentEvent.FactoriesAdded()))
-            .On(RasmRhinoEventKind.FactoryDeleting, static raised => Some(new ContentEvent.FactoryDeleting(raised.id, raised.ContentKind)))
-            .On(RasmRhinoEventKind.FactoryDeleted, static raised => Some(new ContentEvent.FactoryDeleted(raised.ContentKind)))
-            .On(RasmRhinoEventKind.DisplayUpdateBegin, static _ => Some(new ContentEvent.DisplayUpdateBegan()))
-            .On(RasmRhinoEventKind.DisplayUpdateEnded, static _ => Some(new ContentEvent.DisplayUpdateEnded()));
+            .On(rasm_rhino_event_kind.factory_added, static raised => Some(new ContentEvent.FactoryAdded(raised.id, raised.ContentKind)))
+            .On(rasm_rhino_event_kind.all_factories_added, static _ => Some(new ContentEvent.FactoriesAdded()))
+            .On(rasm_rhino_event_kind.factory_deleting, static raised => Some(new ContentEvent.FactoryDeleting(raised.id, raised.ContentKind)))
+            .On(rasm_rhino_event_kind.factory_deleted, static raised => Some(new ContentEvent.FactoryDeleted(raised.ContentKind)))
+            .On(rasm_rhino_event_kind.display_update_begin, static _ => Some(new ContentEvent.DisplayUpdateBegan()))
+            .On(rasm_rhino_event_kind.display_update_ended, static _ => Some(new ContentEvent.DisplayUpdateEnded()));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RenderingEvent> Rendering =>
         new EventFamily<RenderingEvent>(nameof(Rendering), None, [])
-            .On(RasmRhinoEventKind.RenderingSettingsChanged, static raised =>
+            .On(rasm_rhino_event_kind.rendering_settings_changed, static raised =>
                 from document in raised.Document
-                from setting in toSeq(RenderSetting.Items).Find(item => item.Lowered == (RasmRhinoRenderingInfo)raised.value)
+                from setting in toSeq(RenderSetting.Items).Find(item => item.Lowered == (rasm_rhino_rendering_info)raised.value)
                 select new RenderingEvent.SettingsChanged(document, setting))
-            .On(RasmRhinoEventKind.RhinoSettingsChanged, static raised => from document in raised.Document select new RenderingEvent.RhinoSettingsChanged(document))
-            .On(RasmRhinoEventKind.RenderingFinished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag is not 0)))
-            .On(RasmRhinoEventKind.RenderEngineStateChanged, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag is not 0)))
-            .On(RasmRhinoEventKind.AsynchronousBakingCompleted, static _ => Some(new RenderingEvent.BakingCompleted()))
-            .On(RasmRhinoEventKind.PostEffectParamChanged, static _ => Some(new RenderingEvent.PostEffectParameterChanged()))
+            .On(rasm_rhino_event_kind.rhino_settings_changed, static raised => from document in raised.Document select new RenderingEvent.RhinoSettingsChanged(document))
+            .On(rasm_rhino_event_kind.rendering_finished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag is not 0)))
+            .On(rasm_rhino_event_kind.render_engine_state_changed, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag is not 0)))
+            .On(rasm_rhino_event_kind.asynchronous_baking_completed, static _ => Some(new RenderingEvent.BakingCompleted()))
+            .On(rasm_rhino_event_kind.post_effect_param_changed, static _ => Some(new RenderingEvent.PostEffectParameterChanged()))
             .On(Inline<RhinoDoc.TextureMappingEventArgs>(static handler => RhinoDoc.TextureMappingEvent += handler, static handler => RhinoDoc.TextureMappingEvent -= handler)
                 .Choose(static args => from document in Optional(args.Document) select new RenderingEvent.TextureMappingsChanged(document, args.NewMapping.Id)));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RenderWindowEvent> RenderWindow(Guid session) =>
         new EventFamily<RenderWindowEvent>(nameof(RenderWindow), Some(session), [])
-            .On(RasmRhinoEventKind.RenderWindowChannel, static _ => Some(new RenderWindowEvent.ChannelChanged()))
-            .On(RasmRhinoEventKind.RenderWindowSessionState, static _ => Some(new RenderWindowEvent.SessionStateChanged()))
-            .On(RasmRhinoEventKind.RenderWindowPostEffectProgress, static _ => Some(new RenderWindowEvent.PostEffectProgressed()))
-            .On(RasmRhinoEventKind.RenderWindowHistogram, static _ => Some(new RenderWindowEvent.HistogramChanged()))
-            .On(RasmRhinoEventKind.RenderWindowPostEffectOnOff, static _ => Some(new RenderWindowEvent.PostEffectToggled()));
+            .On(rasm_rhino_event_kind.render_window_channel, static _ => Some(new RenderWindowEvent.ChannelChanged()))
+            .On(rasm_rhino_event_kind.render_window_session_state, static _ => Some(new RenderWindowEvent.SessionStateChanged()))
+            .On(rasm_rhino_event_kind.render_window_post_effect_progress, static _ => Some(new RenderWindowEvent.PostEffectProgressed()))
+            .On(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new RenderWindowEvent.HistogramChanged()))
+            .On(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new RenderWindowEvent.PostEffectToggled()));
 
     [SupportedOSPlatform("macos27.0")]
     public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless) =>
-        new(nameof(LayerDeletions), answer => Registered(RasmRhinoEventKind.DeleteLayerCheck, headless ? Headless : default, None, nameof(LayerDeletions), raised =>
+        new(nameof(LayerDeletions), answer => Registered(rasm_rhino_event_kind.delete_layer_check, headless ? Headless : default, None, nameof(LayerDeletions), raised =>
             raised.Document.Match(
                 document => answer(new LayerDeletion(document, raised.Layers.Choose(index => Optional(document.Layers.FindIndex(index))), raised.flag is not 0))
                     .Map(allowed => raised.Allow(allowed.Map(static layer => layer.Index))),
                 static () => IO.pure(unit))));
 
     [SupportedOSPlatform("macos27.0")]
-    internal static unsafe IO<Unit> Registered(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, Option<Guid> subject, string label, Func<RasmRhinoEvent, IO<Unit>> on) =>
+    internal static unsafe IO<Unit> Registered(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, Option<Guid> subject, string label, Func<rasm_rhino_event, IO<Unit>> on) =>
         Native.Register(label, on, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
-            session, kind, headless, Conversions.Unset(subject), new RasmRhinoEventWatcherCallbacks { on = &Raised, released = &Native.Released, context = context }, handle)).Map(static _ => unit);
+            session, kind, headless, Conversions.Unset(subject), new rasm_rhino_event_watcher_callbacks { on = &Raised, released = &Native.Released, context = context }, handle)).Map(static _ => unit);
 
     [SupportedOSPlatform("macos27.0")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe RasmRhinoStatus Raised(void* context, RasmRhinoEvent* raised) =>
-        Native.Dispatch<Func<RasmRhinoEvent, IO<Unit>>>(context, on => Session.RunSafe(on(*raised), CancellationToken.None).Map(static _ => RasmRhinoStatus.Done));
+    private static unsafe rasm_rhino_status Raised(void* context, rasm_rhino_event* raised) =>
+        Native.Dispatch<Func<rasm_rhino_event, IO<Unit>>>(context, on => Session.RunSafe(on(*raised), CancellationToken.None).Map(static _ => rasm_rhino_status.done));
 
     // --- [CELLS]
 

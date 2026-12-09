@@ -30,12 +30,12 @@ public static class DisplayModeRules {
         (from viewports in use(static () => new SimpleArrayGuid())
          from materials in use(static () => new SimpleArrayGuid())
          from read in Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_refs_read(
-             new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
+             new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
          select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<Unit> RemoveDisplayMaterialRef(RhinoDoc doc, Guid id) =>
-        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_ref_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }));
+        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_ref_remove(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>

@@ -26,7 +26,7 @@ template <typename Value>
 concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
 
 template <typename Value>
-using OutcomeOf = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
+using Outcome_of = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ struct Correspondence {
 
     constexpr auto decode(Encoded value) const noexcept -> std::expected<Decoded, Refusal> {
         const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::encoded);
-        return found == rows.end() ? std::unexpected{Refusal::Invalid} : std::expected<Decoded, Refusal>{found->decoded};
+        return found == rows.end() ? std::unexpected{Refusal::invalid} : std::expected<Decoded, Refusal>{found->decoded};
     }
 
     constexpr auto encode(Decoded value) const noexcept -> std::optional<Encoded> {
@@ -80,7 +80,7 @@ constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<vo
 template <typename Element>
 auto elements_of(const Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
     if (count != 0 && first == nullptr) {
-        return std::unexpected{Refusal::Invalid};
+        return std::unexpected{Refusal::invalid};
     }
 #pragma clang unsafe_buffer_usage begin
     return std::span<const Element>{first, count};
@@ -112,7 +112,7 @@ auto all(const std::expected<Values, Refusal>&... checks) -> std::expected<void,
     return refused == refusals.end() ? std::expected<void, Refusal>{} : std::unexpected{**refused};
 }
 
-template <typename Build, typename... Values, typename Built = OutcomeOf<std::invoke_result_t<Build&, Values...>>>
+template <typename Build, typename... Values, typename Built = Outcome_of<std::invoke_result_t<Build&, Values...>>>
     requires std::invocable<Build&, Values...>
 auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
     return all(parts...).and_then([&] { return Built{std::invoke(build, *std::move(parts)...)}; });
@@ -123,7 +123,7 @@ auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
 template <typename Enumeration>
     requires std::is_enum_v<Enumeration>
 constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Refusal> {
-    return magic_enum::enum_contains(value) ? std::expected<Enumeration, Refusal>{value} : std::unexpected{Refusal::Invalid};
+    return magic_enum::enum_contains(value) ? std::expected<Enumeration, Refusal>{value} : std::unexpected{Refusal::invalid};
 }
 
 // --- [FLAG_SETS]
@@ -131,7 +131,7 @@ constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumer
 template <typename Flags>
     requires std::is_enum_v<Flags>
 constexpr auto flag_set_of(Flags mask) noexcept -> std::expected<Flags, Refusal> {
-    return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Refusal>{mask} : std::unexpected{Refusal::Invalid};
+    return magic_enum::enum_flags_contains(mask) ? std::expected<Flags, Refusal>{mask} : std::unexpected{Refusal::invalid};
 }
 
 }

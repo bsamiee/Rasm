@@ -8,12 +8,12 @@ RASM_RHINO_BEGIN
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_document_display_material_refs_read(RasmRhinoObject object, void* viewports, void* materials);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_display_material_refs_read(rasm_rhino_object object, void* viewports, void* materials);
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_document_display_material_ref_remove(RasmRhinoObject object);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_display_material_ref_remove(rasm_rhino_object object);
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* layer);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_dimension_layer_read(uint32_t document, rasm_rhino_uuid* layer);
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_dimension_layer_set(uint32_t document, rasm_rhino_uuid layer);
 
 RASM_RHINO_END

@@ -18,9 +18,9 @@ using Drop = std::function<std::unique_ptr<CRhinoObject>(display::List& list, in
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct GripOwner {
+struct Grip_owner {
     std::weak_ptr<display::State> display;
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
     unsigned int document;
     ON_UUID object;
 };
@@ -40,21 +40,21 @@ public:
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
-    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const GripOwner&>;
+    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Grip_owner&>;
 
-    auto add(GripOwner owner) -> void;
+    auto add(Grip_owner owner) -> void;
 
-    auto release(const GripOwner& owner) noexcept -> void;
+    auto release(const Grip_owner& owner) noexcept -> void;
 
 private:
     ON_UUID id_;
     std::optional<Enabler&> enabler_;
-    std::vector<GripOwner> owners_;
+    std::vector<Grip_owner> owners_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
+auto grips_of(std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
     -> std::unique_ptr<CRhinoObjectGrips>;
 
 }

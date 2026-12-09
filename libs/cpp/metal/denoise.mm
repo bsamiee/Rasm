@@ -30,7 +30,7 @@ struct Role {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct RasmMetalDenoiser {
+struct rasm_metal_denoiser {
     oidn::DeviceRef device;
     std::vector<oidn::FilterRef> submitted{};
     std::string error_message{};
@@ -40,93 +40,93 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto status_of(oidn::Error error) noexcept -> RasmMetalStatus {
+constexpr auto status_of(oidn::Error error) noexcept -> rasm_metal_status {
     switch (error) {
     case oidn::Error::None:
-        return RasmMetalStatusDone;
+        return rasm_metal_status_done;
     case oidn::Error::OutOfMemory:
-        return RasmMetalStatusOutOfMemory;
+        return rasm_metal_status_out_of_memory;
     case oidn::Error::InvalidArgument:
     case oidn::Error::InvalidOperation:
-        return RasmMetalStatusInvalid;
+        return rasm_metal_status_invalid;
     case oidn::Error::UnsupportedHardware:
-        return RasmMetalStatusUnsupported;
+        return rasm_metal_status_unsupported;
     case oidn::Error::Unknown:
     case oidn::Error::Cancelled:
         break;
     }
-    return RasmMetalStatusFailed;
+    return rasm_metal_status_failed;
 }
 
-auto checked(RasmMetalDenoiser& denoiser, Diagnostic message, const auto& operation, RasmMetalStatus primary = RasmMetalStatusDone) noexcept -> RasmMetalStatus {
-    auto status = RasmMetalStatusDone;
+auto checked(rasm_metal_denoiser& denoiser, Diagnostic message, const auto& operation, rasm_metal_status primary = rasm_metal_status_done) noexcept -> rasm_metal_status {
+    auto status = rasm_metal_status_done;
     try {
         operation();
     } catch (const std::bad_alloc&) {
-        status = RasmMetalStatusOutOfMemory;
+        status = rasm_metal_status_out_of_memory;
     } catch (...) {
-        status = RasmMetalStatusFailed;
+        status = rasm_metal_status_failed;
     }
     try {
         const char* error = nullptr;
-        if (const auto recorded = status_of(denoiser.device.getError(error)); recorded != RasmMetalStatusDone) {
+        if (const auto recorded = status_of(denoiser.device.getError(error)); recorded != rasm_metal_status_done) {
             status = recorded;
-            if (primary == RasmMetalStatusDone && message && error != nullptr) {
+            if (primary == rasm_metal_status_done && message && error != nullptr) {
                 denoiser.error_message = error;
                 *message = denoiser.error_message.c_str();
             }
         }
     } catch (const std::bad_alloc&) {
-        if (status == RasmMetalStatusDone) {
-            status = RasmMetalStatusOutOfMemory;
+        if (status == rasm_metal_status_done) {
+            status = rasm_metal_status_out_of_memory;
         }
     } catch (...) {
-        if (status == RasmMetalStatusDone) {
-            status = RasmMetalStatusFailed;
+        if (status == rasm_metal_status_done) {
+            status = rasm_metal_status_failed;
         }
     }
-    return primary == RasmMetalStatusDone ? status : primary;
+    return primary == rasm_metal_status_done ? status : primary;
 }
 
-auto synchronize(RasmMetalDenoiser& denoiser, Diagnostic message, RasmMetalStatus primary = RasmMetalStatusDone) noexcept -> RasmMetalStatus {
+auto synchronize(rasm_metal_denoiser& denoiser, Diagnostic message, rasm_metal_status primary = rasm_metal_status_done) noexcept -> rasm_metal_status {
     const auto wait = [&] { denoiser.device.sync(); };
     const auto status = checked(denoiser, message, wait);
-    const auto first = primary == RasmMetalStatusDone ? status : primary;
-    if (status != RasmMetalStatusDone && checked(denoiser, std::nullopt, wait) != RasmMetalStatusDone) {
+    const auto first = primary == rasm_metal_status_done ? status : primary;
+    if (status != rasm_metal_status_done && checked(denoiser, std::nullopt, wait) != rasm_metal_status_done) {
         return first;
     }
     return checked(denoiser, message, [&] { denoiser.submitted.clear(); }, first);
 }
 
-constexpr auto role_of(RasmMetalDenoiseKind kind) noexcept -> std::optional<Role> {
+constexpr auto role_of(rasm_metal_denoise_kind kind) noexcept -> std::optional<Role> {
     switch (kind) {
-    case RasmMetalDenoiseKindBeauty:
+    case rasm_metal_denoise_kind_beauty:
         return Role{.filter = "RT", .image = "color"};
-    case RasmMetalDenoiseKindLightmap:
+    case rasm_metal_denoise_kind_lightmap:
         return Role{.filter = "RTLightmap", .image = "color"};
-    case RasmMetalDenoiseKindAlbedo:
+    case rasm_metal_denoise_kind_albedo:
         return Role{.filter = "RT", .image = "albedo"};
-    case RasmMetalDenoiseKindNormal:
+    case rasm_metal_denoise_kind_normal:
         return Role{.filter = "RT", .image = "normal"};
     }
     return std::nullopt;
 }
 
-constexpr auto quality_of(RasmMetalDenoiseQuality quality) noexcept -> std::optional<oidn::Quality> {
+constexpr auto quality_of(rasm_metal_denoise_quality quality) noexcept -> std::optional<oidn::Quality> {
     switch (quality) {
-    case RasmMetalDenoiseQualityFast:
+    case rasm_metal_denoise_quality_fast:
         return oidn::Quality::Fast;
-    case RasmMetalDenoiseQualityBalanced:
+    case rasm_metal_denoise_quality_balanced:
         return oidn::Quality::Balanced;
-    case RasmMetalDenoiseQualityHigh:
+    case rasm_metal_denoise_quality_high:
         return oidn::Quality::High;
     }
     return std::nullopt;
 }
 
-constexpr auto has_flag(RasmMetalDenoiseFlags flags, RasmMetalDenoiseFlags bit) noexcept -> bool { return (flags & bit) != 0U; }
+constexpr auto has_flag(rasm_metal_denoise_flags flags, rasm_metal_denoise_flags bit) noexcept -> bool { return (flags & bit) != 0U; }
 
-auto configure(oidn::FilterRef& filter, const oidn::DeviceRef& device, const RasmMetalDenoiseRequest& request, Role role, oidn::Quality quality) -> void {
+auto configure(oidn::FilterRef& filter, const oidn::DeviceRef& device, const rasm_metal_denoise_request& request, Role role, oidn::Quality quality) -> void {
     filter = device.newFilter(role.filter);
     if (!filter) {
         return;
@@ -149,13 +149,13 @@ auto configure(oidn::FilterRef& filter, const oidn::DeviceRef& device, const Ras
         }
         bind(name, guide);
     }
-    if (request.kind == RasmMetalDenoiseKindBeauty) {
+    if (request.kind == rasm_metal_denoise_kind_beauty) {
         filter.set("hdr", true);
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagsCleanAux)) {
+    if (has_flag(request.flags, rasm_metal_denoise_flags_clean_aux)) {
         filter.set("cleanAux", true);
     }
-    if (has_flag(request.flags, RasmMetalDenoiseFlagsDirectional)) {
+    if (has_flag(request.flags, rasm_metal_denoise_flags_directional)) {
         filter.set("directional", true);
     }
     filter.set("quality", quality);
@@ -165,10 +165,10 @@ auto configure(oidn::FilterRef& filter, const oidn::DeviceRef& device, const Ras
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, RasmMetalDenoiser* _Nullable* _Nonnull denoiser) noexcept {
+extern "C" rasm_metal_status rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, rasm_metal_denoiser* _Nullable* _Nonnull denoiser) noexcept {
     *denoiser = nullptr;
     if (interface_digest != RASM_METAL_INTERFACE_DIGEST) {
-        return RasmMetalStatusInvalid;
+        return rasm_metal_status_invalid;
     }
     @autoreleasepool {
         try {
@@ -176,58 +176,58 @@ extern "C" RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest,
             oidn::DeviceRef device = oidn::newMetalDevice((__bridge id<MTLCommandQueue>)command_queue);
             if (!device) {
                 const auto status = status_of(oidn::getError());
-                return status == RasmMetalStatusDone ? RasmMetalStatusFailed : status;
+                return status == rasm_metal_status_done ? rasm_metal_status_failed : status;
             }
             device.commit();
-            if (const RasmMetalStatus status = status_of(device.getError()); status != RasmMetalStatusDone) {
+            if (const rasm_metal_status status = status_of(device.getError()); status != rasm_metal_status_done) {
                 return status;
             }
-            *denoiser = std::make_unique<RasmMetalDenoiser>(std::move(device)).release();
-            return RasmMetalStatusDone;
+            *denoiser = std::make_unique<rasm_metal_denoiser>(std::move(device)).release();
+            return rasm_metal_status_done;
         } catch (const std::bad_alloc&) {
-            return RasmMetalStatusOutOfMemory;
+            return rasm_metal_status_out_of_memory;
         } catch (...) {
-            return RasmMetalStatusFailed;
+            return rasm_metal_status_failed;
         }
     }
 }
 
-extern "C" void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser) noexcept {
+extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* denoiser) noexcept {
     @autoreleasepool {
-        const std::unique_ptr<RasmMetalDenoiser> owned{denoiser};
+        const std::unique_ptr<rasm_metal_denoiser> owned{denoiser};
     }
 }
 
-extern "C" RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request, const char* _Nullable* _Nonnull message) noexcept {
+extern "C" rasm_metal_status rasm_metal_denoiser_execute(rasm_metal_denoiser* denoiser, const rasm_metal_denoise_request* request, const char* _Nullable* _Nonnull message) noexcept {
     *message = nullptr;
     const auto role = role_of(request->kind);
     const auto quality = quality_of(request->quality);
     if (!role || !quality) {
-        return RasmMetalStatusInvalid;
+        return rasm_metal_status_invalid;
     }
     @autoreleasepool {
         auto& submitted = denoiser->submitted;
         try {
             submitted.emplace_back();
         } catch (const std::bad_alloc&) {
-            return RasmMetalStatusOutOfMemory;
+            return rasm_metal_status_out_of_memory;
         } catch (...) {
-            return RasmMetalStatusFailed;
+            return rasm_metal_status_failed;
         }
         auto& filter = submitted.back();
         auto status = checked(*denoiser, *message, [&] { configure(filter, denoiser->device, *request, *role, *quality); });
-        if (status == RasmMetalStatusDone) {
-            status = filter ? checked(*denoiser, *message, [&] { filter.commit(); }) : RasmMetalStatusFailed;
+        if (status == rasm_metal_status_done) {
+            status = filter ? checked(*denoiser, *message, [&] { filter.commit(); }) : rasm_metal_status_failed;
         }
-        if (status != RasmMetalStatusDone) {
+        if (status != rasm_metal_status_done) {
             return checked(*denoiser, std::nullopt, [&] { submitted.pop_back(); }, status);
         }
         status = checked(*denoiser, *message, [&] { filter.executeAsync(); });
-        return status == RasmMetalStatusDone ? status : synchronize(*denoiser, std::nullopt, status);
+        return status == rasm_metal_status_done ? status : synchronize(*denoiser, std::nullopt, status);
     }
 }
 
-extern "C" RasmMetalStatus rasm_metal_denoiser_sync(RasmMetalDenoiser* denoiser, const char* _Nullable* _Nonnull message) noexcept {
+extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* denoiser, const char* _Nullable* _Nonnull message) noexcept {
     *message = nullptr;
     @autoreleasepool {
         return synchronize(*denoiser, *message);

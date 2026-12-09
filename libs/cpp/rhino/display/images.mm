@@ -24,10 +24,10 @@ namespace {
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr Correspondence bitmap_formats{
-    Row{.encoded = RasmRhinoBitmapFormatRgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
-    Row{.encoded = RasmRhinoBitmapFormatRgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
-    Row{.encoded = RasmRhinoBitmapFormatRgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
-    Row{.encoded = RasmRhinoBitmapFormatBgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8},
+    Row{.encoded = rasm_rhino_bitmap_format_rgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
+    Row{.encoded = rasm_rhino_bitmap_format_rgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
+    Row{.encoded = rasm_rhino_bitmap_format_rgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
+    Row{.encoded = rasm_rhino_bitmap_format_bgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,9 +45,9 @@ constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept
     unreachable_enumerator();
 }
 
-auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
+auto bitmap_of(const rasm_rhino_bitmap& bitmap) -> std::expected<Image, Refusal> {
     return build_from(
-        [&bitmap](std::span<const std::uint8_t> pixels, CRhinoDisplayEngine::PixelFormat format, RasmRhinoBitmapFlags flags) -> std::expected<Image, Refusal> {
+        [&bitmap](std::span<const std::uint8_t> pixels, CRhinoDisplayEngine::PixelFormat format, rasm_rhino_bitmap_flags flags) -> std::expected<Image, Refusal> {
             const std::size_t bpp = bytes_per_pixel(format);
             const std::size_t rows = bitmap.height > 0 ? static_cast<std::size_t>(bitmap.height) : 0U;
             const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
@@ -59,9 +59,9 @@ auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
                               .width = bitmap.width,
                               .height = bitmap.height,
                               .row_stride = static_cast<int>(stride),
-                              .bottom_up = magic_enum::enum_flags_test(flags, RasmRhinoBitmapFlagsBottomUp),
+                              .bottom_up = magic_enum::enum_flags_test(flags, rasm_rhino_bitmap_flags_bottom_up),
                           }}
-                        : std::unexpected{Refusal::Invalid};
+                        : std::unexpected{Refusal::invalid};
         },
         elements_of(bitmap.pixels, bitmap.length),
         bitmap_formats.decode(bitmap.format),
@@ -69,10 +69,10 @@ auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
 }
 
 auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
-    return require(!text.IsEmpty(), Refusal::Invalid).transform([&text] { return Image{Svg{.text = text}}; });
+    return require(!text.IsEmpty(), Refusal::invalid).transform([&text] { return Image{Svg{.text = text}}; });
 }
 
-auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
+auto raster_of(Svg& svg, unsigned int viewport, const rasm_rhino_viewport_rectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
     const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
     const unsigned int previous = std::ranges::fold_left(
         svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; }) | std::views::transform(&Raster::frame),
@@ -90,25 +90,25 @@ auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle
     }
     auto dib = std::make_unique<CRhinoDib>();
     if (!dib->ReadFromSvgData(svg.text, destination.width, destination.height)) {
-        return std::unexpected{Refusal::Declined};
+        return std::unexpected{Refusal::declined};
     }
     return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
 }
 
 }
 
-auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
-    return require(destination.width > 0 && destination.height > 0, Refusal::Invalid)
-        .and_then([&] { return present(pipeline.GetRhinoVP(), Refusal::Declined); })
+auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal> {
+    return require(destination.width > 0 && destination.height > 0, Refusal::invalid)
+        .and_then([&] { return present(pipeline.GetRhinoVP(), Refusal::declined); })
         .and_then([&](const CRhinoViewport& viewport) { return raster_of(svg, viewport.RuntimeSerialNumber(), destination); })
         .transform([&](const CRhinoDib& dib) { pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height); });
 }
 
-auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
+auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewport_rectangle& destination) -> std::expected<void, Refusal> {
     return image.visit(Overloaded{
         [&](Bitmap& bitmap) {
-            return require(destination.width > 0 && destination.height > 0, Refusal::Invalid)
-                .and_then([&] { return present(pipeline.Engine(), Refusal::Declined); })
+            return require(destination.width > 0 && destination.height > 0, Refusal::invalid)
+                .and_then([&] { return present(pipeline.Engine(), Refusal::declined); })
                 .and_then([&](CRhinoDisplayEngine& engine) {
                     return require(engine.DrawBitmap(bitmap.pixels.data(),
                                                      bitmap.width,
@@ -121,7 +121,7 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
                                                      bitmap.row_stride,
                                                      bitmap.bottom_up,
                                                      &bitmap.cache),
-                                   Refusal::Declined);
+                                   Refusal::declined);
                 });
         },
         [&](Svg& svg) { return draw(svg, pipeline, destination); },
@@ -130,15 +130,15 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image) noexcept {
-    return status_of(session->display->images.add([&bitmap](RasmRhinoHandle) { return bitmap_of(bitmap); }), *image);
+extern "C" rasm_rhino_status rasm_rhino_display_bitmap_image_define(rasm_rhino_session* session, rasm_rhino_bitmap bitmap, rasm_rhino_handle* image) noexcept {
+    return status_of(session->display->images.add([&bitmap](rasm_rhino_handle) { return bitmap_of(bitmap); }), *image);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* session, const void* svg, RasmRhinoHandle* image) noexcept {
-    return status_of(session->display->images.add([svg](RasmRhinoHandle) { return svg_of(*static_cast<const ON_wString*>(svg)); }), *image);
+extern "C" rasm_rhino_status rasm_rhino_display_svg_image_define(rasm_rhino_session* session, const void* svg, rasm_rhino_handle* image) noexcept {
+    return status_of(session->display->images.add([svg](rasm_rhino_handle) { return svg_of(*static_cast<const ON_wString*>(svg)); }), *image);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* session, void* pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_display_image_draw(rasm_rhino_session* session, void* pipeline, rasm_rhino_handle image, rasm_rhino_viewport_rectangle destination) noexcept {
     return status_of(session->display->images.find(image).and_then([pipeline, &destination](Image& found) { return draw(found, *static_cast<CRhinoDisplayPipeline*>(pipeline), destination); }));
 }
 

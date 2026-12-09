@@ -44,13 +44,13 @@ struct Binding {
 };
 
 struct Target {
-    RasmRhinoHandle list;
-    RasmRhinoRange parts;
+    rasm_rhino_handle list;
+    rasm_rhino_range parts;
     bool cell;
 };
 
 struct Part {
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
     std::uint32_t part;
 
     friend auto operator==(const Part&, const Part&) -> bool = default;
@@ -66,7 +66,7 @@ struct Focus {
     CRhinoUserInterfaceObject::FocusReason reason;
 };
 
-struct PointerPosition {
+struct Pointer_position {
     unsigned int viewport;
     ON_2fPoint at;
 };
@@ -89,7 +89,7 @@ struct Raising {
 using Action = std::variant<Dragging, Committing, Raising>;
 
 struct Waiting {
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
     Action action;
 };
 
@@ -98,17 +98,17 @@ struct Pressing {
 };
 
 struct Running {
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
 };
 
 struct Solving {
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
     input::Hold held;
     std::unique_ptr<CRhinoGripUserInterfaceObject> solver;
 };
 
 struct Stepping {
-    RasmRhinoHandle list;
+    rasm_rhino_handle list;
     input::Hold held;
     CRhinoMouseEventArgs mouse;
     Timer commit{};
@@ -124,9 +124,9 @@ using Gesture = std::variant<std::monostate, Waiting, Running, Pressing, Solving
 class Overlay;
 
 template <typename Base>
-class DefinedUserInterfaceObject : public Base, public Focusable {
+class Defined_user_interface_object : public Base, public Focusable {
 public:
-    explicit DefinedUserInterfaceObject(std::weak_ptr<Overlay> overlay) noexcept;
+    explicit Defined_user_interface_object(std::weak_ptr<Overlay> overlay) noexcept;
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override;
 
@@ -180,9 +180,9 @@ private:
     std::optional<Part> hovered_;
 };
 
-extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceObject>;
+extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
 
-extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceLabel>;
+extern template class Defined_user_interface_object<CRhinoUserInterfaceLabel>;
 
 struct Panels;
 
@@ -197,30 +197,30 @@ public:
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay();
 
-    auto attach(RasmRhinoHandle list) -> std::expected<void, Refusal>;
+    auto attach(rasm_rhino_handle list) -> std::expected<void, Refusal>;
 
-    auto detach(RasmRhinoHandle list, display::Clock::time_point now) -> void;
+    auto detach(rasm_rhino_handle list, display::Clock::time_point now) -> void;
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
-    auto list_of(RasmRhinoHandle list) const -> std::shared_ptr<display::List>;
+    auto list_of(rasm_rhino_handle list) const -> std::shared_ptr<display::List>;
 
     std::weak_ptr<display::State> display;
     Binding binding;
-    std::vector<RasmRhinoHandle> lists;
-    std::shared_ptr<DefinedUserInterfaceObject<CRhinoUserInterfaceObject>> canvas;
+    std::vector<rasm_rhino_handle> lists;
+    std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
     std::shared_ptr<Panels> panels;
     std::shared_ptr<CRhinoUserInterfaceTextBox> typed;
     Gesture gesture;
     std::optional<Focus> focus;
-    std::optional<PointerPosition> pointer;
+    std::optional<Pointer_position> pointer;
 };
 
 // --- [HOSTS]
 
 class Attachment final : public display::Host {
 public:
-    Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay, input::Now& clock);
+    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, input::Now& clock);
     Attachment(const Attachment&) = delete("attachment detaches its list once");
     Attachment(Attachment&&) = delete("attachment detaches its list once");
     auto operator=(const Attachment&) -> Attachment& = delete("attachment detaches its list once");
@@ -257,10 +257,10 @@ auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, display::Clock::time_point now) -> void;
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, display::Clock::time_point now)
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, display::Clock::time_point now)
     -> void;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::uint32_t edit, ON_wString text, display::Clock::time_point now) -> void;
+auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, ON_wString text, display::Clock::time_point now) -> void;
 
 auto announce(const ON_wString& text) -> void;
 
@@ -276,7 +276,7 @@ auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, dis
 
 // --- [CELLS]
 
-auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> Child;
+auto cell_of(const std::shared_ptr<Overlay>& overlay, rasm_rhino_handle list, std::uint32_t cell, rasm_rhino_cell_kind kind) -> Child;
 
 auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<CRhinoUserInterfaceTextBox>;
 

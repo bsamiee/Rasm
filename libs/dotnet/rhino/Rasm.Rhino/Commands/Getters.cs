@@ -189,22 +189,22 @@ internal sealed unsafe class EdgeSlider : IDisposable {
             select (Edges: rows.Map(static row => row.Edge).Somes(), Vertices: rows.Map(static row => row.Vertex).Somes()))
         from created in Native.Call<nint>(geometry.ObjectType, (_, made) => {
             fixed (int* edges = sorted.Edges.AsSpan(), vertices = sorted.Vertices.AsSpan()) {
-                RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
-                    (void*)Interop.NativeGeometryConstPointer(geometry), edges, (nuint)sorted.Edges.Count, vertices, (nuint)sorted.Vertices.Count, minimumEdgeLength, (RasmRhinoEdgeSlider**)made);
+                rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
+                    (void*)Interop.NativeGeometryConstPointer(geometry), edges, (nuint)sorted.Edges.Count, vertices, (nuint)sorted.Vertices.Count, minimumEdgeLength, (rasm_rhino_edge_slider**)made);
                 GC.KeepAlive(geometry);
                 return status;
             }
         })
         select new EdgeSlider(created);
 
-    public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)Interlocked.Exchange(ref _slider, 0));
+    public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((rasm_rhino_edge_slider*)Interlocked.Exchange(ref _slider, 0));
 
     public IO<Option<(Point3d At, EdgeSlide Slide)>> Pick(EdgeSlide slide, Point3d point) =>
-        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)_slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
+        Native.Find<rasm_rhino_edge_slider_pick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((rasm_rhino_edge_slider*)_slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
             .Map(found => found.Map(pick => (At: pick.point, Slide: slide with { Amount = pick.amount })));
 
     public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)_slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
+        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((rasm_rhino_edge_slider*)_slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

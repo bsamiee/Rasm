@@ -11,10 +11,10 @@ namespace rasm::rhino::widgets {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct ObjectBinding;
+struct Object_binding;
 
-struct PendingEdit {
-    std::shared_ptr<ObjectBinding> binding;
+struct Pending_edit {
+    std::shared_ptr<Object_binding> binding;
     std::uint32_t part;
 };
 
@@ -37,9 +37,9 @@ public:
 
     auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    auto edit(std::shared_ptr<ObjectBinding> binding, std::uint32_t part) -> ON_wString;
+    auto edit(std::shared_ptr<Object_binding> binding, std::uint32_t part) -> ON_wString;
 
-    auto take() noexcept -> std::optional<PendingEdit> { return std::exchange(pending_edit_, std::nullopt); }
+    auto take() noexcept -> std::optional<Pending_edit> { return std::exchange(pending_edit_, std::nullopt); }
 
 private:
     ON_UUID product_;
@@ -48,7 +48,7 @@ private:
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
     std::optional<ON_wString> macro_;
-    std::optional<PendingEdit> pending_edit_;
+    std::optional<Pending_edit> pending_edit_;
 };
 
 }

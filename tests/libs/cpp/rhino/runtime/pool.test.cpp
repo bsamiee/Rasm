@@ -30,7 +30,7 @@ using Ended = std::optional<std::expected<void, rasm::rhino::Refusal>>;
 namespace {
 
 struct Listed {
-    RasmRhinoHandle handle;
+    rasm_rhino_handle handle;
     std::string value;
 
     friend auto operator==(const Listed&, const Listed&) -> bool = default;
@@ -39,8 +39,8 @@ struct Listed {
 }
 
 template <>
-struct Catch::StringMaker<RasmRhinoHandle> {
-    static auto convert(RasmRhinoHandle handle) -> std::string { return std::format("handle {}:{}:{}", handle.index, handle.generation, handle.pool); }
+struct Catch::StringMaker<rasm_rhino_handle> {
+    static auto convert(rasm_rhino_handle handle) -> std::string { return std::format("handle {}:{}:{}", handle.index, handle.generation, handle.pool); }
 };
 
 template <>
@@ -76,8 +76,8 @@ using rasm::rhino::Refusal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto issued(Pool<std::string>& pool, std::string value) -> RasmRhinoHandle {
-    const std::expected<RasmRhinoHandle, Refusal> added = pool.add([&value](RasmRhinoHandle) { return Found{std::move(value)}; });
+auto issued(Pool<std::string>& pool, std::string value) -> rasm_rhino_handle {
+    const std::expected<rasm_rhino_handle, Refusal> added = pool.add([&value](rasm_rhino_handle) { return Found{std::move(value)}; });
     REQUIRE(added.has_value());
     return *added;
 }
@@ -86,68 +86,68 @@ auto issued(Pool<std::string>& pool, std::string value) -> RasmRhinoHandle {
 
 TEST_CASE("a handle of another pool is refused as mismatched, past its slots or not") {
     Pool<std::string> pool{7U};
-    const RasmRhinoHandle live = issued(pool, "live");
-    CHECK(std::unexpected{Refusal::Mismatched} == Found{pool.find({.index = live.index, .generation = live.generation, .pool = 8U})});
-    CHECK(std::unexpected{Refusal::Mismatched} == Found{pool.find({.index = 40U, .generation = 1U, .pool = 8U})});
+    const rasm_rhino_handle live = issued(pool, "live");
+    CHECK(std::unexpected{Refusal::mismatched} == Found{pool.find({.index = live.index, .generation = live.generation, .pool = 8U})});
+    CHECK(std::unexpected{Refusal::mismatched} == Found{pool.find({.index = 40U, .generation = 1U, .pool = 8U})});
 }
 
 TEST_CASE("a handle past every slot of its pool is refused as missing") {
     Pool<std::string> pool{7U};
-    const RasmRhinoHandle live = issued(pool, "live");
-    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find({.index = live.index + 1U, .generation = live.generation, .pool = 7U})});
+    const rasm_rhino_handle live = issued(pool, "live");
+    CHECK(std::unexpected{Refusal::missing} == Found{pool.find({.index = live.index + 1U, .generation = live.generation, .pool = 7U})});
 }
 
 TEST_CASE("a removed handle stays refused once the pool holds a later value") {
     Pool<std::string> pool{7U};
-    const RasmRhinoHandle first = issued(pool, "first");
+    const rasm_rhino_handle first = issued(pool, "first");
     REQUIRE(pool.remove(first).has_value());
-    const RasmRhinoHandle second = issued(pool, "second");
+    const rasm_rhino_handle second = issued(pool, "second");
     REQUIRE(first.index == second.index);
-    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find(first)});
+    CHECK(std::unexpected{Refusal::missing} == Found{pool.find(first)});
     CHECK(std::string{"second"} == Found{pool.find(second)});
-    CHECK(std::unexpected{Refusal::Missing} == pool.remove(first));
+    CHECK(std::unexpected{Refusal::missing} == pool.remove(first));
 }
 
 TEST_CASE("a refusing factory's refusal returns, and the handle it was given never resolves") {
     Pool<std::string> pool{7U};
-    RasmRhinoHandle given{};
-    const std::expected<RasmRhinoHandle, Refusal> refused = pool.add([&given](RasmRhinoHandle handle) {
+    rasm_rhino_handle given{};
+    const std::expected<rasm_rhino_handle, Refusal> refused = pool.add([&given](rasm_rhino_handle handle) {
         given = handle;
-        return Found{std::unexpect, Refusal::Declined};
+        return Found{std::unexpect, Refusal::declined};
     });
-    CHECK(std::unexpected{Refusal::Declined} == refused);
-    const RasmRhinoHandle later = issued(pool, "later");
+    CHECK(std::unexpected{Refusal::declined} == refused);
+    const rasm_rhino_handle later = issued(pool, "later");
     REQUIRE(given.index == later.index);
-    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find(given)});
+    CHECK(std::unexpected{Refusal::missing} == Found{pool.find(given)});
     CHECK(std::string{"later"} == Found{pool.find(later)});
 }
 
 TEST_CASE("take returns the stored value once and retires its handle") {
     Pool<std::string> pool{7U};
-    const RasmRhinoHandle kept = issued(pool, "kept");
+    const rasm_rhino_handle kept = issued(pool, "kept");
     CHECK(std::string{"kept"} == pool.take(kept));
-    CHECK(std::unexpected{Refusal::Missing} == pool.take(kept));
+    CHECK(std::unexpected{Refusal::missing} == pool.take(kept));
 }
 
 TEST_CASE("a value ending in remove finds its own handle refused") {
     Pool<std::shared_ptr<void>> pool{7U};
     Ended ended;
-    const std::expected<RasmRhinoHandle, Refusal> added = pool.add([&pool, &ended](RasmRhinoHandle handle) {
+    const std::expected<rasm_rhino_handle, Refusal> added = pool.add([&pool, &ended](rasm_rhino_handle handle) {
         return std::expected<std::shared_ptr<void>, Refusal>{
             std::shared_ptr<void>{nullptr, [&pool, &ended, handle](std::nullptr_t) noexcept { ended = pool.find(handle).transform([](const std::shared_ptr<void>&) noexcept {}); }}};
     });
     REQUIRE(added.has_value());
     REQUIRE(pool.remove(*added).has_value());
-    CHECK(Ended{std::expected<void, Refusal>{std::unexpect, Refusal::Missing}} == ended);
+    CHECK(Ended{std::expected<void, Refusal>{std::unexpect, Refusal::missing}} == ended);
 }
 
 TEST_CASE("entries list each live value under the handle add issued, a reused slot in and a vacated one out") {
     Pool<std::string> pool{7U};
-    const RasmRhinoHandle first = issued(pool, "first");
-    const RasmRhinoHandle second = issued(pool, "second");
-    const RasmRhinoHandle last = issued(pool, "last");
+    const rasm_rhino_handle first = issued(pool, "first");
+    const rasm_rhino_handle second = issued(pool, "second");
+    const rasm_rhino_handle last = issued(pool, "last");
     REQUIRE(pool.remove(first).has_value());
-    const RasmRhinoHandle third = issued(pool, "third");
+    const rasm_rhino_handle third = issued(pool, "third");
     REQUIRE(pool.remove(last).has_value());
     REQUIRE(first.index == third.index);
     const std::vector<Listed> listed =

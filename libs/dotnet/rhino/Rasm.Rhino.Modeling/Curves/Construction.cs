@@ -44,10 +44,10 @@ public static class CurveConstruction {
          from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
          let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
          let heights = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
-             .Map(station => new RasmRhinoRadiusSplineData { t = station.Parameter, distance = height.At(station.Normalized) }).Strict()
+             .Map(station => new rasm_rhino_radius_spline_data { t = station.Parameter, distance = height.At(station.Normalized) }).Strict()
          from offset in NativeGeometry.Made<NurbsCurve>(path, (source, made) => {
-             fixed (RasmRhinoRadiusSplineData* first = heights.AsSpan()) {
-                 RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, first, (nuint)heights.Count, made);
+             fixed (rasm_rhino_radius_spline_data* first = heights.AsSpan()) {
+                 rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, first, (nuint)heights.Count, made);
                  GC.KeepAlive(surface);
                  return status;
              }

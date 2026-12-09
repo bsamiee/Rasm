@@ -23,9 +23,9 @@ public abstract partial record PickRegion {
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
 
 public readonly ref struct PickCandidate {
-    internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this._candidate = candidate;
+    internal PickCandidate(rasm_rhino_pick_filter_event candidate) => this._candidate = candidate;
 
-    private readonly RasmRhinoPickFilterEvent _candidate;
+    private readonly rasm_rhino_pick_filter_event _candidate;
 
     public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(_candidate.@object));
 
@@ -37,9 +37,9 @@ public readonly ref struct PickCandidate {
 
     public PickMode PickMode => _candidate.mode;
 
-    public bool PickGroupsEnabled => _candidate.flags.HasFlag(RasmRhinoPickFlags.PickGroups);
+    public bool PickGroupsEnabled => _candidate.flags.HasFlag(rasm_rhino_pick_flags.pick_groups);
 
-    public bool SubObjectSelectionEnabled => _candidate.flags.HasFlag(RasmRhinoPickFlags.SubObjectSelection);
+    public bool SubObjectSelectionEnabled => _candidate.flags.HasFlag(rasm_rhino_pick_flags.sub_object_selection);
 }
 
 public sealed record PickFilterDefinition {
@@ -121,14 +121,14 @@ public static class Selections {
     public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
         IO.lift(() => new PickFilter(definition))
             .Bind(filter => Native.Register(definition, filter, static (session, context, handle) =>
-                NativeMethods.rasm_rhino_input_pick_filter_register(session, new RasmRhinoPickFilterCallbacks { on = &Decide, released = &Native.Released, context = context }, handle)))
+                NativeMethods.rasm_rhino_input_pick_filter_register(session, new rasm_rhino_pick_filter_callbacks { on = &Decide, released = &Native.Released, context = context }, handle)))
             .Map(static _ => unit);
 
     [SupportedOSPlatform("macos27.0")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe RasmRhinoStatus Decide(void* context, RasmRhinoPickFilterEvent* candidate) =>
+    private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate) =>
         Native.Dispatch<PickFilter>(context, filter => {
             *candidate->accepted = filter.Accepts(new PickCandidate(*candidate)) ? 1U : 0U;
-            return RasmRhinoStatus.Done;
+            return rasm_rhino_status.done;
         });
 }

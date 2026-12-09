@@ -40,13 +40,13 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
         return (uint)_rows.WrittenCount - 1u;
     }
 
-    public RasmRhinoRange Add(ReadOnlySpan<T> added) {
-        RasmRhinoRange range = new() { first = (uint)_rows.WrittenCount, count = (uint)added.Length };
+    public rasm_rhino_range Add(ReadOnlySpan<T> added) {
+        rasm_rhino_range range = new() { first = (uint)_rows.WrittenCount, count = (uint)added.Length };
         _rows.Write(added);
         return range;
     }
 
-    public RasmRhinoRange Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) {
+    public rasm_rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) {
         using SpanOwner<T> lowered = SpanOwner<T>.Allocate(sources.Count, AllocationMode.Clear);
         int at = 0;
         foreach (TSource source in sources)
@@ -78,55 +78,55 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
 }
 
 [SupportedOSPlatform("macos27.0")]
-internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle> images) : IDisposable {
+internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> images) : IDisposable {
 
     // --- [POOLS]
 
-    private readonly Pool<RasmRhinoComponent> _components = new();
+    private readonly Pool<rasm_rhino_component> _components = new();
 
     public Pool<double> Values { get; } = new();
 
-    private readonly Pool<RasmRhinoOperation> _operations = new();
+    private readonly Pool<rasm_rhino_operation> _operations = new();
 
-    public Pool<RasmRhinoScalar> Scalars { get; } = new();
+    public Pool<rasm_rhino_scalar> Scalars { get; } = new();
 
-    private readonly Pool<RasmRhinoPiece> _pieces = new();
+    private readonly Pool<rasm_rhino_piece> _pieces = new();
 
-    private readonly Pool<RasmRhinoFormat> _formats = new();
+    private readonly Pool<rasm_rhino_format> _formats = new();
 
-    private readonly Pool<RasmRhinoGraduation> _graduations = new();
+    private readonly Pool<rasm_rhino_graduation> _graduations = new();
 
-    public Pool<RasmRhinoStop> Stops { get; } = new();
+    public Pool<rasm_rhino_stop> Stops { get; } = new();
 
-    private readonly Pool<RasmRhinoGradient> _gradients = new();
+    private readonly Pool<rasm_rhino_gradient> _gradients = new();
 
-    private readonly Pool<RasmRhinoStyle> _styles = new();
+    private readonly Pool<rasm_rhino_style> _styles = new();
 
-    public Pool<RasmRhinoFont> Fonts { get; } = new();
+    public Pool<rasm_rhino_font> Fonts { get; } = new();
 
-    private readonly Pool<RasmRhinoReadoutRun> _readoutRuns = new();
+    private readonly Pool<rasm_rhino_readout_run> _readoutRuns = new();
 
-    private readonly Pool<RasmRhinoRail> _rails = new();
+    private readonly Pool<rasm_rhino_rail> _rails = new();
 
-    private readonly Pool<RasmRhinoMotion> _motions = new();
+    private readonly Pool<rasm_rhino_motion> _motions = new();
 
-    private readonly Pool<RasmRhinoJoin> _joins = new();
+    private readonly Pool<rasm_rhino_join> _joins = new();
 
-    private readonly Pool<RasmRhinoDrag> _drags = new();
+    private readonly Pool<rasm_rhino_drag> _drags = new();
 
-    private readonly Pool<RasmRhinoPrimitive> _primitives = new();
+    private readonly Pool<rasm_rhino_primitive> _primitives = new();
 
-    private readonly Pool<RasmRhinoPart> _parts = new();
+    private readonly Pool<rasm_rhino_part> _parts = new();
 
-    private readonly Pool<RasmRhinoCell> _cells = new();
+    private readonly Pool<rasm_rhino_cell> _cells = new();
 
-    private readonly Pool<RasmRhinoPanel> _panels = new();
+    private readonly Pool<rasm_rhino_panel> _panels = new();
 
-    private readonly Pool<RasmRhinoKeyEdit> _keys = new();
+    private readonly Pool<rasm_rhino_key_edit> _keys = new();
 
     private readonly Pool<Guid> _objects = new();
 
-    private readonly Pool<RasmRhinoRange> _texts = new();
+    private readonly Pool<rasm_rhino_range> _texts = new();
 
     private readonly Pool<char> _characters = new();
 
@@ -139,9 +139,9 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
 
     private readonly List<CommonObject> _retired = [];
     private Lowering _lowering = new();
-    private RasmRhinoDisplayList _header;
+    private rasm_rhino_display_list _header;
 
-    public RasmRhinoTransition Transition { get; private set; }
+    public rasm_rhino_transition Transition { get; private set; }
 
     private sealed class Lowering {
         public List<Declaration> Declarations { get; } = [];
@@ -150,9 +150,9 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         public List<LaidPanel> Panels { get; } = [];
         public OrderedDictionary<(WidgetStyle Style, bool Panel), Unit> Requests { get; } = [];
         public Dictionary<Primitive.Built, GeometryBase> Built { get; } = [];
-        public Dictionary<DisplayImage.Pixels, RasmRhinoHandle> Images { get; } = [];
+        public Dictionary<DisplayImage.Pixels, rasm_rhino_handle> Images { get; } = [];
         public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = [with(ReferenceEqualityComparer.Instance)];
-        public Dictionary<string, RasmRhinoRange> Strings { get; } = [with(StringComparer.Ordinal)];
+        public Dictionary<string, rasm_rhino_range> Strings { get; } = [with(StringComparer.Ordinal)];
         public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = [];
         public Dictionary<Rail, uint> Rails { get; } = [with(ReferenceEqualityComparer.Instance)];
         public List<Error> Faults { get; } = [];
@@ -164,7 +164,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
 
     private sealed record LaidPanel(Panel Panel, uint Style, Seq<LaidRow> Rows);
 
-    private sealed record LaidRow(PanelRow Row, uint Style, Seq<RasmRhinoCell> Cells);
+    private sealed record LaidRow(PanelRow Row, uint Style, Seq<rasm_rhino_cell> Cells);
 
     private sealed record Crossing(CommonObject Held, nint Pointer, Option<uint> Crc, bool Owned) {
         public bool Keeps(Crossing prior) => ReferenceEquals(Held, prior.Held) && (Owned || (Crc.IsSome && Crc == prior.Crc));
@@ -178,7 +178,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         return first;
     }
 
-    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlags stated, double refresh) =>
+    public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, double refresh) =>
         from expanded in IO.lift(() => Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet), presence.StyleSheet, panel: false))
         from built in toSeq(_lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Built>().Distinct())
             .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => _lowering.Built[held] = geometry))).As()
@@ -191,40 +191,40 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         from verified in _lowering.Faults.Count is 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(_lowering.Faults)))
         select verified;
 
-    public RasmRhinoScalar Lowered(Scalar scalar) {
+    public rasm_rhino_scalar Lowered(Scalar scalar) {
         if (scalar is Scalar.Constant constant)
-            return new RasmRhinoScalar { constant = constant.Value };
+            return new rasm_rhino_scalar { constant = constant.Value };
         uint first = (uint)_operations.Rows.Length;
         Emit(scalar);
-        return new RasmRhinoScalar { program = new RasmRhinoRange { first = first, count = (uint)_operations.Rows.Length - first } };
+        return new rasm_rhino_scalar { program = new rasm_rhino_range { first = first, count = (uint)_operations.Rows.Length - first } };
     }
 
-    public RasmRhinoPlace Lowered(Place place) => new() { x = Lowered(place.X), y = Lowered(place.Y), z = Lowered(place.Z) };
+    public rasm_rhino_place Lowered(Place place) => new() { x = Lowered(place.X), y = Lowered(place.Y), z = Lowered(place.Z) };
 
-    public RasmRhinoRange Lowered(string text) =>
+    public rasm_rhino_range Lowered(string text) =>
         text.Length is 0 ? default
-        : _lowering.Strings.TryGetValue(text, out RasmRhinoRange held) ? held
+        : _lowering.Strings.TryGetValue(text, out rasm_rhino_range held) ? held
         : _lowering.Strings[text] = _characters.Add(text.AsSpan());
 
     public uint Lowered(GeometryBase geometry) => Crossed(geometry, owned: false);
 
-    private RasmRhinoRange Lowered(Seq<Scalar> run) => Scalars.Add(run, Lowered);
+    private rasm_rhino_range Lowered(Seq<Scalar> run) => Scalars.Add(run, Lowered);
 
-    private RasmRhinoRange Lowered(Seq<Place> places) => Lowered(places.Bind(static place => Seq(place.X, place.Y, place.Z)));
+    private rasm_rhino_range Lowered(Seq<Place> places) => Lowered(places.Bind(static place => Seq(place.X, place.Y, place.Z)));
 
     private void Emit(Scalar scalar) =>
         scalar.Switch(
             this,
-            constant: static (list, held) => list._operations.Add(new RasmRhinoOperation { kind = RasmRhinoOperationKind.Constant, constant = held.Value }),
-            read: static (list, held) => list._operations.Add(new RasmRhinoOperation { kind = held.Kind, component = held.Of.First + (uint)held.At }),
-            placed: static (list, held) => list._operations.Add(new RasmRhinoOperation { kind = RasmRhinoOperationKind.Placed, component = list.Index(held.Of), axis = (uint)held.Axis }),
-            state: static (list, held) => list._operations.Add(new RasmRhinoOperation { kind = RasmRhinoOperationKind.State, component = list.Index(held.Of) }),
+            constant: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = rasm_rhino_operation_kind.constant, constant = held.Value }),
+            read: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = held.Of.First + (uint)held.At }),
+            placed: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = rasm_rhino_operation_kind.placed, component = list.Index(held.Of), axis = (uint)held.Axis }),
+            state: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = rasm_rhino_operation_kind.state, component = list.Index(held.Of) }),
             applied: static (list, held) => {
                 list.Emit(held.Left);
                 list.Emit(held.Right);
-                list._operations.Add(new RasmRhinoOperation { kind = held.Operation });
+                list._operations.Add(new rasm_rhino_operation { kind = held.Operation });
             },
-            uniform: static (list, held) => list._operations.Add(new RasmRhinoOperation { kind = held.Kind, component = Masked(held.Modifier) }));
+            uniform: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = Masked(held.Modifier) }));
 
     private uint Index(Part part) {
         if (_lowering.Indices.TryGetValue(part, out uint at))
@@ -263,7 +263,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 part.Input is PartInput.Carry ? Requested(sheet[WidgetRole.Candidate, part.Series], panel) : style));
         }
         foreach (((KeyboardKey key, ModifierKey modifier), StateEdit edit) in widget.Pressed)
-            _keys.Add(new RasmRhinoKeyEdit { key = (uint)key, modifiers = Masked(modifier), edit = edit.Index });
+            _keys.Add(new rasm_rhino_key_edit { key = (uint)key, modifiers = Masked(modifier), edit = edit.Index });
         foreach (Panel held in widget.Panels)
             _lowering.Panels.Add(Lay(held, sheet, chain, over));
     }
@@ -273,34 +273,34 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             var style => new LaidRow(
                 row,
                 style,
-                new RasmRhinoCell {
-                    kind = RasmRhinoCellKind.Row,
-                    caption = row.Caption.Map(Lowered).IfNone(default(RasmRhinoRange)),
+                new rasm_rhino_cell {
+                    kind = rasm_rhino_cell_kind.row,
+                    caption = row.Caption.Map(Lowered).IfNone(default(rasm_rhino_range)),
                     style = Requested(sheet[row.Fields.IsEmpty ? row.Role : WidgetRole.Caption, None], panel: true),
                 }
                     .Cons(row.Fields.Map((field, column) => Lay(field, chain, over) with { column = (uint)column + 1u, style = style }).Strict())),
         }).Strict());
 
-    private RasmRhinoCell Lay(PanelField field, WidgetStyleSheet chain, WidgetStyleSheet over) =>
+    private rasm_rhino_cell Lay(PanelField field, WidgetStyleSheet chain, WidgetStyleSheet over) =>
         field.Switch(
             (List: this, Chain: chain, Over: over),
             drawn: static (state, held) => state.List.Lay(held, state.Chain, state.Over),
-            entry: static (state, held) => new RasmRhinoCell {
-                kind = RasmRhinoCellKind.Entry,
+            entry: static (state, held) => new rasm_rhino_cell {
+                kind = rasm_rhino_cell_kind.entry,
                 text = state.List.Lowered(held.Text),
-                placeholder = held.Placeholder.Map(state.List.Lowered).IfNone(default(RasmRhinoRange)),
+                placeholder = held.Placeholder.Map(state.List.Lowered).IfNone(default(rasm_rhino_range)),
                 edit = held.Commit.Index,
             },
-            list: static (_, held) => new RasmRhinoCell { kind = RasmRhinoCellKind.List, component = held.Of.First });
+            list: static (_, held) => new rasm_rhino_cell { kind = rasm_rhino_cell_kind.list, component = held.Of.First });
 
-    private RasmRhinoCell Lay(PanelField.Drawn drawn, WidgetStyleSheet chain, WidgetStyleSheet over) {
+    private rasm_rhino_cell Lay(PanelField.Drawn drawn, WidgetStyleSheet chain, WidgetStyleSheet over) {
         uint component = Declared(s_cell);
         _ = Values.Reserve(s_cell.Components.Count);
         Property<(double First, double Second)> size = new(s_cell, component, "");
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
         uint first = (uint)_lowering.Parts.Count;
         Lay(cell, chain.Combine(cell.StyleSheet), over, panel: true);
-        return new RasmRhinoCell { kind = RasmRhinoCellKind.Drawn, component = component, parts = new RasmRhinoRange { first = first, count = (uint)cell.Parts.Count } };
+        return new rasm_rhino_cell { kind = rasm_rhino_cell_kind.drawn, component = component, parts = new rasm_rhino_range { first = first, count = (uint)cell.Parts.Count } };
     }
 
     // --- [STYLES]
@@ -310,7 +310,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         return (uint)at;
     }
 
-    private Fin<Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)>> Resolve((StyleEnvironment First, StyleEnvironment Alternate) environments) =>
+    private Fin<Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)>> Resolve((StyleEnvironment First, StyleEnvironment Alternate) environments) =>
         toSeq(_lowering.Requests.Keys).TraverseM(request =>
             from first in this.Style(request.Style, environments.First, Ground(environments.First, request.Panel))
             from alternate in this.Style(request.Style, environments.Alternate, Ground(environments.Alternate, request.Panel))
@@ -321,7 +321,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     // --- [ROWS]
 
     private Unit Write(
-        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlags stated, double refresh, StyleEnvironment first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
+        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, double refresh, StyleEnvironment first, Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)> tables) {
         for (int position = 0; position < _lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
             _components.Add(_lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
@@ -338,13 +338,13 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             overlay: static _ => ("", ""),
             objectHost: static held => (held.Singular, held.Plural),
             phantom: static held => (held.Singular, held.Plural));
-        _header = new RasmRhinoDisplayList {
+        _header = new rasm_rhino_display_list {
             refresh = refresh,
             scale = double.Max(presence.Scale, 0.25d),
             singular = Lowered(singular),
             plural = Lowered(plural),
-            frame = frame.Map(static held => Run(held)).IfNone(default(RasmRhinoRange)),
-            presence = stated | (presence.Visible ? default : RasmRhinoPresenceFlags.Hidden) | (presence.Enabled ? default : RasmRhinoPresenceFlags.Disabled) | (first.Dark ? RasmRhinoPresenceFlags.Dark : default),
+            frame = frame.Map(static held => Run(held)).IfNone(default(rasm_rhino_range)),
+            presence = stated | (presence.Visible ? default : rasm_rhino_presence_flags.hidden) | (presence.Enabled ? default : rasm_rhino_presence_flags.disabled) | (first.Dark ? rasm_rhino_presence_flags.dark : default),
             alternate = alternates ? (uint)tables.Count : 0u,
         };
         Transition = Styles.Transition(WidgetStyleSheet.ValueTransition, first);
@@ -354,7 +354,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         return unit;
     }
 
-    private RasmRhinoComponent Lowered(MeasureComponent component, bool locked) =>
+    private rasm_rhino_component Lowered(MeasureComponent component, bool locked) =>
         new() {
             range = new Interval(component.Range.Low, component.Range.High),
             soft = component.Visible,
@@ -362,38 +362,38 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             origin = component.Range.Origin.IfNone(component.Range.Low),
             rest = Lowered(component.Range.Rest.Map(static rest => (Scalar)rest).ToSeq()),
             format = Lowered(component.Format, component.Range.Decimals.IfNone(-1)),
-            flags = (component.Range.Scale == NumberScale.Logarithmic ? RasmRhinoComponentFlags.Logarithmic : default)
-                | (component.Adaptive ? RasmRhinoComponentFlags.Adaptive : default)
-                | (locked ? RasmRhinoComponentFlags.Locked : default),
+            flags = (component.Range.Scale == NumberScale.Logarithmic ? rasm_rhino_component_flags.logarithmic : default)
+                | (component.Adaptive ? rasm_rhino_component_flags.adaptive : default)
+                | (locked ? rasm_rhino_component_flags.locked : default),
         };
 
     private uint Lowered(ValueFormat format, int digits) =>
         _lowering.Formats.TryGetValue((format, digits), out uint at) ? at
         : _lowering.Formats[(format, digits)] = _formats.Add(format.Switch(
-            (List: this, Row: new RasmRhinoFormat { factor = 1d, dimension = 1, digits = digits }),
-            length: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Length, dimension = held.Dimension },
-            angle: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Angle, angle = held.Display },
-            number: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Number, factor = held.Factor, suffix = held.Suffix.Map(state.List.Lowered).IfNone(default(RasmRhinoRange)) },
+            (List: this, Row: new rasm_rhino_format { factor = 1d, dimension = 1, digits = digits }),
+            length: static (state, held) => state.Row with { kind = rasm_rhino_format_kind.length, dimension = held.Dimension },
+            angle: static (state, held) => state.Row with { kind = rasm_rhino_format_kind.angle, angle = held.Display },
+            number: static (state, held) => state.Row with { kind = rasm_rhino_format_kind.number, factor = held.Factor, suffix = held.Suffix.Map(state.List.Lowered).IfNone(default(rasm_rhino_range)) },
             split: static (state, held) => state.Row with {
-                kind = RasmRhinoFormatKind.Split,
-                pieces = state.List._pieces.Add(held.Pieces, piece => new RasmRhinoPiece { radix = piece.Radix, separator = state.List.Lowered(piece.Separator), padding = piece.Padding }),
+                kind = rasm_rhino_format_kind.split,
+                pieces = state.List._pieces.Add(held.Pieces, piece => new rasm_rhino_piece { radix = piece.Radix, separator = state.List.Lowered(piece.Separator), padding = piece.Padding }),
             },
-            item: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Item, items = state.List._texts.Add(held.Labels, state.List.Lowered) }));
+            item: static (state, held) => state.Row with { kind = rasm_rhino_format_kind.item, items = state.List._texts.Add(held.Labels, state.List.Lowered) }));
 
-    private RasmRhinoRange Lowered(Readout readout) =>
+    private rasm_rhino_range Lowered(Readout readout) =>
         _readoutRuns.Add(readout.Runs, run => run.Switch(
             this,
-            text: static (list, held) => new RasmRhinoReadoutRun { kind = RasmRhinoReadoutKind.Text, text = list.Lowered(held.Content) },
-            value: static (list, held) => new RasmRhinoReadoutRun {
-                kind = RasmRhinoReadoutKind.Value,
+            text: static (list, held) => new rasm_rhino_readout_run { kind = rasm_rhino_readout_kind.text, text = list.Lowered(held.Content) },
+            value: static (list, held) => new rasm_rhino_readout_run {
+                kind = rasm_rhino_readout_kind.value,
                 value = list.Lowered(held.Of),
                 format = list.Lowered(held.Format, held.Of is Scalar.Read { Of: var property, At: var at } ? property.Measure.Components[at].Range.Decimals.IfNone(-1) : -1),
             },
-            displacement: static (_, _) => new RasmRhinoReadoutRun { kind = RasmRhinoReadoutKind.Displacement }));
+            displacement: static (_, _) => new rasm_rhino_readout_run { kind = rasm_rhino_readout_kind.displacement }));
 
     // --- [PARTS]
 
-    private RasmRhinoPart Lowered(LaidPart laid, Unicolour on, StyleEnvironment environment) =>
+    private rasm_rhino_part Lowered(LaidPart laid, Unicolour on, StyleEnvironment environment) =>
         laid.Part switch {
             var part => Framed(part.Frame, laid.Panel) with {
                 shown = Lowered(part.Shown.IfNone(1d)),
@@ -403,45 +403,45 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 input = Lowered(part.Input, laid.Candidate),
                 primitives = _primitives.Add(part.Primitives, primitive => Lowered(primitive, laid.Label, on, environment)),
                 motions = _motions.Add(part.Motions, Lowered),
-                readout = part.Readout.Map(Lowered).IfNone(default(RasmRhinoRange)),
-                tooltip = (part.Tooltip | Held(part.Input).Map(static held => held.Caption)).Map(Lowered).IfNone(default(RasmRhinoRange)),
+                readout = part.Readout.Map(Lowered).IfNone(default(rasm_rhino_range)),
+                tooltip = (part.Tooltip | Held(part.Input).Map(static held => held.Caption)).Map(Lowered).IfNone(default(rasm_rhino_range)),
                 step = Indexed(part.Step || Held(part.Input), static held => held.First),
                 secondary = Indexed(part.Secondary, static held => held.Index),
                 group = part.Group.Match(Some: Index, None: () => Index(part)),
                 style = laid.Style,
                 readout_style = laid.Readout,
-                flags = part.Enabled ? default : RasmRhinoPartFlags.Disabled,
+                flags = part.Enabled ? default : rasm_rhino_part_flags.disabled,
             },
         };
 
-    private RasmRhinoPart Framed(PartFrame frame, bool celled) =>
+    private rasm_rhino_part Framed(PartFrame frame, bool celled) =>
         frame.Switch(
             this,
-            model: static (list, held) => new RasmRhinoPart { frame_kind = RasmRhinoFrameKind.Model, frame = held.Plane, origin = list.Lowered((Place)held.Plane.Origin) },
-            sized: static (list, held) => new RasmRhinoPart { frame_kind = RasmRhinoFrameKind.Sized, frame = held.Plane, origin = list.Lowered((Place)held.Plane.Origin) },
-            facing: static (list, held) => new RasmRhinoPart { frame_kind = RasmRhinoFrameKind.Facing, frame = Plane.WorldXY, origin = list.Lowered(held.Origin) },
-            screen: static (list, held) => new RasmRhinoPart {
-                frame_kind = RasmRhinoFrameKind.Screen,
+            model: static (list, held) => new rasm_rhino_part { frame_kind = rasm_rhino_frame_kind.model, frame = held.Plane, origin = list.Lowered((Place)held.Plane.Origin) },
+            sized: static (list, held) => new rasm_rhino_part { frame_kind = rasm_rhino_frame_kind.sized, frame = held.Plane, origin = list.Lowered((Place)held.Plane.Origin) },
+            facing: static (list, held) => new rasm_rhino_part { frame_kind = rasm_rhino_frame_kind.facing, frame = Plane.WorldXY, origin = list.Lowered(held.Origin) },
+            screen: static (list, held) => new rasm_rhino_part {
+                frame_kind = rasm_rhino_frame_kind.screen,
                 frame = Plane.WorldXY,
                 origin = list.Lowered((Place)Point3d.Origin),
                 projection = Indexed(held.Projection, list.Crossed),
             }) switch {
-                var row => celled ? row with { frame_kind = RasmRhinoFrameKind.Screen } : row,
+                var row => celled ? row with { frame_kind = rasm_rhino_frame_kind.screen } : row,
             };
 
-    private RasmRhinoInput Lowered(PartInput input, uint candidate) =>
+    private rasm_rhino_input Lowered(PartInput input, uint candidate) =>
         input.Switch(
             (List: this, Candidate: candidate),
-            passive: static (_, _) => new RasmRhinoInput { kind = RasmRhinoInputKind.Passive },
-            press: static (_, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Press, edit = held.Run.Index },
-            choose: static (_, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Choose, component = held.Of.First, choice = held.Value },
-            hold: static (state, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Hold, drag = state.List._drags.Add(state.List.Lowered(held.Drag)) },
-            enclose: static (state, held) => new RasmRhinoInput {
-                kind = RasmRhinoInputKind.Enclose,
-                joins = state.List._joins.Add(held.Members, static member => new RasmRhinoJoin { when = new RasmRhinoScalar { constant = 1d }, component = member.Flag.First }),
+            passive: static (_, _) => new rasm_rhino_input { kind = rasm_rhino_input_kind.passive },
+            press: static (_, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.press, edit = held.Run.Index },
+            choose: static (_, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.choose, component = held.Of.First, choice = held.Value },
+            hold: static (state, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.hold, drag = state.List._drags.Add(state.List.Lowered(held.Drag)) },
+            enclose: static (state, held) => new rasm_rhino_input {
+                kind = rasm_rhino_input_kind.enclose,
+                joins = state.List._joins.Add(held.Members, static member => new rasm_rhino_join { when = new rasm_rhino_scalar { constant = 1d }, component = member.Flag.First }),
                 places = state.List.Lowered(held.Members.Map(static member => member.At)),
             },
-            carry: static (state, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
+            carry: static (state, held) => new rasm_rhino_input { kind = rasm_rhino_input_kind.carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
 
     private static Option<Property> Held(PartInput input) =>
         input.Switch(
@@ -452,111 +452,111 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             enclose: static _ => None,
             carry: static _ => None);
 
-    private static RasmRhinoRange Run(Property property) => new() { first = property.First, count = (uint)property.Measure.Components.Count };
+    private static rasm_rhino_range Run(Property property) => new() { first = property.First, count = (uint)property.Measure.Components.Count };
 
-    private static RasmRhinoRange Indexed<T>(Option<T> held, Func<T, uint> first) => held.Map(value => new RasmRhinoRange { first = first(value), count = 1u }).IfNone(default(RasmRhinoRange));
+    private static rasm_rhino_range Indexed<T>(Option<T> held, Func<T, uint> first) => held.Map(value => new rasm_rhino_range { first = first(value), count = 1u }).IfNone(default(rasm_rhino_range));
 
     // --- [MOTIONS]
 
-    private RasmRhinoMotion Lowered(Motion motion) =>
+    private rasm_rhino_motion Lowered(Motion motion) =>
         motion.Switch(
             this,
-            translate: static (_, held) => Moved(RasmRhinoMotionKind.Translate, held.By, held.Plane, held.Axes),
-            rotate: static (_, held) => Moved(RasmRhinoMotionKind.Rotate, held.By, held.Plane, held.Axes),
-            scale: static (_, held) => Moved(RasmRhinoMotionKind.Scale, held.By, held.Plane, held.Axes),
-            along: static (list, held) => new RasmRhinoMotion {
-                kind = RasmRhinoMotionKind.Along,
+            translate: static (_, held) => Moved(rasm_rhino_motion_kind.translate, held.By, held.Plane, held.Axes),
+            rotate: static (_, held) => Moved(rasm_rhino_motion_kind.rotate, held.By, held.Plane, held.Axes),
+            scale: static (_, held) => Moved(rasm_rhino_motion_kind.scale, held.By, held.Plane, held.Axes),
+            along: static (list, held) => new rasm_rhino_motion {
+                kind = rasm_rhino_motion_kind.along,
                 plane = Plane.WorldXY,
                 components = Run(held.By),
                 rail = list.Lowered(held.Rail),
-                flags = held.FollowsTangent ? RasmRhinoMotionFlags.FollowsTangent : default,
+                flags = held.FollowsTangent ? rasm_rhino_motion_flags.follows_tangent : default,
             }) switch {
                 var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
             };
 
-    private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Property by, Plane plane, Axes axes) =>
+    private static rasm_rhino_motion Moved(rasm_rhino_motion_kind kind, Property by, Plane plane, Axes axes) =>
         new() { kind = kind, plane = plane, axes = axes.Mask, components = Run(by) };
 
     private uint Lowered(Rail rail) =>
         _lowering.Rails.TryGetValue(rail, out uint at) ? at
         : _lowering.Rails[rail] = _rails.Add(rail.Shape.Match(
-                Left: curve => new RasmRhinoRail { geometry = Lowered(curve) },
-                Right: path => new RasmRhinoRail { places = Lowered(path.Through), degree = path.Degree })
+                Left: curve => new rasm_rhino_rail { geometry = Lowered(curve) },
+                Right: path => new rasm_rhino_rail { places = Lowered(path.Through), degree = path.Degree })
             with {
             from = Lowered(rail.From),
             to = Lowered(rail.To),
-            flags = (rail.ByLength ? RasmRhinoRailFlags.ByLength : default) | (rail.Scale == NumberScale.Logarithmic ? RasmRhinoRailFlags.Logarithmic : default),
+            flags = (rail.ByLength ? rasm_rhino_rail_flags.by_length : default) | (rail.Scale == NumberScale.Logarithmic ? rasm_rhino_rail_flags.logarithmic : default),
         });
 
     // --- [DRAGS]
 
-    private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlags Flag)> s_permissions = [
-        (static held => held.ObjectSnap, RasmRhinoDragFlags.ObjectSnap),
-        (static held => held.Ortho, RasmRhinoDragFlags.Ortho),
-        (static held => held.TrackingLine, RasmRhinoDragFlags.TrackingLine),
-        (static held => held.From, RasmRhinoDragFlags.From),
-        (static held => held.Tab, RasmRhinoDragFlags.Tab),
-        (static held => held.CurveMarks, RasmRhinoDragFlags.CurveMarks),
-        (static held => held.OffObject, RasmRhinoDragFlags.OffObject),
+    private static readonly Seq<(Func<DragPermits, bool> Holds, rasm_rhino_drag_flags Flag)> s_permissions = [
+        (static held => held.ObjectSnap, rasm_rhino_drag_flags.object_snap),
+        (static held => held.Ortho, rasm_rhino_drag_flags.ortho),
+        (static held => held.TrackingLine, rasm_rhino_drag_flags.tracking_line),
+        (static held => held.From, rasm_rhino_drag_flags.from),
+        (static held => held.Tab, rasm_rhino_drag_flags.tab),
+        (static held => held.CurveMarks, rasm_rhino_drag_flags.curve_marks),
+        (static held => held.OffObject, rasm_rhino_drag_flags.off_object),
     ];
 
-    private RasmRhinoDrag Lowered(Drag drag) =>
+    private rasm_rhino_drag Lowered(Drag drag) =>
         new() {
-            constraint = drag.Constraint.Map(Lowered).IfNone(new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.None }),
-            base_object = drag.BaseObject.Map(static held => new RasmRhinoObject { document = Optional(held.Document).Map(static document => document.RuntimeSerialNumber).IfNone(0u), id = held.ObjectId })
-                .IfNone(default(RasmRhinoObject)),
+            constraint = drag.Constraint.Map(Lowered).IfNone(new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.none }),
+            base_object = drag.BaseObject.Map(static held => new rasm_rhino_object { document = Optional(held.Document).Map(static document => document.RuntimeSerialNumber).IfNone(0u), id = held.ObjectId })
+                .IfNone(default(rasm_rhino_object)),
             @base = Lowered(drag.Base.ToSeq()),
             distance = Lowered(drag.Distance.Map(static distance => (Scalar)distance).ToSeq()),
             motions = _motions.Add(drag.Motions, Lowered),
             limits = Lowered(drag.Limits.Bind(static limit => Seq(limit.Low, limit.High))),
-            joins = _joins.Add(drag.Joins, join => new RasmRhinoJoin { when = Lowered(join.When), component = join.Of.First }),
+            joins = _joins.Add(drag.Joins, join => new rasm_rhino_join { when = Lowered(join.When), component = join.Of.First }),
             snaps = Lowered(drag.Snaps),
             snap_points = Lowered(drag.SnapPoints.Map(static at => (Place)at)),
             construction_points = Lowered(drag.ConstructionPoints.Map(static at => (Place)at)),
             previews = _objects.Add([.. drag.Previews]),
             pressure = Indexed(drag.Pressure, static held => held.First),
             elevator = drag.Permits.Elevator,
-            flags = s_permissions.Fold(default(RasmRhinoDragFlags), (flags, row) => row.Holds(drag.Permits) ? flags | row.Flag : flags)
+            flags = s_permissions.Fold(default(rasm_rhino_drag_flags), (flags, row) => row.Holds(drag.Permits) ? flags | row.Flag : flags)
                     | drag.Constraint.Map(static held => held is DragConstraint.OnConstructionPlane plane
-                        ? (plane.ThroughBase ? RasmRhinoDragFlags.ThroughBase : default) | (plane.ProjectsSnaps ? RasmRhinoDragFlags.ProjectsSnaps : default)
-                        : default).IfNone(default(RasmRhinoDragFlags)),
+                        ? (plane.ThroughBase ? rasm_rhino_drag_flags.through_base : default) | (plane.ProjectsSnaps ? rasm_rhino_drag_flags.projects_snaps : default)
+                        : default).IfNone(default(rasm_rhino_drag_flags)),
         };
 
-    private RasmRhinoConstraint Lowered(DragConstraint constraint) =>
+    private rasm_rhino_constraint Lowered(DragConstraint constraint) =>
         constraint.Switch(
             this,
-            onLine: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Line, data = new() { line = held.Line } },
-            onArc: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Arc, data = new() { arc = held.Arc } },
-            onCircle: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Circle, data = new() { circle = held.Circle } },
-            onPlane: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Plane, data = new() { plane = held.Plane } },
-            onSphere: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Sphere, data = new() { sphere = held.Sphere } },
-            onCylinder: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.Cylinder, data = new() { cylinder = held.Cylinder } },
-            onGeometry: static (list, held) => new RasmRhinoConstraint {
-                kind = RasmRhinoConstraintKind.Geometry,
+            onLine: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.line, data = new() { line = held.Line } },
+            onArc: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.arc, data = new() { arc = held.Arc } },
+            onCircle: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.circle, data = new() { circle = held.Circle } },
+            onPlane: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.plane, data = new() { plane = held.Plane } },
+            onSphere: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.sphere, data = new() { sphere = held.Sphere } },
+            onCylinder: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.cylinder, data = new() { cylinder = held.Cylinder } },
+            onGeometry: static (list, held) => new rasm_rhino_constraint {
+                kind = rasm_rhino_constraint_kind.geometry,
                 data = new() { geometry = list.Lowered(held.Geometry) },
                 offset = held.Offset,
                 wire_density = held.WireDensity,
                 face = held.Face,
             },
-            onConstructionPlane: static (_, _) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.ConstructionPlane },
-            onTargetPlane: static (_, _) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.TargetPlane },
-            onVirtualPlane: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.VirtualPlane, data = new() { plane = held.Plane } });
+            onConstructionPlane: static (_, _) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.construction_plane },
+            onTargetPlane: static (_, _) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.target_plane },
+            onVirtualPlane: static (_, held) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.virtual_plane, data = new() { plane = held.Plane } });
 
     // --- [PRIMITIVES]
 
-    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlags Flag)> s_markings = [
-        (static held => held.Labeled, RasmRhinoRulerFlags.Labels),
-        (static held => held.AlignedLabels, RasmRhinoRulerFlags.AlignedLabels),
-        (static held => held.Snaps, RasmRhinoRulerFlags.Snaps),
+    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, rasm_rhino_ruler_flags Flag)> s_markings = [
+        (static held => held.Labeled, rasm_rhino_ruler_flags.labels),
+        (static held => held.AlignedLabels, rasm_rhino_ruler_flags.aligned_labels),
+        (static held => held.Snaps, rasm_rhino_ruler_flags.snaps),
     ];
 
-    private RasmRhinoPrimitive Lowered(Primitive primitive, uint label, Unicolour on, StyleEnvironment environment) =>
+    private rasm_rhino_primitive Lowered(Primitive primitive, uint label, Unicolour on, StyleEnvironment environment) =>
         primitive.Switch(
             (List: this, Label: label, On: on, StyleEnvironment: environment),
             geometry: static (state, held) => state.List.Lowered(held.Value, owned: false, state.List.Lowered(held.Fill, state.StyleEnvironment, state.On), held.Texture),
             built: static (state, held) => state.List.Lowered(state.List._lowering.Built[held], owned: true, default, None),
-            sector: static (state, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Sector,
+            sector: static (state, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.sector,
                 fill = state.List.Lowered(held.Fill, state.StyleEnvironment, state.On),
                 data = new() {
                     sector = new() {
@@ -573,8 +573,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             },
             path: static (state, held) => held.Through is [var at]
                 ? state.List.Point(at)
-                : new RasmRhinoPrimitive {
-                    kind = RasmRhinoPrimitiveKind.Path,
+                : new rasm_rhino_primitive {
+                    kind = rasm_rhino_primitive_kind.path,
                     fill = state.List.Lowered(held.Fill, state.StyleEnvironment, state.On),
                     data = new() {
                         path = new() {
@@ -582,12 +582,12 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                             degree = held.Degree,
                             start_arrow = held.Start,
                             end_arrow = held.End,
-                            flags = (held.Interpolated ? RasmRhinoPathFlags.Interpolated : default) | (held.Closed ? RasmRhinoPathFlags.Closed : default),
+                            flags = (held.Interpolated ? rasm_rhino_path_flags.interpolated : default) | (held.Closed ? rasm_rhino_path_flags.closed : default),
                         },
                     },
                 },
-            samples: static (state, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Path,
+            samples: static (state, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.path,
                 data = new() {
                     path = new() {
                         samples = state.List.Lowered(held.Values.Map(static value => (Scalar)value)),
@@ -596,8 +596,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                     },
                 },
             },
-            ruler: static (state, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Ruler,
+            ruler: static (state, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.ruler,
                 data = new() {
                     ruler = Faced(held.Facing) switch {
                         var faced => faced with {
@@ -615,26 +615,26 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                     },
                 },
             },
-            shape: static (_, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Shape,
+            shape: static (_, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.shape,
                 data = new() {
                     shape = new() {
                         unit = held.Unit,
-                        sweep = held.Sweep.Map(static sweep => new RasmRhinoSweep {
+                        sweep = held.Sweep.Map(static sweep => new rasm_rhino_sweep {
                             horizontal = sweep.Horizontal,
                             vertical = sweep.Vertical,
                             latitudes = sweep.Latitudes,
                             longitudes = sweep.Longitudes,
                             latitude_highlight = sweep.LatitudeHighlight.IfNone(0),
                             longitude_highlight = sweep.LongitudeHighlight.IfNone(0),
-                        }).IfNone(default(RasmRhinoSweep)),
+                        }).IfNone(default(rasm_rhino_sweep)),
                         kind = held.Form.Kind,
                         flags = held.Form.Flags,
                     },
                 },
             },
-            label: static (state, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Label,
+            label: static (state, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.label,
                 data = new() {
                     label = new() {
                         at = state.List.Lowered(held.At),
@@ -647,51 +647,51 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                     },
                 },
             },
-            image: static (state, held) => new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Image,
+            image: static (state, held) => new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.image,
                 data = new() {
                     image = held.Of.Switch(
                             state.List,
-                            svg: static (list, svg) => new RasmRhinoImage { svg = list.Lowered(svg.Text) },
-                            pixels: static (list, pixels) => new RasmRhinoImage { image = list._lowering.Images[pixels] })
+                            svg: static (list, svg) => new rasm_rhino_image { svg = list.Lowered(svg.Text) },
+                            pixels: static (list, pixels) => new rasm_rhino_image { image = list._lowering.Images[pixels] })
                         with { at = state.List.Lowered(held.At), width = state.List.Lowered(held.Width), height = state.List.Lowered(held.Height) },
                 },
             },
-            @object: static (_, held) => new RasmRhinoPrimitive { kind = RasmRhinoPrimitiveKind.Object, data = new() { @object = held.Id } });
+            @object: static (_, held) => new rasm_rhino_primitive { kind = rasm_rhino_primitive_kind.@object, data = new() { @object = held.Id } });
 
-    private RasmRhinoPrimitive Lowered(GeometryBase geometry, bool owned, RasmRhinoRange fill, Option<string> texture) {
+    private rasm_rhino_primitive Lowered(GeometryBase geometry, bool owned, rasm_rhino_range fill, Option<string> texture) {
         if (geometry is not Point point)
-            return new RasmRhinoPrimitive {
-                kind = RasmRhinoPrimitiveKind.Geometry,
+            return new rasm_rhino_primitive {
+                kind = rasm_rhino_primitive_kind.geometry,
                 fill = fill,
-                data = new() { geometry = new() { geometry = Crossed(geometry, owned), texture = texture.Map(Lowered).IfNone(default(RasmRhinoRange)) } },
+                data = new() { geometry = new() { geometry = Crossed(geometry, owned), texture = texture.Map(Lowered).IfNone(default(rasm_rhino_range)) } },
             };
         if (owned)
             _retired.Add(point);
         return Point(point.Location);
     }
 
-    private RasmRhinoPrimitive Point(Place at) => new() { kind = RasmRhinoPrimitiveKind.Point, data = new() { point = Lowered(at) } };
+    private rasm_rhino_primitive Point(Place at) => new() { kind = rasm_rhino_primitive_kind.point, data = new() { point = Lowered(at) } };
 
-    private RasmRhinoRange Lowered(Option<Gradient> fill, StyleEnvironment environment, Unicolour on) => _gradients.Add(fill.ToSeq(), gradient => this.Fill(gradient, environment, on).IfFail(error => {
+    private rasm_rhino_range Lowered(Option<Gradient> fill, StyleEnvironment environment, Unicolour on) => _gradients.Add(fill.ToSeq(), gradient => this.Fill(gradient, environment, on).IfFail(error => {
         _lowering.Faults.Add(error);
         return default;
     }));
 
-    private RasmRhinoGraduation Lowered(Graduation graduation) =>
+    private rasm_rhino_graduation Lowered(Graduation graduation) =>
         new() { step = graduation.Step, marks = Lowered(graduation.Marks), divisions = (uint)graduation.Divisions, format = Lowered(graduation.Format, -1) };
 
-    private static RasmRhinoRuler Faced(RulerFacing facing) =>
+    private static rasm_rhino_ruler Faced(RulerFacing facing) =>
         facing.Switch(
-            view: static _ => new RasmRhinoRuler { plane = Plane.WorldXY },
-            normal: static _ => new RasmRhinoRuler { plane = Plane.WorldXY, flags = RasmRhinoRulerFlags.FacesNormal },
-            @in: static held => new RasmRhinoRuler { plane = held.Plane, flags = RasmRhinoRulerFlags.FacesPlane });
+            view: static _ => new rasm_rhino_ruler { plane = Plane.WorldXY },
+            normal: static _ => new rasm_rhino_ruler { plane = Plane.WorldXY, flags = rasm_rhino_ruler_flags.faces_normal },
+            @in: static held => new rasm_rhino_ruler { plane = held.Plane, flags = rasm_rhino_ruler_flags.faces_plane });
 
     // --- [PANELS]
 
     private void Lowered(LaidPanel laid) {
         PanelPlacement placement = laid.Panel.Placement;
-        uint at = _panels.Add(new RasmRhinoPanel {
+        uint at = _panels.Add(new rasm_rhino_panel {
             tracked = Lowered(placement.Tracked.ToSeq()),
             dismissed = Indexed(placement.Dismissed, static edit => edit.Index),
             style = laid.Style,
@@ -699,11 +699,11 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             inset = placement.Inset,
             horizontal = placement.Horizontal,
             vertical = placement.Vertical,
-            flags = (placement.FillsWidth ? RasmRhinoPanelFlags.FillsWidth : default) | (placement.AtPointer ? RasmRhinoPanelFlags.AtPointer : default),
+            flags = (placement.FillsWidth ? rasm_rhino_panel_flags.fills_width : default) | (placement.AtPointer ? rasm_rhino_panel_flags.at_pointer : default),
         });
         foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
-            RasmRhinoScalar shown = Lowered(row.Row.Shown.IfNone(1d));
-            RasmRhinoScalar extent = _styles.Rows[(int)row.Style].states[(int)RasmRhinoStyleState.Idle].extent;
+            rasm_rhino_scalar shown = Lowered(row.Row.Shown.IfNone(1d));
+            rasm_rhino_scalar extent = _styles.Rows[(int)row.Style].states[(int)rasm_rhino_style_state.idle].extent;
             _cells.Add(row.Cells, cell => cell with { shown = shown, extent = extent, panel = at, row = (uint)index });
         }
     }
@@ -738,43 +738,43 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         && _lowering.Crossings.Count == other._lowering.Crossings.Count
         && _lowering.Crossings.Values.Zip(other._lowering.Crossings.Values).All(static pair => pair.First.Keeps(pair.Second));
 
-    public RasmRhinoStatus Add(RasmRhinoSession* session, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) => Pinned(session, None, callbacks, list);
+    public rasm_rhino_status Add(rasm_rhino_session* session, rasm_rhino_display_callbacks callbacks, rasm_rhino_handle* list) => Pinned(session, None, callbacks, list);
 
-    public RasmRhinoStatus Define(RasmRhinoSession* session, RasmRhinoHandle list, DisplayList prior) =>
-        Same(prior) ? RasmRhinoStatus.Done : Pinned(session, Some(prior), default, &list);
+    public rasm_rhino_status Define(rasm_rhino_session* session, rasm_rhino_handle list, DisplayList prior) =>
+        Same(prior) ? rasm_rhino_status.done : Pinned(session, Some(prior), default, &list);
 
-    private RasmRhinoStatus Pinned(RasmRhinoSession* session, Option<DisplayList> prior, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) {
+    private rasm_rhino_status Pinned(rasm_rhino_session* session, Option<DisplayList> prior, rasm_rhino_display_callbacks callbacks, rasm_rhino_handle* list) {
         IReadOnlyList<Crossing> crossings = _lowering.Crossings.Values;
         IReadOnlyList<Crossing> kept = prior.Map(static held => (IReadOnlyList<Crossing>)held._lowering.Crossings.Values).IfNone([]);
         using SpanOwner<nint> pointers = SpanOwner<nint>.Allocate(crossings.Count);
         for (int at = 0; at < crossings.Count; at++)
             pointers.Span[at] = at < kept.Count && crossings[at].Keeps(kept[at]) ? 0 : crossings[at].Pointer;
-        fixed (RasmRhinoComponent* component = _components.Rows)
+        fixed (rasm_rhino_component* component = _components.Rows)
         fixed (double* value = Values.Rows)
-        fixed (RasmRhinoOperation* operation = _operations.Rows)
-        fixed (RasmRhinoScalar* scalar = Scalars.Rows)
-        fixed (RasmRhinoPiece* piece = _pieces.Rows)
-        fixed (RasmRhinoFormat* format = _formats.Rows)
-        fixed (RasmRhinoGraduation* graduation = _graduations.Rows)
-        fixed (RasmRhinoStop* stop = Stops.Rows)
-        fixed (RasmRhinoGradient* gradient = _gradients.Rows)
-        fixed (RasmRhinoStyle* style = _styles.Rows)
-        fixed (RasmRhinoFont* font = Fonts.Rows)
-        fixed (RasmRhinoReadoutRun* readoutRun = _readoutRuns.Rows)
-        fixed (RasmRhinoRail* rail = _rails.Rows)
-        fixed (RasmRhinoMotion* motion = _motions.Rows)
-        fixed (RasmRhinoJoin* join = _joins.Rows)
-        fixed (RasmRhinoDrag* drag = _drags.Rows)
-        fixed (RasmRhinoPrimitive* primitive = _primitives.Rows)
-        fixed (RasmRhinoPart* part = _parts.Rows)
-        fixed (RasmRhinoCell* cell = _cells.Rows)
-        fixed (RasmRhinoPanel* panel = _panels.Rows)
-        fixed (RasmRhinoKeyEdit* key = _keys.Rows)
+        fixed (rasm_rhino_operation* operation = _operations.Rows)
+        fixed (rasm_rhino_scalar* scalar = Scalars.Rows)
+        fixed (rasm_rhino_piece* piece = _pieces.Rows)
+        fixed (rasm_rhino_format* format = _formats.Rows)
+        fixed (rasm_rhino_graduation* graduation = _graduations.Rows)
+        fixed (rasm_rhino_stop* stop = Stops.Rows)
+        fixed (rasm_rhino_gradient* gradient = _gradients.Rows)
+        fixed (rasm_rhino_style* style = _styles.Rows)
+        fixed (rasm_rhino_font* font = Fonts.Rows)
+        fixed (rasm_rhino_readout_run* readoutRun = _readoutRuns.Rows)
+        fixed (rasm_rhino_rail* rail = _rails.Rows)
+        fixed (rasm_rhino_motion* motion = _motions.Rows)
+        fixed (rasm_rhino_join* join = _joins.Rows)
+        fixed (rasm_rhino_drag* drag = _drags.Rows)
+        fixed (rasm_rhino_primitive* primitive = _primitives.Rows)
+        fixed (rasm_rhino_part* part = _parts.Rows)
+        fixed (rasm_rhino_cell* cell = _cells.Rows)
+        fixed (rasm_rhino_panel* panel = _panels.Rows)
+        fixed (rasm_rhino_key_edit* key = _keys.Rows)
         fixed (Guid* id = _objects.Rows)
-        fixed (RasmRhinoRange* text = _texts.Rows)
+        fixed (rasm_rhino_range* text = _texts.Rows)
         fixed (char* character = _characters.Rows)
         fixed (nint* geometry = pointers.Span) {
-            RasmRhinoDisplayList rows = _header with {
+            rasm_rhino_display_list rows = _header with {
                 components = component,
                 component_count = (nuint)_components.Rows.Length,
                 values = value,
@@ -826,7 +826,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 geometries = (void**)geometry,
                 geometry_count = (nuint)_lowering.Crossings.Count,
             };
-            RasmRhinoStatus status = prior.IsSome
+            rasm_rhino_status status = prior.IsSome
                 ? NativeMethods.rasm_rhino_display_list_define(session, *list, &rows)
                 : NativeMethods.rasm_rhino_display_list_add(session, &rows, callbacks, list);
             GC.KeepAlive(_lowering.Crossings);

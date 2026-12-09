@@ -10,9 +10,9 @@ namespace Rasm.Rhino;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal delegate RasmRhinoStatus Entry<T>(RasmRhinoSession* session, T* value) where T : unmanaged;
+internal delegate rasm_rhino_status Entry<T>(rasm_rhino_session* session, T* value) where T : unmanaged;
 
-internal delegate RasmRhinoStatus Registration(RasmRhinoSession* session, void* context, RasmRhinoHandle* handle);
+internal delegate rasm_rhino_status Registration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
                 from declared in Optional(product.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, product))
                 from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, product))
                 from session in Try.lift(() => {
-                    RasmRhinoSession* opened = null;
+                    rasm_rhino_session* opened = null;
                     return NativeMethods.rasm_rhino_open(NativeMethods.InterfaceDigest, id, &opened).ToFin(product, (nint)opened);
                 }).Run()
                 select new NativeSession { handle = session },
@@ -34,26 +34,26 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
         };
 
     protected override bool ReleaseHandle() {
-        NativeMethods.rasm_rhino_close((RasmRhinoSession*)handle);
+        NativeMethods.rasm_rhino_close((rasm_rhino_session*)handle);
         return true;
     }
 
     // --- [CALLS]
 
-    public Fin<TResult> Invoke<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged {
+    public Fin<TResult> Invoke<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged {
         T value = default;
         bool referenced = false;
         try {
             DangerousAddRef(ref referenced);
-            return answer(entry((RasmRhinoSession*)handle, &value), value);
+            return answer(entry((rasm_rhino_session*)handle, &value), value);
         } catch (ObjectDisposedException) when (!referenced) {
-            return answer(RasmRhinoStatus.Missing, value);
+            return answer(rasm_rhino_status.missing, value);
         } finally {
             if (referenced) DangerousRelease();
         }
     }
 
-    public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged =>
+    public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged =>
         IO.lift(() => Invoke(entry, answer)).OnUiThread();
 }
 
@@ -63,16 +63,16 @@ internal static unsafe class Native {
 
     // --- [STATUS]
 
-    extension(RasmRhinoStatus status) {
+    extension(rasm_rhino_status status) {
         public Fin<T> ToFin<T>(object subject, T value) =>
             status switch {
-                RasmRhinoStatus.Done => value,
-                RasmRhinoStatus.Declined => Fault.Of(RhinoReason.Declined, subject),
-                RasmRhinoStatus.Missing => Fault.Of(RhinoReason.Missing, subject),
-                RasmRhinoStatus.Invalid => Fault.Of(RhinoReason.Invalid, subject),
-                RasmRhinoStatus.OutOfRange => Fault.Of(RhinoReason.OutOfRange, subject),
-                RasmRhinoStatus.Mismatched => Fault.Of(RhinoReason.Mismatched, subject),
-                RasmRhinoStatus.Unsupported => Fault.Of(RhinoReason.Unsupported, subject),
+                rasm_rhino_status.done => value,
+                rasm_rhino_status.declined => Fault.Of(RhinoReason.Declined, subject),
+                rasm_rhino_status.missing => Fault.Of(RhinoReason.Missing, subject),
+                rasm_rhino_status.invalid => Fault.Of(RhinoReason.Invalid, subject),
+                rasm_rhino_status.out_of_range => Fault.Of(RhinoReason.OutOfRange, subject),
+                rasm_rhino_status.mismatched => Fault.Of(RhinoReason.Mismatched, subject),
+                rasm_rhino_status.unsupported => Fault.Of(RhinoReason.Unsupported, subject),
             };
     }
 
@@ -88,7 +88,7 @@ internal static unsafe class Native {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status is RasmRhinoStatus.Declined ? Option<T>.None : status.ToFin(subject, Some(value))));
+        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status is rasm_rhino_status.declined ? Option<T>.None : status.ToFin(subject, Some(value))));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Made<T>(object subject, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
@@ -98,21 +98,21 @@ internal static unsafe class Native {
             .Bind(held => IO.lift(Conversions.Cast<T>(held, subject)));
 
     [SupportedOSPlatform("macos27.0")]
-    public static IO<RasmRhinoHandle> Acquire(object subject, Entry<RasmRhinoHandle> add) =>
+    public static IO<rasm_rhino_handle> Acquire(object subject, Entry<rasm_rhino_handle> add) =>
         IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
             session.Call(add, (status, handle) => status.ToFin(subject, handle)),
-            handle => session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_release(native, handle), (status, _) => status is RasmRhinoStatus.Missing ? unit : status.ToFin(subject, unit))));
+            handle => session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_release(native, handle), (status, _) => status is rasm_rhino_status.missing ? unit : status.ToFin(subject, unit))));
 
     [SupportedOSPlatform("macos27.0")]
-    public static IO<RasmRhinoHandle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class =>
+    public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class =>
         Acquire(subject, (session, handle) => {
             GCHandle<object> held = new(context);
-            RasmRhinoStatus? status = null;
+            rasm_rhino_status? status = null;
             try {
                 status = register(session, (void*)GCHandle<object>.ToIntPtr(held), handle);
                 return status.Value;
             } finally {
-                if (status is not RasmRhinoStatus.Done)
+                if (status is not rasm_rhino_status.done)
                     Free(held);
             }
         });
@@ -120,13 +120,13 @@ internal static unsafe class Native {
     // --- [CALLBACKS]
 
     [SupportedOSPlatform("macos27.0")]
-    public static RasmRhinoStatus Dispatch<TContext>(void* context, Func<TContext, Fin<RasmRhinoStatus>> on, [CallerMemberName] string member = "") where TContext : class =>
+    public static rasm_rhino_status Dispatch<TContext>(void* context, Func<TContext, Fin<rasm_rhino_status>> on, [CallerMemberName] string member = "") where TContext : class =>
         Session.Run(
-            Fin<RasmRhinoStatus> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
+            Fin<rasm_rhino_status> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
                 TContext held => on(held),
                 _ => Fault.Of(RhinoReason.Mismatched, typeof(TContext)),
             },
-            RasmRhinoStatus.Declined,
+            rasm_rhino_status.declined,
             member);
 
     [SupportedOSPlatform("macos27.0")]

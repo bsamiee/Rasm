@@ -42,7 +42,7 @@ class State;
 
 }
 
-struct RasmRhinoSession {
+struct rasm_rhino_session {
     std::shared_ptr<rasm::rhino::widgets::State> widgets;
     std::shared_ptr<rasm::rhino::grips::State> grips;
     std::unique_ptr<rasm::rhino::input::State> input;

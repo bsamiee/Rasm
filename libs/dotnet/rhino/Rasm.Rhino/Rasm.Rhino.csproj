@@ -107,27 +107,27 @@
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
         <BindingHeader Include="$(RepositoryRoot)$(NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
-        <BindingRemap Include="Guid" Declaration="RasmRhinoUuid" />
-        <BindingRemap Include="Point3d" Declaration="RasmRhinoPoint" />
-        <BindingRemap Include="Vector3d" Declaration="RasmRhinoVector" />
-        <BindingRemap Include="Vector2d" Declaration="RasmRhinoVector2d" />
-        <BindingRemap Include="Transform" Declaration="RasmRhinoXform" />
-        <BindingRemap Include="Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" Declaration="RasmRhino%(Identity)" />
-        <BindingRemap Include="System.Drawing.Point" Declaration="RasmRhinoScreenPoint" />
-        <BindingRemap Include="System.Drawing.Rectangle" Declaration="RasmRhinoViewportRectangle" />
-        <BindingRemap Include="System.Drawing.SizeF" Declaration="RasmRhinoSize2f" />
-        <BindingRemap Include="PickStyle;PickMode" Declaration="RasmRhino%(Identity)" Namespace="Rhino.Input.Custom" />
-        <BindingRemap Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Declaration="RasmRhino%(Identity)" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="RasmRhinoArrowType" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="RasmRhinoAngleFormat" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontWeight" Declaration="RasmRhinoFontWeight" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStyle" Declaration="RasmRhinoFontStyle" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStretch" Declaration="RasmRhinoFontStretch" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="PointStyle;GradientType" Declaration="RasmRhino%(Identity)" Namespace="Rhino.Display" />
-        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="RasmRhinoLightingSchema" Namespace="Rhino.Display" />
-        <BindingRemap Include="ControlHorizontalAlignment;ControlVerticalAlignment" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI" />
-        <BindingRemap Include="GumballMode;GumballScaleMode" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI.Gumball" />
-        <BindingRemap Include="DisplayPixelFormat" Declaration="RasmRhinoBitmapFormat" Namespace="Rasm.Rhino.Display" />
+        <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" />
+        <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
+        <BindingRemap Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
+        <BindingRemap Include="ControlHorizontalAlignment;ControlVerticalAlignment" Namespace="Rhino.UI" />
+        <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
+        <BindingRemap Update="@(BindingRemap)" Declaration="rasm_rhino_$([System.Text.RegularExpressions.Regex]::Replace('%(Identity)', '(?&lt;=[a-z0-9])(?=[A-Z])', '_').ToLowerInvariant())" />
+        <BindingRemap Include="Guid" Declaration="rasm_rhino_uuid" />
+        <BindingRemap Include="Point3d" Declaration="rasm_rhino_point" />
+        <BindingRemap Include="Vector3d" Declaration="rasm_rhino_vector" />
+        <BindingRemap Include="Transform" Declaration="rasm_rhino_xform" />
+        <BindingRemap Include="System.Drawing.Point" Declaration="rasm_rhino_screen_point" />
+        <BindingRemap Include="System.Drawing.Rectangle" Declaration="rasm_rhino_viewport_rectangle" />
+        <BindingRemap Include="System.Drawing.SizeF" Declaration="rasm_rhino_size2f" />
+        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rasm_rhino_arrow_type" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rasm_rhino_angle_format" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontWeight" Declaration="rasm_rhino_font_weight" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontStyle" Declaration="rasm_rhino_font_style" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontStretch" Declaration="rasm_rhino_font_stretch" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rasm_rhino_lighting_schema" Namespace="Rhino.Display" />
+        <BindingRemap Include="DisplayPixelFormat" Declaration="rasm_rhino_bitmap_format" Namespace="Rasm.Rhino.Display" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

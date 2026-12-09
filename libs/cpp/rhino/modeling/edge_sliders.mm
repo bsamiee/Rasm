@@ -19,15 +19,15 @@
 namespace {
 
 template <typename Geometry, typename Slider>
-struct EdgeSlider {
+struct Edge_slider {
     std::unique_ptr<const Geometry> geometry;
     std::unique_ptr<Slider> slider;
 };
 
 }
 
-struct RasmRhinoEdgeSlider {
-    std::variant<EdgeSlider<ON_Mesh, RhinoMeshEdgeSlider>, EdgeSlider<ON_SubD, RhinoSubDEdgeSlider>> held;
+struct rasm_rhino_edge_slider {
+    std::variant<Edge_slider<ON_Mesh, RhinoMeshEdgeSlider>, Edge_slider<ON_SubD, RhinoSubDEdgeSlider>> held;
 };
 
 namespace rasm::rhino::modeling {
@@ -51,44 +51,44 @@ auto has_components(const ON_SubD& subd, std::span<const std::int32_t> edges, st
 
 template <typename Slider, typename Geometry>
 auto create(const Geometry& source, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices, double minimum_edge_length)
-    -> std::expected<std::unique_ptr<RasmRhinoEdgeSlider>, Refusal> {
+    -> std::expected<std::unique_ptr<rasm_rhino_edge_slider>, Refusal> {
     auto geometry = std::make_unique<const Geometry>(source);
     if (!has_components(*geometry, edges, vertices)) {
-        return std::unexpected{Refusal::OutOfRange};
+        return std::unexpected{Refusal::out_of_range};
     }
     auto slider = std::make_unique<Slider>(*geometry, simple_array_of(edges), simple_array_of(vertices), minimum_edge_length);
     if (Geometry unmoved; !slider->Slide(unmoved, true, true, 0.0, 0.0)) {
-        return std::unexpected{Refusal::Declined};
+        return std::unexpected{Refusal::declined};
     }
-    return std::make_unique<RasmRhinoEdgeSlider>(EdgeSlider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
+    return std::make_unique<rasm_rhino_edge_slider>(Edge_slider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
 }
 
 auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices, double minimum_edge_length)
-    -> std::expected<std::unique_ptr<RasmRhinoEdgeSlider>, Refusal> {
+    -> std::expected<std::unique_ptr<rasm_rhino_edge_slider>, Refusal> {
     if ((edges.empty() && vertices.empty()) || !std::in_range<int>(edges.size()) || !std::in_range<int>(vertices.size())) {
-        return std::unexpected{Refusal::OutOfRange};
+        return std::unexpected{Refusal::out_of_range};
     }
     const ON_Mesh* const mesh = ON_Mesh::Cast(&geometry);
     const ON_SubD* const subd = ON_SubD::Cast(&geometry);
     return mesh != nullptr   ? create<RhinoMeshEdgeSlider>(*mesh, edges, vertices, minimum_edge_length)
            : subd != nullptr ? create<RhinoSubDEdgeSlider>(*subd, edges, vertices, minimum_edge_length)
-                             : std::unexpected{Refusal::Mismatched};
+                             : std::unexpected{Refusal::mismatched};
 }
 
 // --- [SLIDING]
 
-auto read_pick(const RasmRhinoEdgeSlider& slider, bool across, bool absolute, const ON_3dPoint& point) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
+auto read_pick(const rasm_rhino_edge_slider& slider, bool across, bool absolute, const ON_3dPoint& point) -> std::expected<rasm_rhino_edge_slider_pick, Refusal> {
     bool positive_direction{};
     double edge_length{};
     double offset{};
     const ON_3dPoint closest = slider.held.visit([&](const auto& edge_slider) { return edge_slider.slider->ClosestPickPoint(point, across, positive_direction, edge_length, offset); });
-    return require(closest.IsValid() && (absolute || edge_length > 0.0), Refusal::Declined).transform([&] {
-        return RasmRhinoEdgeSliderPick{.point = std::bit_cast<RasmRhinoPoint>(closest), .amount = std::copysign(absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0)};
+    return require(closest.IsValid() && (absolute || edge_length > 0.0), Refusal::declined).transform([&] {
+        return rasm_rhino_edge_slider_pick{.point = std::bit_cast<rasm_rhino_point>(closest), .amount = std::copysign(absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0)};
     });
 }
 
-auto slide_edges(RasmRhinoEdgeSlider& slider, bool across, bool absolute, double amount, double smoothness) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    return slider.held.visit([across, absolute, amount, smoothness]<typename Geometry, typename Slider>(const EdgeSlider<Geometry, Slider>& edge_slider) {
+auto slide_edges(rasm_rhino_edge_slider& slider, bool across, bool absolute, double amount, double smoothness) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    return slider.held.visit([across, absolute, amount, smoothness]<typename Geometry, typename Slider>(const Edge_slider<Geometry, Slider>& edge_slider) {
         return modify(std::make_unique<Geometry>(),
                       [&edge_slider, across, absolute, amount, smoothness](Geometry& slid) { return edge_slider.slider->Slide(slid, across, absolute, amount, smoothness); });
     });
@@ -98,25 +98,25 @@ auto slide_edges(RasmRhinoEdgeSlider& slider, bool across, bool absolute, double
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* geometry,
-                                                                  const int32_t* _Nullable edges,
-                                                                  size_t edge_count,
-                                                                  const int32_t* _Nullable vertices,
-                                                                  size_t vertex_count,
-                                                                  double minimum_edge_length,
-                                                                  RasmRhinoEdgeSlider* _Nullable* _Nonnull slider) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_create(const void* geometry,
+                                                                    const int32_t* _Nullable edges,
+                                                                    size_t edge_count,
+                                                                    const int32_t* _Nullable vertices,
+                                                                    size_t vertex_count,
+                                                                    double minimum_edge_length,
+                                                                    rasm_rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
     return status_of(build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)), *slider);
 }
 
-extern "C" void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* slider) noexcept { const std::unique_ptr<RasmRhinoEdgeSlider> adopted{slider}; }
+extern "C" void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider) noexcept { const std::unique_ptr<rasm_rhino_edge_slider> adopted{slider}; }
 
-extern "C" RasmRhinoStatus
-rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, uint8_t absolute, RasmRhinoEdgeSliderPick* pick) noexcept {
+extern "C" rasm_rhino_status
+rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, uint8_t across, uint8_t absolute, rasm_rhino_edge_slider_pick* pick) noexcept {
     return status_of(point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across != 0U, absolute != 0U)), *pick);
 }
 
-extern "C" RasmRhinoStatus
-rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
+extern "C" rasm_rhino_status
+rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
     return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), valid(amount), valid(smoothness)), *slid);
 }
 

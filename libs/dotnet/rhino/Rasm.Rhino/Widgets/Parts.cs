@@ -185,28 +185,28 @@ public abstract partial record WidgetShape {
         public bool Capped { get; init; }
     }
 
-    internal RasmRhinoShapeKind Kind =>
+    internal rasm_rhino_shape_kind Kind =>
         Switch(
-            box: static _ => RasmRhinoShapeKind.Box,
-            plane: static _ => RasmRhinoShapeKind.Plane,
-            ellipsoid: static _ => RasmRhinoShapeKind.Ellipsoid,
-            cylinder: static _ => RasmRhinoShapeKind.Cylinder);
+            box: static _ => rasm_rhino_shape_kind.box,
+            plane: static _ => rasm_rhino_shape_kind.plane,
+            ellipsoid: static _ => rasm_rhino_shape_kind.ellipsoid,
+            cylinder: static _ => rasm_rhino_shape_kind.cylinder);
 
-    internal RasmRhinoShapeFlags Flags =>
+    internal rasm_rhino_shape_flags Flags =>
         Switch(
             box: static _ => default,
-            plane: static held => (held.Forward ? RasmRhinoShapeFlags.NormalForward : default) | (held.Backward ? RasmRhinoShapeFlags.NormalBackward : default),
+            plane: static held => (held.Forward ? rasm_rhino_shape_flags.normal_forward : default) | (held.Backward ? rasm_rhino_shape_flags.normal_backward : default),
             ellipsoid: static _ => default,
-            cylinder: static held => held.Capped ? RasmRhinoShapeFlags.Capped : default);
+            cylinder: static held => held.Capped ? rasm_rhino_shape_flags.capped : default);
 }
 
 [SmartEnum]
 public sealed partial class RulerSide {
-    public static readonly RulerSide Left = new(RasmRhinoRulerFlags.Left);
-    public static readonly RulerSide Right = new(RasmRhinoRulerFlags.Right);
-    public static readonly RulerSide Both = new(RasmRhinoRulerFlags.Left | RasmRhinoRulerFlags.Right);
+    public static readonly RulerSide Left = new(rasm_rhino_ruler_flags.left);
+    public static readonly RulerSide Right = new(rasm_rhino_ruler_flags.right);
+    public static readonly RulerSide Both = new(rasm_rhino_ruler_flags.left | rasm_rhino_ruler_flags.right);
 
-    internal RasmRhinoRulerFlags Flags { get; }
+    internal rasm_rhino_ruler_flags Flags { get; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

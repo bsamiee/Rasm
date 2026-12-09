@@ -45,21 +45,21 @@ public abstract partial record DisplayImage {
     // --- [NATIVE]
 
     [SupportedOSPlatform("macos27.0")]
-    internal unsafe IO<RasmRhinoHandle> Acquire() =>
-        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<RasmRhinoHandle>>(
+    internal unsafe IO<rasm_rhino_handle> Acquire() =>
+        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<rasm_rhino_handle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
                 return NativeMethods.rasm_rhino_display_svg_image_define(session, (void*)text.ConstPointer, image);
             },
             pixels: static pixels => (session, image) => {
                 fixed (byte* bytes = pixels.Data.Span) {
-                    RasmRhinoBitmap bitmap = new() {
+                    rasm_rhino_bitmap bitmap = new() {
                         pixels = bytes,
                         length = (nuint)pixels.Data.Length,
                         width = pixels.Size.Width,
                         height = pixels.Size.Height,
                         format = pixels.Format,
-                        flags = pixels.BottomUp ? RasmRhinoBitmapFlags.BottomUp : default,
+                        flags = pixels.BottomUp ? rasm_rhino_bitmap_flags.bottom_up : default,
                     };
                     return NativeMethods.rasm_rhino_display_bitmap_image_define(session, bitmap, image);
                 }
@@ -71,7 +71,7 @@ public sealed record Frame {
 
     // --- [STATE]
 
-    internal RasmRhinoFrame Facts { get; private init; }
+    internal rasm_rhino_frame Facts { get; private init; }
 
     public Option<ViewCaptureSettings> Print { get; private init; }
 
@@ -79,14 +79,14 @@ public sealed record Frame {
 
     public unsafe Option<IMTLRenderCommandEncoder> Encoder => Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)Facts.render_encoder, owns: false));
 
-    public Option<double> ThicknessScale => Facts.flags.HasFlag(RasmRhinoFrameFlags.ThickDisplayActive) ? Facts.thickness_scale : None;
+    public Option<double> ThicknessScale => Facts.flags.HasFlag(rasm_rhino_frame_flags.thick_display_active) ? Facts.thickness_scale : None;
 
-    public bool Imprecise => Facts.flags.HasFlag(RasmRhinoFrameFlags.DisplayPrecisionErrorGreater);
+    public bool Imprecise => Facts.flags.HasFlag(rasm_rhino_frame_flags.display_precision_error_greater);
 
     // --- [READING]
 
     public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance) =>
-        from facts in Native.Call<RasmRhinoFrame>(pipeline.Viewport.Id, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
+        from facts in Native.Call<rasm_rhino_frame>(pipeline.Viewport.Id, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
         select new Frame { Facts = facts, Print = print };
 
@@ -130,7 +130,7 @@ public sealed record Frame {
     // --- [PASSES]
 
     public void Describe(MTLRenderPipelineDescriptor descriptor) {
-        RasmRhinoFrame facts = Facts;
+        rasm_rhino_frame facts = Facts;
         descriptor.ColorAttachments[0].PixelFormat = (MTLPixelFormat)facts.color_pixel_formats[0];
         descriptor.ColorAttachments[1].PixelFormat = (MTLPixelFormat)facts.color_pixel_formats[1];
         descriptor.DepthAttachmentPixelFormat = (MTLPixelFormat)facts.depth_stencil_pixel_format;
@@ -173,17 +173,17 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
     public static RenderState Lights(Seq<Light> lights) => Framed(None, lights, flags: default);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState DepthClear => Framed(None, None, RasmRhinoFramePushFlags.ClearsDepth);
+    public static RenderState DepthClear => Framed(None, None, rasm_rhino_frame_push_flags.clears_depth);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState BackBuffer => Framed(None, None, RasmRhinoFramePushFlags.SavesBackBuffer);
+    public static RenderState BackBuffer => Framed(None, None, rasm_rhino_frame_push_flags.saves_back_buffer);
 
     [SupportedOSPlatform("macos27.0")]
-    public static RenderState ColorWriteDisabled => Framed(None, None, RasmRhinoFramePushFlags.DisablesColorWrite);
+    public static RenderState ColorWriteDisabled => Framed(None, None, rasm_rhino_frame_push_flags.disables_color_write);
 
     [SupportedOSPlatform("macos27.0")]
     public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
-        Framed(None, None, RasmRhinoFramePushFlags.SavesAttributes) switch {
+        Framed(None, None, rasm_rhino_frame_push_flags.saves_attributes) switch {
             var saved => new((pipeline, draw) => saved.Draw(pipeline, framed => {
                 edit(framed.DisplayPipelineAttributes);
                 draw(framed);
@@ -219,7 +219,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         });
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, RasmRhinoFramePushFlags flags, [CallerMemberName] string member = "") =>
+    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, rasm_rhino_frame_push_flags flags, [CallerMemberName] string member = "") =>
         Ref(value: false) switch {
             var reported => new((pipeline, draw) => {
                 pipeline.Flush();
@@ -230,13 +230,13 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
                         (void*)projection.Map(static viewport => Interop.NativeNonConstPointer(viewport)).IfNone(nint.Zero),
                         (void*)(listed?.ConstPointer() ?? nint.Zero),
                         flags,
-                        (RasmRhinoPriorFrame**)held);
+                        (rasm_rhino_prior_frame**)held);
                 }).Map(static held => Some(held)), Option<nint>.None, member);
                 try {
                     draw(pipeline);
                 } finally {
                     pipeline.Flush();
-                    prior.Iter(held => Overlays.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (RasmRhinoPriorFrame*)held)), unit, member));
+                    prior.Iter(held => Overlays.Drawn(reported, Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)held)), unit, member));
                 }
             }),
         };

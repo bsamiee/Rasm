@@ -29,22 +29,22 @@ auto post(Work work) -> void {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class ProtectedRegion {
+class Protected_region {
 public:
     // --- [LIFETIME]
 
-    ProtectedRegion() noexcept {
+    Protected_region() noexcept {
         if (outermost == nullptr) {
             outermost = this;
         }
     }
 
-    ProtectedRegion(const ProtectedRegion&) = delete("ProtectedRegion protects its declaring frame");
-    ProtectedRegion(ProtectedRegion&&) = delete("ProtectedRegion protects its declaring frame");
-    auto operator=(const ProtectedRegion&) -> ProtectedRegion& = delete("ProtectedRegion protects its declaring frame");
-    auto operator=(ProtectedRegion&&) -> ProtectedRegion& = delete("ProtectedRegion protects its declaring frame");
+    Protected_region(const Protected_region&) = delete("Protected_region protects its declaring frame");
+    Protected_region(Protected_region&&) = delete("Protected_region protects its declaring frame");
+    auto operator=(const Protected_region&) -> Protected_region& = delete("Protected_region protects its declaring frame");
+    auto operator=(Protected_region&&) -> Protected_region& = delete("Protected_region protects its declaring frame");
 
-    ~ProtectedRegion() {
+    ~Protected_region() {
         if (outermost == this) {
             outermost = nullptr;
             for (std::shared_ptr<void>& object : retired_) {
@@ -72,7 +72,7 @@ public:
     }
 
 private:
-    static inline constinit thread_local ProtectedRegion* outermost = nullptr;
+    static inline constinit thread_local Protected_region* outermost = nullptr;
 
     std::vector<std::shared_ptr<void>> retired_;
 };

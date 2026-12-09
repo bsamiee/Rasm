@@ -77,11 +77,11 @@ public sealed record ConduitChannel {
         new() {
             Bind = (definition, viewports) =>
                 definition.Binding.Switch(
-                        new RasmRhinoConduit { space = definition.Space, flags = definition.Extents ? RasmRhinoConduitFlags.Extents : default },
+                        new rasm_rhino_conduit { space = definition.Space, flags = definition.Extents ? rasm_rhino_conduit_flags.extents : default },
                         everywhere: static (row, _) => row,
                         bound: static (row, bound) => row with {
                             document = bound.Document.RuntimeSerialNumber,
-                            flags = row.flags | (bound.Exclusive ? RasmRhinoConduitFlags.Exclusive : default),
+                            flags = row.flags | (bound.Exclusive ? rasm_rhino_conduit_flags.exclusive : default),
                         }) switch {
                             var row => viewports
                                 .Match(Some: ports => ports.Map(port => row with { viewport = port }), None: () => Seq(row))
@@ -92,10 +92,10 @@ public sealed record ConduitChannel {
         };
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting) =>
+    private static unsafe IO<rasm_rhino_handle> Hosted(ShownWidget shown, rasm_rhino_conduit row, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting) =>
         Native.Acquire((row.document, row.viewport), (session, handle) => {
             using SimpleArrayGeometryPointer listed = new(lighting.Map(static held => held.Lights).IfNone([]));
-            RasmRhinoConduit conduit = lighting.Map(held => row with { lights = (void*)listed.ConstPointer(), lighting = held.Scheme }).IfNone(row);
+            rasm_rhino_conduit conduit = lighting.Map(held => row with { lights = (void*)listed.ConstPointer(), lighting = held.Scheme }).IfNone(row);
             return NativeMethods.rasm_rhino_display_conduit_add(session, shown.Handle, &conduit, handle);
         });
 }

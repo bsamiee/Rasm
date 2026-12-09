@@ -11,36 +11,36 @@ RASM_RHINO_BEGIN
 
 // --- [HOST_VALUES]
 
-typedef int32_t RasmRhinoGumballMode;
+typedef int32_t rasm_rhino_gumball_mode;
 
-typedef int32_t RasmRhinoGumballScaleMode;
+typedef int32_t rasm_rhino_gumball_scale_mode;
 
 // --- [APPEARANCE]
 
-typedef enum RasmRhinoGumballControlFlags : uint32_t {
-    RasmRhinoGumballControlFlagsNone = 0U,
-    RasmRhinoGumballControlFlagsRelocate = 1U << 0U,
-    RasmRhinoGumballControlFlagsMenu = 1U << 1U,
-    RasmRhinoGumballControlFlagsTranslateX = 1U << 2U,
-    RasmRhinoGumballControlFlagsTranslateY = 1U << 3U,
-    RasmRhinoGumballControlFlagsTranslateZ = 1U << 4U,
-    RasmRhinoGumballControlFlagsTranslateXY = 1U << 5U,
-    RasmRhinoGumballControlFlagsTranslateYZ = 1U << 6U,
-    RasmRhinoGumballControlFlagsTranslateZX = 1U << 7U,
-    RasmRhinoGumballControlFlagsRotateX = 1U << 8U,
-    RasmRhinoGumballControlFlagsRotateY = 1U << 9U,
-    RasmRhinoGumballControlFlagsRotateZ = 1U << 10U,
-    RasmRhinoGumballControlFlagsScaleX = 1U << 11U,
-    RasmRhinoGumballControlFlagsScaleY = 1U << 12U,
-    RasmRhinoGumballControlFlagsScaleZ = 1U << 13U,
-    RasmRhinoGumballControlFlagsExtrudeX = 1U << 14U,
-    RasmRhinoGumballControlFlagsExtrudeY = 1U << 15U,
-    RasmRhinoGumballControlFlagsExtrudeZ = 1U << 16U,
-} RasmRhinoGumballControlFlags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_control_flags : uint32_t {
+    rasm_rhino_gumball_control_flags_none = 0U,
+    rasm_rhino_gumball_control_flags_relocate = 1U << 0U,
+    rasm_rhino_gumball_control_flags_menu = 1U << 1U,
+    rasm_rhino_gumball_control_flags_translate_x = 1U << 2U,
+    rasm_rhino_gumball_control_flags_translate_y = 1U << 3U,
+    rasm_rhino_gumball_control_flags_translate_z = 1U << 4U,
+    rasm_rhino_gumball_control_flags_translate_xy = 1U << 5U,
+    rasm_rhino_gumball_control_flags_translate_yz = 1U << 6U,
+    rasm_rhino_gumball_control_flags_translate_zx = 1U << 7U,
+    rasm_rhino_gumball_control_flags_rotate_x = 1U << 8U,
+    rasm_rhino_gumball_control_flags_rotate_y = 1U << 9U,
+    rasm_rhino_gumball_control_flags_rotate_z = 1U << 10U,
+    rasm_rhino_gumball_control_flags_scale_x = 1U << 11U,
+    rasm_rhino_gumball_control_flags_scale_y = 1U << 12U,
+    rasm_rhino_gumball_control_flags_scale_z = 1U << 13U,
+    rasm_rhino_gumball_control_flags_extrude_x = 1U << 14U,
+    rasm_rhino_gumball_control_flags_extrude_y = 1U << 15U,
+    rasm_rhino_gumball_control_flags_extrude_z = 1U << 16U,
+} rasm_rhino_gumball_control_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoGumballSizes {
+typedef struct rasm_rhino_gumball_sizes {
     int32_t radius;
     int32_t tip_length;
     int32_t tip_width;
@@ -53,44 +53,44 @@ typedef struct RasmRhinoGumballSizes {
     int32_t menu_ball_size;
     double plane_visibility_angle;
     int32_t extrude_ball_size;
-} RasmRhinoGumballSizes;
+} rasm_rhino_gumball_sizes;
 
-typedef struct RasmRhinoGumballAppearance {
-    RasmRhinoGumballSizes sizes;
-    RasmRhinoColor x_axis_color;
-    RasmRhinoColor y_axis_color;
-    RasmRhinoColor z_axis_color;
-    RasmRhinoColor menu_ball_color;
-    RasmRhinoGumballControlFlags controls;
+typedef struct rasm_rhino_gumball_appearance {
+    rasm_rhino_gumball_sizes sizes;
+    rasm_rhino_color x_axis_color;
+    rasm_rhino_color y_axis_color;
+    rasm_rhino_color z_axis_color;
+    rasm_rhino_color menu_ball_color;
+    rasm_rhino_gumball_control_flags controls;
     int32_t free_translate;
     uint32_t cut_axes;
     uint32_t extend_axes;
-} RasmRhinoGumballAppearance;
+} rasm_rhino_gumball_appearance;
 
-typedef struct RasmRhinoGumballFrame {
-    RasmRhinoPlane plane;
-    RasmRhinoVector scale_grip_distance;
-    RasmRhinoGumballScaleMode scale_mode;
-} RasmRhinoGumballFrame;
+typedef struct rasm_rhino_gumball_frame {
+    rasm_rhino_plane plane;
+    rasm_rhino_vector scale_grip_distance;
+    rasm_rhino_gumball_scale_mode scale_mode;
+} rasm_rhino_gumball_frame;
 
-typedef struct RasmRhinoGumballDrag {
-    RasmRhinoGumballFrame frame;
-    RasmRhinoXform xform;
-    RasmRhinoGumballMode mode;
+typedef struct rasm_rhino_gumball_drag {
+    rasm_rhino_gumball_frame frame;
+    rasm_rhino_xform xform;
+    rasm_rhino_gumball_mode mode;
     int32_t direction;
-} RasmRhinoGumballDrag;
+} rasm_rhino_gumball_drag;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RasmRhinoStatus
-rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* frame);
+[[gnu::nothrow]] rasm_rhino_status
+rasm_rhino_gumball_frame_read(uint32_t document, const rasm_rhino_uuid* _Nullable objects, size_t object_count, const rasm_rhino_plane* _Nullable plane, rasm_rhino_gumball_frame* frame);
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_gumball_drag(uint32_t document,
-                                                         const RasmRhinoGumballAppearance* appearance,
-                                                         const RasmRhinoUuid* _Nullable objects,
-                                                         size_t object_count,
-                                                         const RasmRhinoVector* _Nullable directions,
-                                                         size_t direction_count,
-                                                         RasmRhinoGumballDrag* drag);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_gumball_drag_run(uint32_t document,
+                                                               const rasm_rhino_gumball_appearance* appearance,
+                                                               const rasm_rhino_uuid* _Nullable objects,
+                                                               size_t object_count,
+                                                               const rasm_rhino_vector* _Nullable directions,
+                                                               size_t direction_count,
+                                                               rasm_rhino_gumball_drag* drag);
 
 RASM_RHINO_END

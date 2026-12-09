@@ -23,7 +23,7 @@ using Now = auto() noexcept -> display::Clock::time_point;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(RasmRhinoInputKindHold);
+inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino_input_kind_hold);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,15 +36,15 @@ struct Geometric {
     int face;
 };
 
-struct ConstructionPlane {};
+struct Construction_plane {};
 
-struct TargetPlane {};
+struct Target_plane {};
 
-struct VirtualPlane {
+struct Virtual_plane {
     ON_Plane plane;
 };
 
-using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, Geometric, ConstructionPlane, TargetPlane, VirtualPlane>;
+using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, Geometric, Construction_plane, Target_plane, Virtual_plane>;
 
 struct Settings {
     Constraint constraint{};
@@ -54,7 +54,7 @@ struct Settings {
     std::vector<ON_3dPoint> snap_points{};
     std::vector<ON_3dPoint> construction_points{};
     std::vector<CRhinoObjRef> previews{};
-    RasmRhinoDragFlags flags{};
+    rasm_rhino_drag_flags flags{};
     int elevator{};
 };
 
@@ -89,9 +89,9 @@ struct Event {
     ON_3dPoint point{ON_3dPoint::Origin};
     std::span<const std::uint16_t> text{};
     std::optional<void*&> replacement{};
-    RasmRhinoObject object{};
+    rasm_rhino_object object{};
     std::uint32_t edit{};
-    RasmRhinoDisplayEventKind kind;
+    rasm_rhino_display_event_kind kind;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -182,9 +182,9 @@ public:
     virtual auto prompt() const -> ON_wString = 0;
 };
 
-class DefinedDrag final : public CRhinoGetXform {
+class Defined_drag final : public CRhinoGetXform {
 public:
-    explicit DefinedDrag(Subject& subject);
+    explicit Defined_drag(Subject& subject);
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
@@ -196,7 +196,7 @@ public:
 
 private:
     Subject& subject_;
-    std::expected<Pointer, Refusal> pointer_{std::unexpect, Refusal::Missing};
+    std::expected<Pointer, Refusal> pointer_{std::unexpect, Refusal::missing};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

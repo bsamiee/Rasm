@@ -29,56 +29,56 @@ namespace rasm::rhino::display {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Depth : std::uint8_t {
-    Every,
-    Tested,
-    Front,
+    every,
+    tested,
+    front,
 };
 
 enum class Source : std::uint8_t {
-    Current,
-    Initial,
+    current,
+    initial,
 };
 
-enum class ParseError : std::uint8_t {
-    Invalid,
-    DivideByZero,
-    Overflow,
+enum class Parse_error : std::uint8_t {
+    invalid,
+    divide_by_zero,
+    overflow,
 };
 
-using HostQuery = auto (Host::*)(const CRhinoViewport&) const -> bool;
+using Host_query = auto (Host::*)(const CRhinoViewport&) const -> bool;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr std::uint32_t plane_components = 9U;
 
 inline constexpr Correspondence point_styles{
-    Row{.encoded = RasmRhinoPointStyle{0}, .decoded = RPS_SQUARE},
-    Row{.encoded = RasmRhinoPointStyle{1}, .decoded = RPS_CONTROL_POINT},
-    Row{.encoded = RasmRhinoPointStyle{2}, .decoded = RPS_ACTIVE_POINT},
-    Row{.encoded = RasmRhinoPointStyle{3}, .decoded = RPS_X},
-    Row{.encoded = RasmRhinoPointStyle{4}, .decoded = RPS_CIRCLE},
-    Row{.encoded = RasmRhinoPointStyle{5}, .decoded = RPS_ROUND_CONTROL_POINT},
-    Row{.encoded = RasmRhinoPointStyle{6}, .decoded = RPS_ROUND_ACTIVE_POINT},
-    Row{.encoded = RasmRhinoPointStyle{7}, .decoded = RPS_TRIANGLE},
-    Row{.encoded = RasmRhinoPointStyle{8}, .decoded = RPS_HEART},
-    Row{.encoded = RasmRhinoPointStyle{9}, .decoded = RPS_CHEVRON},
-    Row{.encoded = RasmRhinoPointStyle{10}, .decoded = RPS_CLOVER},
-    Row{.encoded = RasmRhinoPointStyle{11}, .decoded = RPS_TAG},
-    Row{.encoded = RasmRhinoPointStyle{12}, .decoded = RPS_ASTERISK},
-    Row{.encoded = RasmRhinoPointStyle{13}, .decoded = RPS_PIN},
-    Row{.encoded = RasmRhinoPointStyle{14}, .decoded = RPS_ARROW_TAIL_OFF_POINT},
-    Row{.encoded = RasmRhinoPointStyle{15}, .decoded = RPS_ARROW_TIP_OFF_POINT},
-    Row{.encoded = RasmRhinoPointStyle{16}, .decoded = RPS_DIAMOND},
-    Row{.encoded = RasmRhinoPointStyle{17}, .decoded = RPS_DIAMOND_CONTROL_POINT},
-    Row{.encoded = RasmRhinoPointStyle{50}, .decoded = RPS_VARIABLE_DOT},
-    Row{.encoded = RasmRhinoPointStyle{51}, .decoded = RPS_ROUND_DOT},
-    Row{.encoded = RasmRhinoPointStyle{1000}, .decoded = RPS_SQUARE},
+    Row{.encoded = rasm_rhino_point_style{0}, .decoded = RPS_SQUARE},
+    Row{.encoded = rasm_rhino_point_style{1}, .decoded = RPS_CONTROL_POINT},
+    Row{.encoded = rasm_rhino_point_style{2}, .decoded = RPS_ACTIVE_POINT},
+    Row{.encoded = rasm_rhino_point_style{3}, .decoded = RPS_X},
+    Row{.encoded = rasm_rhino_point_style{4}, .decoded = RPS_CIRCLE},
+    Row{.encoded = rasm_rhino_point_style{5}, .decoded = RPS_ROUND_CONTROL_POINT},
+    Row{.encoded = rasm_rhino_point_style{6}, .decoded = RPS_ROUND_ACTIVE_POINT},
+    Row{.encoded = rasm_rhino_point_style{7}, .decoded = RPS_TRIANGLE},
+    Row{.encoded = rasm_rhino_point_style{8}, .decoded = RPS_HEART},
+    Row{.encoded = rasm_rhino_point_style{9}, .decoded = RPS_CHEVRON},
+    Row{.encoded = rasm_rhino_point_style{10}, .decoded = RPS_CLOVER},
+    Row{.encoded = rasm_rhino_point_style{11}, .decoded = RPS_TAG},
+    Row{.encoded = rasm_rhino_point_style{12}, .decoded = RPS_ASTERISK},
+    Row{.encoded = rasm_rhino_point_style{13}, .decoded = RPS_PIN},
+    Row{.encoded = rasm_rhino_point_style{14}, .decoded = RPS_ARROW_TAIL_OFF_POINT},
+    Row{.encoded = rasm_rhino_point_style{15}, .decoded = RPS_ARROW_TIP_OFF_POINT},
+    Row{.encoded = rasm_rhino_point_style{16}, .decoded = RPS_DIAMOND},
+    Row{.encoded = rasm_rhino_point_style{17}, .decoded = RPS_DIAMOND_CONTROL_POINT},
+    Row{.encoded = rasm_rhino_point_style{50}, .decoded = RPS_VARIABLE_DOT},
+    Row{.encoded = rasm_rhino_point_style{51}, .decoded = RPS_ROUND_DOT},
+    Row{.encoded = rasm_rhino_point_style{1000}, .decoded = RPS_SQUARE},
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Look {
-    std::reference_wrapper<const RasmRhinoStyle> row;
+    std::reference_wrapper<const rasm_rhino_style> row;
     ON_Color fill;
     ON_Color stroke;
     ON_Color ink;
@@ -120,7 +120,7 @@ class Reader {
 public:
     // --- [LIFETIME]
 
-    Reader(const List& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::Current) noexcept
+    Reader(const List& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::current) noexcept
         : list_{list}, evaluation_{evaluation}, part_{part}, source_{source} {}
 
     auto at(Source source) const noexcept -> Reader { return {list_, evaluation_, part_, source}; }
@@ -140,13 +140,13 @@ public:
 
     auto rows() const noexcept -> const Rows& { return list().rows; }
 
-    auto row() const noexcept -> const RasmRhinoPart& { return rows().parts[part_]; }
+    auto row() const noexcept -> const rasm_rhino_part& { return rows().parts[part_]; }
 
     auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
 
     auto placement() const noexcept -> const Placement& { return evaluation().placements[part_]; }
 
-    auto cache(std::uint32_t primitive) const noexcept -> PrimitiveCache& { return (source_ == Source::Initial ? evaluation().ghosted : evaluation().built)[primitive]; }
+    auto cache(std::uint32_t primitive) const noexcept -> Primitive_cache& { return (source_ == Source::initial ? evaluation().ghosted : evaluation().built)[primitive]; }
 
     auto part() const noexcept -> std::uint32_t { return part_; }
 
@@ -156,7 +156,7 @@ public:
 struct Selection {
     std::optional<ON_4iRect> port{};
     std::optional<std::uint32_t> inputs{};
-    std::optional<RasmRhinoRange> parts{};
+    std::optional<rasm_rhino_range> parts{};
     Depth depth{};
     bool responsive{};
 };
@@ -168,7 +168,7 @@ struct Hit {
     std::uint32_t part;
 };
 
-struct ListAccess {
+struct List_access {
     std::shared_ptr<State> state;
     std::shared_ptr<List> list;
 };
@@ -202,31 +202,31 @@ inline auto value_at(ON_Interval range, bool logarithmic, double fraction) -> st
 
 // --- [ROWS]
 
-constexpr auto holds(std::size_t size, RasmRhinoRange range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
+constexpr auto holds(std::size_t size, rasm_rhino_range range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
 
-constexpr auto contains(RasmRhinoRange range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
+constexpr auto contains(rasm_rhino_range range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
 
-constexpr auto indices_of(RasmRhinoRange range) noexcept { return std::views::iota(range.first, range.first + range.count); }
+constexpr auto indices_of(rasm_rhino_range range) noexcept { return std::views::iota(range.first, range.first + range.count); }
 
 constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { return std::views::indices(static_cast<std::uint32_t>(std::ranges::size(rows))); }
 
 template <std::ranges::contiguous_range Pool>
-constexpr auto slice(Pool& pool [[clang::lifetimebound]], RasmRhinoRange range) noexcept [[clang::nonallocating]] {
+constexpr auto slice(Pool& pool [[clang::lifetimebound]], rasm_rhino_range range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
 }
 
-inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, RasmRhinoComponentFlagsLocked); }
+inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rasm_rhino_component_flags_locked); }
 
 inline auto written_by(const List& list [[clang::lifetimebound]]) -> std::span<const std::uint32_t> {
     const std::optional<std::uint32_t> held = list.interaction.held();
     return held ? std::span<const std::uint32_t>{list.rows.facts[*held].writes} : std::span<const std::uint32_t>{};
 }
 
-inline auto frame_of(const RasmRhinoPlane& plane) -> ON_Plane {
+inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {
     return ON_Plane{std::bit_cast<ON_3dPoint>(plane.origin), std::bit_cast<ON_3dVector>(plane.xaxis), std::bit_cast<ON_3dVector>(plane.yaxis)};
 }
 
-constexpr auto moves_plane(const RasmRhinoMotion& motion) noexcept -> bool { return motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= plane_components; }
+constexpr auto moves_plane(const rasm_rhino_motion& motion) noexcept -> bool { return motion.kind != rasm_rhino_motion_kind_along && motion.components.count >= plane_components; }
 
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
@@ -237,15 +237,15 @@ template <std::derived_from<ON_Geometry> Derived>
 auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return geometry.visit(Overloaded{
         [](const std::shared_ptr<const Derived>& held) { return std::expected<std::reference_wrapper<const Derived>, Refusal>{*held}; },
-        [](const auto&) -> std::expected<std::reference_wrapper<const Derived>, Refusal> { return std::unexpected{Refusal::Mismatched}; },
+        [](const auto&) -> std::expected<std::reference_wrapper<const Derived>, Refusal> { return std::unexpected{Refusal::mismatched}; },
     });
 }
 
 // --- [TEXT]
 
-constexpr auto key_of(RasmRhinoRange range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
+constexpr auto key_of(rasm_rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
-inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange range) -> const ON_wString& {
+inline auto text_of(const Rows& rows [[clang::lifetimebound]], rasm_rhino_range range) -> const ON_wString& {
     const auto found = rows.strings.find(key_of(range));
     if (found == rows.strings.end()) {
         verbose_abort("text range missing from the interned strings");
@@ -262,26 +262,26 @@ inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
 
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
 
-inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
+inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const rasm_rhino_style& {
     const Rows& rows = reader.rows();
-    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, RasmRhinoPresenceFlagsDark) || rows.alternate == 0U ? style : style + rows.alternate];
+    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_dark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
 
 // --- [HOSTS]
 
-inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandle list) {
+inline auto hosts_of(const State& state [[clang::lifetimebound]], rasm_rhino_handle list) {
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.value.get()->list() == list; });
 }
 
-inline auto hosted(const State& state, RasmRhinoHandle list, const CRhinoViewport& viewport, HostQuery query) -> bool {
+inline auto hosted(const State& state, rasm_rhino_handle list, const CRhinoViewport& viewport, Host_query query) -> bool {
     return std::ranges::any_of(hosts_of(state, list), [&viewport, query](const auto host) { return std::invoke(query, *host.value.get(), viewport); });
 }
 
 auto redraw(const Host& host) -> void;
 
-template <std::invocable<RasmRhinoHandle> Make>
-auto add_host(State& state, Make make) -> std::expected<RasmRhinoHandle, Refusal> {
-    return state.hosts.add([&make](RasmRhinoHandle handle) {
+template <std::invocable<rasm_rhino_handle> Make>
+auto add_host(State& state, Make make) -> std::expected<rasm_rhino_handle, Refusal> {
+    return state.hosts.add([&make](rasm_rhino_handle handle) {
         return std::expected<std::unique_ptr<Host>, Refusal>{std::invoke(std::move(make), handle)}.transform([](std::unique_ptr<Host>&& host) {
             redraw(*host);
             return std::move(host);
@@ -291,31 +291,31 @@ auto add_host(State& state, Make make) -> std::expected<RasmRhinoHandle, Refusal
 
 // --- [LISTS]
 
-auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+auto decode(const Pool<Image>& images, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto define(List& list, Rows rows) -> void;
 
-auto transition_of(const RasmRhinoTransition& transition) -> std::expected<RasmRhinoTransition, Refusal>;
+auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, Refusal>;
 
-auto same(const Rows& rows, const RasmRhinoMotion& left, const RasmRhinoMotion& right) -> bool;
+auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool;
 
-auto access_of(const std::weak_ptr<State>& display, RasmRhinoHandle list) -> std::optional<ListAccess>;
+auto access_of(const std::weak_ptr<State>& display, rasm_rhino_handle list) -> std::optional<List_access>;
 
 // --- [PARTS]
 
-auto evaluate(const Reader& reader, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double;
+auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
-auto place_of(const Reader& reader, const RasmRhinoPlace& place) -> ON_3dPoint;
+auto place_of(const Reader& reader, const rasm_rhino_place& place) -> ON_3dPoint;
 
-auto frame_at(const Reader& reader, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin) -> ON_Plane;
+auto frame_at(const Reader& reader, const rasm_rhino_plane& axes, const rasm_rhino_place& origin) -> ON_Plane;
 
-auto motion_value_of(const Reader& reader, const RasmRhinoMotion& motion, std::size_t index, double value) -> double;
+auto motion_value_of(const Reader& reader, const rasm_rhino_motion& motion, std::size_t index, double value) -> double;
 
-auto motion_of(const Reader& reader, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
+auto motion_of(const Reader& reader, const rasm_rhino_motion& motion, std::span<const double> values) -> ON_Xform;
 
 auto framing_of(const Reader& reader) -> ON_Xform;
 
-auto color_at(const Reader& reader, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color;
+auto color_at(const Reader& reader, rasm_rhino_range components, rasm_rhino_color color) -> ON_Color;
 
 auto evaluation_of(List& list [[clang::lifetimebound]], const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
 
@@ -323,9 +323,9 @@ auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Eva
 
 auto look_of(const Reader& reader, Clock::time_point now) -> Look;
 
-auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style, RasmRhinoStyleState state) -> Look;
+auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style, rasm_rhino_style_state state) -> Look;
 
-auto ease(List& list, std::uint32_t first, std::span<const double> values, const RasmRhinoTransition& transition, Clock::time_point now) -> std::expected<void, Refusal>;
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 
@@ -337,7 +337,7 @@ auto restore(List& list) noexcept -> void;
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
 
-auto mark(List& list, std::uint32_t part, MarkState marked) noexcept -> void;
+auto mark(List& list, std::uint32_t part, Mark_state marked) noexcept -> void;
 
 auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
@@ -355,9 +355,9 @@ auto redraw(const List& list) -> void;
 
 // --- [PRIMITIVES]
 
-auto places_of(const Reader& reader, RasmRhinoRange places) -> ON_3dPointArray;
+auto places_of(const Reader& reader, rasm_rhino_range places) -> ON_3dPointArray;
 
-auto curve_of(const Reader& reader, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve>;
+auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void;
 
@@ -373,9 +373,9 @@ auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& obj
 
 // --- [RULERS]
 
-auto sample(const Reader& reader, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
+auto sample(const Reader& reader, const rasm_rhino_rail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
 
-auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
+auto ruler_curve_of(const Reader& reader, const rasm_rhino_ruler& ruler) -> std::unique_ptr<ON_Curve>;
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
@@ -385,19 +385,19 @@ auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, 
 
 auto formatting_of(std::optional<const CRhinoDoc&> document) -> ON_SHA1_Hash;
 
-auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto format(const List& list, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto parse(const List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, ParseError>;
+auto parse(const List& list, const rasm_rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error>;
 
-auto typed_value(const RasmRhinoFormat& format, double number) -> double;
+auto typed_value(const rasm_rhino_format& format, double number) -> double;
 
-auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto tick_label_of(const List& list, const rasm_rhino_graduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto readout_text_of(const Reader& reader, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 // --- [SCREEN]
 
-auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run;
+auto measure(ON_wString text, const ON_Font& font, double height, double tracking, rasm_rhino_style_flags flags) -> Run;
 
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 
@@ -413,7 +413,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
 
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void;
 
-auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor;
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor;
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void;
 

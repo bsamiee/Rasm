@@ -8,17 +8,17 @@ RASM_RHINO_BEGIN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoOverlay {
+typedef struct rasm_rhino_overlay {
     double commit_delay;
-    RasmRhinoUuid viewport;
-    RasmRhinoUuid owner;
+    rasm_rhino_uuid viewport;
+    rasm_rhino_uuid owner;
     uint32_t document;
-} RasmRhinoOverlay;
+} rasm_rhino_overlay;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoOverlay* overlay, RasmRhinoHandle* host);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_ui_object_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_overlay* overlay, rasm_rhino_handle* host);
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session, uint32_t document);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_ui_object_focus(rasm_rhino_session* session, uint32_t document);
 
 RASM_RHINO_END

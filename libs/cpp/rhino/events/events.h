@@ -9,98 +9,98 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmRhinoEventKind : uint32_t {
-    RasmRhinoEventKindUpdateObjectMesh,
-    RasmRhinoEventKindDeleteLayerCheck,
-    RasmRhinoEventKindAliasTable,
-    RasmRhinoEventKindObjectReplaced,
-    RasmRhinoEventKindChangeObjectSelectState,
-    RasmRhinoEventKindDisplayModeSettingsChanged,
-    RasmRhinoEventKindBeforePostReadViewUpdate,
-    RasmRhinoEventKindModelessUserInterfaceDocChanged,
-    RasmRhinoEventKindTargetDocChanged,
-    RasmRhinoEventKindUiFileOpen,
-    RasmRhinoEventKindUiFileClosed,
-    RasmRhinoEventKindUiFileMacroNew,
-    RasmRhinoEventKindUiFileMacroDelete,
-    RasmRhinoEventKindUiFileMacroModified,
-    RasmRhinoEventKindLazyTimer,
-    RasmRhinoEventKindRenderingSettingsChanged,
-    RasmRhinoEventKindDisplayUpdateBegin,
-    RasmRhinoEventKindDisplayUpdateEnded,
-    RasmRhinoEventKindUserDataTransformed,
-    RasmRhinoEventKindContentRenaming,
-    RasmRhinoEventKindContentNotesChanging,
-    RasmRhinoEventKindContentNotesChanged,
-    RasmRhinoEventKindContentTagsChanging,
-    RasmRhinoEventKindContentTagsChanged,
-    RasmRhinoEventKindContentSelection,
-    RasmRhinoEventKindContentAutoDeletion,
-    RasmRhinoEventKindContentAddedByUser,
-    RasmRhinoEventKindContentFilterChanged,
-    RasmRhinoEventKindContentBlossomBegin,
-    RasmRhinoEventKindContentBlossomEnd,
-    RasmRhinoEventKindContentGroupIdChanged,
-    RasmRhinoEventKindFactoryAdded,
-    RasmRhinoEventKindAllFactoriesAdded,
-    RasmRhinoEventKindFactoryDeleting,
-    RasmRhinoEventKindFactoryDeleted,
-    RasmRhinoEventKindRhinoSettingsChanged,
-    RasmRhinoEventKindRenderingFinished,
-    RasmRhinoEventKindRenderEngineStateChanged,
-    RasmRhinoEventKindCustomRenderMeshesChanged,
-    RasmRhinoEventKindDecalChanged,
-    RasmRhinoEventKindAsynchronousBakingCompleted,
-    RasmRhinoEventKindPostEffectParamChanged,
-    RasmRhinoEventKindRenderWindowChannel,
-    RasmRhinoEventKindRenderWindowSessionState,
-    RasmRhinoEventKindRenderWindowPostEffectProgress,
-    RasmRhinoEventKindRenderWindowHistogram,
-    RasmRhinoEventKindRenderWindowPostEffectOnOff,
-} RasmRhinoEventKind;
+typedef enum rasm_rhino_event_kind : uint32_t {
+    rasm_rhino_event_kind_update_object_mesh,
+    rasm_rhino_event_kind_delete_layer_check,
+    rasm_rhino_event_kind_alias_table,
+    rasm_rhino_event_kind_object_replaced,
+    rasm_rhino_event_kind_change_object_select_state,
+    rasm_rhino_event_kind_display_mode_settings_changed,
+    rasm_rhino_event_kind_before_post_read_view_update,
+    rasm_rhino_event_kind_modeless_user_interface_doc_changed,
+    rasm_rhino_event_kind_target_doc_changed,
+    rasm_rhino_event_kind_ui_file_open,
+    rasm_rhino_event_kind_ui_file_closed,
+    rasm_rhino_event_kind_ui_file_macro_new,
+    rasm_rhino_event_kind_ui_file_macro_delete,
+    rasm_rhino_event_kind_ui_file_macro_modified,
+    rasm_rhino_event_kind_lazy_timer,
+    rasm_rhino_event_kind_rendering_settings_changed,
+    rasm_rhino_event_kind_display_update_begin,
+    rasm_rhino_event_kind_display_update_ended,
+    rasm_rhino_event_kind_user_data_transformed,
+    rasm_rhino_event_kind_content_renaming,
+    rasm_rhino_event_kind_content_notes_changing,
+    rasm_rhino_event_kind_content_notes_changed,
+    rasm_rhino_event_kind_content_tags_changing,
+    rasm_rhino_event_kind_content_tags_changed,
+    rasm_rhino_event_kind_content_selection,
+    rasm_rhino_event_kind_content_auto_deletion,
+    rasm_rhino_event_kind_content_added_by_user,
+    rasm_rhino_event_kind_content_filter_changed,
+    rasm_rhino_event_kind_content_blossom_begin,
+    rasm_rhino_event_kind_content_blossom_end,
+    rasm_rhino_event_kind_content_group_id_changed,
+    rasm_rhino_event_kind_factory_added,
+    rasm_rhino_event_kind_all_factories_added,
+    rasm_rhino_event_kind_factory_deleting,
+    rasm_rhino_event_kind_factory_deleted,
+    rasm_rhino_event_kind_rhino_settings_changed,
+    rasm_rhino_event_kind_rendering_finished,
+    rasm_rhino_event_kind_render_engine_state_changed,
+    rasm_rhino_event_kind_custom_render_meshes_changed,
+    rasm_rhino_event_kind_decal_changed,
+    rasm_rhino_event_kind_asynchronous_baking_completed,
+    rasm_rhino_event_kind_post_effect_param_changed,
+    rasm_rhino_event_kind_render_window_channel,
+    rasm_rhino_event_kind_render_window_session_state,
+    rasm_rhino_event_kind_render_window_post_effect_progress,
+    rasm_rhino_event_kind_render_window_histogram,
+    rasm_rhino_event_kind_render_window_post_effect_on_off,
+} rasm_rhino_event_kind;
 
-typedef enum RasmRhinoHeadlessFlags : uint32_t {
-    RasmRhinoHeadlessFlagsNone = 0U,
-    RasmRhinoHeadlessFlagsDocuments = 1U << 0U,
-    RasmRhinoHeadlessFlagsApplication = 1U << 1U,
-} RasmRhinoHeadlessFlags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_headless_flags : uint32_t {
+    rasm_rhino_headless_flags_none = 0U,
+    rasm_rhino_headless_flags_documents = 1U << 0U,
+    rasm_rhino_headless_flags_application = 1U << 1U,
+} rasm_rhino_headless_flags;
 
-typedef enum RasmRhinoAliasEvent : uint32_t {
-    RasmRhinoAliasEventAdded,
-    RasmRhinoAliasEventDeleted,
-    RasmRhinoAliasEventUndeleted,
-    RasmRhinoAliasEventModified,
-    RasmRhinoAliasEventSorted,
-    RasmRhinoAliasEventCurrent,
-} RasmRhinoAliasEvent;
+typedef enum rasm_rhino_alias_event : uint32_t {
+    rasm_rhino_alias_event_added,
+    rasm_rhino_alias_event_deleted,
+    rasm_rhino_alias_event_undeleted,
+    rasm_rhino_alias_event_modified,
+    rasm_rhino_alias_event_sorted,
+    rasm_rhino_alias_event_current,
+} rasm_rhino_alias_event;
 
-typedef enum RasmRhinoRenderingInfo : uint32_t {
-    RasmRhinoRenderingInfoDithering,
-    RasmRhinoRenderingInfoCustomReflectiveEnvironment,
-    RasmRhinoRenderingInfoRhinoSettings,
-    RasmRhinoRenderingInfoBackgroundEnvironment,
-    RasmRhinoRenderingInfoCustomSkylightEnvironment,
-    RasmRhinoRenderingInfoGammaLinearWorkflow,
-    RasmRhinoRenderingInfoPostEffects,
-} RasmRhinoRenderingInfo;
+typedef enum rasm_rhino_rendering_info : uint32_t {
+    rasm_rhino_rendering_info_dithering,
+    rasm_rhino_rendering_info_custom_reflective_environment,
+    rasm_rhino_rendering_info_rhino_settings,
+    rasm_rhino_rendering_info_background_environment,
+    rasm_rhino_rendering_info_custom_skylight_environment,
+    rasm_rhino_rendering_info_gamma_linear_workflow,
+    rasm_rhino_rendering_info_post_effects,
+} rasm_rhino_rendering_info;
 
-typedef enum RasmRhinoRenderMeshChange : uint32_t {
-    RasmRhinoRenderMeshChangeSingleObject,
-    RasmRhinoRenderMeshChangeWholeDocument,
-    RasmRhinoRenderMeshChangeDocumentRenderMeshes,
-} RasmRhinoRenderMeshChange;
+typedef enum rasm_rhino_render_mesh_change : uint32_t {
+    rasm_rhino_render_mesh_change_single_object,
+    rasm_rhino_render_mesh_change_whole_document,
+    rasm_rhino_render_mesh_change_document_render_meshes,
+} rasm_rhino_render_mesh_change;
 
-typedef enum RasmRhinoContentKind : uint32_t {
-    RasmRhinoContentKindUnset,
-    RasmRhinoContentKindMaterial,
-    RasmRhinoContentKindEnvironment,
-    RasmRhinoContentKindTexture,
-} RasmRhinoContentKind;
+typedef enum rasm_rhino_content_kind : uint32_t {
+    rasm_rhino_content_kind_unset,
+    rasm_rhino_content_kind_material,
+    rasm_rhino_content_kind_environment,
+    rasm_rhino_content_kind_texture,
+} rasm_rhino_content_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoEvent {
-    const RasmRhinoUuid* _Nullable ids;
+typedef struct rasm_rhino_event {
+    const rasm_rhino_uuid* _Nullable ids;
     const uint32_t* _Nullable numbers;
     const uint16_t* _Nullable text;
     int32_t* _Nullable layers;
@@ -109,24 +109,24 @@ typedef struct RasmRhinoEvent {
     size_t text_count;
     size_t layer_count;
     size_t split;
-    RasmRhinoUuid id;
+    rasm_rhino_uuid id;
     uint32_t document;
     uint32_t serial;
     uint32_t value;
     uint32_t previous;
     int32_t index;
     uint8_t flag;
-} RasmRhinoEvent;
+} rasm_rhino_event;
 
-typedef struct RasmRhinoEventWatcherCallbacks {
-    RasmRhinoStatus (*on)(void* context, const RasmRhinoEvent* event);
+typedef struct rasm_rhino_event_watcher_callbacks {
+    rasm_rhino_status (*on)(void* context, const rasm_rhino_event* event);
     void (*released)(void* context);
     void* context;
-} RasmRhinoEventWatcherCallbacks;
+} rasm_rhino_event_watcher_callbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RasmRhinoStatus rasm_rhino_events_watcher_register(
-    RasmRhinoSession* session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* handle);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_events_watcher_register(
+    rasm_rhino_session* session, rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, rasm_rhino_uuid subject, rasm_rhino_event_watcher_callbacks callbacks, rasm_rhino_handle* handle);
 
 RASM_RHINO_END

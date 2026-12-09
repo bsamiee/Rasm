@@ -11,16 +11,16 @@ namespace rasm::rhino::input {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DefinedPickFilter;
+class Defined_pick_filter;
 
 struct Retirement {
-    auto operator()(DefinedPickFilter* filter) const noexcept -> void;
+    auto operator()(Defined_pick_filter* filter) const noexcept -> void;
 };
 
 struct State {
-    auto release(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> { return pick_filters.remove(handle); }
+    auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> { return pick_filters.remove(handle); }
 
-    Pool<std::unique_ptr<DefinedPickFilter, Retirement>> pick_filters;
+    Pool<std::unique_ptr<Defined_pick_filter, Retirement>> pick_filters;
 };
 
 }

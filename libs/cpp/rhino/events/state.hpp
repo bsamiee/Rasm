@@ -29,9 +29,9 @@ public:
 
     ~State();
 
-    auto watch(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal>;
+    auto watch(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, const ON_UUID& subject, rasm_rhino_event_watcher_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal>;
 
-    auto release(RasmRhinoHandle handle) -> std::expected<void, Refusal>;
+    auto release(rasm_rhino_handle handle) -> std::expected<void, Refusal>;
 
 private:
     static inline constinit std::vector<std::unique_ptr<Watcher>>* watchers = nullptr;

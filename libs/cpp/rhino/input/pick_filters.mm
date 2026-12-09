@@ -19,26 +19,26 @@ namespace rasm::rhino::input {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-static_assert(std::same_as<std::underlying_type_t<decltype(CRhinoPickContext::m_pick_style)>, RasmRhinoPickStyle>
-              && std::same_as<std::underlying_type_t<decltype(CRhinoPickContext::m_pick_mode)>, RasmRhinoPickMode> && std::same_as<std::underlying_type_t<ON::object_type>, RasmRhinoObjectType>);
+static_assert(std::same_as<std::underlying_type_t<decltype(CRhinoPickContext::m_pick_style)>, rasm_rhino_pick_style>
+              && std::same_as<std::underlying_type_t<decltype(CRhinoPickContext::m_pick_mode)>, rasm_rhino_pick_mode> && std::same_as<std::underlying_type_t<ON::object_type>, rasm_rhino_object_type>);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DefinedPickFilter final : public CRhinoPickFilter {
+class Defined_pick_filter final : public CRhinoPickFilter {
 public:
     // --- [LIFETIME]
 
-    explicit DefinedPickFilter(RasmRhinoPickFilterCallbacks callbacks)
+    explicit Defined_pick_filter(rasm_rhino_pick_filter_callbacks callbacks)
         : registration_{std::in_place, callbacks} {
         Register();
     }
 
-    DefinedPickFilter(const DefinedPickFilter&) = delete("Rhino's pick filter list holds the address Register gave it");
-    DefinedPickFilter(DefinedPickFilter&&) = delete("Rhino's pick filter list holds the address Register gave it");
-    auto operator=(const DefinedPickFilter&) -> DefinedPickFilter& = delete("Rhino's pick filter list holds the address Register gave it");
-    auto operator=(DefinedPickFilter&&) -> DefinedPickFilter& = delete("Rhino's pick filter list holds the address Register gave it");
+    Defined_pick_filter(const Defined_pick_filter&) = delete("Rhino's pick filter list holds the address Register gave it");
+    Defined_pick_filter(Defined_pick_filter&&) = delete("Rhino's pick filter list holds the address Register gave it");
+    auto operator=(const Defined_pick_filter&) -> Defined_pick_filter& = delete("Rhino's pick filter list holds the address Register gave it");
+    auto operator=(Defined_pick_filter&&) -> Defined_pick_filter& = delete("Rhino's pick filter list holds the address Register gave it");
 
-    ~DefinedPickFilter() override;
+    ~Defined_pick_filter() override;
 
     friend struct Retirement;
 
@@ -49,36 +49,37 @@ public:
         std::uint32_t accepted{};
         const bool answered = registration_ && object != nullptr
                               && registration_
-                                     ->ask(RasmRhinoPickFilterEvent{
+                                     ->ask(rasm_rhino_pick_filter_event{
                                          .accepted = &accepted,
                                          .object = object->RuntimeSerialNumber(),
                                          .object_type = std::to_underlying(object->ObjectType()),
                                          .view = CRhinoView::RuntimeSerialNumber(context.m_view),
                                          .style = std::to_underlying(context.m_pick_style),
                                          .mode = std::to_underlying(context.m_pick_mode),
-                                         .flags = (context.m_bSubSelect ? RasmRhinoPickFlagsSubObjectSelection : RasmRhinoPickFlagsNone)
-                                                  | (context.m_bPickGroups ? RasmRhinoPickFlagsPickGroups : RasmRhinoPickFlagsNone),
+                                         .flags = (context.m_bSubSelect ? rasm_rhino_pick_flags_sub_object_selection : rasm_rhino_pick_flags_none)
+                                                  | (context.m_bPickGroups ? rasm_rhino_pick_flags_pick_groups : rasm_rhino_pick_flags_none),
                                      })
                                      .has_value();
         return answered && registration_ ? accepted != 0U : CRhinoPickFilter::IsAcceptableCandidate(context, object, ignore_selection_state, ignore_layer_locking, ignore_layer_visibility);
     }
 
 private:
-    std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration_;
+    std::optional<Registration<rasm_rhino_pick_filter_callbacks>> registration_;
 };
 
-DefinedPickFilter::~DefinedPickFilter() = default;
+Defined_pick_filter::~Defined_pick_filter() = default;
 
-auto Retirement::operator()(DefinedPickFilter* filter) const noexcept -> void {
+auto Retirement::operator()(Defined_pick_filter* filter) const noexcept -> void {
     filter->registration_.reset();
-    ProtectedRegion::retire(std::unique_ptr<DefinedPickFilter>{filter});
+    Protected_region::retire(std::unique_ptr<Defined_pick_filter>{filter});
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_input_pick_filter_register(rasm_rhino_session* session, rasm_rhino_pick_filter_callbacks callbacks, rasm_rhino_handle* filter) noexcept {
     return status_of(
-        session->input->pick_filters.add([callbacks](RasmRhinoHandle) { return std::unique_ptr<DefinedPickFilter, Retirement>{std::make_unique<DefinedPickFilter>(callbacks).release()}; }), *filter);
+        session->input->pick_filters.add([callbacks](rasm_rhino_handle) { return std::unique_ptr<Defined_pick_filter, Retirement>{std::make_unique<Defined_pick_filter>(callbacks).release()}; }),
+        *filter);
 }
 
 }

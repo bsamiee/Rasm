@@ -18,7 +18,7 @@ concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Ca
 
 template <typename Callbacks, typename Event>
 concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks, const Event& event) {
-    { callbacks.on(callbacks.context, &event) } -> std::same_as<RasmRhinoStatus>;
+    { callbacks.on(callbacks.context, &event) } -> std::same_as<rasm_rhino_status>;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -32,14 +32,14 @@ public:
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto ask(const Event& event) const -> std::expected<void, Refusal> {
-        const ProtectedRegion region;
+        const Protected_region region;
         return outcome_of(callbacks_.on(std::shared_ptr{context_}.get(), &event));
     }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto notify(const Event& event) const -> void {
-        const ProtectedRegion region;
+        const Protected_region region;
         callbacks_.on(std::shared_ptr{context_}.get(), &event);
     }
 

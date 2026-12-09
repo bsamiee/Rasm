@@ -13,22 +13,22 @@ namespace {
 
 auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<ON_UUID, Refusal> {
     const int index = document.m_layer_table.FindLayerFromId(layer, false, false, ON_UNSET_INT_INDEX);
-    return index == ON_UNSET_INT_INDEX ? std::unexpected{Refusal::Missing} : document.m_layer_table[index].IsReference() ? std::unexpected{Refusal::Invalid} : std::expected<ON_UUID, Refusal>{layer};
+    return index == ON_UNSET_INT_INDEX ? std::unexpected{Refusal::missing} : document.m_layer_table[index].IsReference() ? std::unexpected{Refusal::invalid} : std::expected<ON_UUID, Refusal>{layer};
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* layer) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_document_dimension_layer_read(uint32_t document, rasm_rhino_uuid* layer) noexcept {
     return status_of(document_of(document).transform([](const CRhinoDoc& found) {
         const CRhinoDocProperties& properties = found.Properties();
-        return std::bit_cast<RasmRhinoUuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
+        return std::bit_cast<rasm_rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
     }),
                      *layer);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_document_dimension_layer_set(uint32_t document, rasm_rhino_uuid layer) noexcept {
     return status_of(document_of(document).and_then([decoded = std::bit_cast<ON_UUID>(layer)](CRhinoDoc& found) {
         CRhinoDocProperties& properties = found.Properties();
         const bool used = !ON_UuidIsNil(decoded);

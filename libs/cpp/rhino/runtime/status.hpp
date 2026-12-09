@@ -27,31 +27,31 @@ namespace rasm::rhino {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    OutOfRange = RasmRhinoStatusOutOfRange,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+    declined = rasm_rhino_status_declined,
+    missing = rasm_rhino_status_missing,
+    invalid = rasm_rhino_status_invalid,
+    out_of_range = rasm_rhino_status_out_of_range,
+    mismatched = rasm_rhino_status_mismatched,
+    unsupported = rasm_rhino_status_unsupported,
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
+constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> rasm_rhino_status { return result ? rasm_rhino_status_done : static_cast<rasm_rhino_status>(result.error()); }
 
-constexpr auto outcome_of(RasmRhinoStatus status) noexcept -> std::expected<void, Refusal> {
-    return status == RasmRhinoStatusDone ? std::expected<void, Refusal>{} : std::unexpected{static_cast<Refusal>(status)};
+constexpr auto outcome_of(rasm_rhino_status status) noexcept -> std::expected<void, Refusal> {
+    return status == rasm_rhino_status_done ? std::expected<void, Refusal>{} : std::unexpected{static_cast<Refusal>(status)};
 }
 
 template <typename Value>
     requires std::is_trivially_copyable_v<Value>
-auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> RasmRhinoStatus {
+auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> rasm_rhino_status {
     return status_of(result.transform([&out](const Value& value) noexcept { out = value; }));
 }
 
 template <typename Owned, typename Out>
     requires std::assignable_from<Out&, Owned*>
-auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
+auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> rasm_rhino_status {
     return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 

@@ -41,7 +41,7 @@ public abstract partial record WidgetHost {
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds) {
-    internal RasmRhinoHandle Handle { get; init; }
+    internal rasm_rhino_handle Handle { get; init; }
 
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
@@ -154,15 +154,15 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     // --- [EVENTS]
 
-    internal abstract IO<RasmRhinoStatus> On(RasmRhinoDisplayEvent raised);
+    internal abstract IO<rasm_rhino_status> On(rasm_rhino_display_event raised);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    protected static RasmRhinoStatus Raised(void* context, RasmRhinoDisplayEvent* raised) =>
+    protected static rasm_rhino_status Raised(void* context, rasm_rhino_display_event* raised) =>
         Native.Dispatch<WidgetPeer>(context, peer => Session.RunSafe(peer.On(*raised), CancellationToken.None));
 
-    protected static double[] ValuesOf(RasmRhinoDisplayEvent raised) => new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
+    protected static double[] ValuesOf(rasm_rhino_display_event raised) => new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
 
-    protected static string TextOf(RasmRhinoDisplayEvent raised) => new ReadOnlySpan<char>(raised.text, (int)raised.text_count).ToString();
+    protected static string TextOf(rasm_rhino_display_event raised) => new ReadOnlySpan<char>(raised.text, (int)raised.text_count).ToString();
 
     // --- [HOSTS]
 
@@ -196,21 +196,21 @@ internal sealed unsafe class WidgetPeer<T>(
     WidgetBinding<T> binding,
     Func<Declarations<T>, Widget> lower,
     WidgetHost host,
-    Func<ShownWidget, IO<RasmRhinoHandle>> attach,
+    Func<ShownWidget, IO<rasm_rhino_handle>> attach,
     Option<Func<T, IO<RhinoObject>>> shell,
     EnvIO scope,
     double rate,
-    AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle> images) : WidgetPeer where T : notnull {
+    AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> images) : WidgetPeer where T : notnull {
 
     // --- [STATE]
 
-    private readonly Ref<Option<Owned<RasmRhinoHandle>>> _attached = Ref(Option<Owned<RasmRhinoHandle>>.None);
+    private readonly Ref<Option<Owned<rasm_rhino_handle>>> _attached = Ref(Option<Owned<rasm_rhino_handle>>.None);
     private DisplayList _accepted = new(images);
     private DisplayList _candidate = new(images);
     private double _refresh = rate;
     private Option<Accepted> _shown;
     private Option<T> _pressed;
-    private RasmRhinoHandle _handle;
+    private rasm_rhino_handle _handle;
     private IO<Unit> _ended = IO.pure(unit);
 
     private sealed record Accepted(T State, Declarations<T> Declared, Option<Error> Refused);
@@ -226,7 +226,7 @@ internal sealed unsafe class WidgetPeer<T>(
         from list in Native.Register(typeof(T), this, (session, context, list) => Registered(session, context, list, initial, fresh))
         select Widget;
 
-    internal IO<RasmRhinoHandle> Attached => Products.Replace(_attached, attach(Widget)).Scoped(scope);
+    internal IO<rasm_rhino_handle> Attached => Products.Replace(_attached, attach(Widget)).Scoped(scope);
 
     internal Unit Ending(IO<Unit> release) {
         _ended = release;
@@ -238,9 +238,9 @@ internal sealed unsafe class WidgetPeer<T>(
         _candidate.Dispose();
     }
 
-    private RasmRhinoStatus Registered(RasmRhinoSession* session, void* context, RasmRhinoHandle* list, T initial, Declarations<T> fresh) {
-        RasmRhinoStatus status = _candidate.Add(session, new RasmRhinoDisplayCallbacks { on = &Raised, released = &Native.Released, context = context }, list);
-        if (status is RasmRhinoStatus.Done) {
+    private rasm_rhino_status Registered(rasm_rhino_session* session, void* context, rasm_rhino_handle* list, T initial, Declarations<T> fresh) {
+        rasm_rhino_status status = _candidate.Add(session, new rasm_rhino_display_callbacks { on = &Raised, released = &Native.Released, context = context }, list);
+        if (status is rasm_rhino_status.done) {
             _handle = *list;
             Swapped(initial, fresh, None);
         }
@@ -249,19 +249,19 @@ internal sealed unsafe class WidgetPeer<T>(
 
     // --- [EVENTS]
 
-    internal override IO<RasmRhinoStatus> On(RasmRhinoDisplayEvent raised) =>
+    internal override IO<rasm_rhino_status> On(rasm_rhino_display_event raised) =>
         raised.kind switch {
-            RasmRhinoDisplayEventKind.Moved => Moved(ValuesOf(raised)),
-            RasmRhinoDisplayEventKind.Dropped => Dropped(ValuesOf(raised), raised.replacement),
-            RasmRhinoDisplayEventKind.Ran => Committed(at => at.Declared.Ran(raised.edit, new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))),
-            RasmRhinoDisplayEventKind.Canceled => Canceled,
-            RasmRhinoDisplayEventKind.Transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
+            rasm_rhino_display_event_kind.moved => Moved(ValuesOf(raised)),
+            rasm_rhino_display_event_kind.dropped => Dropped(ValuesOf(raised), raised.replacement),
+            rasm_rhino_display_event_kind.ran => Committed(at => at.Declared.Ran(raised.edit, new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))),
+            rasm_rhino_display_event_kind.canceled => Canceled,
+            rasm_rhino_display_event_kind.transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
                 state => transform(state, raised.xform))),
-            RasmRhinoDisplayEventKind.Removed => _ended.Map(static _ => RasmRhinoStatus.Done),
-            RasmRhinoDisplayEventKind.Detached => Detached.Map(static _ => RasmRhinoStatus.Done),
+            rasm_rhino_display_event_kind.removed => _ended.Map(static _ => rasm_rhino_status.done),
+            rasm_rhino_display_event_kind.detached => Detached.Map(static _ => rasm_rhino_status.done),
         };
 
-    private IO<RasmRhinoStatus> Moved(double[] values) =>
+    private IO<rasm_rhino_status> Moved(double[] values) =>
         from at in Current
         from marked in IO.lift(() => _pressed |= Some(at.State))
         let change = at.Declared.Stepped(values)
@@ -269,11 +269,11 @@ internal sealed unsafe class WidgetPeer<T>(
             Succ: next =>
                 from installed in Lowered(next, held: true, refusal: None, _ => Defined)
                 from written in installed.Traverse(_ => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: false, change))).As()
-                select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
+                select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
             Fail: error => Refusing(at, error, held: true))
         select answer;
 
-    private IO<RasmRhinoStatus> Dropped(double[] values, void** replacement) =>
+    private IO<rasm_rhino_status> Dropped(double[] values, void** replacement) =>
         from at in Current
         let change = at.Declared.Stepped(values)
         let next = change(at.State)
@@ -286,15 +286,15 @@ internal sealed unsafe class WidgetPeer<T>(
             }),
             None: () => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, installed.IsSome && next.IsSucc ? change : Fin.Succ))))
         from released in IO.lift(() => _pressed = None)
-        select RasmRhinoStatus.Done;
+        select rasm_rhino_status.done;
 
-    private IO<RasmRhinoStatus> Canceled =>
+    private IO<rasm_rhino_status> Canceled =>
         from restored in _pressed.Traverse(state => Lowered(state, held: false, refusal: None, _ => Defined)).As()
         from cancelled in binding.Edited(new Edit<Func<T, Fin<T>>>.Cancel())
         from released in IO.lift(() => _pressed = None)
-        select RasmRhinoStatus.Done;
+        select rasm_rhino_status.done;
 
-    private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step) =>
+    private IO<rasm_rhino_status> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step) =>
         from at in Current
         from stepped in step(at).Map(change => change(at.State).Map(next => (Change: change, Next: next)))
             | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<(Func<T, Fin<T>> Change, T Next)>(error)))
@@ -302,16 +302,16 @@ internal sealed unsafe class WidgetPeer<T>(
             Succ: moved =>
                 from installed in Lowered(moved.Next, held: false, refusal: None, _ => Defined)
                 from written in installed.Traverse(_ => OrRestored(at.State, binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change)))).As()
-                select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
+                select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
             Fail: error => Refusing(at, error, held: false))
         select answer;
 
     private IO<Unit> OrRestored(T state, IO<Unit> written) => written.Catch(error => Lowered(state, held: false, refusal: None, _ => Defined).Bind(_ => IO.fail<Unit>(error))).As();
 
-    private IO<RasmRhinoStatus> Refusing(Accepted at, Error error, bool held) =>
+    private IO<rasm_rhino_status> Refusing(Accepted at, Error error, bool held) =>
         at.Refused == Some(error)
-            ? IO.pure(RasmRhinoStatus.Declined)
-            : Lowered(at.State, held, refusal: Some(error), _ => Defined).Map(static _ => RasmRhinoStatus.Declined);
+            ? IO.pure(rasm_rhino_status.declined)
+            : Lowered(at.State, held, refusal: Some(error), _ => Defined).Map(static _ => rasm_rhino_status.declined);
 
     // --- [CHANGES]
 
@@ -344,7 +344,7 @@ internal sealed unsafe class WidgetPeer<T>(
          from lowered in _candidate.Lowered(widget, presence, host, Stated(fresh), _refresh)
          select fresh).Scoped(scope);
 
-    private RasmRhinoPresenceFlags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlags.Follows : default;
+    private rasm_rhino_presence_flags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? rasm_rhino_presence_flags.follows : default;
 
     private Unit Swapped(T next, Declarations<T> fresh, Option<Error> refusal) {
         (_accepted, _candidate) = (_candidate, _accepted);
@@ -399,13 +399,13 @@ public static unsafe class Hosts {
         WidgetBinding<T> binding,
         Func<Declarations<T>, Widget> lower,
         WidgetHost host,
-        Func<ShownWidget, IO<RasmRhinoHandle>> attach,
+        Func<ShownWidget, IO<rasm_rhino_handle>> attach,
         Option<Func<T, IO<RhinoObject>>> shell) where T : notnull =>
         from owned in Products.Owned(
             from scope in IO.env
             from refresh in WidgetPeer.Refresh(host)
             from initial in binding.Read
-            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, refresh, AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle>()))
+            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, refresh, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
             from widget in peer.Added(initial)
             from hosted in peer.Attached
             from changed in binding.Changed.Traverse(signal => signal.Attach(_ => peer.Refreshed)).As()
@@ -431,11 +431,11 @@ public static unsafe class Hosts {
     // --- [ATTACHING]
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<RasmRhinoHandle> Attached(ShownWidget shown, WidgetHost host) =>
+    private static IO<rasm_rhino_handle> Attached(ShownWidget shown, WidgetHost host) =>
         host.Switch(
             shown,
             overlay: static (list, held) => Native.Acquire((held.Owner, held.Viewport, held.Document.Map(static doc => doc.RuntimeSerialNumber)), (session, attached) => {
-                RasmRhinoOverlay row = new() {
+                rasm_rhino_overlay row = new() {
                     commit_delay = Duration.FromMilliseconds(250d).TotalSeconds,
                     viewport = held.Viewport.IfNone(Guid.Empty),
                     owner = held.Owner.IfNone(Guid.Empty),
@@ -445,7 +445,7 @@ public static unsafe class Hosts {
             }),
             objectHost: static (list, held) => Native.Acquire(held.Document.RuntimeSerialNumber, (session, attached) => {
                 fixed (Guid* ids = held.Associated.AsSpan()) {
-                    RasmRhinoObjectHost row = new() {
+                    rasm_rhino_object_host row = new() {
                         associated = ids,
                         associated_count = (nuint)held.Associated.Count,
                         document = held.Document.RuntimeSerialNumber,
@@ -499,7 +499,7 @@ public static unsafe class Hosts {
             fresh => definition(fresh.State) with { Panels = [] },
             new WidgetHost.Overlay { Document = Some(doc) },
             shown => Native.Acquire(owner, (session, attached) =>
-                NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = owner }, attached)),
+                NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = owner }, attached)),
             Some<Func<T, IO<RhinoObject>>>(state => objects.Construct(doc, state)));
 
     [SupportedOSPlatform("macos27.0")]

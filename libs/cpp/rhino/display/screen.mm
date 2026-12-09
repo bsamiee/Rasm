@@ -32,7 +32,7 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct LineMetrics {
+struct Line_metrics {
     Line line;
     ON_2dPoint min;
     ON_2dPoint max;
@@ -47,7 +47,7 @@ struct Band {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabular, double scale, double spacing, double baseline) -> LineMetrics {
+auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabular, double scale, double spacing, double baseline) -> Line_metrics {
     ON_TextBox box;
     ON_SimpleArray<const ON_FontGlyph*> found;
     const int lines = ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
@@ -62,7 +62,7 @@ auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabul
     std::transform_exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0, std::plus{}, [scale, &width](const ON_FontGlyph* glyph) { return scale * width(glyph); });
     const double left = laid ? scale * box.m_bbmin.i : 0.0;
     const double right = !cells.empty() ? starts.back() + (scale * width(cells.back())) + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
-    return LineMetrics{
+    return Line_metrics{
         .line =
             Line{
                 .text = std::move(text),
@@ -132,7 +132,7 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
 
 }
 
-auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
+auto measure(ON_wString text, const ON_Font& font, double height, double tracking, rasm_rhino_style_flags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const double leading = scale * font.FontMetrics().LineSpace();
     const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U)
@@ -143,27 +143,27 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
                                       | std::views::join
                                       | std::ranges::to<std::vector>();
     const std::optional<int> tabular = numerals.empty() || std::ranges::min(numerals) == std::ranges::max(numerals) ? std::nullopt : std::optional{std::ranges::max(numerals)};
-    ON_wString cased = magic_enum::enum_flags_test(flags, RasmRhinoStyleFlagsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    ON_wString cased = magic_enum::enum_flags_test(flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
         for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
             cased.Replace(breaking, L"\n");
         }
     }
     const std::wstring_view whole{static_cast<const wchar_t*>(cased), static_cast<std::size_t>(cased.Length())};
-    std::vector<LineMetrics> measured =
+    std::vector<Line_metrics> measured =
         std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n'))
         | std::views::transform([&](const auto& row) {
               const auto& [index, line] = row;
               return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, tabular, scale, tracking, static_cast<double>(index) * leading);
           })
         | std::ranges::to<std::vector>();
-    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
+    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const Line_metrics& line) {
         held.Set(line.min, true);
         held.Set(line.max, true);
         return held;
     });
     return Run{
-        .lines = measured | std::views::as_rvalue | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
+        .lines = measured | std::views::as_rvalue | std::views::transform(&Line_metrics::line) | std::ranges::to<std::vector>(),
         .font = font,
         .min = box.IsValid() ? ON_2dPoint{box.m_min} : ON_2dPoint::Origin,
         .max = box.IsValid() ? ON_2dPoint{box.m_max} : ON_2dPoint::Origin,
@@ -183,7 +183,7 @@ auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Loo
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
 
 auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
-    const RasmRhinoShadow& shadow = look.row.get().shadow;
+    const rasm_rhino_shadow& shadow = look.row.get().shadow;
     CRhinoDisplayEngine* const engine = pipeline.Engine();
     const std::expected<std::reference_wrapper<Image>, Refusal> image = state.images.find(shadow.image);
     if (engine == nullptr || !image || look.opacity <= 0.0) {
@@ -228,7 +228,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
     }
 }
 
-auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor {
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor {
     const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
     const ON_2dPoint low = run.min - inset;
     const ON_2dPoint high = run.max + inset;
@@ -247,9 +247,9 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
 }
 
 auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
-    const RasmRhinoImage& image = list.rows.primitives[primitive].data.image;
+    const rasm_rhino_image& image = list.rows.primitives[primitive].data.image;
     const ON_4iRect pixels = pixels_of(rectangle);
-    const RasmRhinoViewportRectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
+    const rasm_rhino_viewport_rectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
     const std::expected<void, Refusal> drawn = image.svg.count != 0U ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg)}).first->second, pipeline, destination)
                                                                      : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
     if (!drawn) {

@@ -30,14 +30,14 @@ static_assert(LS_NONE == 0 && LS_DEFAULT_LIGHTING == 1 && LS_SCENE_LIGHTING == 2
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct DrawChannel {
+struct Draw_channel {
     UINT channel;
     Depth depth;
 };
 
-struct BoundsChannel {
+struct Bounds_channel {
     UINT channel;
-    HostQuery shows;
+    Host_query shows;
 };
 
 struct Lighting {
@@ -47,12 +47,12 @@ struct Lighting {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr auto draw_channels = std::to_array<DrawChannel>({
-    {.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .depth = Depth::Tested},
-    {.channel = CSupportChannels::SC_DRAWFOREGROUND, .depth = Depth::Front},
+constexpr auto draw_channels = std::to_array<Draw_channel>({
+    {.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .depth = Depth::tested},
+    {.channel = CSupportChannels::SC_DRAWFOREGROUND, .depth = Depth::front},
 });
 
-constexpr auto bounds_channels = std::to_array<BoundsChannel>({
+constexpr auto bounds_channels = std::to_array<Bounds_channel>({
     {.channel = CSupportChannels::SC_CALCBOUNDINGBOX, .shows = &Host::shows},
     {.channel = CSupportChannels::SC_VIEWEXTENTS, .shows = &Host::extends},
 });
@@ -64,14 +64,15 @@ public:
     // --- [LIFETIME]
 
     Conduit(std::weak_ptr<State> state,
-            RasmRhinoHandle list,
+            rasm_rhino_handle list,
             std::optional<Lighting> lighting,
             std::optional<const CRhinoViewport&> viewport,
             std::optional<unsigned int> document,
             ON::active_space space,
             bool exclusive,
             bool extends)
-        : CRhinoDisplayConduit{std::ranges::fold_left(draw_channels, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const DrawChannel& row) { return channels | row.channel; })},
+        : CRhinoDisplayConduit{
+              std::ranges::fold_left(draw_channels, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const Draw_channel& row) { return channels | row.channel; })},
           Host{list},
           state_{std::move(state)},
           lighting_{std::move(lighting)},
@@ -112,7 +113,7 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const auto draw_channel = std::ranges::find(draw_channels, channel, &DrawChannel::channel);
+        const auto draw_channel = std::ranges::find(draw_channels, channel, &Draw_channel::channel);
         if (viewport == nullptr || !shows(*viewport)) {
             return true;
         }
@@ -134,7 +135,7 @@ public:
     // --- [LIFETIME]
 
     explicit Extents(State& state)
-        : CRhinoDisplayConduit{std::ranges::fold_left(bounds_channels, 0U, [](UINT channels, const BoundsChannel& row) { return channels | row.channel; })}, state_{state} {
+        : CRhinoDisplayConduit{std::ranges::fold_left(bounds_channels, 0U, [](UINT channels, const Bounds_channel& row) { return channels | row.channel; })}, state_{state} {
         Enable();
     }
 
@@ -146,7 +147,7 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const auto bounds_channel = std::ranges::find(bounds_channels, channel, &BoundsChannel::channel);
+        const auto bounds_channel = std::ranges::find(bounds_channels, channel, &Bounds_channel::channel);
         if (viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
             const Clock::time_point now = Clock::now();
             m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state_.lists.entries() | std::views::filter([&](const auto entry) {
@@ -175,7 +176,7 @@ public:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lighting_of(const RasmRhinoConduit& conduit) -> std::expected<std::optional<Lighting>, Refusal> {
+auto lighting_of(const rasm_rhino_conduit& conduit) -> std::expected<std::optional<Lighting>, Refusal> {
     return conduit.lights == nullptr ? std::expected<std::optional<Lighting>, Refusal>{std::nullopt}
                                      : build_from(
                                            [](const std::vector<ON_Light>& lights, ELightingScheme scheme) {
@@ -187,15 +188,15 @@ auto lighting_of(const RasmRhinoConduit& conduit) -> std::expected<std::optional
                                            enumerator_of(static_cast<ELightingScheme>(conduit.lighting)));
 }
 
-auto space_of(RasmRhinoActiveSpace active_space) -> std::expected<ON::active_space, Refusal> {
+auto space_of(rasm_rhino_active_space active_space) -> std::expected<ON::active_space, Refusal> {
     const ON::active_space space = ON::ActiveSpace(active_space);
-    return std::cmp_equal(std::to_underlying(space), active_space) ? std::expected<ON::active_space, Refusal>{space} : std::unexpected{Refusal::Invalid};
+    return std::cmp_equal(std::to_underlying(space), active_space) ? std::expected<ON::active_space, Refusal>{space} : std::unexpected{Refusal::invalid};
 }
 
-auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& conduit) -> std::expected<std::unique_ptr<Host>, Refusal> {
+auto conduit_of(const std::shared_ptr<State>& state, rasm_rhino_handle list, const rasm_rhino_conduit& conduit) -> std::expected<std::unique_ptr<Host>, Refusal> {
     const auto viewport = std::bit_cast<ON_UUID>(conduit.viewport);
     return build_from(
-        [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, RasmRhinoConduitFlags flags)
+        [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, rasm_rhino_conduit_flags flags)
             -> std::unique_ptr<Host> {
             return std::make_unique<Conduit>(state,
                                              list,
@@ -203,11 +204,12 @@ auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const
                                              bound,
                                              document,
                                              space,
-                                             magic_enum::enum_flags_test(flags, RasmRhinoConduitFlagsExclusive),
-                                             magic_enum::enum_flags_test(flags, RasmRhinoConduitFlagsExtents));
+                                             magic_enum::enum_flags_test(flags, rasm_rhino_conduit_flags_exclusive),
+                                             magic_enum::enum_flags_test(flags, rasm_rhino_conduit_flags_extents));
         },
-        ON_UuidIsNil(viewport) ? require(!magic_enum::enum_flags_test(conduit.flags, RasmRhinoConduitFlagsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
-                               : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
+        ON_UuidIsNil(viewport)
+            ? require(!magic_enum::enum_flags_test(conduit.flags, rasm_rhino_conduit_flags_exclusive), Refusal::invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
+            : present(CRhinoViewport::FromViewportId(viewport), Refusal::missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
         conduit.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
                                                                : document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
         lighting_of(conduit),
@@ -221,10 +223,10 @@ auto extents_of(State& state) -> std::unique_ptr<CRhinoDisplayConduit> { return 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_display_conduit_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_conduit* conduit, rasm_rhino_handle* host) noexcept {
     const std::shared_ptr<State>& state = session->display;
     return status_of(state->lists.find(list).and_then(
-                         [&state, list, conduit](const std::shared_ptr<List>&) { return add_host(*state, [&state, list, conduit](RasmRhinoHandle) { return conduit_of(state, list, *conduit); }); }),
+                         [&state, list, conduit](const std::shared_ptr<List>&) { return add_host(*state, [&state, list, conduit](rasm_rhino_handle) { return conduit_of(state, list, *conduit); }); }),
                      *host);
 }
 

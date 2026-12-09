@@ -249,7 +249,7 @@ public static class Fields {
     public static PanelField Gradient(Seq<GradientStop> stops) =>
         new PanelField.Drawn(cell =>
             new Part(cell.Outline(0d, cell.Width) with { Fill = new Gradient(new Place(0d, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear, stops) }) { Role = WidgetRole.Track }
-            + stops.Choose(stop => stop.Position is Scalar.Read { Kind: RasmRhinoOperationKind.Component, Of: var property, At: var at }
+            + stops.Choose(stop => stop.Position is Scalar.Read { Kind: rasm_rhino_operation_kind.component, Of: var property, At: var at }
                     ? Some(Grip(cell, Slide(property.Slice(at, 1), (0d, cell.Width))) with {
                         Style = new WidgetStyle { Fill = Some(stop.Color.Match(Left: static binding => (WidgetPaint)binding, Right: static hsv => hsv)) },
                         Secondary = stop.Removed,

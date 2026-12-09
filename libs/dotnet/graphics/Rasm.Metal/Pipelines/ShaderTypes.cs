@@ -288,8 +288,8 @@ internal static partial class ParameterMaps {
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
 
-    [MapEnum(EnumMappingStrategy.ByName)]
-    internal static partial RasmMetalDenoiseQuality Code(this DenoiseQuality value);
+    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
+    internal static partial rasm_metal_denoise_quality Code(this DenoiseQuality value);
 
     internal static partial SeedParameters Map(HashSeed source);
 

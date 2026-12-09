@@ -30,14 +30,14 @@ using rasm::rhino::Refusal;
 using Outcome = std::expected<int, Refusal>;
 
 enum class Command : std::uint8_t {
-    Accept,
-    Decline,
-    Remove,
-    Take,
+    accept,
+    decline,
+    remove,
+    take,
 };
 
 struct Order {
-    auto operator()(RasmRhinoHandle left, RasmRhinoHandle right) const -> bool { return std::tie(left.index, left.generation, left.pool) < std::tie(right.index, right.generation, right.pool); }
+    auto operator()(rasm_rhino_handle left, rasm_rhino_handle right) const -> bool { return std::tie(left.index, left.generation, left.pool) < std::tie(right.index, right.generation, right.pool); }
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,19 +48,19 @@ constexpr std::uint32_t serial = 7U;
 
 struct Model {
     Pool<int> pool{serial};
-    std::map<RasmRhinoHandle, std::optional<int>, Order> issued;
+    std::map<rasm_rhino_handle, std::optional<int>, Order> issued;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto described(const Outcome& outcome) -> std::string { return outcome ? std::format("value {}", *outcome) : std::format("refusal {}", magic_enum::enum_name(outcome.error())); }
 
-auto wanted(const Model& model, RasmRhinoHandle handle) -> Outcome {
+auto wanted(const Model& model, rasm_rhino_handle handle) -> Outcome {
     const auto record = model.issued.find(handle);
-    return handle.pool != serial ? Outcome{std::unexpect, Refusal::Mismatched} : record != model.issued.end() && record->second ? Outcome{*record->second} : Outcome{std::unexpect, Refusal::Missing};
+    return handle.pool != serial ? Outcome{std::unexpect, Refusal::mismatched} : record != model.issued.end() && record->second ? Outcome{*record->second} : Outcome{std::unexpect, Refusal::missing};
 }
 
-auto probe(const Model& model, RasmRhinoHandle handle, std::size_t step) -> std::optional<std::string> {
+auto probe(const Model& model, rasm_rhino_handle handle, std::size_t step) -> std::optional<std::string> {
     const Outcome found{model.pool.find(handle)};
     const Outcome want = wanted(model, handle);
     return found == want ? std::nullopt
@@ -68,29 +68,29 @@ auto probe(const Model& model, RasmRhinoHandle handle, std::size_t step) -> std:
 }
 
 auto listed(const Model& model, std::size_t step) -> std::optional<std::string> {
-    std::map<RasmRhinoHandle, int, Order> entries;
+    std::map<rasm_rhino_handle, int, Order> entries;
     for (const auto [handle, value] : model.pool.entries()) {
         if (!entries.emplace(handle, value.get()).second) {
             return std::format("step {}: entries list handle {}:{} twice", step, handle.index, handle.generation);
         }
     }
-    const std::map<RasmRhinoHandle, int, Order> live = model.issued
-                                                       | std::views::filter([](const auto& record) { return record.second.has_value(); })
-                                                       | std::views::transform([](const auto& record) { return std::pair{record.first, *record.second}; })
-                                                       | std::ranges::to<std::map<RasmRhinoHandle, int, Order>>();
+    const std::map<rasm_rhino_handle, int, Order> live = model.issued
+                                                         | std::views::filter([](const auto& record) { return record.second.has_value(); })
+                                                         | std::views::transform([](const auto& record) { return std::pair{record.first, *record.second}; })
+                                                         | std::ranges::to<std::map<rasm_rhino_handle, int, Order>>();
     return entries == live ? std::nullopt : std::optional{std::format("step {}: entries list {} values, model holds {} live", step, entries.size(), live.size())};
 }
 
 auto disagreement(const Model& model, std::size_t step) -> std::optional<std::string> {
     const std::uint32_t past = model.issued.empty() ? 0U : model.issued.rbegin()->first.index + 1U;
-    for (const RasmRhinoHandle handle : model.issued | std::views::keys) {
-        for (const RasmRhinoHandle forged : {
+    for (const rasm_rhino_handle handle : model.issued | std::views::keys) {
+        for (const rasm_rhino_handle forged : {
                  handle,
-                 RasmRhinoHandle{.index = handle.index, .generation = handle.generation, .pool = serial + 1U},
-                 RasmRhinoHandle{.index = handle.index, .generation = handle.generation + 1U, .pool = serial},
-                 RasmRhinoHandle{.index = handle.index, .generation = handle.generation - 1U, .pool = serial},
-                 RasmRhinoHandle{.index = past, .generation = handle.generation, .pool = serial},
-                 RasmRhinoHandle{.index = past, .generation = handle.generation, .pool = serial + 1U},
+                 rasm_rhino_handle{.index = handle.index, .generation = handle.generation, .pool = serial + 1U},
+                 rasm_rhino_handle{.index = handle.index, .generation = handle.generation + 1U, .pool = serial},
+                 rasm_rhino_handle{.index = handle.index, .generation = handle.generation - 1U, .pool = serial},
+                 rasm_rhino_handle{.index = past, .generation = handle.generation, .pool = serial},
+                 rasm_rhino_handle{.index = past, .generation = handle.generation, .pool = serial + 1U},
              }) {
             if (std::optional<std::string> failed = probe(model, forged, step)) {
                 return failed;
@@ -102,17 +102,17 @@ auto disagreement(const Model& model, std::size_t step) -> std::optional<std::st
 
 auto issue(Model& model, bool accepted, std::size_t step) -> std::optional<std::string> {
     const int value = static_cast<int>(step) + 1;
-    std::optional<RasmRhinoHandle> given;
+    std::optional<rasm_rhino_handle> given;
     int calls = 0;
-    const std::expected<RasmRhinoHandle, Refusal> added = model.pool.add([&given, &calls, accepted, value](RasmRhinoHandle handle) {
+    const std::expected<rasm_rhino_handle, Refusal> added = model.pool.add([&given, &calls, accepted, value](rasm_rhino_handle handle) {
         given = handle;
         calls += 1;
-        return accepted ? Outcome{value} : Outcome{std::unexpect, Refusal::Declined};
+        return accepted ? Outcome{value} : Outcome{std::unexpect, Refusal::declined};
     });
     if (calls != 1 || !given || given->pool != serial || model.issued.contains(*given)) {
         return std::format("step {}: add called its factory {} times, last with a handle issued before or of another pool", step, calls);
     }
-    if (added != (accepted ? std::expected<RasmRhinoHandle, Refusal>{*given} : std::expected<RasmRhinoHandle, Refusal>{std::unexpect, Refusal::Declined})) {
+    if (added != (accepted ? std::expected<rasm_rhino_handle, Refusal>{*given} : std::expected<rasm_rhino_handle, Refusal>{std::unexpect, Refusal::declined})) {
         return std::format("step {}: add answered other than its factory", step);
     }
     model.issued.emplace(*given, accepted ? std::optional{value} : std::nullopt);
@@ -124,7 +124,7 @@ auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t st
         return std::nullopt;
     }
     const auto chosen = std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, model.issued.size() - 1UZ)));
-    const RasmRhinoHandle handle = chosen->first;
+    const rasm_rhino_handle handle = chosen->first;
     const Outcome want = wanted(model, handle);
     const Outcome answered = taking ? model.pool.take(handle) : model.pool.remove(handle).transform([held = want.value_or(0)] { return held; });
     chosen->second = std::nullopt;
@@ -135,13 +135,13 @@ auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t st
 
 auto applied(Model& model, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
     switch (input.PickValueInArray(magic_enum::enum_values<Command>())) {
-    case Command::Accept:
+    case Command::accept:
         return issue(model, true, step);
-    case Command::Decline:
+    case Command::decline:
         return issue(model, false, step);
-    case Command::Remove:
+    case Command::remove:
         return retire(model, false, input, step);
-    case Command::Take:
+    case Command::take:
         return retire(model, true, input, step);
     }
 }

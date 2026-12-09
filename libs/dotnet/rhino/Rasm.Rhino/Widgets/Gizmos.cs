@@ -56,24 +56,24 @@ public sealed record GumballAppearance {
 
     // --- [LOWERING]
 
-    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlags Flag)> s_controls = [
-        (static held => held.RelocateEnabled, RasmRhinoGumballControlFlags.Relocate),
-        (static held => held.MenuEnabled, RasmRhinoGumballControlFlags.Menu),
-        (static held => held.TranslateXEnabled, RasmRhinoGumballControlFlags.TranslateX),
-        (static held => held.TranslateYEnabled, RasmRhinoGumballControlFlags.TranslateY),
-        (static held => held.TranslateZEnabled, RasmRhinoGumballControlFlags.TranslateZ),
-        (static held => held.TranslateXYEnabled, RasmRhinoGumballControlFlags.TranslateXY),
-        (static held => held.TranslateYZEnabled, RasmRhinoGumballControlFlags.TranslateYZ),
-        (static held => held.TranslateZXEnabled, RasmRhinoGumballControlFlags.TranslateZX),
-        (static held => held.RotateXEnabled, RasmRhinoGumballControlFlags.RotateX),
-        (static held => held.RotateYEnabled, RasmRhinoGumballControlFlags.RotateY),
-        (static held => held.RotateZEnabled, RasmRhinoGumballControlFlags.RotateZ),
-        (static held => held.ScaleXEnabled, RasmRhinoGumballControlFlags.ScaleX),
-        (static held => held.ScaleYEnabled, RasmRhinoGumballControlFlags.ScaleY),
-        (static held => held.ScaleZEnabled, RasmRhinoGumballControlFlags.ScaleZ),
+    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, rasm_rhino_gumball_control_flags Flag)> s_controls = [
+        (static held => held.RelocateEnabled, rasm_rhino_gumball_control_flags.relocate),
+        (static held => held.MenuEnabled, rasm_rhino_gumball_control_flags.menu),
+        (static held => held.TranslateXEnabled, rasm_rhino_gumball_control_flags.translate_x),
+        (static held => held.TranslateYEnabled, rasm_rhino_gumball_control_flags.translate_y),
+        (static held => held.TranslateZEnabled, rasm_rhino_gumball_control_flags.translate_z),
+        (static held => held.TranslateXYEnabled, rasm_rhino_gumball_control_flags.translate_xy),
+        (static held => held.TranslateYZEnabled, rasm_rhino_gumball_control_flags.translate_yz),
+        (static held => held.TranslateZXEnabled, rasm_rhino_gumball_control_flags.translate_zx),
+        (static held => held.RotateXEnabled, rasm_rhino_gumball_control_flags.rotate_x),
+        (static held => held.RotateYEnabled, rasm_rhino_gumball_control_flags.rotate_y),
+        (static held => held.RotateZEnabled, rasm_rhino_gumball_control_flags.rotate_z),
+        (static held => held.ScaleXEnabled, rasm_rhino_gumball_control_flags.scale_x),
+        (static held => held.ScaleYEnabled, rasm_rhino_gumball_control_flags.scale_y),
+        (static held => held.ScaleZEnabled, rasm_rhino_gumball_control_flags.scale_z),
     ];
 
-    internal RasmRhinoGumballAppearance Lowered =>
+    internal rasm_rhino_gumball_appearance Lowered =>
         new() {
             sizes = new() {
                 radius = Settings.Radius,
@@ -94,7 +94,7 @@ public sealed record GumballAppearance {
             z_axis_color = Argb(Settings.ColorZ),
             menu_ball_color = Argb(Settings.ColorMenuButton),
             controls = s_controls.Fold(
-                (RasmRhinoGumballControlFlags)(Masked(Extrude) * (uint)RasmRhinoGumballControlFlags.ExtrudeX),
+                (rasm_rhino_gumball_control_flags)(Masked(Extrude) * (uint)rasm_rhino_gumball_control_flags.extrude_x),
                 (flags, row) => row.Holds(Settings) ? flags | row.Flag : flags),
             free_translate = Settings.FreeTranslate,
             cut_axes = Masked(Cut),
@@ -103,7 +103,7 @@ public sealed record GumballAppearance {
 
     private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0u);
 
-    private static RasmRhinoColor Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
+    private static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -294,18 +294,18 @@ public static class Gizmos {
     public static unsafe IO<(Transform Moved, GumballFrame Frame, Either<GumballMode, Vector3d> By)> Gumball(
         RhinoDoc doc, GumballFrame frame, Seq<Guid> objects, GumballAppearance appearance, Option<GumballDirections> directions) =>
         directions.Map(static held => held.Lowered).IfNone([]) switch {
-            var along => Native.Call<RasmRhinoGumballDrag>((doc.RuntimeSerialNumber, objects), (_, drag) => {
-                RasmRhinoGumballAppearance lowered = appearance.Lowered;
-                *drag = new RasmRhinoGumballDrag { frame = new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode } };
+            var along => Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, objects), (_, drag) => {
+                rasm_rhino_gumball_appearance lowered = appearance.Lowered;
+                *drag = new rasm_rhino_gumball_drag { frame = new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode } };
                 fixed (Guid* ids = objects.AsSpan())
                 fixed (Vector3d* vectors = along.AsSpan())
-                    return NativeMethods.rasm_rhino_gumball_drag(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, vectors, (nuint)along.Count, drag);
+                    return NativeMethods.rasm_rhino_gumball_drag_run(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, vectors, (nuint)along.Count, drag);
             }).Map(dragged => (dragged.xform, Raised(dragged.frame), Conversions.Present(dragged.direction).Map(at => along[at]).ToEither(dragged.mode))),
         };
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<GumballFrame> Frame(RhinoDoc doc, Seq<Guid> objects, Option<Plane> plane) =>
-        Native.Call<RasmRhinoGumballFrame>((doc.RuntimeSerialNumber, objects, plane), (_, framed) => {
+        Native.Call<rasm_rhino_gumball_frame>((doc.RuntimeSerialNumber, objects, plane), (_, framed) => {
             Plane stated = plane.IfNone(Plane.Unset);
             fixed (Guid* ids = objects.AsSpan())
                 return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, plane.IsSome ? &stated : null, framed);
@@ -322,5 +322,5 @@ public static class Gizmos {
             Readout = Some(new Readout(new ReadoutRun.Displacement())),
         };
 
-    private static GumballFrame Raised(RasmRhinoGumballFrame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
+    private static GumballFrame Raised(rasm_rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 }

@@ -11,61 +11,61 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmMetalDenoiseKind : uint32_t {
-    RasmMetalDenoiseKindBeauty,
-    RasmMetalDenoiseKindLightmap,
-    RasmMetalDenoiseKindAlbedo,
-    RasmMetalDenoiseKindNormal,
-} RasmMetalDenoiseKind;
+typedef enum rasm_metal_denoise_kind : uint32_t {
+    rasm_metal_denoise_kind_beauty,
+    rasm_metal_denoise_kind_lightmap,
+    rasm_metal_denoise_kind_albedo,
+    rasm_metal_denoise_kind_normal,
+} rasm_metal_denoise_kind;
 
-typedef enum RasmMetalDenoiseQuality : uint32_t {
-    RasmMetalDenoiseQualityFast,
-    RasmMetalDenoiseQualityBalanced,
-    RasmMetalDenoiseQualityHigh,
-} RasmMetalDenoiseQuality;
+typedef enum rasm_metal_denoise_quality : uint32_t {
+    rasm_metal_denoise_quality_fast,
+    rasm_metal_denoise_quality_balanced,
+    rasm_metal_denoise_quality_high,
+} rasm_metal_denoise_quality;
 
-typedef enum RasmMetalDenoiseFlags : uint32_t {
-    RasmMetalDenoiseFlagsNone = 0U,
-    RasmMetalDenoiseFlagsCleanAux = 1U << 0U,
-    RasmMetalDenoiseFlagsDirectional = 1U << 1U,
-} RasmMetalDenoiseFlags;
+typedef enum __attribute__((flag_enum)) rasm_metal_denoise_flags : uint32_t {
+    rasm_metal_denoise_flags_none = 0U,
+    rasm_metal_denoise_flags_clean_aux = 1U << 0U,
+    rasm_metal_denoise_flags_directional = 1U << 1U,
+} rasm_metal_denoise_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmMetalDenoiseRequest {
+typedef struct rasm_metal_denoise_request {
     void* image_buffer;
     void* _Nullable albedo_buffer;
     void* _Nullable normal_buffer;
     uint32_t width;
     uint32_t height;
-    RasmMetalDenoiseKind kind;
-    RasmMetalDenoiseQuality quality;
-    RasmMetalDenoiseFlags flags;
-} RasmMetalDenoiseRequest;
+    rasm_metal_denoise_kind kind;
+    rasm_metal_denoise_quality quality;
+    rasm_metal_denoise_flags flags;
+} rasm_metal_denoise_request;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-typedef enum RasmMetalStatus : uint32_t {
-    RasmMetalStatusDone,
-    RasmMetalStatusFailed,
-    RasmMetalStatusInvalid,
-    RasmMetalStatusUnsupported,
-    RasmMetalStatusOutOfMemory,
-} RasmMetalStatus;
+typedef enum rasm_metal_status : uint32_t {
+    rasm_metal_status_done,
+    rasm_metal_status_failed,
+    rasm_metal_status_invalid,
+    rasm_metal_status_unsupported,
+    rasm_metal_status_out_of_memory,
+} rasm_metal_status;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-typedef struct RasmMetalDenoiser RasmMetalDenoiser;
+typedef struct rasm_metal_denoiser rasm_metal_denoiser;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, RasmMetalDenoiser* _Nullable* _Nonnull denoiser);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, rasm_metal_denoiser* _Nullable* _Nonnull denoiser);
 
-[[gnu::nothrow]] void rasm_metal_denoiser_destroy(RasmMetalDenoiser* denoiser);
+[[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* denoiser);
 
-[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_execute(RasmMetalDenoiser* denoiser, const RasmMetalDenoiseRequest* request, const char* _Nullable* _Nonnull message);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_execute(rasm_metal_denoiser* denoiser, const rasm_metal_denoise_request* request, const char* _Nullable* _Nonnull message);
 
-[[gnu::nothrow]] RasmMetalStatus rasm_metal_denoiser_sync(RasmMetalDenoiser* denoiser, const char* _Nullable* _Nonnull message);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* denoiser, const char* _Nullable* _Nonnull message);
 
 [[gnu::nothrow]] void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights);
 
