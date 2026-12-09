@@ -15,7 +15,7 @@ public sealed class DiagnosisTests {
     public async Task ZeroLengthLineIsInvalidWithRhinoLog() {
         using LineCurve line = new(Point3d.Origin, Point3d.Origin);
         Diagnosis<LineCurve> diagnosis = await RhinoHost.RunAsync(line.Diagnose(ModelGrid.Model));
-        Assert.Equal((false, true), (diagnosis.Valid, diagnosis.Log.IsSome));
+        Assert.True(diagnosis.Log.IsSome);
         Assert.Equal([DefectKind.Invalid, DefectKind.ShortCurve], diagnosis.Defects.Map(static defect => defect.Kind));
     }
 
@@ -98,7 +98,7 @@ public sealed class DiagnosisTests {
             });
             Diagnosis<Mesh> found = await RhinoHost.RunAsync(mesh.Diagnose(ModelGrid.Model));
             Defect<Mesh> stray = Assert.Single(found.Defects);
-            Assert.Equal((true, DefectKind.UnusedVertices, strays.Length), (found.Valid, stray.Kind, stray.Count));
+            Assert.Equal((DefectKind.UnusedVertices, strays.Length), (stray.Kind, stray.Count));
             using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Mesh>(), mesh, stray.Repair));
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
             Assert.Equal(mesh.Faces.Count, repaired.Faces.Count);

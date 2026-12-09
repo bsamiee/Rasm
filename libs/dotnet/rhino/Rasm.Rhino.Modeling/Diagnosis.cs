@@ -31,7 +31,7 @@ public sealed partial class DefectKind {
 
 public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<Step<T>> Repair) where T : GeometryBase;
 
-public sealed record Diagnosis<T>(bool Valid, Option<string> Log, Seq<Defect<T>> Defects) where T : GeometryBase {
+public sealed record Diagnosis<T>(Option<string> Log, Seq<Defect<T>> Defects) where T : GeometryBase {
     public Seq<Step<T>> Repair => Defects.Bind(static defect => defect.Repair);
 }
 
@@ -51,7 +51,7 @@ public static class Diagnostics {
                 Curve curve => IO.lift(() => (Logs: Seq<string>(), Defects: CurveDefects<T>(tolerances, curve, invalid))),
                 _ => IO.pure((Logs: Seq<string>(), Defects: Located<T, GeometryBase>([(DefectKind.Invalid, invalid, static () => [], [])]))),
             }
-            select new Diagnosis<T>(validity.Valid, Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + found.Logs)), found.Defects);
+            select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + found.Logs)), found.Defects);
     }
 
     // --- [MESHES]
