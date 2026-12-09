@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
@@ -20,15 +19,15 @@ public static class PreferenceRows {
         where TControl : Control
         where T : notnull {
         public ValueRow<TControl, T> Over(Preference<T> preference) =>
-            Bound(row, preference.Read.Map(Some), preference.Write, preference.Swap, Signal(preference));
+            Bound(row, preference.Read.Map(Some), preference.Write, preference.Swap, preference.Signal);
 
         public ValueRow<TControl, T> Over(Preference<Option<T>> preference) =>
-            Bound(row, preference.Read, held => preference.Write(held), held => preference.Swap(held), Signal(preference));
+            Bound(row, preference.Read, held => preference.Write(held), held => preference.Swap(held), preference.Signal);
 
         public ValueRow<TControl, T> Over(Seq<Preference<T>> targets) =>
             row with {
                 Current = targets.TraverseM(static target => target.Read).As().Map(static values => values.Head.Filter(first => values.ForAll(value => EqualityComparer<T>.Default.Equals(value, first)))),
-                Changes = row.Changes + targets.Map(static target => Signal(target)),
+                Changes = row.Changes + targets.Map(static target => target.Signal),
                 Edited = edit => edit.Applied.Traverse(value => targets.TraverseM(target => target.Write(value)).As()).As().Map(unit),
             };
     }
@@ -59,8 +58,6 @@ public static class PreferenceRows {
     }
 
     // --- [EDITS]
-
-    internal static HostEvent<Unit> Signal<T>(Preference<T> preference, [CallerArgumentExpression(nameof(preference))] string label = "") => new(label, deliver => preference.Changed(_ => deliver(unit)));
 
     private static ValueRow<TControl, T> Bound<TControl, T>(ValueRow<TControl, T> row, IO<Option<T>> current, Func<T, IO<Unit>> write, Func<T, IO<IO<Unit>>> swap, HostEvent<Unit> signal)
         where TControl : Control

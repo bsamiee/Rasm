@@ -29,7 +29,7 @@ public static class Editors {
                     from held in items.Read
                     from written in items.Write(held.Filter(item => !picked.Exists(gone => EqualityComparer<TKey>.Default.Equals(key(gone), key(item)))))
                     select unit))),
-        })))) { Signals = _ => IO.pure(Seq(PreferenceRows.Signal(items))) };
+        })))) { Signals = _ => IO.pure(Seq(items.Signal)) };
 
     // --- [PRESETS]
 
