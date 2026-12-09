@@ -494,7 +494,7 @@ package actor ApplicationSession {
     // --- [MESSAGES]
 
     @CasePathable
-    package enum Message: Sendable {
+    enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
         case observation(SessionSnapshot)

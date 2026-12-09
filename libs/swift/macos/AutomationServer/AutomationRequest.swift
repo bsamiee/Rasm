@@ -189,15 +189,14 @@ extension AutomationRequest {
                     }
                     return [Pushed.instances(read: EncodedResult(snapshots))]
                 }
-                let reports = sessions.reports(from: followed).map { batch in
-                    batch.compactMap { message -> Pushed? in
-                        switch message {
-                            case .event(let event) where event.isPushed: .changed(read: EncodedResult(Result<InstanceEvent, ApplicationFailure>.success(event)))
-                            case .failure(let failure): .changed(read: EncodedResult(Result<InstanceEvent, ApplicationFailure>.failure(failure)))
-                            case .observation(let snapshot): .observed(snapshot)
-                            case .event, .state: nil
+                let reports = sessions.reports(from: followed).map { batch -> [Pushed] in
+                    let changes: [Pushed] = batch.events.compactMap { event in
+                        switch event.map(\.isPushed) {
+                            case .success(false): nil
+                            case .success(true), .failure: .changed(read: EncodedResult(event))
                         }
                     }
+                    return changes + batch.observations.map(Pushed.observed)
                 }
                 let loginSessions = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
                 let pushed = merge(merge(listings, instances), merge(reports, loginSessions))

@@ -408,7 +408,9 @@ package actor SessionRegistry {
         return output
     }
 
-    package nonisolated func reports(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<[ApplicationSession.Message], Never> & Sendable {
+    package nonisolated func reports(
+        from updates: some AsyncSequence<Update, Never> & Sendable
+    ) -> some AsyncSequence<(events: [Result<InstanceEvent, ApplicationFailure>], observations: [ApplicationSession.SessionSnapshot]), Never> & Sendable {
         let held = OSAllocatedUnfairLock<[ApplicationSession.Message]>(initialState: [])
         let (pulls, pull) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let holding = Task {
@@ -427,7 +429,16 @@ package actor SessionRegistry {
             pull.finish()
         }
         pull.onTermination = { _ in holding.cancel() }
-        return pulls.map { _ in held.withLock { held in exchange(&held, with: []) } }.filter { batch in !batch.isEmpty }
+        return pulls.map { _ in held.withLock { held in exchange(&held, with: []) } }.filter { batch in !batch.isEmpty }.map { batch in
+            let events: [Result<InstanceEvent, ApplicationFailure>] = batch.compactMap { message in
+                switch message {
+                    case .event(let event): .success(event)
+                    case .failure(let failure): .failure(failure)
+                    case .state, .observation: nil
+                }
+            }
+            return (events: events, observations: batch.compactMap { message in message[case: \.observation] })
+        }
     }
 }
 
