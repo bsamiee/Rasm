@@ -14,6 +14,7 @@ internal sealed class Generated {
     internal const string Hook = "ValidateFactoryArguments";
     private static readonly ConditionalWeakTable<Compilation, Generated> s_compilations = new();
     private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _marks = new(SymbolEqualityComparer.Default);
+    private readonly INamedTypeSymbol? _keyed;
     private readonly INamedTypeSymbol? _valued;
     private readonly ImmutableArray<INamedTypeSymbol> _regular;
     private readonly ImmutableArray<INamedTypeSymbol> _enumerated;
@@ -21,16 +22,14 @@ internal sealed class Generated {
 
     private Generated(WellKnownTypeProvider types) {
         AdHoc = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttributeBase");
-        Keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
+        _keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
         _valued = types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttributeBase");
         _regular = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.RegularUnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute") }.OfType<INamedTypeSymbol>()];
-        _enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), Keyed }.OfType<INamedTypeSymbol>()];
+        _enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), _keyed }.OfType<INamedTypeSymbol>()];
         _kinds = [.. _regular, .. _enumerated, .. new[] { AdHoc, _valued }.OfType<INamedTypeSymbol>()];
     }
 
     internal INamedTypeSymbol? AdHoc { get; }
-
-    internal INamedTypeSymbol? Keyed { get; }
 
     internal static Generated For(Compilation compilation) => s_compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
 
@@ -41,6 +40,14 @@ internal sealed class Generated {
     internal bool SmartEnum(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, _enumerated);
 
     internal bool RegularUnion(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, _regular);
+
+    internal bool KeyMember(ITypeSymbol owner, ISymbol member) {
+        bool Selected(AttributeData mark, string option, string value) => mark.NamedArguments.FirstOrDefault(named => string.Equals(named.Key, option, StringComparison.Ordinal)).Value is { Type: INamedTypeSymbol type, Value: { } chosen }
+            && type.GetMembers(value).OfType<IFieldSymbol>().Any(field => Equals(field.ConstantValue, chosen));
+        return member is IPropertySymbol or IFieldSymbol && _keyed is not null && Closed(owner) is { AttributeClass: var attribute } mark && Same(attribute, _keyed)
+            && string.Equals(member.Name, mark.NamedArguments.Where(static named => named.Key is "KeyMemberName").Select(static named => named.Value.Value).OfType<string>().FirstOrDefault()
+                ?? (Selected(mark, "KeyMemberAccessModifier", "Private") && Selected(mark, "KeyMemberKind", "Field") ? "_key" : "Key"), StringComparison.Ordinal);
+    }
 
     private AttributeData? Mark(ITypeSymbol type) => _marks.GetOrAdd(type, held => held.GetAttributes().FirstOrDefault(data => _kinds.Any(kind => Derives(data.AttributeClass, kind))));
 }

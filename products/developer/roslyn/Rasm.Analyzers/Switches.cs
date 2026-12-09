@@ -62,9 +62,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
             }
             (INamedTypeSymbol Owner, Func<IOperation, bool> Case)? Union(IOperation subject, CancellationToken token) =>
                 Stripped(subject) switch {
-                    IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member }
-                        when generated.Keyed is { } keyed && generated.Closed(owner) is { AttributeClass: { TypeArguments.Length: 1 } attribute } mark && Same(attribute, keyed)
-                            && member is IPropertySymbol or IFieldSymbol && string.Equals(member.Name, Key(mark), StringComparison.Ordinal) =>
+                    IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) =>
                         (owner, static test => test is IConstantPatternOperation or IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue.HasValue)),
                     IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
                         when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
