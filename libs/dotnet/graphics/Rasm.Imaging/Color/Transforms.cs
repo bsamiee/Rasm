@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Enumerables;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Tone;
 using TinyEXR;
@@ -13,16 +14,12 @@ namespace Rasm.Imaging.Color;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class Lut1D {
-    private readonly ReadOnlyMemory2D<float> _planes;
     private readonly float[] _data;
 
-    private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) {
-        float[] planar = GC.AllocateUninitializedArray<float>(rows.Length);
-        new ReadOnlyTensorSpan<float>(rows, [3, rows.Length / 3], [1, 3]).FlattenTo(planar);
-        (_planes, _data, DomainMinimum, DomainMaximum, HalfDomain) = (new ReadOnlyMemory2D<float>(planar, 3, rows.Length / 3), rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
-    }
+    private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) =>
+        (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
 
-    public int Length => _planes.Width;
+    public int Length => _data.Length / 3;
     public ReadOnlySpan<float> Data => _data;
     public Vector3 DomainMinimum { get; }
     public Vector3 DomainMaximum { get; }
@@ -33,7 +30,7 @@ public sealed class Lut1D {
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
-    public ReadOnlySpan<float> Channel(int channel) => _planes.Span.GetRowSpan(channel);
+    public ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 }
 
 public sealed record MonotonicSpan(bool Rising, int Start, int End);
@@ -45,7 +42,7 @@ public sealed record CurveInversion {
 
     public static Fin<CurveInversion> Of(Lut1D table) =>
         Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
-            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel), channel)).As())
+            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As())
             .Map(static channels => new CurveInversion(channels));
 
     private static Fin<MonotonicSpan> Monotonic(ReadOnlySpan<float> entries, int channel) {

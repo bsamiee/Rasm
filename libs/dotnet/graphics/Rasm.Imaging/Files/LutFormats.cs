@@ -162,10 +162,11 @@ public sealed partial class LutFormat {
         where parts.Lattice.IsNone
         from curve in parts.Curve
         where Uniform(curve.DomainMinimum, curve.DomainMaximum)
-        let width = curve.Channel(0).SequenceEqual(curve.Channel(1)) && curve.Channel(1).SequenceEqual(curve.Channel(2)) ? 1 : 3
+        let channels = Seq(0, 1, 2).Map(channel => curve.Channel(channel).ToArray())
+        let width = channels.Tail.ForAll(held => held.AsSpan().SequenceEqual(channels[0])) ? 1 : 3
         select Rows(
             new StringBuilder().Append(CultureInfo.InvariantCulture, $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
-            width is 1 ? curve.Channel(0) : curve.Data,
+            width is 1 ? channels[0] : curve.Data,
             width).Append("}\n").ToString();
 
     private static Fin<ColorTransform> ParseSpi3d(string text) =>
@@ -246,7 +247,7 @@ public sealed partial class LutFormat {
             (Vector3 low, Vector3 high) = parts.Lattice.Match(static lattice => (lattice.DomainMinimum, lattice.DomainMaximum), static () => s_unitDomain);
             for (int channel = 0; channel < 3; channel++) {
                 (float[] inputs, float[] outputs) = (parts.Curve.Case, parts.Lattice.IsSome) switch {
-                    (Lut1D shaper, true) => (Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value), Normalized(shaper.Channel(channel), low[channel], high[channel])),
+                    (Lut1D shaper, true) => (Generate.LinearSpacedMap(shaper.Length, shaper.DomainMinimum[channel], shaper.DomainMaximum[channel], static value => (float)value), Normalized(shaper.Channel(channel).ToArray(), low[channel], high[channel])),
                     (Lut1D curve, false) => ([curve.DomainMinimum[channel], curve.DomainMaximum[channel]], [0f, 1f]),
                     _ => ([low[channel], high[channel]], [0f, 1f]),
                 };
@@ -352,11 +353,10 @@ public sealed partial class LutFormat {
         return mesh[^1] >= mesh.Length - 1 && TensorPrimitives.MaxMagnitude(offsets) <= 1f;
     }
 
-    private static float[] Normalized(ReadOnlySpan<float> values, float low, float high) {
-        float[] normalized = GC.AllocateUninitializedArray<float>(values.Length);
-        TensorPrimitives.Subtract(values, low, normalized);
-        TensorPrimitives.Divide(normalized, high - low, normalized);
-        return normalized;
+    private static float[] Normalized(float[] values, float low, float high) {
+        TensorPrimitives.Subtract(values, low, values);
+        TensorPrimitives.Divide(values, high - low, values);
+        return values;
     }
 
     private static float[] Quantized(float[] values, Quantizer levels) {
