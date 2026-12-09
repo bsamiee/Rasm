@@ -110,8 +110,7 @@
 
     "cmake.allowUnsupportedPresetsVersions": true,
     "cmake.cmakePath": "${workspaceFolder}/.cache/mise-vscode/cmake",
-    "cmake.configureOnEdit": false,
-    "cmake.configureOnOpen": false,
+    "cmake.languageServerOnlyMode": true,
 
     // --- [CSS] -------------------------------------------------------------------------
 
