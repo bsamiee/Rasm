@@ -111,7 +111,7 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
     public override Result<TValue> Parse(string constructor, string text, Pear<TValue> existing) =>
         key.Parse(constructor: null, text, existing: null) switch {
             { Success: false } failed => Result<TValue>.Fail(failed.Error, text, failed.Start, failed.After),
-            var parsed => Conversions<TValue, TKey, TError>.Validated(parsed.Value).Match(
+            var parsed => KeyConversions<TValue, TKey, TError>.Validated(parsed.Value).Match(
                 Succ: value => parsed.WithValue(value),
                 Fail: error => Result<TValue>.Fail(error.Message, text, parsed.Start, parsed.After)),
         };
@@ -121,7 +121,7 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
     public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
-        if (key.Read(reader, location, out TKey stored) && Conversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read) {
+        if (key.Read(reader, location, out TKey stored) && KeyConversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read) {
             instance = read;
             return true;
         }
@@ -203,7 +203,7 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-file static class Conversions<TValue, TKey, TError>
+file static class KeyConversions<TValue, TKey, TError>
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
     where TKey : notnull
     where TError : class, IValidationError<TError> {
@@ -232,7 +232,7 @@ file static class Conversions<TValue, TKey, TError>
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Registered { get; } = unless(typeof(TKey) == typeof(string), Register(typeof(Conversions<TValue, TKey, TError>))).As();
+    public static IO<Unit> Registered { get; } = unless(typeof(TKey) == typeof(string), Register(typeof(KeyConversions<TValue, TKey, TError>))).As();
 
     public static IO<Unit> Register(params Seq<Type> owners) =>
         IO.lift(() => owners.Bind(static owner => toSeq(owner.GetMethods(BindingFlags.Public | BindingFlags.Static)))
@@ -253,15 +253,15 @@ file static class NumberConversions<TValue, TKey, TError>
     [Merit(Merit.Direct)]
     [Explanation("Validates number as key, rounding integer keys")]
     public static void Inbound(double source, out TValue target) =>
-        Conversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(Integral ? double.Round(source, MidpointRounding.AwayFromZero) : source), out target);
+        KeyConversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(Integral ? double.Round(source, MidpointRounding.AwayFromZero) : source), out target);
 
     [Merit(Merit.Direct)]
     [Explanation("Validates integer as key")]
-    public static void Inbound(int source, out TValue target) => Conversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(source), out target);
+    public static void Inbound(int source, out TValue target) => KeyConversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(source), out target);
 
     [Merit(Merit.Direct)]
     [Explanation("Validates big integer as key")]
-    public static void Inbound(BigInteger source, out TValue target) => Conversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(source), out target);
+    public static void Inbound(BigInteger source, out TValue target) => KeyConversions<TValue, TKey, TError>.Inbound(TKey.CreateChecked(source), out target);
 
     // --- [OUTBOUND]
 
@@ -275,7 +275,7 @@ file static class NumberConversions<TValue, TKey, TError>
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Registered { get; } = Conversions<TValue, TKey, TError>.Register(typeof(NumberConversions<TValue, TKey, TError>), typeof(Conversions<TValue, TKey, TError>));
+    public static IO<Unit> Registered { get; } = KeyConversions<TValue, TKey, TError>.Register(typeof(NumberConversions<TValue, TKey, TError>), typeof(KeyConversions<TValue, TKey, TError>));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -288,7 +288,7 @@ public static class DataTypes {
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
         where TKey : notnull
         where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), Conversions<TValue, TKey, TError>.Registered);
+        Keyed<TValue, TKey>(static key => new ValueAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Choice<TValue, TKey, TError>()
         where TValue : ISmartEnum<TKey, TValue, TError>
@@ -296,7 +296,7 @@ public static class DataTypes {
         where TError : class, IValidationError<TError> =>
         Keyed<TValue, TKey>(
             static key => new ValueAssistant<TValue, TKey, TError>(key, presets: toSeq(TValue.Items).Map(static item => new Preset<TValue>(string.Create(CultureInfo.InvariantCulture, $"{item.ToValue()}"), item))),
-            Conversions<TValue, TKey, TError>.Registered);
+            KeyConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Number<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
@@ -317,7 +317,7 @@ public static class DataTypes {
                 SliderControl slider = new(limits) { Width = 200, Height = 24 };
                 slider.Values.Assign(current.IsEmpty ? Seq(limits.Value) : current);
                 slider.SliderValueChanged += (_, _) => Session.Run(
-                    IO.lift(() => toSeq(slider.Values.AllValues).Traverse(static number => Conversions<TValue, TKey, TError>.Validated(TKey.CreateChecked(number))).As())
+                    IO.lift(() => toSeq(slider.Values.AllValues).Traverse(static number => KeyConversions<TValue, TKey, TError>.Validated(TKey.CreateChecked(number))).As())
                         .Bind(picked => unless(picked.IsEmpty, IO.lift(() => {
                             parameter.AddUndoRecord(new VerbNoun("Set", parameter.TypeAssistant.Name), new PersistentDataAction(parameter, runtime));
                             parameter.PersistentData = Garden.TreeFromPears(
@@ -333,7 +333,7 @@ public static class DataTypes {
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>, IGeometric<TValue>
         where TKey : notnull
         where TError : class, IValidationError<TError> =>
-        Keyed<TValue, TKey>(static key => new GeometricAssistant<TValue, TKey, TError>(key), Conversions<TValue, TKey, TError>.Registered);
+        Keyed<TValue, TKey>(static key => new GeometricAssistant<TValue, TKey, TError>(key), KeyConversions<TValue, TKey, TError>.Registered);
 
     public static IO<Unit> Assistant<T>() =>
         IO.lift(static () => ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(ValueParameter<T>))));
