@@ -10,15 +10,15 @@ Names follow these rules in every language:
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
 - Names another system declares keep that system's spelling: SDK types, generated bindings, and overrides of an SDK member
 
-| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                         |
-| :-----: | :---------- | :----------------------------- | :------------------ | :------------------------------ |
-|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`  |
-|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`        | `readability-identifier-naming` |
-|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `readability-identifier-naming` |
-|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint` | `AlwaysUseLowerCamelCase`       |
-|  [05]   | Python      | PEP 8                          | `ruff check`        | `N`                             |
-|  [06]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`             |
-|  [07]   | TypeScript  | TypeScript coding guidelines   | None                | None                            |
+| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                                             |
+| :-----: | :---------- | :----------------------------- | :------------------ | :-------------------------------------------------- |
+|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`                      |
+|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
+|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
+|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint` | `AlwaysUseLowerCamelCase`                           |
+|  [05]   | Python      | PEP 8                          | `ruff check`        | `N`                                                 |
+|  [06]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`                                 |
+|  [07]   | TypeScript  | TypeScript coding guidelines   | None                | None                                                |
 
 ## [02]-[CSHARP]
 
@@ -40,7 +40,7 @@ C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as v
 - `snake_case`: enumerators, functions, variables, data members, namespaces (`draw_list`)
 - `_` suffix: private data members, as a member function and a data member cannot share a name (`count_` behind `count()`)
 - `PascalCase`: template parameters (`Value`, `Allocator`)
-- `UPPER_CASE`: macros alone (`RASM_RHINO_API`)
+- `UPPER_CASE`: macros alone (`RASM_RHINO_BEGIN`)
 - C interfaces name every exported type, enumerator, and function `rasm_<library>_<snake_case>`, as C has no namespaces (`rasm_rhino_point`)
 - C interface enumerators open with their enum's name (`rasm_rhino_status_done`), and functions end on a verb (`rasm_rhino_gumball_frame_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
