@@ -22,3 +22,14 @@ add_library(rasm-metal SHARED denoise.mm interop.mm)
 target_sources(rasm-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES bridge.h)
 target_link_libraries(rasm-metal PRIVATE OpenImageDenoise::OpenImageDenoise "${metal_fx}" "${metal_performance_shaders}")
 set_target_properties(rasm-metal PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
+
+# --- [INSTALL] --------------------------------------------------------------------------
+
+get_target_property(oidn_core OpenImageDenoise::OpenImageDenoise_core IMPORTED_LOCATION_RELEASE)
+cmake_path(GET oidn_core PARENT_PATH oidn_libraries)
+cmake_path(GET oidn_libraries PARENT_PATH oidn_prefix)
+file(GLOB oidn_devices CONFIGURE_DEPENDS "${oidn_libraries}/lib*_device_*${CMAKE_SHARED_LIBRARY_SUFFIX}")
+install(IMPORTED_RUNTIME_ARTIFACTS OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core)
+install(FILES ${oidn_devices} TYPE LIB)
+install(DIRECTORY "${oidn_prefix}/share/OpenImageDenoise" TYPE DATA)
+install(DIRECTORY "${oidn_prefix}/include/OpenImageDenoise" TYPE INCLUDE)
