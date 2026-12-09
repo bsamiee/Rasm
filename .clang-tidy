@@ -30,8 +30,8 @@ Checks:
     - -cppcoreguidelines-noexcept-destructor
     - -cppcoreguidelines-noexcept-move-operations
     - -cppcoreguidelines-noexcept-swap
+    - -cppcoreguidelines-non-private-member-variables-in-classes
     - -cppcoreguidelines-use-default-member-init
-    - -misc-non-private-member-variables-in-classes
     - -performance-faster-string-find
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
@@ -102,6 +102,7 @@ CheckOptions:
     misc-const-correctness.WarnPointersAsValues: true
     # A name LLVM's symbol table lacks resolves to the private libc++ header defining it, which no unit includes
     misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
+    misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
@@ -111,7 +112,7 @@ CheckOptions:
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
     readability-identifier-length.IgnoredVariableNames: '^_$'
-    # Records, enumerations, and typedefs take their name rule from `custom-type-name`, as no option here reads a declaration's language
+    # Records, enumerations, typedefs, and Objective-C classes and protocols take their name rule from `custom-type-name`, as no option here reads a declaration's language or names an Objective-C class
     readability-identifier-naming.EnumConstantCase: lower_case
     readability-identifier-naming.ConceptCase: Leading_upper_snake_case
     readability-identifier-naming.TypeAliasCase: Leading_upper_snake_case
@@ -124,6 +125,7 @@ CheckOptions:
     readability-identifier-naming.VariableIgnoredRegexp: '^__u[0-9]+$'
     readability-identifier-naming.ParameterCase: lower_case
     readability-identifier-naming.MemberCase: lower_case
+    readability-identifier-naming.PrivateMemberCase: lower_case
     readability-identifier-naming.PrivateMemberSuffix: _
     readability-identifier-naming.ObjcIvarCase: camelBack
     readability-identifier-naming.ObjcIvarPrefix: _
