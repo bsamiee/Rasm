@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/digest.cmake")
+
 # --- [OPTIONS] --------------------------------------------------------------------------
 
 function(set_member_options)
@@ -14,7 +16,8 @@ function(set_member_options)
         -ferror-limit=0
         "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
     )
-    set(link "$<$<LINK_LANGUAGE:OBJCXX>:-fobjc-link-runtime>" "$<$<AND:$<PLATFORM_ID:Darwin>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>>:LINKER:-exported_symbol,_rasm_*>")
+    set(link "$<$<LINK_LANGUAGE:OBJCXX>:-fobjc-link-runtime>")
+    set(header_mode "$<$<COMPILE_LANGUAGE:C>:-xc-header>" "$<$<COMPILE_LANGUAGE:CXX>:-xc++-header>" "$<$<COMPILE_LANGUAGE:OBJCXX>:-xobjective-c++-header>" "SHELL:-Xclang -emit-obj")
     if(CMAKE_CXX_CLANG_TIDY)
         list(GET CMAKE_CXX_CLANG_TIDY 0 program)
         find_program(tidy NAMES "${program}" NO_CACHE REQUIRED)
@@ -34,13 +37,16 @@ function(set_member_options)
             list(APPEND targets ${target}_headers)
         endif()
     endforeach()
-    set_property(TARGET ${targets} APPEND PROPERTY COMPILE_OPTIONS ${compile})
-    set_property(TARGET ${targets} APPEND PROPERTY LINK_OPTIONS ${link})
+    set(packaged "")
     foreach(target IN LISTS targets)
+        get_property(stated TARGET ${target} PROPERTY COMPILE_OPTIONS)
+        set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS ${compile} ${stated})
+        get_property(stated TARGET ${target} PROPERTY LINK_OPTIONS)
+        set_property(TARGET ${target} PROPERTY LINK_OPTIONS ${link} ${stated})
         get_property(type TARGET ${target} PROPERTY TYPE)
         get_property(sources TARGET ${target} PROPERTY SOURCES)
         get_property(exported TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
-        if(type STREQUAL SHARED_LIBRARY AND exported AND DEFINED PROJECT_VERSION)
+        if(type STREQUAL SHARED_LIBRARY AND exported AND PROJECT_VERSION)
             list(APPEND packaged ${target})
         endif()
         if(dsymutil AND type STREQUAL SHARED_LIBRARY)
@@ -73,55 +79,86 @@ function(set_member_options)
         foreach(set IN LISTS sets)
             get_property(headers TARGET ${target} PROPERTY HEADER_SET_${set})
             get_property(bases TARGET ${target} PROPERTY HEADER_DIRS_${set})
-            list(GET headers 0 header)
-            get_property(language SOURCE "${header}" PROPERTY LANGUAGE)
-            if(NOT language)
-                set_property(SOURCE ${headers} PROPERTY LANGUAGE ${native})
-            endif()
-            list(APPEND sources ${headers})
+            set(declarations ${headers})
+            list(FILTER declarations INCLUDE REGEX "\\.h$")
+            set(definitions ${headers})
+            list(FILTER definitions EXCLUDE REGEX "\\.h$")
+            set_property(SOURCE ${declarations} PROPERTY LANGUAGE C)
+            set_property(SOURCE ${definitions} PROPERTY LANGUAGE ${native})
             target_sources(${unit} PRIVATE FILE_SET units_${set} TYPE SOURCES BASE_DIRS ${bases} FILES ${headers})
-            set_property(
-                FILE_SET units_${set}
-                TARGET ${unit}
-                PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:C>:-xc-header>" "$<$<COMPILE_LANGUAGE:CXX>:-xc++-header>" "$<$<COMPILE_LANGUAGE:OBJCXX>:-xobjective-c++-header>" -Xclang -emit-obj
-            )
+            set_property(FILE_SET units_${set} TARGET ${unit} PROPERTY COMPILE_OPTIONS ${header_mode})
+            list(APPEND sources ${headers})
         endforeach()
         set_property(SOURCE ${sources} APPEND PROPERTY OBJECT_DEPENDS "${tidy}" ${configuration})
     endforeach()
-    if(packaged)
-        set_property(TARGET ${packaged} APPEND PROPERTY INTERFACE_COMPILE_FEATURES c_std_${CMAKE_C_STANDARD})
-        set_target_properties(${packaged} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
-        install(TARGETS ${packaged} EXPORT ${PROJECT_NAME} FILE_SET HEADERS)
-        install(PACKAGE_INFO ${PROJECT_NAME} EXPORT ${PROJECT_NAME})
-        install(SBOM ${PROJECT_NAME} EXPORTS ${PROJECT_NAME})
+    if(NOT packaged)
+        return()
     endif()
+
+    # --- [INTERFACE]
+
+    set(interface "")
+    foreach(target IN LISTS packaged)
+        get_property(declared TARGET ${target} PROPERTY HEADER_SET)
+        list(APPEND interface ${declared})
+    endforeach()
+    interface_digest(digest ${interface})
+    string(MAKE_C_IDENTIFIER "${PROJECT_NAME}_INTERFACE_DIGEST" macro)
+    string(TOUPPER "${macro}" macro)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${interface})
+    foreach(target IN LISTS packaged)
+        target_compile_definitions(${target} PUBLIC "${macro}=0x${digest}ULL")
+        get_property(declared TARGET ${target} PROPERTY HEADER_SET)
+        get_property(bases TARGET ${target} PROPERTY HEADER_DIRS)
+        list(TRANSFORM bases PREPEND -I)
+        execute_process(
+            COMMAND "${CMAKE_C_COMPILER}" -extract-api -x c-header ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION} -ffreestanding ${bases} ${declared} -o -
+            OUTPUT_VARIABLE api
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        string(JSON symbols ARRAY_SPLIT "${api}" symbols)
+        set(functions "")
+        foreach(symbol IN LISTS symbols)
+            string(JSON kind GET "${symbol}" kind identifier)
+            if(kind STREQUAL "c.func")
+                string(JSON name GET "${symbol}" names title)
+                list(APPEND functions "${name}")
+            endif()
+        endforeach()
+        set(exports "${CMAKE_CURRENT_BINARY_DIR}/${target}.exports")
+        if(APPLE)
+            list(TRANSFORM functions PREPEND _)
+            list(JOIN functions "\n" listed)
+            target_link_options(${target} PRIVATE "LINKER:-exported_symbols_list,${exports}")
+        else()
+            list(JOIN functions "; " listed)
+            set(listed "{ global: ${listed}; local: *; };")
+            target_link_options(${target} PRIVATE "LINKER:--version-script=${exports}")
+        endif()
+        file(CONFIGURE OUTPUT "${exports}" CONTENT "${listed}\n" @ONLY)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
+    endforeach()
+
+    # --- [PACKAGE_METADATA]
+
+    set(${PROJECT_NAME}_HOMEPAGE_URL "${CMAKE_PROJECT_HOMEPAGE_URL}")
+    set(${PROJECT_NAME}_SPDX_LICENSE "${CMAKE_PROJECT_SPDX_LICENSE}")
+    set_property(TARGET ${packaged} APPEND PROPERTY INTERFACE_COMPILE_FEATURES c_std_${CMAKE_C_STANDARD})
+    set_target_properties(${packaged} PROPERTIES MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}")
+    install(TARGETS ${packaged} EXPORT ${PROJECT_NAME} FILE_SET HEADERS)
+    install(PACKAGE_INFO ${PROJECT_NAME} EXPORT ${PROJECT_NAME})
+    install(SBOM ${PROJECT_NAME} EXPORTS ${PROJECT_NAME})
+
+    # --- [PACKAGE_GENERATION]
+
+    set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+    set(CPACK_GENERATOR TXZ)
+    set(CPACK_STRIP_FILES TRUE)
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${PROJECT_BINARY_DIR};${PROJECT_NAME};ALL;/")
+    set(CPACK_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackConfig.cmake")
+    set(CPACK_SOURCE_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackSourceConfig.cmake")
+    include(CPack)
 endfunction()
 cmake_language(DEFER CALL set_member_options)
-
-# --- [PACKAGE] --------------------------------------------------------------------------
-
-if(NOT DEFINED PROJECT_VERSION)
-    return()
-endif()
-
-# --- [INTERFACE_DIGEST]
-
-include("${CMAKE_CURRENT_LIST_DIR}/digest.cmake")
-set_property(SOURCE ${headers} PROPERTY LANGUAGE C)
-
-# --- [PACKAGE_METADATA]
-
-set(${PROJECT_NAME}_HOMEPAGE_URL "${CMAKE_PROJECT_HOMEPAGE_URL}")
-set(${PROJECT_NAME}_SPDX_LICENSE "${CMAKE_PROJECT_SPDX_LICENSE}")
-set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
-set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-set(CPACK_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
-
-# --- [PACKAGE_GENERATION]
-
-set(CPACK_GENERATOR TXZ)
-set(CPACK_STRIP_FILES TRUE)
-set(CPACK_INSTALL_CMAKE_PROJECTS "${PROJECT_BINARY_DIR};${PROJECT_NAME};ALL;/")
-set(CPACK_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackConfig.cmake")
-set(CPACK_SOURCE_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackSourceConfig.cmake")
-include(CPack)

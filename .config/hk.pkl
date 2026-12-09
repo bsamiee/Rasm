@@ -144,7 +144,7 @@ steps {
   ["gersemi"] {
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "${CACHE_DIR:-.cache}/vcpkg/functions/installed""#
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "${CACHE_DIR:-.cache}/vcpkg/functions/installed" .config/cmake"#
     check = new CommandSpec {
       command = "\(gersemi) --check --diff {{files}}"
       effect = "read"
