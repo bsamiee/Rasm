@@ -21,7 +21,8 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise installs from `linebender/resvg` release archives
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, renders via `Renderer` (`resvg-napi`), and writes `Raster`, `Ico`, `Icns`, `SpriteSheet`
+- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, and renders `@rasm/color` `Raster` via `Renderer` (`resvg-napi`)
+- `@rasm/iconography` writes `Ico`, `Icns`, `IconFont`, and `SpriteSheet`
 - Tones come from host libraries (`UxpManifest.hosts` in `@rasm/uxp/manifest`, `Rasm.Rhino.props`), web themes, or product `config.brand`
 - `WebIcons` (`@rasm/iconography/platforms/web.node`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
