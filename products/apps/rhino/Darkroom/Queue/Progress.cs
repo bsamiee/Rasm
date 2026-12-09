@@ -343,7 +343,7 @@ internal static partial class QueueRuns {
         select ran;
 
     private static IO<Unit> Sized(RhinoDoc doc, QueuedEntry entry, OverscanFrame rendered) =>
-        RenderSettingsSource.Edit(new RenderSettingsSource.Live(doc), scope => IO.lift(() => {
+        RenderSettingsSource.Edit(doc, scope => IO.lift(() => {
             RenderSettings settings = scope.Settings;
             (settings.RenderSource, settings.UseViewportSize, settings.ImageSize) = (entry.Source, false, new Size(rendered.Padded.Width, rendered.Padded.Height));
             Option<Action<string>> placed = entry.Source switch {
@@ -385,7 +385,7 @@ internal static partial class QueueRuns {
         from reserved in IO.lift(() => new FramePublication(frame, Guid.NewGuid(), outputs.Map(static output => (string)output.Path).Strict()))
         from stored in Staged(scope, entry.Key, reserved)
         from opened in reserved.Open()
-        from lit in entry.Queued.Sun.Bind(window => window.Frames.At((int)frame)).Traverse(moment => RenderSettingsSource.Edit(new RenderSettingsSource.Live(scope.Doc), held =>
+        from lit in entry.Queued.Sun.Bind(window => window.Frames.At((int)frame)).Traverse(moment => RenderSettingsSource.Edit(scope.Doc, held =>
             (from sun in use(() => held.Settings.Sun)
              from site in IO.lift(SunSite.Read(sun))
              from set in site.SetDateTime(sun, moment)

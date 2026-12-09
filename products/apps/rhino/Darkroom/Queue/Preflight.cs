@@ -26,7 +26,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
         let prompts = doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt
         from named in NamedTable.Read(doc, [NamedViews.Table, Snapshots.Table])
         from chain in ChainState.Read(doc)
-        from channels in RenderSettingsSource.Read(new RenderSettingsSource.Live(doc), scope =>
+        from channels in RenderSettingsSource.Read(doc, scope =>
             (from held in use(() => scope.Settings.RenderChannels)
              select (held.Mode is RenderChannels.Modes.Custom ? toSeq(held.CustomList) : Seq<Guid>())
                  .Traverse(static K<Option, RenderWindow.StandardChannels> (id) => RenderWindow.StandardChannelForGuid(id) switch {

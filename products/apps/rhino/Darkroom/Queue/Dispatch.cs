@@ -126,7 +126,7 @@ internal static partial class Dispatch {
             from placements in placed
             from extent in SaveSource.Extent(doc)
             let size = new Size(extent.Width, extent.Height)
-            from region in RenderSettingsSource.Read(new RenderSettingsSource.Live(doc), scope =>
+            from region in RenderSettingsSource.Read(doc, scope =>
                 (from frame in use(() => scope.Settings.SafeFrame)
                  select request.Region.Framed(frame, size).Map(area =>
                      new RenderRegion((double)area.Left / size.Width, (double)area.Top / size.Height, (double)area.Right / size.Width, (double)area.Bottom / size.Height))).Bracket())
