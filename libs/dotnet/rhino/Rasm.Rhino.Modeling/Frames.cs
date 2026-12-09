@@ -213,10 +213,7 @@ public abstract partial record Frames {
         Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
 
     public IO<Seq<(Station Station, T Copy)>> Arrayed<T>(Tolerances tolerances, T geometry, Plane basis, LawPlacement placement) where T : GeometryBase =>
-        IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row =>
-            from copy in Products.Copied(geometry)
-            from moved in Transformations.Transformed(copy, row.Xform)
-            select (row.Station, Copy: moved))));
+        IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Transformations.Transformed(geometry, row.Xform).Map(moved => (row.Station, Copy: moved)))));
 
     private static Seq<Station> Indexed(Seq<Plane> planes) =>
         planes.Map((plane, index) => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)).Strict();

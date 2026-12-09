@@ -138,10 +138,7 @@ internal static class ArchGeometry {
 
     // --- [LINES]
 
-    private static IO<Curve> Mirrored(Plane plane, Curve curve) =>
-        from copy in Products.Copied(curve)
-        from moved in Transformations.Transformed(copy, Transform.Mirror(plane.Origin, plane.XAxis))
-        select moved;
+    private static IO<Curve> Mirrored(Plane plane, Curve curve) => Transformations.Transformed(curve, Transform.Mirror(plane.Origin, plane.XAxis));
 
     // --- [BEDS]
 

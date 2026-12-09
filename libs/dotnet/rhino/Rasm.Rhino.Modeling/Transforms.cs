@@ -84,7 +84,8 @@ public static class Transformations {
 
     // --- [TRANSFORMS]
 
-    public static IO<T> Transformed<T>(T copy, Transform xform) where T : GeometryBase =>
+    public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase =>
+        from copy in Products.Copied(source)
         from subject in xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Deformable(copy, None) : IO.pure(copy)
         from reverse in IO.lift(() => xform.Determinant < 0d && (subject switch {
             Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,

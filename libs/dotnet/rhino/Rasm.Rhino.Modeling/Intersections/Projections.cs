@@ -44,9 +44,6 @@ public static class TargetProjections {
                 select answered.Values.Zip(Conversions.Rows(answered.Out.Sources).Zip(Conversions.Rows(answered.Out.Targets)), static (curve, row) => (Curve: curve, Source: Some(row.First), Target: Some(row.Second))).Strict(),
             onPlane: static (at, target) =>
                 from xform in IO.lift(() => target.Projection)
-                from projected in Products.Each(at.Curves.Map((curve, index) =>
-                    from copy in Products.Copied(curve)
-                    from moved in Transformations.Transformed(copy, xform)
-                    select (Curve: moved, Source: Some(index), Target: Option<int>.None)))
+                from projected in Products.Each(at.Curves.Map((curve, index) => Transformations.Transformed(curve, xform).Map(moved => (Curve: moved, Source: Some(index), Target: Option<int>.None))))
                 select projected);
 }

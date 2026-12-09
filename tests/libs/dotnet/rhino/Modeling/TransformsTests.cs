@@ -106,7 +106,7 @@ public sealed class TransformsTests {
     public Task MirroredSolidStaysOutwardWithItsVolume() =>
         s_mirror.SampleAsync(static async mirror => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, 10, 10, 10)).ToBrep();
-            using Brep mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box.DuplicateBrep(), mirror));
+            using Brep mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box, mirror));
             Assert.Equal(BrepSolidOrientation.Outward, mirrored.SolidOrientation);
             Assert.Equal(1000d, mirrored.GetVolume(), box.GetArea() * ModelGrid.Model.Absolute);
         });
@@ -116,7 +116,7 @@ public sealed class TransformsTests {
         s_mirror.SampleAsync(static async mirror => {
             using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
             Assert.Equal(1, box.SolidOrientation());
-            using Mesh mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box.DuplicateMesh(), mirror));
+            using Mesh mirrored = await RhinoHost.RunAsync(Transformations.Transformed(box, mirror));
             Point3d center = new(5, 5, 5);
             center.Transform(mirror);
             Assert.All(Enumerable.Range(0, mirrored.Faces.Count), face => Assert.True(mirrored.FaceNormals[face] * (mirrored.Faces.GetFaceCenter(face) - center) > 0d));
