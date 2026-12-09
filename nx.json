@@ -142,7 +142,7 @@
         "{test,install}": [
             {
                 "filter": { "projects": ["tag:docker"] },
-                "dependsOn": ["...", "docker:install"]
+                "dependsOn": ["...", { "projects": ["docker"], "target": "serve", "waitFor": "ready", "inputs": false }]
             }
         ]
     },

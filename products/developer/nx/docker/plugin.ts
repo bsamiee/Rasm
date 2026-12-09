@@ -28,11 +28,36 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
 
-const installTarget = (command: string, description: string, help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>) => ({
-    verb: 'install' as const,
+const engineTarget = ({ verb, command, description, help, continuous }: { readonly verb: 'serve' | 'upgrade'; readonly command: string; readonly description: string; readonly help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>; readonly continuous: boolean }) => ({
+    verb,
+    ...(verb === 'upgrade' && { tool: 'colima' }),
     technology: 'docker',
-    target: { executor: 'nx:run-commands', options: { command }, inputs: [], metadata: { description, help } } satisfies TargetConfiguration,
+    target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(continuous && { continuous, readyWhen: { logMatches: 'Docker Engine ready' } }), metadata: { description, help } } satisfies TargetConfiguration,
 });
+
+const leased = (held: string, start: string) =>
+    [
+        'if command -v flock > /dev/null 2>&1; then hold() { flock "$@"; }; try() { flock -n "$@"; }',
+        'else hold() { lockf -k -s "$@"; }; try() { lockf -k -s -t 0 "$@"; }; fi',
+        'reap() {',
+        "    trap '' HUP INT",
+        '    exec > "$COLIMA_HOME/reaper.log" 2>&1',
+        '    while :; do',
+        '        for lease in "$COLIMA_HOME"/leases/*; do [ -e "$lease" ] && hold "$lease" true; done',
+        '        exec 9>> "$COLIMA_HOME/state.lock" && hold 9',
+        '        held=',
+        '        for lease in "$COLIMA_HOME"/leases/*; do if [ ! -e "$lease" ]; then :; elif try "$lease" true; then rm -f "$lease"; else held=1; fi; done',
+        '        [ -z "$held" ] && break',
+        '        exec 9>&-',
+        '    done',
+        `    docker ps --format '{{.Label "org.testcontainers"}}' | grep -qvx true || { ids=$(docker ps --all --quiet --filter label=org.testcontainers=true); [ -z "$ids" ] || docker rm --force --volumes $ids; docker network prune --force --filter label=org.testcontainers=true; colima stop; }`,
+        '    exec 7>&- 9>&-',
+        '}',
+        'mkdir -p "$COLIMA_HOME/leases" && exec 9>> "$COLIMA_HOME/state.lock" && hold 9 && exec 8>> "$COLIMA_HOME/leases/$$" && hold 8 && exec 7>> "$COLIMA_HOME/reaper.lock" || exit',
+        '! try 7 || ( exec 8>&- 9>&-; reap < /dev/null & )',
+        'exec 7>&-',
+        `{ colima status > /dev/null 2>&1 || { ${start}; }; } 8>&- 9>&- && exec 9>&- && docker version > /dev/null 8>&- && ${held}`,
+    ].join('\n');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -53,25 +78,47 @@ const plugin = createPlugin({
                 Match.when('nx.json', () => {
                     const flags = (['memory', 'disk'] as const).flatMap((flag) => Array.fromNullishOr(context.options[flag]).map((value) => `--${flag} ${value} `)).join('');
                     const start = (args: string) =>
-                        `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
+                        `colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`;
                     const base = { name: 'docker', metadata: { technologies: ['docker'] } };
                     const colimaProject = {
                         ...base,
                         targets: [
-                            installTarget(start(' {args}'), 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running', { command: 'colima start --help', example: { args: ['--verbose'] } }),
+                            engineTarget({
+                                verb: 'serve',
+                                command: leased(`printf '%s ready at %s\\n' 'Docker Engine' "$DOCKER_HOST" && exec tail -f /dev/null`, start(' {args}')),
+                                description:
+                                    'Holds a lease on the Colima VM while dependent tasks run, starting it on half the cores with /var/lib/docker mounted with discard where none runs, and leaves a reaper that removes testcontainers containers and networks and stops the VM once the last lease ends while no other container runs',
+                                help: { command: 'colima start --help', example: { args: ['--verbose'] } },
+                                continuous: true,
+                            }),
+                            engineTarget({
+                                verb: 'upgrade',
+                                command: leased('colima update 8>&-', start('')),
+                                description: 'Updates the container runtime inside the Colima VM under a lease, with colima update',
+                                help: { command: 'colima update --help', example: { args: [] } },
+                                continuous: false,
+                            }),
                         ],
                         clean: {
-                            commands: [['sh', '-c', start('')] as const, ['docker', 'image', 'prune', '--all', '--force'] as const, ['docker', 'builder', 'prune', '--force'] as const],
+                            commands: [['sh', '-c', leased('docker image prune --all --force 8>&- && docker builder prune --force 8>&-', start(''))] as const],
                             configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'] as const, ['colima', 'prune', '--all', '--force'] as const] } },
                             metadata: {
-                                description: 'Starts the VM as install does, then removes images no container uses and dangling build cache, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
+                                description: 'Removes images no container uses and dangling build cache under a lease, and under configuration cache deletes the VM with its data and every asset Colima downloaded',
                                 help: { command: 'colima delete --help', example: { args: [] } },
                             },
                         },
                     };
                     const serviceProject = {
                         ...base,
-                        targets: [installTarget('docker version', 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version', { command: 'docker version --help', example: { args: [] } })],
+                        targets: [
+                            engineTarget({
+                                verb: 'serve',
+                                command: 'docker version',
+                                description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version',
+                                help: { command: 'docker version --help', example: { args: [] } },
+                                continuous: false,
+                            }),
+                        ],
                     };
                     const engine = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
                         .map(([at, project]) => [context.relativize(resolve(context.workspaceRoot, at)), project] as const)

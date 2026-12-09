@@ -147,7 +147,7 @@ Collapsed target names across every ecosystem:
 - `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
 - `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
 - `codegen` generates SDKs (`pulumi`) and Icon Composer documents (`swift`); `serve` and `preview` run local servers and DevTools workbenches
-- `install` loads development builds into their local host or starts local services (`docker:install`, `@rasm/infra:install`)
+- `install` loads development builds into their local host or starts local services (`@rasm/infra:install`)
 - `deploy` and `dry-run` apply or preview Pulumi stacks (`--stack=<name>`) or Chrome Web Store listings
 - `upgrade` moves dependency pins and lockfiles forward; `clean` removes declared outputs (`clean -c cache` clears caches and runs `nx reset`)
 
@@ -223,8 +223,8 @@ Products deliver locally through `install` and publicly through `nx release`, `a
 
 `infra/` Pulumi programs manage repository settings, remote hosts, and local container services:
 - Stacks declare and build every machine container image (`nx install @rasm/infra` runs `Apps` locally under `rasm.localhost`)
-- Project `docker` runs on every host; `docker:install` starts Colima (`COLIMA_HOME` / `COLIMA_PROFILE`) on macOS or checks systemd Docker on Linux
+- Project `docker` runs on every host; `docker:serve` holds Colima (`COLIMA_HOME` / `COLIMA_PROFILE`) on macOS while dependent tasks run and stops it once the last ends with no other container running, or checks systemd Docker on Linux
 - `docker:clean` prunes images and cache, and `nx clean -c cache` deletes the Colima VM
-- Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:install`
+- Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad, Atelier, and risman architecture, and `docs/Icons.md` for iconography standards
