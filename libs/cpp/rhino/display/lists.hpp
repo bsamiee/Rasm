@@ -248,7 +248,7 @@ constexpr auto key_of(rasm_rhino_range range) noexcept -> std::uint64_t { return
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], rasm_rhino_range range) -> const ON_wString& {
     const auto found = rows.strings.find(key_of(range));
     if (found == rows.strings.end()) {
-        verbose_abort("text range missing from the interned strings");
+        __builtin_verbose_trap("rasm-rhino", "text range missing from the interned strings");
     }
     return found->second;
 }

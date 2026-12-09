@@ -200,7 +200,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
     }();
     image->get().visit(Overloaded{
         [&](Bitmap& bitmap) { draw_nine_slice(*engine, bitmap, frame, corner); },
-        [](const Svg&) { verbose_abort("shadow image not a bitmap"); },
+        [](const Svg&) { __builtin_verbose_trap("rasm-rhino", "shadow image not a bitmap"); },
     });
 }
 

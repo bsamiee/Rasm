@@ -1016,7 +1016,7 @@ auto take_list(State& state, rasm_rhino_handle handle) -> std::expected<std::sha
     return state.lists.take(handle).transform([&state, &hosts](std::shared_ptr<List> taken) {
         for (const rasm_rhino_handle host : hosts) {
             if (!take_host(state, host).transform(&Protected_region::end)) {
-                verbose_abort("listed host left its pool before its list");
+                __builtin_verbose_trap("rasm-rhino", "listed host left its pool before its list");
             }
         }
         return std::shared_ptr<void>{std::move(taken)};

@@ -229,7 +229,7 @@ auto rail_of(const display::Reader& reader, const rasm_rhino_rail& rail) -> std:
     return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rasm_rhino_path_flags{})}
                                    : reader.rows().geometries[rail.geometry].visit(Overloaded{
                                          [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
-                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { verbose_abort("rail geometry decoded as a curve holds another class"); },
+                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); },
                                      });
 }
 
