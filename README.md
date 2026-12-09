@@ -81,6 +81,7 @@ Rasm/
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
+- Use `docs/Naming.md` for identifier and file casing in every language
 
 ## [03]-[MISE]
 
