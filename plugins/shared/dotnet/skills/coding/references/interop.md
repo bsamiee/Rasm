@@ -37,8 +37,7 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - `disable-runtime-marshalling` excludes variadic functions with exit code 0, and `--log exclusions` alone prints `by config option` for each
 - Remap rows no declaration matches print nothing, so a build compares each row's name with its headers
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
-- On macOS its `libclang.dylib` names Homebrew's `libzstd.1.dylib` by path, and `DYLD_FALLBACK_LIBRARY_PATH` names a folder holding another copy
-- `dyld` searches that folder by leaf name, as the generator's ad hoc signature sets no hardened runtime
+- On macOS, NuGet's `libClangSharp` names Homebrew's `libzstd.1.dylib` by path, and a build against conda `clangdev` of its LLVM major replaces it
 - Native code writes the fields of each generated struct, so CS0649 is off for the generated file alone
 - C# declares no entry, aggregate, enumeration, or constant by hand, as the generated file holds each one the headers state
 
