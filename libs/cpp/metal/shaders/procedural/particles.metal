@@ -109,15 +109,11 @@ inline auto mote_covered(constant Particle_parameters& particles, const float ra
 
 inline auto mote_plane(constant Particle_parameters& particles, const rasm_metal_table_texture quadrature) -> float3 {
     const float3 radii = iris_radii(1.0F, particles.fringe);
-    const float3 halves = radii * particles.iris.circumradius + particles.cells.softness;
-    const float ramp = particles.cells.softness;
-    const float red = iris_mass(particles.iris, radii.x, ramp, float4(-halves.x / particles.iris.squeeze, -halves.x, halves.x / particles.iris.squeeze, halves.x), quadrature);
-    if (particles.fringe == 0.0F) {
-        return float3(red);
-    }
-    return float3(red,
-                  iris_mass(particles.iris, radii.y, ramp, float4(-halves.y / particles.iris.squeeze, -halves.y, halves.y / particles.iris.squeeze, halves.y), quadrature),
-                  iris_mass(particles.iris, radii.z, ramp, float4(-halves.z / particles.iris.squeeze, -halves.z, halves.z / particles.iris.squeeze, halves.z), quadrature));
+    const auto mass = [&](const float radius) {
+        const float edge = radius * particles.iris.circumradius + particles.cells.softness;
+        return iris_mass(particles.iris, radius, particles.cells.softness, float4(-edge / particles.iris.squeeze, -edge, edge / particles.iris.squeeze, edge), quadrature);
+    };
+    return particles.fringe == 0.0F ? float3(mass(radii.x)) : float3(mass(radii.x), mass(radii.y), mass(radii.z));
 }
 
 inline auto mote_folded(constant Particle_parameters& particles,
