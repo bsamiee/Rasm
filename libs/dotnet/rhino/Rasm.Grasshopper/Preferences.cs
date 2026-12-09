@@ -20,7 +20,7 @@ public static class GrasshopperPreferences {
     public static Preference<T> Setting<T>(Settings.Setting<T> setting) =>
         Preference.Of(IO.lift(() => setting.Value), value => IO.lift(() => { setting.Value = value; }), Some(Changed(setting)));
 
-    public static HostEvent<Unit> Changed<T>(Settings.Setting<T> setting) => Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal;
+    internal static HostEvent<Unit> Changed<T>(Settings.Setting<T> setting) => Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal;
 
     // --- [OBJECTS]
 
