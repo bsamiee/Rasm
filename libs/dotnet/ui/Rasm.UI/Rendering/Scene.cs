@@ -37,7 +37,7 @@ internal sealed record Scene {
 
     private Scene(Host host, LayoutPass pass, Slot<OutlineKey, Outline> outlines, LayoutNode root, Seq<LayoutNode> layers, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, Place> places,
         HashMap<Seq<Key>, Option<SKPoint>> opened, HashSet<Seq<Key>> open, HashMap<Seq<Key>, LayoutNode> fragments) {
-        (Host, Shaping, Outlines, Layout, Layers, Open, Index, Places, Fragments, this._opened) = (host, pass.Shaping, outlines, root, layers, open, index, places, fragments, opened);
+        (Host, Shaping, Outlines, Layout, Layers, Open, Index, Places, Fragments, _opened) = (host, pass.Shaping, outlines, root, layers, open, index, places, fragments, opened);
         Order = root.Preorder + layers.Bind(static layer => layer.Preorder);
         _readers = Order.Fold(HashMap<Seq<Key>, Seq<Seq<Key>>>(), static (held, layout) =>
             layout.View is View.Scroll scroll ? held.AddOrUpdate(Layouts.Stored(layout, scroll), Some: paths => paths.Add(layout.Path), None: () => [layout.Path]) : held);

@@ -32,10 +32,10 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     private DefinedChangeFeed(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake)
         : base(Session.PlugIn.Id, document.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges) =>
-        (this._policy, this._wake) = (policy, wake);
+        (_policy, _wake) = (policy, wake);
 
     private DefinedChangeFeed(CreatePreviewEventArgs preview, QueuePolicy policy, Option<IO<Unit>> wake) : base(Session.PlugIn.Id, preview) =>
-        (this._policy, this._wake) = (policy, wake);
+        (_policy, _wake) = (policy, wake);
 
     public static IO<DefinedChangeFeed> Of(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake) =>
         use(() => new DefinedChangeFeed(document, view, attributes, policy, wake));

@@ -103,9 +103,9 @@ public abstract partial record AnalyticCurve {
     public sealed record Intrinsic : AnalyticCurve {
         private readonly Polynomial _curvature;
         public Intrinsic(Polynomial curvature, ParameterSpan length) : base(Seq(length.Start, length.End)) {
-            this._curvature = Copied(curvature);
+            _curvature = Copied(curvature);
             Length = length;
-            Turning = this._curvature.Integrate();
+            Turning = _curvature.Integrate();
         }
         public Polynomial Curvature => Copied(_curvature);
         public ParameterSpan Length { get; }

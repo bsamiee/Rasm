@@ -71,7 +71,7 @@ public sealed class SceneView : Drawable {
     private Option<Func<Duration, IO<Unit>>> _ticking;
 
     public SceneView(StyleSheet sheet, TimeProvider clock, Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
-        (this._sheet, this._faulted) = (sheet, faulted);
+        (_sheet, _faulted) = (sheet, faulted);
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
             _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,

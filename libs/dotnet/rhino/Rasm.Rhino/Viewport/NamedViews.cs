@@ -22,7 +22,7 @@ public sealed record RestorePacing {
     private readonly Func<NamedViewTable, int, RhinoViewport, bool> _host;
     private readonly RhinoReason _refusal;
 
-    private RestorePacing(Func<NamedViewTable, int, RhinoViewport, bool> host, RhinoReason refusal) => (this._host, this._refusal) = (host, refusal);
+    private RestorePacing(Func<NamedViewTable, int, RhinoViewport, bool> host, RhinoReason refusal) => (_host, _refusal) = (host, refusal);
 
     internal Fin<Unit> Restore(NamedViewTable table, int index, RhinoViewport viewport) => Fault.Unless(_host(table, index, viewport), _refusal, index);
 

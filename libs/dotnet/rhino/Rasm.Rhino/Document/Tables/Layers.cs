@@ -21,7 +21,7 @@ public abstract partial record LayerRef {
 public sealed record PlotWeight {
     private readonly double _millimeters;
 
-    private PlotWeight(double millimeters) => this._millimeters = millimeters;
+    private PlotWeight(double millimeters) => _millimeters = millimeters;
 
     public static PlotWeight Default { get; } = new(0d);
 

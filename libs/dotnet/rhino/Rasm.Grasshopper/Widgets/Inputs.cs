@@ -15,7 +15,7 @@ public sealed class WidgetInput<TState> {
         Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read,
         Func<TState, TState, bool> same,
         Action<HashMap<WidgetAddress, TState>> write) =>
-        (Parameter, this._driven, Read, Same, Write) = (parameter, driven, read, same, write);
+        (Parameter, _driven, Read, Same, Write) = (parameter, driven, read, same, write);
 
     private readonly Func<bool> _driven;
 

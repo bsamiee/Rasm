@@ -91,7 +91,7 @@ internal sealed class BatchPipeline : RenderPipeline {
             reuseRenderWindow: false,
             clearLastRendering: false,
             ref handed) =>
-        (_document, this._mode, this._engine, this._start, this._context) = (doc, mode, engine, start, context);
+        (_document, _mode, _engine, _start, _context) = (doc, mode, engine, start, context);
 
     protected override bool OnRenderBegin() => Begin(None);
 

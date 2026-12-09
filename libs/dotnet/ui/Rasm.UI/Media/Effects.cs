@@ -246,7 +246,7 @@ public abstract partial record Filter {
     public sealed record Effect : Filter {
         private readonly RuntimeEffect _effect;
 
-        private Effect(RuntimeEffect effect) => this._effect = effect;
+        private Effect(RuntimeEffect effect) => _effect = effect;
 
         internal override Seq<GlyphSource> Arts => _effect.Arts;
 

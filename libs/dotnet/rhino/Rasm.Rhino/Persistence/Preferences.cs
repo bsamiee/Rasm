@@ -21,7 +21,7 @@ public sealed class Preference<T> {
     private readonly Func<T, IO<Unit>> _write;
     private readonly Option<HostEvent<Unit>> _signal;
 
-    internal Preference(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> signal) => (Read, this._write, this._signal) = (read, write, signal);
+    internal Preference(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> signal) => (Read, _write, _signal) = (read, write, signal);
 
     private event EventHandler? Written;
 

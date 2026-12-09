@@ -61,7 +61,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
     private readonly Func<string, RhinoDoc?> _openNewDocument;
 
     public SkinBody(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
-        (this._hasBootSplash, this._setBootSplashProgress, this._dismissBootSplash, this._openNewDocument) = (hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
+        (_hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
         Session.RunSafe(
             Session.Bind(host, typeof(TDefinition)).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
                 .Attach(static _ => Session.Close).Scoped()),

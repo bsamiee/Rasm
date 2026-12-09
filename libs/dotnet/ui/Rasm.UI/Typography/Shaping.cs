@@ -32,7 +32,7 @@ public sealed class Shaping : IDisposable {
     private readonly Seq<SKTypeface> _embedded;
 
     public Shaping(Seq<SKTypeface> embedded = default) {
-        this._embedded = embedded;
+        _embedded = embedded;
         Mapper = new FontMapping(this);
     }
 

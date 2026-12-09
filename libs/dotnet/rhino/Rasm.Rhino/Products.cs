@@ -8,7 +8,7 @@ namespace Rasm.Rhino;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Owned<T> {
-    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, this._owner) = (value, scope, owner);
+    internal Owned(T value, EnvIO scope, Resources owner) => (Value, Scope, _owner) = (value, scope, owner);
 
     private readonly Resources _owner;
 

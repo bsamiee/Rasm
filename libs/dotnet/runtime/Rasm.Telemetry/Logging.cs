@@ -125,9 +125,9 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
     private readonly Seq<SettingRejection> _startupRejected;
 
     internal JsonLinesLoggerProvider(IOptionsMonitor<LogSettings> settings, Seq<SettingRejection> startupRejected, string name, Option<string> version, bool mirrorWarnings) {
-        this._name = name;
-        this._mirrorWarnings = mirrorWarnings;
-        this._startupRejected = startupRejected;
+        _name = name;
+        _mirrorWarnings = mirrorWarnings;
+        _startupRejected = startupRejected;
         _layout = Record(name, version);
         _provider = new NLogLoggerProvider(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, _factory);
         _logger = _provider.CreateLogger(typeof(JsonLinesLoggerProvider).ToString());

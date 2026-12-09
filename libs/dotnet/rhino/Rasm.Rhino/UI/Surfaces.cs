@@ -22,7 +22,7 @@ public sealed class Surface<TState> : Drawable where TState : notnull {
     private readonly Atom<TState> _state;
     private readonly Action<Graphics, RectangleF, TState, ThemeZone> _paint;
 
-    public Surface(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) => (_state, this._paint) = (Atom(initial), paint);
+    public Surface(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) => (_state, _paint) = (Atom(initial), paint);
 
     public TState State => _state.Value;
 

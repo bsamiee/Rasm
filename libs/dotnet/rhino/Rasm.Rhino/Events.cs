@@ -231,7 +231,7 @@ internal sealed class Debouncer<T> : IDisposable {
     private readonly ITimer _timer;
 
     public Debouncer(TimeProvider clock, Duration quiet, Func<Seq<T>, IO<Unit>> deliver) =>
-        (this._clock, this._quiet, _timer) = (clock, quiet.ToTimeSpan(), clock.CreateTimer(_ => Session.Run(Tick(deliver)), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
+        (_clock, _quiet, _timer) = (clock, quiet.ToTimeSpan(), clock.CreateTimer(_ => Session.Run(Tick(deliver)), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
 
     // --- [POSTING]
 

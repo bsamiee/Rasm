@@ -58,7 +58,7 @@ public sealed class NamedChange {
 
     private NamedChange(
         NamedTable table, string subject, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run, bool redraws = false, [CallerMemberName] string action = "") =>
-        (Table, Label, this._projected, this._run, this._redraws) = (table, $"{action} {subject}", projected, run, redraws);
+        (Table, Label, _projected, _run, _redraws) = (table, $"{action} {subject}", projected, run, redraws);
 
     public NamedTable Table { get; }
 

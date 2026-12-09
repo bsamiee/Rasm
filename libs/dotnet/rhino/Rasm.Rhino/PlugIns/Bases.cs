@@ -82,7 +82,7 @@ internal sealed class PlugInBody {
     private readonly Func<Command, bool> _register;
 
     public PlugInBody(PlugIn host, Type defined, PlugInDefinition definition, Seq<View> kindViews, Func<Command, bool> register, Func<LicenseCapabilities, string?, ValidateProductKeyDelegate, OnLeaseChangedDelegate, bool> license) {
-        (this._host, _assembly, this._definition, this._register, this._license) = (host, defined.Assembly, definition, register, license);
+        (_host, _assembly, _definition, _register, _license) = (host, defined.Assembly, definition, register, license);
         _catalog = new ViewCatalog(definition, definition.Views.Concat(in kindViews));
         Session.RunSafe(Session.Bind(host, defined), CancellationToken.None).ThrowIfFail();
     }

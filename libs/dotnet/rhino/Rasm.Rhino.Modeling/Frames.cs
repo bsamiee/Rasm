@@ -135,7 +135,7 @@ public abstract partial record Law {
     public sealed record Through : Law {
         private readonly IInterpolation _spline;
 
-        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, this._spline) = (keys, spline);
+        private Through(Seq<(double At, double Value)> keys, IInterpolation spline) => (Keys, _spline) = (keys, spline);
 
         public Seq<(double At, double Value)> Keys { get; }
 

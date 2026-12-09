@@ -62,7 +62,7 @@ public sealed class SceneHost : IDisposable {
     private HashMap<Option<Seq<Key>>, Raster> _rasters;
 
     public SceneHost(SceneBackend backend, TimeProvider clock, Seq<SKTypeface> embedded = default) {
-        (this._backend, this._clock) = (backend, clock);
+        (_backend, _clock) = (backend, clock);
         _shaping = new Shaping(embedded);
         _timer = clock.CreateTimer(_ => TimerElapsed(), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }

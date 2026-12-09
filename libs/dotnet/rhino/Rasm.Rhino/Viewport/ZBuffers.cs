@@ -10,7 +10,7 @@ public sealed class ZBuffer {
     private readonly ZBufferCapture _capture;
     private readonly Rectangle _frame;
 
-    private ZBuffer(ZBufferCapture capture, Rectangle frame) => (this._capture, this._frame) = (capture, frame);
+    private ZBuffer(ZBufferCapture capture, Rectangle frame) => (_capture, _frame) = (capture, frame);
 
     public IO<Option<(int Hits, float Near, float Far)>> Range =>
         IO.lift(() => _capture.HitCount() switch {

@@ -25,7 +25,7 @@ public sealed class WidgetState<T> {
         Option<Error> refused,
         Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
         Func<Func<T, EditArgument, IO<Func<T, Fin<T>>>>, StateEdit> edit) =>
-        (Value, Tolerances, this._held, Refused, this._declare, this._edit) = (value, tolerances, held, refused, declare, edit);
+        (Value, Tolerances, _held, Refused, _declare, _edit) = (value, tolerances, held, refused, declare, edit);
 
     public T Value { get; }
 

@@ -67,7 +67,7 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
 public sealed class MotionHandle {
     private readonly Motion _motion;
 
-    internal MotionHandle(Motion motion, ForkIO<Unit> consumer) => (this._motion, Completed) = (motion, consumer.Await);
+    internal MotionHandle(Motion motion, ForkIO<Unit> consumer) => (_motion, Completed) = (motion, consumer.Await);
 
     public IO<Unit> Completed { get; }
 

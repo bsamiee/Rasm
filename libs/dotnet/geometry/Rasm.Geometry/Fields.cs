@@ -91,7 +91,7 @@ public abstract partial record ScalarField {
 
     public sealed record Measured : ScalarField {
         private readonly Func<Vector3D<double>, double> _sample;
-        public Measured(Func<Vector3D<double>, double> sample, Option<Bounds> bounds) => (this._sample, Bounds) = (sample, bounds);
+        public Measured(Func<Vector3D<double>, double> sample, Option<Bounds> bounds) => (_sample, Bounds) = (sample, bounds);
         public override Option<Bounds> Bounds { get; }
         public override double Distance(Vector3D<double> point) => _sample(point);
     }

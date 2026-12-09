@@ -50,7 +50,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     private readonly HostedSection _hosted;
 
     internal DefinedContentSection(View.ContentSection row) {
-        this._row = row;
+        _row = row;
         _hosted = new HostedSection(this, row.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized);
     }
 

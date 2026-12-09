@@ -58,7 +58,7 @@ internal sealed partial class NoticeSender : IDisposable {
 
     // --- [ACQUISITION]
 
-    private NoticeSender(IO<NoticeSettings> settings, TimeProvider clock) => (this._settings, this._clock) = (settings, clock);
+    private NoticeSender(IO<NoticeSettings> settings, TimeProvider clock) => (_settings, _clock) = (settings, clock);
 
     public static IO<NoticeSender> Acquire(IO<NoticeSettings> settings, TimeProvider clock) => use(() => new NoticeSender(settings, clock));
 

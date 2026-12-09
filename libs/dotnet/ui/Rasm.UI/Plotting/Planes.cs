@@ -201,7 +201,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
         private readonly SKRect _world;
 
         private Mapped(Axis x, Axis y, Action<Span<double>, Span<double>> forward, Action<Span<double>, Span<double>> inverse, Func<AxisRange, AxisRange, SKRect> bounds, SKRect world) =>
-            (X, Y, this._forward, this._inverse, this._bounds, this._world) = (x, y, forward, inverse, bounds, world);
+            (X, Y, _forward, _inverse, _bounds, _world) = (x, y, forward, inverse, bounds, world);
 
         public Axis X { get; }
         public Axis Y { get; }

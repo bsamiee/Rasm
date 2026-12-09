@@ -32,7 +32,7 @@ public sealed class WireGraph {
 
     private WireGraph(ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> graph, HashMap<Guid, string> labels) {
         Graph = graph;
-        this._labels = labels;
+        _labels = labels;
         _components = graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
         Ranks = Ranked(_components);
 

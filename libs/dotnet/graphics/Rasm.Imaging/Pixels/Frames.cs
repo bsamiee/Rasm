@@ -76,7 +76,7 @@ public sealed class PixelFrame {
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) =>
         fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, this._pixels) = (origin, size, extent, pixels);
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, _pixels) = (origin, size, extent, pixels);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }

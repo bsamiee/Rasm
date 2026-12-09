@@ -57,7 +57,7 @@ public abstract partial record ImageFile {
         private readonly PixelFrame _merged;
 
         private Document(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame canvas, PixelFrame merged) =>
-            (this._depth, this._encoding, this._layers, this._canvas, this._merged) = (depth, encoding, layers, canvas, merged);
+            (_depth, _encoding, _layers, _canvas, _merged) = (depth, encoding, layers, canvas, merged);
 
         private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 

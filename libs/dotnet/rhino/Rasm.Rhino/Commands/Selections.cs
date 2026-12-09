@@ -23,7 +23,7 @@ public abstract partial record PickRegion {
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
 
 public readonly ref struct PickCandidate {
-    internal PickCandidate(rasm_rhino_pick_filter_event candidate) => this._candidate = candidate;
+    internal PickCandidate(rasm_rhino_pick_filter_event candidate) => _candidate = candidate;
 
     private readonly rasm_rhino_pick_filter_event _candidate;
 

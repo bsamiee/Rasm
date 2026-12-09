@@ -50,7 +50,7 @@ public abstract partial record Material {
     public sealed record Drawn : Material {
         private readonly RuntimeEffect _effect;
 
-        private Drawn(RuntimeEffect effect) => this._effect = effect;
+        private Drawn(RuntimeEffect effect) => _effect = effect;
 
         internal override bool Timed => _effect.Timed;
 

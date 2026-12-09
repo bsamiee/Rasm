@@ -34,7 +34,7 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     private readonly object _modular;
 
     public BodyAttributes(ModularComponent owner, Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
-        (_component, this._minimum, this._maximum, this._paint, this._widget) = (owner, minimum, maximum, paint, widget);
+        (_component, _minimum, _maximum, _paint, _widget) = (owner, minimum, maximum, paint, widget);
         _modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, Resized);
         widget.Iter(Forwarded);

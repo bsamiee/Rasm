@@ -17,7 +17,7 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
     private StoredRecord<TState> _stored = new StoredRecord<TState>.Absent();
 
     protected DefinedUserData(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, Fin<TState>>> transformed) =>
-        (this._typeCode, this._codec, this._transformed) = (typeCode, codec, transformed);
+        (_typeCode, _codec, _transformed) = (typeCode, codec, transformed);
 
     public Option<TState> State => _stored.Present;
 

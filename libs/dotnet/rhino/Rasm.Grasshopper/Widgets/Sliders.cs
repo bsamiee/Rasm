@@ -23,7 +23,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
     private Option<Row> _captured;
 
     public WidgetSliders(IO<Seq<Knob>> knobs) {
-        this._knobs = knobs;
+        _knobs = knobs;
         LostFocus += (_, _) => _captured.Iter(row => Ended(row, Response.Release, new Edit<double>.Cancel()));
     }
 

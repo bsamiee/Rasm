@@ -29,7 +29,7 @@ internal sealed class ViewBody {
     private bool _showing;
 
     private ViewBody(View row, Control content, RowScope nested, RowScope enclosing, BindingGroup group, Seq<IO<Unit>> clicks, Option<Func<ViewBody, IO<Unit>>> listening, EnvIO scope) =>
-        (this._row, Content, Scope, this._enclosing, Group, Clicks, this._listening, this._scope) = (row, content, nested, enclosing, group, clicks, listening, scope);
+        (_row, Content, Scope, _enclosing, Group, Clicks, _listening, _scope) = (row, content, nested, enclosing, group, clicks, listening, scope);
 
     public Control Content { get; }
     public RowScope Scope { get; }
@@ -121,11 +121,11 @@ internal sealed class HostedView {
     private readonly Ref<Option<Owned<ViewBody>>> _realized = Ref(Option<Owned<ViewBody>>.None);
 
     internal HostedView(Func<IO<(ViewBody Body, Control Frame)>> realize) {
-        this._realize = realize;
+        _realize = realize;
         Frame = new HostFrame(this);
     }
 
-    internal HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) => (Frame, this._realize) = (frame, realize);
+    internal HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) => (Frame, _realize) = (frame, realize);
 
     // --- [REALIZATION]
 
@@ -277,7 +277,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage {
     private readonly HostedView _hosted;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
-        this._row = row;
+        _row = row;
         _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, document, row.Commit, Some(Marking))));
         (NavigationTextIsBold, NavigationTextColor) = (row.NavigationBold, Conversions.Unset(row.NavigationColor));
     }
@@ -328,7 +328,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
     private readonly HostedView _hosted;
 
     internal DefinedPropertiesPage(View.PropertiesPage row) {
-        this._row = row;
+        _row = row;
         _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
     }
 

@@ -17,7 +17,7 @@ internal sealed class RowTable {
     private readonly Func<RowTable, Unit, IO<Unit>> _post;
     private readonly Panel _view;
 
-    private RowTable(RowScope scope, Panel view, Func<RowTable, Unit, IO<Unit>> post) => (this._scope, this._view, this._post) = (scope, view, post);
+    private RowTable(RowScope scope, Panel view, Func<RowTable, Unit, IO<Unit>> post) => (_scope, _view, _post) = (scope, view, post);
 
     public Control View => _view;
 

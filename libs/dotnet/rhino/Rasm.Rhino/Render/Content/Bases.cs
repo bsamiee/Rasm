@@ -33,7 +33,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields;
 
     public ContentBody(RenderContent content, ContentDefinition<TState> definition) {
-        (this._content, this._definition) = (content, definition);
+        (_content, _definition) = (content, definition);
         _fields = definition.Fields.Map(row => (Field: row.Add(content.Fields, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default), Row: row)).Strict();
         _fields.Iter(bound => content.BindParameterToField(bound.Field.Name, bound.Field, RenderContent.ChangeContexts.UI));
     }

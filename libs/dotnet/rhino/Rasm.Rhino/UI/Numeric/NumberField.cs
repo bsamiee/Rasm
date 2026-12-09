@@ -64,7 +64,7 @@ internal sealed class ScaledField : NumericUpDownWithUnitParsing {
     private readonly NumberRange _range;
 
     internal ScaledField(NumberRange range) {
-        this._range = range;
+        _range = range;
         range.Applied(this);
     }
 

@@ -53,7 +53,7 @@ internal abstract class LoadedMedia : IDisposable {
     internal sealed class Smil : LoadedMedia {
         private readonly SKSvg _document;
 
-        private Smil(SKSvg document) => this._document = document;
+        private Smil(SKSvg document) => _document = document;
 
         internal static Fin<LoadedMedia> Of(SvgDocument source, Action<SKSvgSettings> configure, string resource) {
             SKSvg loaded = new();
@@ -114,7 +114,7 @@ internal sealed class Decoding {
     private readonly SkiaSvgAssetLoader _loader;
 
     internal Decoding(SKImageInfo target, Shaping shaping, Func<SKImageInfo, Option<SKSurface>> offscreen) {
-        (this._target, this._shaping, this._offscreen) = (target, shaping, offscreen);
+        (_target, _shaping, _offscreen) = (target, shaping, offscreen);
         _model = new SkiaModel(Configured(new SKSvgSettings()));
         _loader = new SkiaSvgAssetLoader(_model);
     }

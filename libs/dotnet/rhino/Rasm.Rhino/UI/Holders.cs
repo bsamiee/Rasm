@@ -36,7 +36,7 @@ internal sealed class HostedSection : IDisposable {
     private bool _visible;
 
     internal HostedSection(EtoCollapsibleSection section, Seq<Command<Invoke>> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<ViewBody> realize) {
-        (this._section, this._actions, this._data, this._excluded, this._visible) = (section, actions, data, excluded, visible);
+        (_section, _actions, _data, _excluded, _visible) = (section, actions, data, excluded, visible);
         _hosted = new HostedView(section, () => realize.Map(static body => (Body: body, Frame: body.Content)));
         Session.Run(ViewOps.Loaded(section, Listening).Scoped(_hosted.Scope));
     }
@@ -110,7 +110,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     private readonly HostedSection _hosted;
 
     internal DefinedSection(View.Section row, Guid id, bool expanded, Func<EtoCollapsibleSection, IO<ViewBody>> realize) {
-        (this._row, this._id, InitiallyExpanded) = (row, id, expanded);
+        (_row, _id, InitiallyExpanded) = (row, id, expanded);
         _hosted = new HostedSection(this, row.Actions, None, static () => false, visible: false, realize(this));
     }
 
@@ -160,7 +160,7 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     private readonly Option<int> _above;
 
-    private SectionHolder(Option<int> above) => this._above = above;
+    private SectionHolder(Option<int> above) => _above = above;
 
     // --- [HOLDS]
 

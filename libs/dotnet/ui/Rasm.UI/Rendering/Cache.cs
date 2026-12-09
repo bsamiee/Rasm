@@ -76,7 +76,7 @@ internal sealed class PaintCache : IDisposable {
     private Option<(Scene Scene, HashSet<LayoutNode> Leaving, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> Art)> _retained;
 
     internal PaintCache(SKImageInfo target, SKSurfaceProperties raster, Shaping shaping, Option<GRRecordingContext> context) {
-        (this._target, this._raster, this._context) = (target, raster, context);
+        (_target, _raster, _context) = (target, raster, context);
         _media = new Decoding(target, shaping, Offscreen);
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
         Space = target.ColorSpace ?? srgb;

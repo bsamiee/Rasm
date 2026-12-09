@@ -385,13 +385,13 @@ internal sealed class CommandScope {
         PassEncoder encoder, CommandStream buffer, Option<FrameTextures> frame, PassGraph graph, string operation, int stages, Option<Activity> span, Option<IProgress<double>> progress) {
         Encoder = encoder;
         Buffer = buffer;
-        this._frame = frame;
-        this._graph = graph;
+        _frame = frame;
+        _graph = graph;
         _lease = buffer.Lease;
-        this._operation = operation;
-        this._stages = stages;
-        this._progress = progress;
-        this._span = span.ValueUnsafe();
+        _operation = operation;
+        _stages = stages;
+        _progress = progress;
+        _span = span.ValueUnsafe();
         _signal = progress.Bind(_ => Optional(encoder.Device.CreateSharedEvent())).ValueUnsafe();
     }
 
