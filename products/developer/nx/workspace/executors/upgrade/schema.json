@@ -12,9 +12,14 @@
                 "minLength": 1
             }
         },
+        "hkConfig": {
+            "type": "string",
+            "minLength": 1,
+            "description": "hk.pkl path relative to the workspace root whose package:// hk imports move to the hk version mise resolves"
+        },
         "dryRun": {
             "type": "boolean",
-            "description": "Previews upgrades and lockfile bumps without writing files, default from NX_DRY_RUN"
+            "description": "Previews upgrades, lockfile bumps, and hk.pkl import moves without writing files, default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",
@@ -29,5 +34,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Upgrades mise tools and bumps each locked mise environment independently"
+    "description": "Upgrades mise tools, bumps each locked mise environment independently, and moves hk.pkl package imports to the hk version mise resolves"
 }

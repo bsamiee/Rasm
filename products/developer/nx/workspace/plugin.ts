@@ -8,7 +8,7 @@ import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.github/workflows/*,**/action.{yml,yaml}}'];
+const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.config/hk.pkl,hk.pkl}', '{.github/workflows/*,**/action.{yml,yaml}}'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,11 +18,12 @@ const plugin = createPlugin({
     options: Schema.Struct({}),
     nodes: Effect.fnUntraced(function* (missed, { configFiles, glob, isProject, unregistered, executor, nxExecutor, targetName, toolTarget, toolGlob, upgrade, readDeclaredTargets }) {
         const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
-        const [miseFiles = [], lockFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
+        const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
         const mise = UndefinedOr.map(
             ['.config/mise.toml', 'mise.toml'].find((candidate) => miseFiles.includes(candidate)),
             (config) => ({ config, dir: posix.dirname(config) }),
         );
+        const hkConfig = ['.config/hk.pkl', 'hk.pkl'].find((candidate) => hkFiles.includes(candidate));
         const environments = Array.sort(
             lockFiles
                 .filter((file) => posix.dirname(file) === mise?.dir)
@@ -96,10 +97,10 @@ const plugin = createPlugin({
                                                 target: {
                                                     executor: executor('upgrade'),
                                                     dependsOn: [{ projects: '*', target: toolGlob('upgrade', targetName('upgrade', 'mise')), params: 'forward' }],
-                                                    options: { environments },
+                                                    options: { environments, ...(hkConfig !== undefined && { hkConfig }) },
                                                     inputs: [],
                                                     metadata: {
-                                                        description: 'Moves every mise tool and locked environment to its newest release after every other upgrade target',
+                                                        description: 'Moves every mise tool and locked environment to its newest release after every other upgrade target, and hk.pkl package imports to that hk',
                                                         help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
                                                     },
                                                 } satisfies TargetConfiguration,
