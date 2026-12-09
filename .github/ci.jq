@@ -24,7 +24,7 @@ def triggers: {
     dotnet: [
         "\\.(cs|fs|vb|csproj|fsproj|vbproj|slnx?|props|targets)$",
         "(^|/)(global\\.json|[Nn]u[Gg]et\\.[Cc]onfig|manifest\\.yml|packages\\.lock\\.json)$",
-        "^\\.config/(ClangSharp|licenses/|mise\\.ci-dotnet)",
+        "^\\.config/((patches/)?ClangSharp|licenses/|mise\\.ci-dotnet)",
         "^(products|tests/products)/developer/nx/dotnet/"
     ],
     rust: [

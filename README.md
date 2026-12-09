@@ -121,8 +121,8 @@ Ecosystem details where a host or tool decides:
 - `.config/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- `mise install` builds ClangSharp from source with `.config/ClangSharp.patch`, which escapes keyword enum members and maps `flag_enum` to `[Flags]`
-- Edits to `.config/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
+- `mise install` builds ClangSharp from source with `.config/patches/ClangSharp.patch`, which escapes keyword enum members and maps `flag_enum` to `[Flags]`
+- Edits to `.config/patches/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
 - Use `docs/Python.md` for Python rules, `docs/TypeScript.md` for workspace rules, and `docs/typescript/` for TS 7, Effect, Node 27, and quality
