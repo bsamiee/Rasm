@@ -168,7 +168,22 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterSyntaxNodeAction(
             static analysis => {
-                if (Placed(Listed(analysis.Node), analysis.CancellationToken) is { } diagnostic)
+                if (analysis.Node switch {
+                    InitializerExpressionSyntax initializer => (initializer.OpenBraceToken, initializer.Expressions.GetWithSeparators(), initializer.CloseBraceToken),
+                    CollectionExpressionSyntax collection => (collection.OpenBracketToken, collection.Elements.GetWithSeparators(), collection.CloseBracketToken),
+                    AnonymousObjectCreationExpressionSyntax anonymous => (anonymous.OpenBraceToken, anonymous.Initializers.GetWithSeparators(), anonymous.CloseBraceToken),
+                    SwitchExpressionSyntax switched => (switched.OpenBraceToken, switched.Arms.GetWithSeparators(), switched.CloseBraceToken),
+                    PropertyPatternClauseSyntax pattern => (pattern.OpenBraceToken, pattern.Subpatterns.GetWithSeparators(), pattern.CloseBraceToken),
+                    EnumDeclarationSyntax declaration => (declaration.OpenBraceToken, declaration.Members.GetWithSeparators(), declaration.CloseBraceToken),
+                    _ => default,
+                } is var (opening, items, closing)
+                    && items.LastOrDefault() is { RawKind: not 0 } last && closing.SyntaxTree is { } tree && tree.GetText(analysis.CancellationToken).Lines is var lines
+                    && (lines.GetLinePosition(opening.SpanStart).Line, lines.GetLinePosition(last.Span.End).Line, lines.GetLinePosition(closing.SpanStart).Line) is var (open, end, close)
+                    && (last.IsToken, open == close, end < close) switch {
+                        (true, true, _) => Diagnostic.Create(s_stray, last.GetLocation(), closing),
+                        (false, false, true) => Diagnostic.Create(s_missing, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing),
+                        _ => null,
+                    } is { } diagnostic)
                     analysis.ReportDiagnostic(diagnostic);
             },
             SyntaxKind.ObjectInitializerExpression,
@@ -181,29 +196,4 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
             SyntaxKind.PropertyPatternClause,
             SyntaxKind.EnumDeclaration);
     }
-
-    // --- [ANALYSIS]
-
-    private static (SyntaxToken Open, SyntaxNodeOrTokenList Items, SyntaxToken Close) Listed(SyntaxNode node) =>
-        node switch {
-            InitializerExpressionSyntax initializer => (initializer.OpenBraceToken, initializer.Expressions.GetWithSeparators(), initializer.CloseBraceToken),
-            CollectionExpressionSyntax collection => (collection.OpenBracketToken, collection.Elements.GetWithSeparators(), collection.CloseBracketToken),
-            AnonymousObjectCreationExpressionSyntax anonymous => (anonymous.OpenBraceToken, anonymous.Initializers.GetWithSeparators(), anonymous.CloseBraceToken),
-            SwitchExpressionSyntax switched => (switched.OpenBraceToken, switched.Arms.GetWithSeparators(), switched.CloseBraceToken),
-            PropertyPatternClauseSyntax pattern => (pattern.OpenBraceToken, pattern.Subpatterns.GetWithSeparators(), pattern.CloseBraceToken),
-            EnumDeclarationSyntax declaration => (declaration.OpenBraceToken, declaration.Members.GetWithSeparators(), declaration.CloseBraceToken),
-            _ => default,
-        };
-
-    private static Diagnostic? Placed((SyntaxToken Open, SyntaxNodeOrTokenList Items, SyntaxToken Close) list, CancellationToken token) =>
-        list.Items.LastOrDefault() is { RawKind: not 0 } last && list.Close.SyntaxTree is { } tree
-        && (Line(tree, list.Open.SpanStart, token), Line(tree, last.Span.End, token), Line(tree, list.Close.SpanStart, token)) is var (open, end, close)
-            ? (last.IsToken, open == close, end < close) switch {
-                (true, true, _) => Diagnostic.Create(s_stray, last.GetLocation(), list.Close),
-                (false, false, true) => Diagnostic.Create(s_missing, Location.Create(tree, new TextSpan(last.Span.End, 0)), list.Close),
-                _ => null,
-            }
-            : null;
-
-    private static int Line(SyntaxTree tree, int position, CancellationToken token) => tree.GetLineSpan(new TextSpan(position, 0), token).StartLinePosition.Line;
 }
