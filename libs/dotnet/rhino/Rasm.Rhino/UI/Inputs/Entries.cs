@@ -31,10 +31,10 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
         from entry in first.Form.Switch(
             singleLine: static _ =>
                 from box in use(static () => new TextBox())
-                select new Entry(box, box, () => box.Text, text => (box.PlaceholderText, box.Text) = (text.IsNone ? LocalText.Of("Varies").Local : "", Conversions.Unset(text))),
+                select new Entry(box, box, () => box.Text, text => (box.PlaceholderText, box.Text) = (text.IsNone ? LocalText.Varies : "", Conversions.Unset(text))),
             multiLine: static multi =>
                 from made in multi.Rich
-                    ? from rich in use(static () => new RichTextAreaWithAlternateText { AlternateText = LocalText.Of("Varies").Local })
+                    ? from rich in use(static () => new RichTextAreaWithAlternateText { AlternateText = LocalText.Varies })
                       select new Entry(rich, rich.RichTextArea, () => rich.RichTextArea.Rtf, rtf => (rich.RichTextArea.Rtf, rich.ShowAlternateText) = (Conversions.Unset(rtf), rtf.IsNone))
                     : from area in use(static () => new TextArea { Wrap = true, AcceptsReturn = true, AcceptsTab = false, SpellCheck = false })
                       select new Entry(area, area, () => area.Text, text => area.Text = Conversions.Unset(text))

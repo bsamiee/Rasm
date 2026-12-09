@@ -89,7 +89,7 @@ public static class Values {
             var written => new(field,
                 held => held.IsAlternateTextVisible ? None : Some(written.Value.Filter(number => number.Shown == held.Value).Map(static number => number.Exact).IfNone(held.Value)),
                 (held, value) => {
-                    (held.AlternateText, held.IsAlternateTextVisible) = (LocalText.Of("Varies").Local, value.IsNone);
+                    (held.AlternateText, held.IsAlternateTextVisible) = (LocalText.Varies, value.IsNone);
                     value.Iter(number => held.Value = number);
                     written.Swap(_ => value.Map(number => (Exact: number, Shown: held.Value)));
                 },
@@ -288,6 +288,6 @@ public static class Values {
             IO.pure(value), edited) {
             Previewing = static box => box.HasFocus,
             Committing = Some<Func<Eto.Forms.TextBox, HostEvent<Unit>>>(Entries.Committing),
-            Shaped = static (box, current, _) => IO.lift(() => { box.PlaceholderText = current.IsNone ? LocalText.Of("Varies").Local : ""; }),
+            Shaped = static (box, current, _) => IO.lift(() => { box.PlaceholderText = current.IsNone ? LocalText.Varies : ""; }),
         };
 }
