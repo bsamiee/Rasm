@@ -298,7 +298,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     internal Seq<IWidgetDisplay> Widgets { get; private set; }
 
     public WidgetInput<TState> WidgetInput<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
-        WidgetInputs.Of(Bound(parameter, _inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
+        WidgetInput<TState>.Of(Bound(parameter, _inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
 
     public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
         Func<WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)

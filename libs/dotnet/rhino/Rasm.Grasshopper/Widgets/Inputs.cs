@@ -9,35 +9,28 @@ namespace Rasm.Grasshopper.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class WidgetInput<TState> {
-    internal WidgetInput(
-        IParameter parameter,
-        Func<bool> driven,
-        Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read,
-        Func<TState, TState, bool> same,
-        Action<HashMap<WidgetAddress, TState>> write) =>
-        (Parameter, _driven, Read, Same, Write) = (parameter, driven, read, same, write);
 
-    private readonly Func<bool> _driven;
+    // --- [STATE]
 
-    internal IParameter Parameter { get; }
+    private WidgetInput(
+        AbstractParameter parameter, Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read, Func<TState, TState, bool> same, Action<HashMap<WidgetAddress, TState>> write) =>
+        (Parameter, Read, Same, Write) = (parameter, read, same, write);
 
-    internal bool Driven => _driven();
+    internal AbstractParameter Parameter { get; }
+
+    internal bool Driven => Parameter.Inputs.Count > 0 || !Parameter.Modifiers.IsEmpty || Parameter.ExpressionEnabled;
 
     internal Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> Read { get; }
 
     internal Func<TState, TState, bool> Same { get; }
 
     internal Action<HashMap<WidgetAddress, TState>> Write { get; }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [CONSTRUCTION]
 
-internal static class WidgetInputs {
-
-    public static WidgetInput<TState> Of<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
+    internal static WidgetInput<TState> Of<T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
         new(
             parameter,
-            () => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled,
             (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? At(tree, at) : None).Match(Some: value => set(state, value), None: () => state),
             (left, right) => EqualityComparer<T>.Default.Equals(get(left), get(right)),
             states => parameter.PersistentData = Stored(parameter.PersistentData, states.Map(get)));

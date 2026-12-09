@@ -44,7 +44,7 @@ internal sealed record Instance<TState>(object Source, WidgetAddress At, TState 
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
 }
 
-internal sealed record KnobAt(int Display, int Twig, int Item, int Position, int Component);
+internal sealed record KnobAt(int Display, WidgetAddress At, int Position, int Component);
 
 internal sealed record Knob(KnobAt At, string Caption, MeasureComponent Measure, double Value, Func<Edit<double>, IO<Unit>> Sent) {
     public Option<UiNumber> Number(double value) =>
@@ -84,8 +84,8 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
     public void Store(GrasshopperIO.IWriter writer) {
         Seq<(KnobAt Key, double Value)> pairs = toSeq(Values.AsIterable());
         writer.Integer32Array(nameof(KnobAt.Display), [.. pairs.Map(static pair => pair.Key.Display)]);
-        writer.Integer32Array(nameof(KnobAt.Twig), [.. pairs.Map(static pair => pair.Key.Twig)]);
-        writer.Integer32Array(nameof(KnobAt.Item), [.. pairs.Map(static pair => pair.Key.Item)]);
+        writer.Integer32Array(nameof(KnobAt.At.Twig), [.. pairs.Map(static pair => pair.Key.At.Twig)]);
+        writer.Integer32Array(nameof(KnobAt.At.Item), [.. pairs.Map(static pair => pair.Key.At.Item)]);
         writer.Integer32Array(nameof(KnobAt.Position), [.. pairs.Map(static pair => pair.Key.Position)]);
         writer.Integer32Array(nameof(KnobAt.Component), [.. pairs.Map(static pair => pair.Key.Component)]);
         writer.Number64Array(nameof(Values), [.. pairs.Map(static pair => pair.Value)]);
@@ -96,10 +96,10 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
         context.Graphics.DrawAnchoredText(StandardFonts.Mono(), background.Contrast(), Text, TextAnchor.CentreMiddle, bounds.Centre());
 
     private static HashMap<KnobAt, double> Read(GrasshopperIO.IReader reader) =>
-        (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.Twig)), reader.Integer32Array(nameof(KnobAt.Item)),
+        (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.At.Twig)), reader.Integer32Array(nameof(KnobAt.At.Item)),
                 reader.Integer32Array(nameof(KnobAt.Position)), reader.Integer32Array(nameof(KnobAt.Component))) switch {
                     var (displays, twigs, items, positions, components) => toHashMap(toSeq(reader.Number64Array(nameof(Values)))
-                        .Map((value, at) => (new KnobAt(displays[at], twigs[at], items[at], positions[at], components[at]), value))),
+                        .Map((value, at) => (new KnobAt(displays[at], (twigs[at], items[at]), positions[at], components[at]), value))),
                 };
 }
 
@@ -111,7 +111,7 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [STATE]
 
-    private sealed record Gesture(Ref<Instance<TState>> Cell, TState Pressed, Seq<(IParameter Parameter, ITree Data)> Prior, IO<Unit> Withdrawn);
+    private sealed record Gesture(Ref<Instance<TState>> Cell, TState Pressed, Seq<(AbstractParameter Parameter, ITree Data)> Prior, IO<Unit> Withdrawn);
 
     private readonly Ref<HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>> _shown = Ref(HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>());
     private readonly Ref<Option<Gesture>> _gesture = Ref(Option<Gesture>.None);
@@ -227,7 +227,7 @@ internal sealed class WidgetInstances<TState>(
             .Map(static (property, position) => (Property: property, Position: position))
             .Filter(bound => row.Presence.Enabled && !row.Presence.Locked.Exists(locked => locked == bound.Position))
             .Bind(bound => bound.Property.Measure.Components.Map((component, at) => new Knob(
-                new KnobAt(display, row.At.Twig, row.At.Item, bound.Position, at),
+                new KnobAt(display, row.At, bound.Position, at),
                 bound.Property.Captioned(at),
                 component,
                 bound.Property.Values[at],
@@ -259,7 +259,7 @@ internal sealed class WidgetInstances<TState>(
 
     private TState Pose(Instance<TState> row, HashMap<KnobAt, double> values, UnitsAndTolerances tolerances) =>
         Declarations(row.State, tolerances)
-            .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At.Twig, row.At.Item, position, at)).IfNone(value))))
+            .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At, position, at)).IfNone(value))))
             .Filter(static posed => !posed.Values.Equals(posed.Property.Values))
             .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Property.Set(current, posed.Values.ToArray())))
             .IfFail(row.State);
