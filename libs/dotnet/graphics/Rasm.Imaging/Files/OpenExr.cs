@@ -93,7 +93,7 @@ public abstract partial record ImageFile {
             Seq<(string Name, string Text)> text = [
                 ("capDate", metadata.Stamp),
                 ("Software", metadata.Software),
-                .. (layers.Exists(static layer => layer.Channels.Color) ? Gamut.Bind(static gamut => gamut.InteropId) : FileMetadata.InteropData).Map(static id => (FileMetadata.InteropId, id)).ToSeq(),
+                .. (layers.Exists(static layer => layer.Channels.Color) ? Gamut.Bind(static gamut => gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
                 .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
             ];
             Header header = new Header(
@@ -139,6 +139,8 @@ public abstract partial record ImageFile {
 
     // --- [READING]
 
+    private const string InteropId = "colorInteropID";
+    private const string InteropData = "data";
     private static readonly ReaderOptions s_whole = new(new ReaderLimits(
         maximumHeaderByteCount: long.MaxValue, maximumParts: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumTotalAttributes: int.MaxValue,
         maximumChannelsPerPart: int.MaxValue, maximumAttributeByteCount: int.MaxValue, maximumTotalAttributeByteCount: long.MaxValue, maximumBlocksPerPart: int.MaxValue,
@@ -206,7 +208,7 @@ public abstract partial record ImageFile {
             [new FlatLevel(0, 0, level.Region, channels.Map(held => new ChannelBuffer(held.Name, held.Channel.PixelType, level.GetChannel(held.Channel.Name).Data)))],
             isComplete: true)
         let samples = PartConversion.IsLuminanceChroma(kept) ? PartConversion.LuminanceChromaToRgbaFloat(kept) : PartConversion.ToInterleavedFloat(kept)
-        let interop = toSeq(part.Header.Attributes).Find(static attribute => attribute is { Name: FileMetadata.InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data))
+        let interop = toSeq(part.Header.Attributes).Find(static attribute => attribute is { Name: InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data))
         from header in (
                 Rows(toSeq(samples.ChannelNames)).ToFin(Fault.Of(ImagingReason.Empty, part.Header.Name)),
                 PixelExtent.Validated(int.CreateSaturating(part.Header.DisplayWindow.Width), int.CreateSaturating(part.Header.DisplayWindow.Height)))
@@ -225,7 +227,7 @@ public abstract partial record ImageFile {
                 line.Fill(Vector4.UnitW);
                 foreach ((int component, int channel) in header.Layout.Rows)
                     source.GetColumn(channel).CopyTo(MemoryMarshal.Cast<Vector4, float>(line).AsSpan2D(placed.Width, 4).GetColumn(component));
-                if (header.Layout.Associated && interop != FileMetadata.InteropData)
+                if (header.Layout.Associated && interop != InteropData)
                     Unassociated(line);
             }
         });

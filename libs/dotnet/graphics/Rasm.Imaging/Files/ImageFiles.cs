@@ -29,9 +29,6 @@ namespace Rasm.Imaging.Files;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record FileMetadata(string Software, DateTimeOffset Created, double Density, Map<string, string> Fields) {
-    internal const string InteropId = "colorInteropID";
-    internal const string InteropData = "data";
-
     internal string Stamp => Created.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);
 }
 
@@ -364,6 +361,6 @@ public abstract partial record ImageFile {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class BorrowedTiffStream : TiffStream {
+file sealed class BorrowedTiffStream : TiffStream {
     public override void Close(object clientData) { }
 }
