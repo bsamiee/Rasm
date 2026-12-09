@@ -6,7 +6,7 @@ CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint
 ---
 If:
-    PathMatch: [.*\.mm$, libs/cpp/(graphics/metal|rhino/rhino)/.*, tests/libs/cpp/rhino/rhino/package/.*]
+    PathMatch: [libs/cpp/(graphics/metal|rhino/rhino)/.*, tests/libs/cpp/rhino/rhino/package/.*, tests/support/cpp/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
@@ -22,6 +22,6 @@ Diagnostics:
         FastCheckFilter: None
 ---
 If:
-    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*]
+    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*]
 Diagnostics:
     Suppress: '*'
