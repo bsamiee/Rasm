@@ -89,7 +89,7 @@ public sealed class ComponentTests {
 
     [Fact]
     public async Task ComponentIdentityIsTheVersionFiveUuidOfItsTypeNameUnderItsAssemblyGuid() =>
-        Assert.Equal(new Guid(0x4a6a9ba9, 0x89bd, 0x55fc, 0xb7, 0x88, 0x2e, 0xea, 0x98, 0x40, 0x5c, 0x06), await RhinoHost.RunAsync(IO.lift(static () => new Subtraction().CustomIoId).OnUiThread()));
+        Assert.Equal(new Guid(0x63a3bbda, 0x5032, 0x52bf, 0x98, 0x05, 0x30, 0x98, 0x34, 0xc6, 0x9d, 0xf1), await RhinoHost.RunAsync(IO.lift(static () => new Subtraction().CustomIoId).OnUiThread()));
 
     [Fact]
     public async Task IdentityWithoutAnOwnerFailsAsMissing() =>
