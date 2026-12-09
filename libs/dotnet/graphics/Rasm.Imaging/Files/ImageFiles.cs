@@ -18,6 +18,7 @@ using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
+using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -124,7 +125,7 @@ public abstract partial record ImageFile {
             let native = Gamut.FromXyz
             from written in Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
                 (TiffTag.SUBFILETYPE, [0]),
-                (TiffTag.PHOTOMETRIC, [(Photometric)34892]),
+                (TiffTag.PHOTOMETRIC, [(Photometric)TiffPhotometricInterpretation.LinearRaw]),
                 (TiffTag.COMPRESSION, [Compression.NONE]),
                 (TiffTag.UNIQUECAMERAMODEL, [CameraModel]),
                 (TiffTag.DNGVERSION, [new byte[] { 1, 4, 0, 0 }]),
