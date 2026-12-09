@@ -78,6 +78,7 @@ install(TARGETS <member> EXPORT <member> FILE_SET HEADERS)
 - `$<TARGET_PROPERTY:<member>,HEADER_SET>` lists the headers for a generator command, with `COMMAND_EXPAND_LISTS` splitting the list into arguments
 - `VERIFY_INTERFACE_HEADER_SETS` compiles a generated source per header, so a check reading main files alone skips each header there
 - Headers in a `SOURCES` file set, compiled with `-xc++-header -Xclang -emit-obj` (`-xc-header` for C), are main files clang-tidy and clangd read
+- Interface libraries compile no source, so a lint tree adds an object library linking each one and holding its `HEADERS` set as a `SOURCES` set
 
 ### [01.2]-[FILE_API]
 
