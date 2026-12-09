@@ -31,6 +31,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
+- `.config/ClangSharp.patch` prefixes `@` to enum members that are C# keywords, as ClangSharp does for fields (`rasm_rhino_primitive_kind.@object`)
 
 ## [03]-[CPP]
 
@@ -42,6 +43,7 @@ C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as v
 - `UPPER_CASE`: macros alone (`RASM_RHINO_API`)
 - C interfaces name every exported type, enumerator, and function `rasm_<library>_<snake_case>`, as C has no namespaces (`rasm_rhino_point`)
 - C interface enumerators open with their enum's name (`rasm_rhino_status_done`), and functions end on a verb (`rasm_rhino_gumball_frame_read`)
+- C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
 - Types take no `_t` suffix, as POSIX reserves it
 - Files take `snake_case` (`shader_types.h`)
 - SDK names keep their spelling (`CRhinoDoc`, `ON_3dPoint`, `MTLDevice`), and overrides keep the base member's name
