@@ -14,6 +14,8 @@ internal delegate rasm_rhino_status Entry<T>(rasm_rhino_session* session, T* val
 
 internal delegate rasm_rhino_status Registration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
 
+internal delegate rasm_rhino_status GeometryEntry(void* source, void** made);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
@@ -96,6 +98,14 @@ internal static unsafe class Native {
             .Bind(session => session.Call(entry, (status, address) => status.ToFin(subject, address).Map(Interop.CreateFromNativePointer)))
             .Bind(made => Products.Of(() => made, member, line))
             .Bind(held => IO.lift(Conversions.Cast<T>(held, subject)));
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<T> Made<T>(GeometryBase source, GeometryEntry entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
+        Made<T>((member, line), (_, made) => {
+            rasm_rhino_status status = entry((void*)Interop.NativeGeometryConstPointer(source), (void**)made);
+            GC.KeepAlive(source);
+            return status;
+        }, member, line);
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<rasm_rhino_handle> Acquire(object subject, Entry<rasm_rhino_handle> add) =>

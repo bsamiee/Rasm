@@ -35,12 +35,12 @@ public static class Smoothing {
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
         Step.Derived<T>(target => ((GeometryBase)target switch {
-            Brep brep => NativeGeometry.Made<T>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_straighten(source, tolerances.Absolute, made)),
-            Surface surface => NativeGeometry.Made<T>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_straighten(source, tolerances.Absolute, made)),
+            Brep brep => Native.Made<T>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_straighten(source, tolerances.Absolute, made)),
+            Surface surface => Native.Made<T>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_straighten(source, tolerances.Absolute, made)),
             var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other.ObjectType)),
         }) | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => IO.pure(target)));
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Step<NurbsSurface> Linearize(Tolerances tolerances) =>
-        Step.Derived<NurbsSurface>(surface => NativeGeometry.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
+        Step.Derived<NurbsSurface>(surface => Native.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
 }
