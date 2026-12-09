@@ -23,20 +23,20 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task EvaluateRoutesEveryInputValueThroughTheDefinitionOnEachRun() {
-        Grasshopper2.Doc.Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
+        Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
         await s_values.SampleAsync(async values => Assert.Equal(values, await RhinoHost.RunAsync(Evaluated(document, "x", values))));
     }
 
     [Fact]
     public async Task EvaluateOfAnInputTheDefinitionLacksFailsAsMissing() {
-        Grasshopper2.Doc.Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
+        Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
         Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Evaluated(document, "z", Seq(1.0)));
         Assert.Equal((RhinoReason.Missing, (object?)"z"), (fault.Reason, fault.Subject));
     }
 
     [Fact]
     public async Task EvaluateOfTwoInputsOfOneNameFailsAsRepeated() {
-        Grasshopper2.Doc.Document document = await fixtures.TakeAsync(Relayed(Seq("x", "x")));
+        Document document = await fixtures.TakeAsync(Relayed(Seq("x", "x")));
         Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Evaluated(document, "x", Seq(1.0)));
         Assert.Equal((RhinoReason.Repeated, "x"), (fault.Reason, fault.Subject as string));
     }
@@ -106,8 +106,8 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AddingAnObjectAnyDocumentHoldsFailsAsDeclinedWithTheHostCauseAndLeavesItWithItsOwner() {
-        Grasshopper2.Doc.Document owner = await fixtures.TakeAsync(Inert);
-        Grasshopper2.Doc.Document other = await fixtures.TakeAsync(Inert);
+        Document owner = await fixtures.TakeAsync(Inert);
+        Document other = await fixtures.TakeAsync(Inert);
         Relay relay = await RhinoHost.RunAsync(DocumentEdits.Add(owner, new Relay()));
         Fault<RhinoReason>[] faults = [await Expect<Fault<RhinoReason>>.FailAsync(DocumentEdits.Add(owner, relay)), await Expect<Fault<RhinoReason>>.FailAsync(DocumentEdits.Add(other, relay))];
         Assert.All(faults, static fault => Assert.Equal((RhinoReason.Declined, true), (fault.Reason, fault.Inner.Exists(static inner => inner.HasException<LoggedException>()))));
@@ -120,16 +120,16 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     // --- [INPUTS]
 
-    private static IO<Fixture<Grasshopper2.Doc.Document>> Inert { get; } =
-        IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument()).Map(static document => new Fixture<Grasshopper2.Doc.Document>(document, _ => IO.lift(document.Close)));
+    private static IO<Fixture<Document>> Inert { get; } =
+        IO.lift(static () => Document.NewInertDocument()).Map(static document => new Fixture<Document>(document, _ => IO.lift(document.Close)));
 
-    private static IO<Fixture<Grasshopper2.Doc.Document>> Relayed(Seq<string> inputs) =>
-        from document in IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument())
+    private static IO<Fixture<Document>> Relayed(Seq<string> inputs) =>
+        from document in IO.lift(static () => Document.NewInertDocument())
         from shout in DocumentEdits.Add(document, new Shout { UserName = "y", ClusterOutput = true })
         from listens in inputs.TraverseM(name => DocumentEdits.Add(document, new Listen { UserName = name, ClusterInput = true }).Bind(listen => DocumentEdits.Connect(listen, shout, ActionList.Empty))).As()
-        select new Fixture<Grasshopper2.Doc.Document>(document, _ => IO.lift(document.Close));
+        select new Fixture<Document>(document, _ => IO.lift(document.Close));
 
-    private static IO<Seq<double>> Evaluated(Grasshopper2.Doc.Document document, string input, Seq<double> values) =>
+    private static IO<Seq<double>> Evaluated(Document document, string input, Seq<double> values) =>
         DocumentFiles.Evaluate(document, Map((input, Garden.ITreeFromList(values))))
             .Map(static outputs => toSeq(outputs["y"].TryConvert<double>(CancellationToken.None).AllItems).Strict());
 }

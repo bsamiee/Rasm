@@ -34,7 +34,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context) =>
         from colors in RampTables.Of(state.Colors, context.Working)
-        from layer in state.Attenuation.Match<Fin<Option<PixelPass>>>(
+        from layer in state.Attenuation.Match(
             Some: attenuation => from camera in context.Camera
                                  from depth in context.Guide(GuideRole.Depth)
                                  select (PixelPass)new PixelPass.Generated(context.Extent, new ProceduralField.Fog(

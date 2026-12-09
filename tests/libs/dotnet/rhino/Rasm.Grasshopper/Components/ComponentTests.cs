@@ -43,8 +43,8 @@ public sealed class Subtraction : Component<Subtraction>, IComponentDefinition<S
 
     // --- [INPUTS]
 
-    public static IO<(Grasshopper2.Doc.Document Document, Subtraction Component)> Placed(Seq<double> minuends, Seq<double> subtrahends) =>
-        from document in use(static () => Grasshopper2.Doc.Document.NewInertDocument(), static held => IO.lift(held.Close))
+    public static IO<(Document Document, Subtraction Component)> Placed(Seq<double> minuends, Seq<double> subtrahends) =>
+        from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
         from component in DocumentEdits.Add(document, new Subtraction())
         from fed in IO.lift(() => {
             component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends);
