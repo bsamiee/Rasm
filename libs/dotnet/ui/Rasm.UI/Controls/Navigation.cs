@@ -21,7 +21,10 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 
     public View Drawn {
         get {
-            View strip = new View.Choice(Axis, Strips) {
+            View strip = new View.Choice(Axis, Seq(Strip(Items, iconic: false, [])) + Glyph.Map(_ => Strip(Items, iconic: true, [])).ToSeq()
+                + toSeq(Range(1, int.Max(0, Items.Count - 1))).Map(hidden => Kept(Items.Count - hidden) switch {
+                    var shown => Strip(shown, Glyph.IsSome, toSeq(Items.Except(shown))),
+                })) {
                 Width = Axis.Map(horizontal: Sizing.Grow.Unit, vertical: Option<Sizing>.None),
                 Height = Axis.Map(horizontal: Option<Sizing>.None, vertical: Sizing.Grow.Unit),
             };
@@ -38,12 +41,6 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
                 static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
             Key = s_folded,
         };
-
-    private Seq<View> Strips =>
-        Seq(Strip(Items, iconic: false, [])) + Glyph.Map(_ => Strip(Items, iconic: true, [])).ToSeq()
-        + toSeq(Range(1, int.Max(0, Items.Count - 1))).Map(hidden => Kept(Items.Count - hidden) switch {
-            var shown => Strip(shown, Glyph.IsSome, toSeq(Items.Except(shown))),
-        });
 
     private Seq<Key> Kept(int count) {
         HashSet<Key> kept = toHashSet((Items.Filter(key => Value == Some(key)) + Items.Filter(key => Value != Some(key))).Take(count));

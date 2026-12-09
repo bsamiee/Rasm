@@ -116,14 +116,7 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 
 public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edited) {
     internal View Drawn(PlotPlane plane) =>
-        new Handles<PlotPlane>(Value, Ends(plane), Edited) { BackgroundCursor = CursorShape.Crosshair }.Drawn(plane, [
-            new View.Mark(new Figure.Region { First = Value.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain), Second = Value.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain) }) {
-                Role = StyleRole.Selection,
-            },
-        ]);
-
-    private Points<PlotPlane> Ends(PlotPlane plane) =>
-        Points<PlotPlane>.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
+        new Handles<PlotPlane>(Value, Points<PlotPlane>.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
             Placed = (brush, at, _) =>
                 from banded in brush.Dimensions.Fold(Some(brush), (held, free) =>
                     from current in held
@@ -133,7 +126,11 @@ public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edit
                     from next in current.WithDomain(free.Along, range)
                     select next)
                 select (banded, (Key)new Key.Ordinal(1u)),
-        };
+        }, Edited) { BackgroundCursor = CursorShape.Crosshair }.Drawn(plane, [
+            new View.Mark(new Figure.Region { First = Value.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain), Second = Value.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain) }) {
+                Role = StyleRole.Selection,
+            },
+        ]);
 
     private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, bool start) =>
         Lens<PlotPlane, Vector2>.New(

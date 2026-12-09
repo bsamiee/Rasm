@@ -95,7 +95,11 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
             .Choose(held => held.Receiver.Emit(Edit.Of(Opened.Contains(held.Index) ? EditPhase.Preview : EditPhase.Begin, state)).Map(effect => (held.Index, effect)));
         return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }) switch {
             var next => new Track(gesture => next.Step(next.Start, gesture).Match(Some: held => next.Continued(held, Drags(gesture)), None: () => next.Continued(next.Last, next.Dragging)),
-                gesture => next.Finished(next.Released(next.Step(next.Start, gesture).IfNone(next.Last))),
+                gesture => next.Released(next.Step(next.Start, gesture).IfNone(next.Last)) switch {
+                    var state => next.Indexed.Choose(held => !held.Receiver.Same(next.Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
+                        : next.Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
+                        : None),
+                },
                 () => next.Indexed.Filter(held => next.Opened.Contains(held.Index)).Choose(static held => held.Receiver.Emit(Edit.Cancel<TState>()))) {
                 Cursor = next.Dragging && next.Cursor == CursorShape.Grab ? CursorShape.Grabbing : next.Cursor,
                 Detent = next.Detent(next.Last),
@@ -104,12 +108,6 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
             },
         }));
     }
-
-    private Seq<IO<Unit>> Finished(TState state) =>
-        Indexed.Choose(held =>
-            !held.Receiver.Same(Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
-            : Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
-            : None);
 
     private static bool Drags(Gesture gesture) => gesture is Gesture.Press { Dragged.IsSome: true };
 }

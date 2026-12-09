@@ -193,29 +193,26 @@ internal static partial class Layouts {
                 choice: static (held, choice) => Chosen(held, choice),
                 scroll: static (held, scroll) => Scrolled(held, scroll),
                 plot: static (held, plot) => Gutter.Empty.Plot(held, plot))),
-            horizontal: static held => Wrapped(held.Room, held.Layout) switch {
-                var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
-            },
+            horizontal: static held => held.Layout.Switch(
+                held.Room,
+                box: static (_, box) => (LayoutNode)box,
+                text: static (available, wrapped) => wrapped.Typeset.Width.CompareTo(available.Space) is 0
+                    ? wrapped
+                    : wrapped with {
+                        Typeset = available.Pass.Prior.Find(wrapped.Path)
+                            .Bind(static held => held.TextNode)
+                            .Map(static held => held.Typeset)
+                            .Filter(held => held.Width.CompareTo(available.Space) is 0 && held.Text.Equals(wrapped.Typeset.Text) && held.Style.Equals(wrapped.Typeset.Style))
+                            .IfNone(() => Typesetting.Set(available.Pass.Shaping, wrapped.Typeset.Text, wrapped.Inner, wrapped.Typeset.Style, available.Space, available.Pass.Culture)),
+                    }) switch {
+                        var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
+                    },
             vertical: static held => held.Layout.Switch(
                 box: static box => (LayoutNode)box,
                 text: static text => text.ContentBox switch {
                     var box => text with { Origin = new SKPoint(box.Left, box.Top + (float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Typeset.Text.Align.Y)) },
                 }));
     }
-
-    private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout) =>
-        layout.Switch(
-            available,
-            box: static (_, box) => (LayoutNode)box,
-            text: static (available, wrapped) => wrapped.Typeset.Width.CompareTo(available.Space) is 0
-                ? wrapped
-                : wrapped with {
-                    Typeset = available.Pass.Prior.Find(wrapped.Path)
-                        .Bind(static held => held.TextNode)
-                        .Map(static held => held.Typeset)
-                        .Filter(held => held.Width.CompareTo(available.Space) is 0 && held.Text.Equals(wrapped.Typeset.Text) && held.Style.Equals(wrapped.Typeset.Style))
-                        .IfNone(() => Typesetting.Set(available.Pass.Shaping, wrapped.Typeset.Text, wrapped.Inner, wrapped.Typeset.Style, available.Space, available.Pass.Culture)),
-                });
 
     private static Option<float> Baseline(LayoutNode layout, Baseline baseline) =>
         toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f), static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))

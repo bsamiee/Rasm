@@ -65,10 +65,11 @@ internal static class Dispatch {
         // --- [POINTER]
 
         private Mount Pressed(PointerSample sample, InputEvent.Pointer pointer) =>
-            mount.Dismissible.Rev().TakeWhile(held => !mount.Within(held, sample.At)) switch {
-                { IsEmpty: true } => mount.Engaged(sample, pointer),
-                var outside => mount.Closed(outside).Handled.Then(next => outside.Exists(static held => held.Layer.Modal) ? next.Unhandled : next.Engaged(sample, pointer)),
-            };
+            mount.Dismissible.Rev().TakeWhile(held => !(mount.Scene.Frame(held.Layout.Path).Exists(frame => frame.Contains(sample.At))
+                || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && held.Anchor.Bind(mount.Scene.Frame).Exists(frame => frame.Contains(sample.At))))) switch {
+                    var outside when outside.IsEmpty => mount.Engaged(sample, pointer),
+                    var outside => mount.Closed(outside).Handled.Then(next => outside.Exists(static held => held.Layer.Modal) ? next.Unhandled : next.Engaged(sample, pointer)),
+                };
 
         private Mount Engaged(PointerSample sample, InputEvent.Pointer pointer) {
             Seq<Seq<Key>> hits = mount.Scene.Hit(sample.At);
@@ -311,9 +312,5 @@ internal static class Dispatch {
                                  select (Layer: held, Depth: prefix.Count)).Head).Match(
                 Some: anchored => mount.FirstHandled(chain.TakeWhile(link => link.Owner.Path.Count > anchored.Depth), ask).Otherwise(next => next.Toggled(anchored.Layer, at)),
                 None: () => mount.FirstHandled(chain, ask));
-
-        private bool Within(PlacedLayer held, SKPoint at) =>
-            mount.Scene.Frame(held.Layout.Path).Exists(frame => frame.Contains(at))
-            || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && held.Anchor.Bind(mount.Scene.Frame).Exists(frame => frame.Contains(at)));
     }
 }

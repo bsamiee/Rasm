@@ -115,7 +115,9 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
                     }) {
                     Key = group.Group.Key,
                     Span = new Vector2(group.Box.Width, group.Box.Height),
-                }) + Wires.Choose(wire => Connection(wire, slots))) with {
+                }) + Wires.Choose(wire => from start in slots.Find(wire.From).Filter(static slot => slot.Output)
+                                          from end in slots.Find(wire.To)
+                                          select (View)Line(start.Anchor, end.Anchor, start.Port.Type, Seq(wire.From, wire.To).Exists(socket => Selection.Holds(socket.Node) || Hovered == Some(socket)) ? [StyleState.Highlighted] : []))) with {
                     Drop = Wired.Map(wired => new Drop((transfer, _, _) => Detached(transfer, slots, wired))),
                 },
             ]) {
@@ -195,11 +197,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
         };
 
     // --- [WIRES]
-
-    private Option<View> Connection(Wire wire, HashMap<Socket, Slot> slots) =>
-        from start in slots.Find(wire.From).Filter(static slot => slot.Output)
-        from end in slots.Find(wire.To)
-        select (View)Line(start.Anchor, end.Anchor, start.Port.Type, Seq(wire.From, wire.To).Exists(socket => Selection.Holds(socket.Node) || Hovered == Some(socket)) ? [StyleState.Highlighted] : []);
 
     private View.Mark Line(Vector2 start, Vector2 end, DataSeries type, HashSet<StyleState> marks) =>
         new(new Figure.Path([start, end]) { Interpolation = Curve.IfNone(() => Flow.Map(horizontal: Interpolation.BumpX, vertical: Interpolation.BumpY)) }) {

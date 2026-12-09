@@ -101,11 +101,6 @@ public sealed class SceneHost : IDisposable {
             None: () => (held, Option<Fin<Mount>>.None)))
         select unit;
 
-    private IO<Unit> Tick(Duration now) =>
-        from animated in IO.lift(() => Animated)
-        from applied in Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Tick(now, animated))))
-        select unit;
-
     // --- [OUTPUTS]
 
     private IO<bool> Applied(Func<Session, (Session Next, Option<Fin<Mount>> Moved)> step) =>
@@ -137,7 +132,9 @@ public sealed class SceneHost : IDisposable {
         from running in held.Match(
             Some: static run => IO.pure(Some(run)),
             None: () => animating || mount.Timers.Due.IsSome
-                ? _backend.DisplayLinked(Tick).Map(started => Stored(current => (current with { Running = current.Running || Some(started) }) switch { var next => (next, next.Running) }))
+                ? _backend.DisplayLinked(now => from animated in IO.lift(() => Animated)
+                                                from applied in Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Tick(now, animated))))
+                                                select unit).Map(started => Stored(current => (current with { Running = current.Running || Some(started) }) switch { var next => (next, next.Running) }))
                 : IO.pure(Option<Func<bool, IO<Unit>>>.None))
         from ran in running.Traverse(run => run(animating)).As()
         select unit;

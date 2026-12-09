@@ -117,7 +117,11 @@ internal static class Marks {
             recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter)).DrawAtlas(image,
                 [.. placed.Map(_ => SKRect.Create(image.Width, image.Height))],
                 [.. placed.Map(sprite => SKRotationScaleMatrix.CreateDegrees(sprite.Diameter / (diameter * scale), sprite.Degrees, sprite.At.X, sprite.At.Y, image.Width / 2f, image.Height / 2f))],
-                [.. placed.Map(sprite => (SKColor)Colored(layout, color, sprite.Value).WithAlpha(color.Alpha * sprite.Opacity))],
+                [.. placed.Map(sprite => (SKColor)(from at in sprite.Value
+                                                   from fraction in Fraction.Validated(at).ToOption()
+                                                   from ramp in layout.Style.Cascaded.Scale
+                                                   from mapped in Resolved(layout, ramp)(fraction)
+                                                   select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity))],
                 SKBlendMode.Modulate, new SKSamplingOptions(SKFilterMode.Linear), paint: null);
             return recorder.EndRecording();
         })));
@@ -128,13 +132,6 @@ internal static class Marks {
             static (held, at) => new SKRect(float.Min(held.Left, at.X), float.Min(held.Top, at.Y), float.Max(held.Right, at.X), float.Max(held.Bottom, at.Y)));
         return SKRect.Inflate(bounds, radius, radius);
     }
-
-    private static SKColorF Colored(LayoutNode layout, SKColorF color, Option<float> value) =>
-        (from at in value
-         from fraction in Fraction.Validated(at).ToOption()
-         from ramp in layout.Style.Cascaded.Scale
-         from mapped in Resolved(layout, ramp)(fraction)
-         select mapped).IfNone(color);
 
     // --- [FIELDS]
 
