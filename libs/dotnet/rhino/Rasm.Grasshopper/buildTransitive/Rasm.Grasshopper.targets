@@ -4,6 +4,7 @@
     <PropertyGroup Label="Grasshopper Plug-In">
         <_GrasshopperShell>$(IntermediateOutputPath)$(TargetName).Grasshopper$(TargetExt)</_GrasshopperShell>
         <_GrasshopperShellAttributes>$(IntermediateOutputPath)$(TargetName).Grasshopper.AssemblyInfo.cs</_GrasshopperShellAttributes>
+        <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell=GrasshopperShell</PlugInShellTypes>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

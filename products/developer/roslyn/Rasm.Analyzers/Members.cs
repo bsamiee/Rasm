@@ -135,7 +135,7 @@ public sealed class TrySiblingAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            ImmutableArray<INamedTypeSymbol> types = [.. Option(start.Options, "RASM3110.types").SelectMany(id => Declared(start.Compilation, id)).OfType<INamedTypeSymbol>()];
+            ImmutableArray<INamedTypeSymbol> types = [.. Option(start.Options.AnalyzerConfigOptionsProvider, "RASM3110.types").SelectMany(id => Declared(start.Compilation, id)).OfType<INamedTypeSymbol>()];
             if (types.IsEmpty) return;
             static IMethodSymbol? Sibling(IMethodSymbol method, string name) =>
                 method.ContainingType.GetMembers(name).OfType<IMethodSymbol>().Where(tried => tried.Arity == method.Arity && tried.IsStatic == method.IsStatic)

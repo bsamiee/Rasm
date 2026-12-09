@@ -10,6 +10,7 @@
         <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
         <CopyBuildOutputToPublishDirectory>false</CopyBuildOutputToPublishDirectory>
         <PlugInBody>lib/$(TargetName).dll</PlugInBody>
+        <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Rhino.PlugIns.PlugInShell</PlugInShellTypes>
         <_PlugInAssetDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'PlugInAssets'))</_PlugInAssetDir>
         <_PlugInMark>icons/mark.svg</_PlugInMark>
         <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>

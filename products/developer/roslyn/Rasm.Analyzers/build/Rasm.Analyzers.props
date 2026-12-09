@@ -3,5 +3,6 @@
 
     <ItemGroup Label="Plug-In Shells">
         <CompilerVisibleProperty Include="PlugInBody" />
+        <CompilerVisibleProperty Include="PlugInShellTypes" />
     </ItemGroup>
 </Project>

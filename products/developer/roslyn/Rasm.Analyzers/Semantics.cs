@@ -37,8 +37,8 @@ internal static class Semantics {
 
     internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{s_help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
 
-    internal static ImmutableArray<string> Option(AnalyzerOptions options, string key) =>
-        options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];
+    internal static ImmutableArray<string> Option(AnalyzerConfigOptionsProvider options, string key) =>
+        options.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];
 
     internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> found) where T : IOperation =>
         context.RegisterOperationAction(

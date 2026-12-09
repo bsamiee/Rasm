@@ -15,8 +15,6 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
     private const string Entry = "PlugInEntry";
 
-    private static readonly ImmutableArray<(string Entry, string? Exposed)> s_entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
-
     private static readonly SymbolDisplayFormat s_signature = s_shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
@@ -28,29 +26,38 @@ public sealed class PlugInShells : IIncrementalGenerator {
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeName);
 
     public void Initialize(IncrementalGeneratorInitializationContext context) {
-        IncrementalValueProvider<string> body = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.PlugInBody", out string? body) ? body : "");
+        IncrementalValueProvider<(Compilation Compilation, (string Body, ImmutableArray<(string Type, string? Exposed)> Shells) Declared)> scope = context.CompilationProvider.Combine(
+            context.AnalyzerConfigOptionsProvider.Select(static (options, _) => (
+                options.GlobalOptions.TryGetValue("build_property.PlugInBody", out string? body) ? body : "",
+                Option(options, "build_property.PlugInShellTypes").Select(static row => row.Split('=') is { Length: 2 } parts ? (parts[0], parts[1]) : (row, null)).ToImmutableArray())));
         context.RegisterSourceOutput(
             context.SyntaxProvider.CreateSyntaxProvider(
                     static (node, _) => node is ClassDeclarationSyntax { BaseList: not null, Parent: BaseNamespaceDeclarationSyntax or CompilationUnitSyntax },
-                    static (syntax, token) => Entered(syntax, token)).Where(static entered => entered is not null)
-                .Combine(body).Where(static entered => entered.Right.Length > 0),
-            static (output, entered) => output.AddSource($"{entered.Left!.Value.Name}.g.cs", entered.Left.Value.Source));
+                    static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) is INamedTypeSymbol { IsGenericType: false } defined && defined.DeclaringSyntaxReferences[0].GetSyntax(token) == syntax.Node
+                        ? DocumentationCommentId.CreateDeclarationId(defined)
+                        : null)
+                .Where(static id => id is not null)
+                .Combine(scope)
+                .Select(static (entered, token) => entered.Right.Declared.Body.Length > 0 ? Entered(entered.Right.Compilation, entered.Left!, entered.Right.Declared.Shells, token) : null)
+                .Where(static entered => entered is not null),
+            static (output, entered) => output.AddSource($"{entered!.Value.Name}.g.cs", entered.Value.Source));
         context.RegisterSourceOutput(
-            context.CompilationProvider.Combine(body)
-                .SelectMany(static (shell, token) => shell.Right.Length > 0 && shell.Left.GetTypeByMetadataName(Entry) is { } entry ? [Shells(shell.Left, entry, shell.Right, token)] : ImmutableArray<string>.Empty),
+            scope.SelectMany(static (shell, token) => shell.Declared.Body.Length > 0 && shell.Compilation.GetTypeByMetadataName(Entry) is { } entry
+                ? [Shells(shell.Compilation, entry, shell.Declared.Body, shell.Declared.Shells, token)]
+                : ImmutableArray<string>.Empty),
             static (output, source) => output.AddSource($"{Entry}.g.cs", source));
     }
 
-    private static (string Name, string Source)? Entered(GeneratorSyntaxContext syntax, CancellationToken token) =>
-        syntax.SemanticModel.GetDeclaredSymbol(syntax.Node, token) is INamedTypeSymbol { IsGenericType: false } defined
-        && defined.DeclaringSyntaxReferences[0].GetSyntax(token) == syntax.Node
-        && (from entry in s_entries
-            from method in syntax.SemanticModel.Compilation.GetTypeByMetadataName(entry.Entry)?.GetMembers().OfType<IMethodSymbol>() ?? []
+    private static (string Name, string Source)? Entered(Compilation compilation, string id, ImmutableArray<(string Type, string? Exposed)> shells, CancellationToken token) =>
+        Declared(compilation, id).FirstOrDefault() is INamedTypeSymbol defined
+        && (from shell in shells
+            from type in Declared(compilation, shell.Type).OfType<INamedTypeSymbol>()
+            from method in type.GetMembers().OfType<IMethodSymbol>()
             where method is { TypeParameters.Length: 1, Parameters.Length: > 0 }
                 && method.TypeParameters[0].ConstraintTypes.Any(constraint => defined.AllInterfaces.Contains(constraint, SymbolEqualityComparer.Default))
-            select (Method: method, entry.Exposed))
+            select (Method: method, shell.Exposed))
             .ToImmutableArray() is { IsEmpty: false } entries
-            ? (defined.Name, Entering(syntax.SemanticModel.Compilation, defined, entries, token))
+            ? (defined.Name, Entering(compilation, defined, entries, token))
             : null;
 
     private static string Entering(Compilation compilation, INamedTypeSymbol defined, ImmutableArray<(IMethodSymbol Method, string? Exposed)> entries, CancellationToken token) {
@@ -71,10 +78,10 @@ public sealed class PlugInShells : IIncrementalGenerator {
             """;
     }
 
-    private static string Shells(Compilation compilation, INamedTypeSymbol entry, string body, CancellationToken token) {
+    private static string Shells(Compilation compilation, INamedTypeSymbol entry, string body, ImmutableArray<(string Type, string? Exposed)> declared, CancellationToken token) {
         ImmutableArray<(IMethodSymbol Method, bool Exposed, INamedTypeSymbol Delegate, string Arguments, ImmutableArray<(ISymbol Member, string Path, ITypeSymbol Type)> Overrides)> shells = [
             .. from method in entry.GetMembers().OfType<IMethodSymbol>()
-               let exposed = s_entries.Any(row => string.Equals(row.Exposed, method.Name, StringComparison.Ordinal))
+               let exposed = declared.Any(row => string.Equals(row.Exposed, method.Name, StringComparison.Ordinal))
                let hosted = Bases(method.Parameters[0].Type).SelectMany(static type => type.GetMembers()).ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase)
                select (Method: method, Exposed: exposed,
                    Delegate: Delegated(compilation, exposed ? [method.Parameters[0].Type, method.ReturnType] : [.. method.Parameters.Select(static parameter => parameter.Type), method.ReturnType]),

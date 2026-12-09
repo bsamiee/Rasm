@@ -161,7 +161,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
             ConcurrentBag<IOperation> records = [];
             INamedTypeSymbol? option = LanguageExtTypes.For(compilation).Option;
             Generated generated = Generated.For(compilation);
-            ImmutableArray<(string Assembly, string Prefix)> prefixes = [.. Option(start.Options, "RASM3102.sentinels").Select(static row => row.Split(':')).Where(static parts => parts.Length is 2).Select(static parts => (parts[0], parts[1]))];
+            ImmutableArray<(string Assembly, string Prefix)> prefixes = [.. Option(start.Options.AnalyzerConfigOptionsProvider, "RASM3102.sentinels").Select(static row => row.Split(':')).Where(static parts => parts.Length is 2).Select(static parts => (parts[0], parts[1]))];
             ImmutableArray<ISymbol> missingTypes = Declared(compilation, "T:System.Guid", "T:System.DateTime", "T:System.DateTimeOffset");
             ImmutableArray<ISymbol> missingValues = Declared(compilation,
                 "F:System.Guid.Empty", "F:System.DateTime.MinValue", "F:System.DateTimeOffset.MinValue", "F:System.Double.NaN", "F:System.Single.NaN");
