@@ -999,8 +999,6 @@ Attachment::~Attachment() { overlay_->detach(list(), clock_()); }
 
 auto Attachment::shows(const CRhinoViewport& viewport) const -> bool { return overlay_->shows(viewport); }
 
-auto Attachment::extends(const CRhinoViewport&) const -> bool { return false; }
-
 auto Attachment::redefined() -> void {
     const std::shared_ptr<display::List> shown = overlay_->list_of(list());
     overlay_->focus = overlay_->focus.and_then(

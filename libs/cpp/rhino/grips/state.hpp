@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -9,6 +10,7 @@
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::grips {
 
@@ -54,7 +56,8 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grips_of(std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
-    -> std::unique_ptr<CRhinoObjectGrips>;
+auto enable(
+    const CRhinoObject& object, std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
+    -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
 
 }

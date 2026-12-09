@@ -92,7 +92,7 @@ private:
         const Defined_grips& grips = **alive;
         const std::optional<display::List_access> shown = grips.access();
         if (shown && grips.m_owner_object != nullptr && grips.held_.empty() && grips.stale(shown->list->rows)
-            && enable(*grips.m_owner_object, grips_of(grips.display_, grips.list_, grips.m_grips_id, grips.inputs_, grips.drop_, now))) {
+            && grips::enable(*grips.m_owner_object, grips.display_, grips.list_, grips.m_grips_id, grips.inputs_, grips.drop_, now)) {
             display::redraw(*shown->list);
         }
     }
@@ -137,22 +137,18 @@ public:
 
     ~Defined_grips() override { cancel(display::Clock::now()); }
 
-    static auto enable(const CRhinoObject& object, std::unique_ptr<CRhinoObjectGrips> grips) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal> {
-        return require(const_cast<CRhinoObject&>(object).EnableCustomGrips(grips.get()), Refusal::declined).transform([&grips] { return std::ref(*grips.release()); });
-    }
-
     static auto enable(const CRhinoObject& object, const Grip_owner& owner, const ON_UUID& id, display::Clock::time_point now) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal> {
-        return enable(object,
-                      grips_of(
-                          owner.display,
-                          owner.list,
-                          id,
-                          std::nullopt,
-                          [](display::List& list, input::Hold held, display::Clock::time_point at) {
-                              void* replacement = nullptr;
-                              return input::drop(list, std::move(held), at, replacement) ? std::unique_ptr<CRhinoObject>{static_cast<CRhinoObject*>(replacement)} : nullptr;
-                          },
-                          now));
+        return grips::enable(
+            object,
+            owner.display,
+            owner.list,
+            id,
+            std::nullopt,
+            [](display::List& list, input::Hold held, display::Clock::time_point at) {
+                void* replacement = nullptr;
+                return input::drop(list, std::move(held), at, replacement) ? std::unique_ptr<CRhinoObject>{static_cast<CRhinoObject*>(replacement)} : nullptr;
+            },
+            now);
     }
 
     // --- [DRAWING]
@@ -302,8 +298,6 @@ public:
         return object != nullptr && object->GripsOn() != 0 && object->IsActiveInViewport(viewport);
     }
 
-    auto extends(const CRhinoViewport&) const -> bool override { return false; }
-
 private:
     Grip_owner owner_;
     std::weak_ptr<State> grips_;
@@ -368,9 +362,11 @@ auto State::release(const Grip_owner& owner) noexcept -> void {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grips_of(std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
-    -> std::unique_ptr<CRhinoObjectGrips> {
-    return std::make_unique<Defined_grips>(std::move(display), list, id, inputs, std::move(drop), now);
+auto enable(
+    const CRhinoObject& object, std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
+    -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal> {
+    std::unique_ptr<CRhinoObjectGrips> grips = std::make_unique<Defined_grips>(std::move(display), list, id, inputs, std::move(drop), now);
+    return require(const_cast<CRhinoObject&>(object).EnableCustomGrips(grips.get()), Refusal::declined).transform([&grips] { return std::ref(*grips.release()); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

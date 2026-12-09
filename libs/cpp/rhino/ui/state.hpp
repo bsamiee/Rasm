@@ -219,15 +219,9 @@ public:
 class Attachment final : public display::Host {
 public:
     Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, input::Now& clock);
-    Attachment(const Attachment&) = delete("attachment detaches its list once");
-    Attachment(Attachment&&) = delete("attachment detaches its list once");
-    auto operator=(const Attachment&) -> Attachment& = delete("attachment detaches its list once");
-    auto operator=(Attachment&&) -> Attachment& = delete("attachment detaches its list once");
     ~Attachment() override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
-
-    auto extends(const CRhinoViewport& viewport) const -> bool override;
 
     auto redefined() -> void override;
 

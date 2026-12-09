@@ -105,11 +105,6 @@ public:
     explicit Object_host(std::shared_ptr<Object_binding> binding) noexcept
         : display::Host{binding->list}, binding_{std::move(binding)} {}
 
-    Object_host(const Object_host&) = delete("host pool holds each host by address");
-    Object_host(Object_host&&) = delete("host pool holds each host by address");
-    auto operator=(const Object_host&) -> Object_host& = delete("host pool holds each host by address");
-    auto operator=(Object_host&&) -> Object_host& = delete("host pool holds each host by address");
-
     ~Object_host() override {
         binding_->hosted = false;
         delete_object(binding_->document, binding_->object);
@@ -119,8 +114,6 @@ public:
         const CRhinoObject* const object = viewport.DocumentRuntimeSerialNumber() == binding_->document ? CRhinoObject::FromId(binding_->document, binding_->object) : nullptr;
         return object != nullptr && object->IsVisible() && object->IsActiveInViewport(viewport);
     }
-
-    auto extends(const CRhinoViewport&) const -> bool override { return false; }
 
 private:
     std::shared_ptr<Object_binding> binding_;
@@ -246,26 +239,23 @@ public:
     // --- [GRIPS]
 
     auto EnableGrips(bool enabled) -> void override {
-        if (!enabled) {
-            Base::EnableGrips(false);
-            return;
-        }
-        std::unique_ptr<CRhinoObjectGrips> made = grips::grips_of(
-            binding_->display,
-            binding_->list,
-            binding_->grips,
-            input::hold_inputs,
-            [this](display::List&, input::Hold held, display::Clock::time_point) -> std::unique_ptr<CRhinoObject> {
-                std::unique_ptr<ON_Object> copied{this->Duplicate()};
-                if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
-                    return nullptr;
-                }
-                static_cast<Defined_object&>(*copied).pending_drop_ = Pending_drop{.source = this->ModelObjectId(), .held = std::move(held)};
-                return std::unique_ptr<CRhinoObject>{static_cast<Defined_object*>(copied.release())};
-            },
-            display::Clock::now());
-        if (CRhinoObjectGrips* const adopted = made.release(); !this->EnableCustomGrips(adopted)) {
-            made.reset(adopted);
+        if (!enabled
+            || !grips::enable(
+                *this,
+                binding_->display,
+                binding_->list,
+                binding_->grips,
+                input::hold_inputs,
+                [this](display::List&, input::Hold held, display::Clock::time_point) -> std::unique_ptr<CRhinoObject> {
+                    std::unique_ptr<ON_Object> copied{this->Duplicate()};
+                    if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
+                        return nullptr;
+                    }
+                    static_cast<Defined_object&>(*copied).pending_drop_ = Pending_drop{.source = this->ModelObjectId(), .held = std::move(held)};
+                    return std::unique_ptr<CRhinoObject>{static_cast<Defined_object*>(copied.release())};
+                },
+                display::Clock::now())) {
+            Base::EnableGrips(enabled);
         }
     }
 
@@ -305,7 +295,7 @@ private:
         return ((inputs >> static_cast<std::uint32_t>(list.rows.parts[part].input.kind)) & 1U) != 0U;
     }
 
-    auto inputs_of() const -> std::uint32_t { return this->m_grips != nullptr && this->m_grips->IsCustom(binding_->grips) ? ~input::hold_inputs : ~0U; }
+    auto inputs_of() const -> std::uint32_t { return CRhinoObjectGrips::IsCustom(this->m_grips, binding_->grips) ? ~input::hold_inputs : ~0U; }
 };
 
 class Defined_widget_geometry final : public CRhinoWidgetGeometry {

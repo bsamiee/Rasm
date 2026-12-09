@@ -313,7 +313,7 @@ public:
 
     virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
-    virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
+    virtual auto extends(const CRhinoViewport&) const -> bool { return false; }
 
     virtual auto redefined() -> void {}
 
