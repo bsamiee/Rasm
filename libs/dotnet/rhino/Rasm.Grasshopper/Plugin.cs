@@ -33,16 +33,14 @@ public static class PluginShell {
                 .Bind(static id => InputPath.Of(PlugIn.PathFromId(id)))
                 .Bind(static path => PlugInRegistry.LoadPlugIn(path).RunSafe())
                 .Bind(_ => Session.RunSafe(
-                    (from errors in IO.lift(() => toSeq(assembly.GetTypes())
-                             .Filter(static type => type is { IsAbstract: false, IsVisible: false, ContainsGenericParameters: false }
-                                 && type.IsAssignableTo(typeof(IDocumentObject)) && type.GetConstructor(Type.EmptyTypes) is not null)
-                             .Filter(type => !ObjectProxies.RegisterObject(type, host))
-                             .Strict())
-                         .Bind(static declined => IO.lift(Fault.Unless(declined.IsEmpty, RhinoReason.Declined, declined)))
-                         .Cons(definition.Grasshopper)
-                         .Map<K<IO, Unit>>(static step => step).Fails().As()
-                     from loaded in guard(errors.IsEmpty, Error.Many(errors))
-                     select unit).BracketFail().Scoped(),
+                    Products.Each(IO.lift(() => PlugInRegistry.Types(assembly)
+                                .Filter(static type => type is { IsAbstract: false, IsVisible: false, ContainsGenericParameters: false }
+                                    && type.IsAssignableTo(typeof(IDocumentObject)) && type.GetConstructor(Type.EmptyTypes) is not null)
+                                .Filter(type => !ObjectProxies.RegisterObject(type, host))
+                                .Strict())
+                            .Bind(static declined => IO.lift(Fault.Unless(declined.IsEmpty, RhinoReason.Declined, declined)))
+                            .Cons(definition.Grasshopper))
+                        .Map(unit).BracketFail().Scoped(),
                     CancellationToken.None))
                 .ThrowIfFail(),
             Optional(AbstractIcon.FromResource(IconResource.Mark, assembly)).IfNone(() => StandardIcons.LetterDisc(host.Name)));

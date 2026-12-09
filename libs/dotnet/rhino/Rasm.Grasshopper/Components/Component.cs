@@ -86,7 +86,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
     private static Unit Reported(IDataAccess access, Error error) {
         Seq<Error> leaves = toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Strict();
         leaves.Iter(leaf => access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe()));
-        return leaves.Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Run(IO.fail<Unit>(leaf), unit));
+        return leaves.Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Failed(leaf));
     }
 
     // --- [DISPLAY]

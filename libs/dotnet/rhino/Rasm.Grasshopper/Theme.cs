@@ -115,16 +115,14 @@ public sealed record GrasshopperTheme(string Name) {
     private IO<IO<Unit>> Apply =>
         from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
         from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-        from restores in GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As()))
-            .Cons(document.Bind(_ => Preview).Map(static preview => Preference.Property(
+        from restore in Preference.Swap([
+            GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As())),
+            .. document.Bind(_ => Preview).Map(static preview => Preference.Property(
                     static () => ReferenceEquals(Defaults.UserDefault, Defaults.GrasshopperDefault) ? null : Defaults.UserDefault,
                     static guises => Defaults.UserDefault = guises)
-                .Swap(preview(Defaults.GrasshopperDefault))).ToSeq()
-                .Concat(Overrides))
-            .TraverseM(static swap => use(swap, static restore => restore)).As().BracketFail()
-        select (from errors in restores.Rev().Map<K<IO, Unit>>(static restore => restore).Fails().As()
-                from restored in guard(errors.IsEmpty, Error.Many(errors))
-                select unit);
+                .Swap(preview(Defaults.GrasshopperDefault))).ToSeq(),
+            .. Overrides])
+        select restore;
 
     // --- [SIGNALS]
 
