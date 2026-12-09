@@ -26,7 +26,7 @@ internal abstract partial record Work {
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(PixelPass Source, Seq<KernelDispatch> Steps) : Work;
-    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures, Seq<PixelTable> Tables, Option<PixelExtent> Extent) : Work {
+    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures = default, Seq<PixelTable> Tables = default, Option<PixelExtent> Extent = default) : Work {
         internal Option<(PixelExtent Extent, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> Resampling)> Coded { get; init; }
     }
     public sealed record Filtered(PixelPass.Filtered Pass, Seq<PixelPass> Lights) : Work;
@@ -243,17 +243,17 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             point: static point => new Work.FusedChain(point.Input, ColorSteps(point.Transform, point.Input)),
             positional: static positional => new Work.FusedChain(positional.Input, [ShaderCalls.Positional(positional.Operation)]),
             filtered: static filtered => new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter)),
-            warped: static warped => new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input], [], None),
-            generated: static generated => ShaderCalls.Generated(generated.Field).Match<Work>(
-                Some: dispatch => new Work.Kernel(dispatch, [], [], Some(generated.Extent)),
+            warped: static warped => new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input]),
+            generated: static generated => ShaderCalls.Generated(generated).Match<Work>(
+                Some: kernel => kernel with { Extent = Some(generated.Extent) },
                 None: () => generated.Field is ProceduralField.Glyphs glyphs ? new Work.Glyphs(glyphs, generated.Extent) : new Work.Spectrum(generated)),
             convolved: static convolved => new Work.Convolved(convolved),
-            composited: static composited => new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer], [], None),
+            composited: static composited => new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer]),
             measured: static measured => new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
             quantized: static quantized => quantized.Scheme.Switch(quantized,
                 uniform: static (owner, uniform) => uniform.Method.Pattern.Match<Work>(
                     Left: _ => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Uniform(uniform)])),
-                    Right: _ => new Work.Kernel(ShaderCalls.Uniform(uniform), [owner.Input], [], None)),
+                    Right: _ => new Work.Kernel(ShaderCalls.Uniform(uniform), [owner.Input])),
                 posterized: static (owner, posterized) => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Posterized(posterized)])),
                 palette: static (owner, palette) => new Work.Palettized(owner.Input, palette, ShaderCalls.Palette(palette)),
                 jpeg: static (owner, jpeg) => new Work.Kernel(
@@ -261,14 +261,14 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                         quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
                         width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
                     }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
-                    [owner.Input], [], None) {
+                    [owner.Input]) {
                     Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations <= 0
                         ? Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))) : None)),
                 }),
             sorted: static sorted => new Work.Sorted(sorted),
             denoised: static denoised => new Work.Denoised(denoised),
             upscaled: static upscaled => new Work.Upscaled(upscaled),
-            kernel: static kernel => new Work.Kernel(ShaderCalls.Kernel(kernel.Function), kernel.Arguments, kernel.Function.Tables, Some(kernel.Extent)));
+            kernel: static kernel => ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

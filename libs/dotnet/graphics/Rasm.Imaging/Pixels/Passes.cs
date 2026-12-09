@@ -21,6 +21,15 @@ public sealed partial class GuideRole {
     public static readonly GuideRole Albedo = new("albedo");
     public static readonly GuideRole ObjectId = new("object-id");
     public static readonly GuideRole MaterialId = new("material-id");
+
+    public PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters) =>
+        Switch(
+            (Plane: plane, Extent: extent, Meters: meters),
+            depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Generated(held.Extent, new ProceduralField.DepthMeters(held.Plane, scale))).IfNone(held.Plane),
+            normal: static held => new PixelPass.Generated(held.Extent, new ProceduralField.UnitNormals(held.Plane)),
+            albedo: static held => held.Plane,
+            objectId: static held => held.Plane,
+            materialId: static held => held.Plane);
 }
 
 [SmartEnum<int>]

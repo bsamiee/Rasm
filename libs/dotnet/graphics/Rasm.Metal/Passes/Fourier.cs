@@ -104,6 +104,8 @@ internal static class Fourier {
 
     internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination) =>
         pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
+            depthMeters: static (_, depth) => Unsupported(depth),
+            unitNormals: static (_, normals) => Unsupported(normals),
             normals: static (_, normals) => Unsupported(normals),
             tiled: static (_, tiled) => Unsupported(tiled),
             spectral: static (state, spectral) => Speckled(state.Scope, spectral, state.Extent, state.Destination),
@@ -127,8 +129,8 @@ internal static class Fourier {
          from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
          from draws in scope.Scratch(grid)
          from gains in scope.Scratch(half)
-         from normals in IO.lift(ShaderCalls.Generated(new ProceduralField.Normals(spectral.Seed, None)).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
-         from drawn in scope.Dispatch(normals, draws, [])
+         from normals in IO.lift(ShaderCalls.Generated(new PixelPass.Generated(grid, new ProceduralField.Normals(spectral.Seed, None))).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
+         from drawn in scope.Dispatch(normals.Dispatch, draws, [])
          from shaped in scope.Dispatch(
              new Spectral_gain { width = grid.Width, height = grid.Height, exponent = (float)spectral.Exponent, scale = (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
          from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])

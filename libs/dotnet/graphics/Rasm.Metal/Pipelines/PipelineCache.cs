@@ -357,6 +357,8 @@ internal static class ShaderCalls {
 
     internal static KernelDispatch Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Parameters([.. kernel.Parameters.Span], [])) { WorkUnits = kernel.Taps };
 
+    internal static Work.Kernel Kernel(PixelKernel kernel, Seq<PixelPass> arguments) => new(Kernel(kernel), arguments, kernel.Tables);
+
     // --- [QUANTIZATION]
 
     internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform) =>
@@ -471,34 +473,38 @@ internal static class ShaderCalls {
 
     // --- [GENERATED]
 
-    internal static Option<KernelDispatch> Generated(ProceduralField field) =>
-        field.Switch(
-            normals: static normals => Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals)),
-            tiled: static tiled => Parameters.Of(bind => new rasm_metal_tiled_parameters {
+    internal static Option<Work.Kernel> Generated(PixelPass.Generated generated) =>
+        generated.Field.Switch(
+            depthMeters: static depth => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
+            unitNormals: static normals => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
+            normals: static normals => new Work.Kernel(Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals))),
+            tiled: static tiled => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
                 tile = bind(new TextureBinding.Pass(tiled.Tile)), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag, seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new rasm_metal_seed_parameters()),
-            }).Called(Named(tiled)),
+            }).Called(Named(tiled))),
             spectral: static _ => None,
             distance: static distance => Postfix(distance.Field, distance.Frame) switch {
-                var steps => Fielded(steps, static program => Parameters.Of(program)).Called(Named(distance)) with { WorkUnits = steps.Count },
+                var steps => new Work.Kernel(Fielded(steps, static program => Parameters.Of(program)).Called(Named(distance)) with { WorkUnits = steps.Count }),
             },
             focus: static focus => Postfix(focus.Region, focus.Frame) switch {
-                var steps => Fielded(steps, program => Parameters.Of(new rasm_metal_focus_parameters { program = program, feather = focus.Feather, power = focus.Power, cap = focus.Cap }))
-                    .Called(Named(focus)) with { WorkUnits = steps.Count },
+                var steps => new Work.Kernel(Fielded(steps, program => Parameters.Of(new rasm_metal_focus_parameters { program = program, feather = focus.Feather, power = focus.Power, cap = focus.Cap }))
+                    .Called(Named(focus)) with { WorkUnits = steps.Count }),
             },
-            spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<KernelDispatch>>(spread,
+            spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Work.Kernel>>(spread,
                 veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,
-                bokeh: static (owner, bokeh) => Parameters.Of(new rasm_metal_spread_bokeh_parameters { iris = bokeh.Iris.Parameters, fringe = (float)bokeh.Fringe, radii = bokeh.Radii }).Called(Named(owner, bokeh))),
-            surface: static surface => surface.Glass.Switch(new Surface_parameters { scale = surface.Scale, time = surface.Time, seed = surface.Seed.Parameters },
+                bokeh: static (owner, bokeh) => new Work.Kernel(
+                    Parameters.Of(new rasm_metal_spread_bokeh_parameters { iris = bokeh.Iris.Parameters, fringe = (float)bokeh.Fringe, radii = bokeh.Radii }).Called(Named(owner, bokeh)))),
+            surface: static surface => new Work.Kernel(surface.Glass.Switch(new Surface_parameters { scale = surface.Scale, time = surface.Time, seed = surface.Seed.Parameters },
                 raindrops: static (parameters, drops) => Parameters.Of(ParameterMaps.Map(drops) with { surface = parameters }),
                 blocks: static (parameters, _) => Parameters.Of(parameters),
                 canvas: static (parameters, _) => Parameters.Of(parameters),
                 frosted: static (parameters, frosted) => Parameters.Of(new Surface_frosted_parameters { surface = parameters, octaves = frosted.Octaves.Parameters }),
-                tinyLens: static (parameters, _) => Parameters.Of(parameters)).Called(Named(surface, surface.Glass)),
+                tinyLens: static (parameters, _) => Parameters.Of(parameters)).Called(Named(surface, surface.Glass))),
             glyphs: static _ => None,
-            noise: static noise => Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise)),
-            stMap: static stMap => Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
-                .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) });
+            noise: static noise => new Work.Kernel(
+                Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
+            stMap: static stMap => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
+                .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }));
 
     // --- [TABLES]
 
