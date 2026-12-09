@@ -157,16 +157,14 @@ const sqliteDialect = <const F extends boolean = true>(
         batched,
         jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
         rowSource: (sql, body) => sql`${valueSource(sql, body)} WHERE true`,
-        upsert: ({ sql, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
+        upsert: ({ sql, prefix, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
             const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
             return Array.match(set, {
                 onEmpty: () => Array.of(inserted),
                 onNonEmpty: (updatable) => {
-                    const offered = sql.csv(updatable.map(element));
-                    return [
-                        inserted,
-                        sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`,
-                    ];
+                    const offered = sql.csv(updatable.map(({ name }) => sql`excluded.${sql(name)}`));
+                    const conflict = sql`ON CONFLICT (${keys()}) DO UPDATE SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) WHERE (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered})`;
+                    return [inserted, insertInto(body, sql`${identity}, ${sql.literal('0')} AS ${aliases.inserted}`, conflict)];
                 },
             });
         },
