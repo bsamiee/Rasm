@@ -475,14 +475,14 @@ internal static class ShaderCalls {
     // --- [GENERATED]
 
     internal static Option<Work.Kernel> Generated(PixelPass.Generated generated) =>
-        generated.Field.Switch(
-            fog: static fog => Kernel(
+        generated.Field.Switch(generated.Extent,
+            fog: static (_, fog) => Kernel(
                 new PixelKernel<Fog_layer>(new Fog_layer {
                     lens = fog.Lens.Parameters, noise = fog.Variation is 0f ? default : fog.Source.Parameters(fog.Time).ThrowIfFail(), frame = fog.Frame, seed = fog.Seed.Parameters,
                     start = fog.Extinction.Start, attenuation = fog.Extinction.AttenuationLength, cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
                 }),
                 [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
-            starfield: static starfield => Kernel(
+            starfield: static (_, starfield) => Kernel(
                 new PixelKernel<Starfield_layer>(new Starfield_layer {
                     stars = starfield.Stars.Parameters, glint = s_glint, nebula = starfield.NebulaDensity <= 0f ? default : starfield.Nebula.Parameters(starfield.Time).ThrowIfFail(),
                     frame = starfield.Frame, seed = starfield.Seed.Parameters, star_colors = (uint)starfield.StarColors.Samples.Length, star_scale = starfield.StarScale,
@@ -490,43 +490,70 @@ internal static class ShaderCalls {
                     nebula_density = starfield.NebulaDensity, nebula_exposure = starfield.NebulaExposure,
                 }),
                 [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
-            depthMeters: static depth => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
-            unitNormals: static normals => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
-            referenceScene: static scene => scene.Highlights switch {
+            cellMeans: static (_, means) => new Work.Kernel(Parameters.Empty.Called(Named(means)), [means.Input]),
+            mosaicCells: static (extent, mosaic) => new Work.Kernel(
+                Parameters.Empty.Called(Named(mosaic)), [mosaic.Input, CellGrid.Fit(extent, mosaic.Cell, mosaic.Cell).Means(mosaic.Input).ThrowIfFail()]),
+            mosaicSites: static (_, mosaic) => Kernel(
+                new PixelKernel<Mosaic_sites>(new Mosaic_sites { pitch = mosaic.Pitch, cells = mosaic.Sites.Parameters, seed = mosaic.Seed.Parameters }), [mosaic.Input]),
+            halftone: static (_, halftone) => Kernel(
+                new PixelKernel<Halftone_plates>(new Halftone_plates {
+                    cyan = halftone.Cyan.Frame(halftone.Pitch), magenta = halftone.Magenta.Frame(halftone.Pitch), yellow = halftone.Yellow.Frame(halftone.Pitch), key = halftone.Key.Frame(halftone.Pitch),
+                    luminance = halftone.Encoding.Gamut.Luminance, cross_onset = halftone.CrossOnset, spot = halftone.Spot.Code, separation = halftone.Separation.Code,
+                }),
+                [halftone.Input, Table(halftone.Encoding, [.. halftone.Ink.Cons(halftone.Paper.ToSeq())])]),
+            glyphTiles: static (extent, tiles) => ((tiles.Atlas.Elements.Count + tiles.Atlas.Columns - 1) / tiles.Atlas.Columns) switch {
+                var rows => new PixelPass.Generated(PixelExtent.Validated(tiles.Atlas.Columns * tiles.Atlas.Side, rows * tiles.Atlas.Side).ThrowIfFail(), tiles.Atlas) switch {
+                    var atlas => Kernel(
+                        new PixelKernel<Glyph_tiles>(new Glyph_tiles {
+                            luminance = tiles.Encoding.Gamut.Luminance, coloring = tiles.Coloring.Code, saturation = tiles.Saturation, jitter = tiles.Jitter, columns = (uint)tiles.Atlas.Columns,
+                            seed = tiles.Seed.Parameters,
+                        }),
+                        [
+                            tiles.Input, atlas, CellGrid.Fit(extent, tiles.Atlas.Cell, tiles.Atlas.Cell).Means(tiles.Input).ThrowIfFail(),
+                            new PixelPass.Kernel(
+                                PixelKernel.Named(typeof(KernelDispatch).Assembly, "glyph_ranks"), [new CellGrid(tiles.Atlas.Columns, rows).Means(atlas).ThrowIfFail()],
+                                PixelExtent.Validated(tiles.Atlas.Elements.Count, 1).ThrowIfFail()),
+                            Table(tiles.Encoding, tiles.Text, tiles.Background),
+                        ]),
+                },
+            },
+            depthMeters: static (_, depth) => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
+            unitNormals: static (_, normals) => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
+            referenceScene: static (_, scene) => scene.Highlights switch {
                 var highlights => Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting) with { highlights = (uint)highlights.Count }) {
                     Taps = 1L + (2L * highlights.Count),
                     Tables = [PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])],
                 }, []),
             },
-            normals: static normals => new Work.Kernel(Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals))),
-            tiled: static tiled => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
+            normals: static (_, normals) => new Work.Kernel(Parameters.Of(new rasm_metal_normals_parameters { seed = normals.Seed.Parameters, has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0) }).Called(Named(normals))),
+            tiled: static (_, tiled) => new Work.Kernel(Parameters.Of(bind => new rasm_metal_tiled_parameters {
                 tile = bind(new TextureBinding.Pass(tiled.Tile)), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag, seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new rasm_metal_seed_parameters()),
             }).Called(Named(tiled))),
-            spectral: static _ => None,
-            distance: static distance => Postfix(distance.Field, distance.Frame) switch {
+            spectral: static (_, _) => None,
+            distance: static (_, distance) => Postfix(distance.Field, distance.Frame) switch {
                 var steps => new Work.Kernel(Fielded(steps, static program => Parameters.Of(program)).Called(Named(distance)) with { WorkUnits = steps.Count }),
             },
-            focus: static focus => Postfix(focus.Region, focus.Frame) switch {
+            focus: static (_, focus) => Postfix(focus.Region, focus.Frame) switch {
                 var steps => new Work.Kernel(Fielded(steps, program => Parameters.Of(new rasm_metal_focus_parameters { program = program, feather = focus.Feather, power = focus.Power, cap = focus.Cap }))
                     .Called(Named(focus)) with { WorkUnits = steps.Count }),
             },
-            spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Work.Kernel>>(spread,
+            spread: static (_, spread) => spread.Function.Switch<ProceduralField.Spread, Option<Work.Kernel>>(spread,
                 veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,
                 bokeh: static (owner, bokeh) => new Work.Kernel(
                     Parameters.Of(new rasm_metal_spread_bokeh_parameters { iris = bokeh.Iris.Parameters, fringe = (float)bokeh.Fringe, radii = bokeh.Radii }).Called(Named(owner, bokeh)))),
-            surface: static surface => new Work.Kernel(surface.Glass.Switch(new Surface_parameters { scale = surface.Scale, time = surface.Time, seed = surface.Seed.Parameters },
+            surface: static (_, surface) => new Work.Kernel(surface.Glass.Switch(new Surface_parameters { scale = surface.Scale, time = surface.Time, seed = surface.Seed.Parameters },
                 raindrops: static (parameters, drops) => Parameters.Of(ParameterMaps.Map(drops) with { surface = parameters }),
                 blocks: static (parameters, _) => Parameters.Of(parameters),
                 canvas: static (parameters, _) => Parameters.Of(parameters),
                 frosted: static (parameters, frosted) => Parameters.Of(new Surface_frosted_parameters { surface = parameters, octaves = frosted.Octaves.Parameters }),
                 tinyLens: static (parameters, _) => Parameters.Of(parameters)).Called(Named(surface, surface.Glass))),
-            glyphs: static _ => None,
-            noise: static noise => new Work.Kernel(
+            glyphs: static (_, _) => None,
+            noise: static (_, noise) => new Work.Kernel(
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
-            stMap: static stMap => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
+            stMap: static (_, stMap) => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
                 .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
-            noiseLayer: static layer => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default), Turns: layer.Vortex.IfNone(VortexField.Default).Spin * layer.Time) switch {
+            noiseLayer: static (_, layer) => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default), Turns: layer.Vortex.IfNone(VortexField.Default).Spin * layer.Time) switch {
                 var (vortex, envelope, turns) => ((turns % 1d) + (double.FusedMultiplyAdd(vortex.Spin, layer.Time, -turns) % 1d)) switch {
                     var phase => Kernel(
                         new PixelKernel<Noise_layer>(new Noise_layer {
@@ -540,32 +567,32 @@ internal static class ShaderCalls {
                         [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
                 },
             },
-            rampGradient: static gradient => Kernel(
+            rampGradient: static (_, gradient) => Kernel(
                 new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, None)),
-            stripes: static stripes => Kernel(
+            stripes: static (_, stripes) => Kernel(
                 new PixelKernel<Stripe_layer>(new Stripe_layer { frame = stripes.Frame, bend = (float)stripes.Bend.Radians, wavelength = stripes.Wavelength, start = stripes.Start }),
                 Summed(stripes.Colors, stripes.Encoding, Some(stripes.Profile))),
-            cornerColors: static corners => new Work.Kernel(
+            cornerColors: static (_, corners) => new Work.Kernel(
                 Parameters.Empty.Called(Named(corners)), [Table(corners.Encoding, corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft)]),
-            grid: static grid => Kernel(
+            grid: static (_, grid) => Kernel(
                 new PixelKernel<Grid_layer>(new Grid_layer {
                     frame = grid.Frame, seed = grid.Seed.Parameters, pattern = grid.Pattern.Code, row_height = grid.Lattice.RowHeight, brick_width = grid.Lattice.BrickWidth, offset = grid.Lattice.Offset,
                     offset_frequency = grid.Lattice.OffsetFrequency, squash = grid.Lattice.Squash, squash_frequency = grid.Lattice.SquashFrequency, mortar_size = grid.Lattice.MortarSize,
                     band = grid.Lattice.Band,
                 }),
                 [Table(grid.Encoding, grid.Line, grid.Cell, grid.Alternate)]),
-            shapeLayer: static shape => Kernel(
+            shapeLayer: static (_, shape) => Kernel(
                 new PixelKernel<Shape_layer>(new Shape_layer {
                     frame = shape.Frame, gate = s_shapeGate, seed = shape.Seed.Parameters, band = shape.Band, outline_offset = shape.OutlineOffset, outline_width = shape.OutlineWidth,
                     roughness = shape.Roughness, inverted = shape.Inverted.Flag,
                 }),
                 [shape.Distances, Table(shape.Encoding, [.. shape.Outline.Cons(shape.Fill.ToSeq())])]),
-            bolt: static bolt => Kernel(
+            bolt: static (_, bolt) => Kernel(
                 new PixelKernel<Bolt_field>(new Bolt_field { frame = bolt.Frame }),
                 [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], PixelExtent.Validated((1 << (int)Bolt_limit.levels) + 1, 1 + bolt.Branches).ThrowIfFail())]),
-            glitchOffsets: static offsets => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
-            glitchCorruption: static corruption => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
-            videoSync: static sync => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
+            glitchOffsets: static (_, offsets) => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
+            glitchCorruption: static (_, corruption) => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
+            videoSync: static (_, sync) => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
                 Taps = sync.JitterTaps.Length, Tables = [PixelTable.Row([.. sync.JitterTaps.Select(static tap => new Vector4((float)tap, 0f, 0f, 0f))])],
             }, []));
 
