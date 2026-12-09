@@ -70,10 +70,10 @@ jobs:
                   fetch-depth: 0
                   persist-credentials: false
             - &xcode
-              name: Select latest stable Xcode
+              name: Select newest Xcode
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
-                  xcode-version: latest-stable
+                  xcode-version: latest
             - name: Install mise environment ci-release
               uses: $/.github/actions/setup-runner
               with:
@@ -207,7 +207,7 @@ jobs:
               uses: $/.github/actions/setup-runner
               with:
                   mise-env: ci-release
-                  metal: ${{ needs.version.outputs.cmake }}
+                  metal: ${{ needs.version.outputs.cmake == 'true' || needs.version.outputs.codesign == 'true' }}
                   github-token: ''
             - name: Configure Xcode CMake presets
               if: ${{ needs.version.outputs.cmake == 'true' }}

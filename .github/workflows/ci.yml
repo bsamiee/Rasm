@@ -170,11 +170,11 @@ jobs:
                       .cache/vcpkg/registries
                   key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-
                   restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-
-            - name: Select latest stable Xcode
+            - name: Select newest Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
-                  xcode-version: latest-stable
+                  xcode-version: latest
             - id: tools
               name: Install mise environment ${{ matrix.mise }}
               uses: $/.github/actions/setup-runner
