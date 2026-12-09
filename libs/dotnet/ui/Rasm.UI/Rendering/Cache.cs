@@ -234,7 +234,7 @@ internal sealed class PaintCache : IDisposable {
             let key = source.Animated
                 ? new ArtKey(source, source.Shaded(under), None, [], [])
                 : new ArtKey(source, source.Shaded(under),
-                    source.Tinted ? None : theme.Color(layout.Style.Text, layout.Style).Map(resting => (SKColor)theme.Legible(layout.Style, under, resting, text: false)),
+                    source.Tinted ? None : theme.Color(layout.Style.Text, layout.Style).Map(resting => (SKColor)theme.Legible(layout.Style, under, resting, Tone.Border)),
                     toHashMap(toSeq(source.Classes.AsIterable()).Choose(pair => theme.Color(pair.Value, layout.Style).Map(resolved => (pair.Key, (SKColor)resolved)))), theme.Chrome)
             select (Shown: (layout, source), Media: Arts.GetOrAdd(key, () => _media.Load(key)))).Strict();
         Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout => layout.View is View.Image { Source: ImageSource.Encoded encoded } image

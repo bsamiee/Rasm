@@ -158,7 +158,7 @@ internal static class Painter {
                 glyph: static (held, glyph) => held.Pass.Cache.Art(held.Layout, glyph.Art).Iter(media => {
                     SKRect fitted = media.Fitted(held.Layout.ContentBox);
                     media.Draw(held.Canvas, SKRect.Create(held.Context.Pen(held.Layout.Style).Snapped(fitted.Location), fitted.Size),
-                        held.Pass.Cache.Tint(media, glyph.Art, () => held.Context.Color(held.Layout.Style.Text, held.Layout).Map(resolved => held.Layout.Cascade.Theme.Legible(held.Layout.Style, held.Under, resolved, text: false))));
+                        held.Pass.Cache.Tint(media, glyph.Art, () => held.Context.Color(held.Layout.Style.Text, held.Layout).Map(resolved => held.Layout.Cascade.Theme.Legible(held.Layout.Style, held.Under, resolved, Tone.Border))));
                 }),
                 image: static (held, image) => Image(held.Canvas, held.Pass, held.Layout, held.Context, image),
                 slot: static (held, _) => held.Canvas.DrawRect(SKRect.Create(held.Layout.Frame.Size), s_clearPaint)),
@@ -255,10 +255,10 @@ internal static class Painter {
         Elevated(canvas, pass, layout, frame, fills.IsEmpty ? [] : Shadows(layout.Cascade.Theme, style), fills);
         if (style.Strokes.IsEmpty) return !fills.IsEmpty;
         SKColorF under = layout.Cascade.Background;
-        bool bounding = layout.View.Part.IsSome && style.Solid.Bind(value => layout.Cascade.Theme.Color(value, style)).ForAll(solid => solid.Contrast(under) < layout.Cascade.Theme.Floor(text: false));
+        bool bounding = layout.View.Part.IsSome && style.Solid.Bind(value => layout.Cascade.Theme.Color(value, style)).ForAll(solid => solid.Contrast(under) < layout.Cascade.Theme.Floor(Tone.Border));
         pass.Outlined(layout, frame, -style.HalfStroke).Iter(rim => style.Strokes.Iter(stroke =>
             context.Color(stroke.Color, layout)
-                .Map(color => bounding ? layout.Cascade.Theme.Legible(style, under, color, text: false) : color)
+                .Map(color => bounding ? layout.Cascade.Theme.Legible(style, under, color, Tone.Border) : color)
                 .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(stroke, color, style.Metrics[Metric.Stroke], 0u, pass.Clock, None)))));
         return !fills.IsEmpty;
     }
@@ -280,7 +280,7 @@ internal static class Painter {
     // --- [CONTENT]
 
     private static void DrawText(SKCanvas canvas, Pass pass, LayoutNode.Text layout, Context context, SKColorF under) =>
-        context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, text: true)).Iter(legible => {
+        context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, Tone.Text)).Iter(legible => {
             if (layout.View is View.Mark { Figure: Figure.Label label }) Marks.Label(canvas, pass, layout, context, label, legible);
             else if (layout.Typeset.Style.Stroked.Case is float width) {
                 using SKAutoCanvasRestore placed = new(canvas);

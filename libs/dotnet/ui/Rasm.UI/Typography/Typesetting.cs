@@ -184,7 +184,7 @@ internal static class Typesetting {
     }
 
     private static SKColorF Colored(Cascade cascade, RoleStyle style) =>
-        cascade.Theme.Color(style.Text, style).Map(color => cascade.Theme.Legible(style, cascade.Background, color, text: true)).IfNone(SKColors.Transparent);
+        cascade.Theme.Color(style.Text, style).Map(color => cascade.Theme.Legible(style, cascade.Background, color, Tone.Text)).IfNone(SKColors.Transparent);
 
     private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head) =>
         (span.Role.IsNone && span.States.IsEmpty

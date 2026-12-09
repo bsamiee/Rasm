@@ -81,7 +81,7 @@ internal sealed partial class Tone {
     private readonly double _standard;
     private readonly double _increased;
 
-    internal double Floor(bool raised) => raised ? _increased : _standard;
+    internal double Floor(bool increased) => increased ? _increased : _standard;
 
     [UseDelegateFromConstructor]
     internal partial Unicolour Derived(Seeds seeds, Func<Tone, Unicolour> tone);
@@ -249,10 +249,10 @@ public sealed partial class Theme {
     private static readonly Func<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> s_lifted =
         memo<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF>(Lift);
 
-    internal double Floor(bool text) => (text ? Tone.Text : Tone.Border).Floor(States.Contains(StyleState.IncreaseContrast));
+    internal double Floor(Tone tone) => tone.Floor(States.Contains(StyleState.IncreaseContrast));
 
-    internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, bool text) =>
-        style.States.Contains(StyleState.Disabled) ? color : s_lifted((color, under, Floor(text), Configuration));
+    internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone) =>
+        style.States.Contains(StyleState.Disabled) ? color : s_lifted((color, under, Floor(tone), Configuration));
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) {
         if (held.Color.Contrast(held.Ground) >= held.Ratio) return held.Color;
