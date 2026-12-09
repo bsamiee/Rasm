@@ -601,7 +601,7 @@ public static unsafe class Hosts {
             from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
                 Options = Declare(state, tolerances, definition).Bind(property => property.Measure.Components.Map((component, at) =>
-                    OptionSpecs.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value)(state).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
+                    OptionSpec.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value)(state).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
             })
             select step);
 

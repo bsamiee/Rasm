@@ -21,7 +21,7 @@ public sealed record HistoryKey<T>(Func<RhinoDoc, HistoryRecord, T, IO<Unit>> Wr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class HistoryKeys {
+public static class HistoryKey {
     public static HistoryKey<bool> Bool(int id) => Plain((record, value) => record.SetBool(id, value), data => (data.TryGetBool(id, out bool value), value));
 
     public static HistoryKey<int> Int(int id) => Plain((record, value) => record.SetInt(id, value), data => (data.TryGetInt(id, out int value), value));

@@ -24,10 +24,10 @@ public sealed partial class ClockFormat {
 
 [SmartEnum]
 public sealed partial class ClockZone {
-    public static readonly ClockZone Local = new("Local: {0}", Preferences.Property(static () => ClockFormat.Get(SupportOptions.LabelFormatLoc()), static format => SupportOptions.SetLabelFormatLoc(format.Key)),
+    public static readonly ClockZone Local = new("Local: {0}", Preference.Property(static () => ClockFormat.Get(SupportOptions.LabelFormatLoc()), static format => SupportOptions.SetLabelFormatLoc(format.Key)),
         static at => at.TimeOfDay);
 
-    public static readonly ClockZone Utc = new("UTC: {0}", Preferences.Property(static () => ClockFormat.Get(SupportOptions.LabelFormatUtc()), static format => SupportOptions.SetLabelFormatUtc(format.Key)),
+    public static readonly ClockZone Utc = new("UTC: {0}", Preference.Property(static () => ClockFormat.Get(SupportOptions.LabelFormatUtc()), static format => SupportOptions.SetLabelFormatUtc(format.Key)),
         static at => at.ToInstant().InUtc().TimeOfDay);
 
     public string Template { get; }

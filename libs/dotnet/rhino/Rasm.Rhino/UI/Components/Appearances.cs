@@ -26,5 +26,5 @@ public static class Appearances {
     private static readonly NumberRange s_iconRange = new(16d, 64d) { Step = Some(1d), Decimals = Some(0) };
 
     private static Preference<double> Whole(Preference<int> size) =>
-        Preferences.Of(size.Read.Map(static held => (double)held), value => size.Write((int)Math.Round(value, MidpointRounding.ToEven)), Some(PreferenceRows.Signal(size)));
+        Preference.Of(size.Read.Map(static held => (double)held), value => size.Write((int)Math.Round(value, MidpointRounding.ToEven)), Some(PreferenceRows.Signal(size)));
 }

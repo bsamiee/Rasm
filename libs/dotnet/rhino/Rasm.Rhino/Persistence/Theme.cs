@@ -172,10 +172,10 @@ public sealed record RhinoTheme(string Name) {
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
     private static Preference<Option<string>> Stored =>
-        Preferences.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)), nameof(RhinoTheme), hidden: true);
+        Preference.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)), nameof(RhinoTheme), hidden: true);
 
     public static Preference<Option<string>> Current { get; } =
-        Preferences.Of(IO.lift(static () => Stored).Bind(static stored => stored.Read), static name => IO.lift(static () => Stored).Bind(stored => stored.Write(name)));
+        Preference.Of(IO.lift(static () => Stored).Bind(static stored => stored.Read), static name => IO.lift(static () => Stored).Bind(stored => stored.Write(name)));
 
     // --- [HOST_SETTINGS]
 
@@ -191,7 +191,7 @@ public sealed record RhinoTheme(string Name) {
     // --- [APPLICATION]
 
     public IO<IO<Unit>> Apply =>
-        from restore in Preferences.Swap(Seq(Colored.Map(static colored => colored.Restore)) + Overrides + Seq(Current.Swap(Name)))
+        from restore in Preference.Swap(Seq(Colored.Map(static colored => colored.Restore)) + Overrides + Seq(Current.Swap(Name)))
         from flushed in Flush
         select restore >> Flush;
 
@@ -213,7 +213,7 @@ public sealed record RhinoTheme(string Name) {
     private IO<Unit> Painted(Seq<IO<IO<Unit>>> swaps) =>
         from latest in IO.lift(static () => Ref(Option<Owned<(bool Dark, IO<Unit> Restore)>>.None))
         from colored in Products.Replace(latest, Colored)
-        from held in Preferences.Swap(swaps).Bind(Products.Released).Catch(error => Restored(latest) >> IO.fail<Unit>(error))
+        from held in Preference.Swap(swaps).Bind(Products.Released).Catch(error => Restored(latest) >> IO.fail<Unit>(error))
         from released in Products.Released(Restored(latest) >> Flush)
         from flushed in Flush
         from followed in s_themeChanged.Attach(_ => Switched(latest))
@@ -222,7 +222,7 @@ public sealed record RhinoTheme(string Name) {
     private IO<(bool Dark, IO<Unit> Restore)> Colored =>
         from dark in Running
         from palette in PaletteFor(dark)
-        from restore in Preferences.Swap(Swaps(palette))
+        from restore in Preference.Swap(Swaps(palette))
         select (dark, restore);
 
     private IO<Unit> Switched(Ref<Option<Owned<(bool Dark, IO<Unit> Restore)>>> latest) =>
@@ -242,10 +242,10 @@ public sealed record RhinoTheme(string Name) {
         toSeq(palette.AsIterable()).Map(static row => row.Key.Switch(
             row.Value,
             entry: static (color, key) => Keyed(key).Swap(Some(color)),
-            paint: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetPaintColor(key.Member), held => AppearanceSettings.SetPaintColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
-            widget: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetWidgetColor(key.Member), held => AppearanceSettings.SetWidgetColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
+            paint: static (color, key) => Moded(key, Preference.Property(() => AppearanceSettings.GetPaintColor(key.Member), held => AppearanceSettings.SetPaintColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
+            widget: static (color, key) => Moded(key, Preference.Property(() => AppearanceSettings.GetWidgetColor(key.Member), held => AppearanceSettings.SetWidgetColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
             setting: static (color, key) => Moded(key, s_settingColors.Find(member => member.Owner == key.Owner && string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
-                Some: member => Preferences.Property(member.Read, member.Write).Swap(color),
+                Some: member => Preference.Property(member.Read, member.Write).Swap(color),
                 None: () => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key)))),
             ground: static (_, key) => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, key))));
 
@@ -267,7 +267,7 @@ public sealed record RhinoTheme(string Name) {
 
     private static Preference<Option<Color>> Keyed(ThemeKey.Entry key) =>
         IO.lift(() => Combine(owner: null, SettingId(key.Zone.Live()), key.Id)) switch {
-            var setting => Preferences.Of(
+            var setting => Preference.Of(
                 from name in setting
                 from found in s_keys.Existing
                 select found.Bind(node => Conversions.Present(node.TryGetColor(name, out Color held), held)),

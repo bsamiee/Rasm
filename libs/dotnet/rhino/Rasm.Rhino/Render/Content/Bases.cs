@@ -41,11 +41,11 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public TState State() => _fields.Fold(_definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state));
 
     public IO<RenderContent> Changed(Func<TState, TState> change) =>
-        Contents.Edit(_content, RenderContent.ChangeContexts.Program, [Steps.Derived<RenderContent>(_ => Written(change))]);
+        Contents.Edit(_content, RenderContent.ChangeContexts.Program, [Step.Derived<RenderContent>(_ => Written(change))]);
 
     private IO<RenderContent> Written(Func<TState, TState> change) =>
         from next in IO.lift(() => change(State()))
-        from written in Products.Each(_fields.Map(bound => ContentFields.SetParameter(_content, bound.Field.Name, bound.Row.Value(next))))
+        from written in Products.Each(_fields.Map(bound => ContentField.SetParameter(_content, bound.Field.Name, bound.Row.Value(next))))
         select _content;
 
     public string TypeName => LocalText.Of(_definition.Caption).Local;

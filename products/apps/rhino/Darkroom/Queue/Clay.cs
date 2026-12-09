@@ -25,8 +25,8 @@ internal sealed class ClayMeshProvider : DefinedMeshProvider {
         from material in Products.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicallyBasedMaterialType, document) as RenderMaterial)
         from gamma in Lights.PreProcessGamma(document)
         from edited in Contents.Edit(material, RenderContent.ChangeContexts.Program, [
-            Steps.Of<RenderContent>(content => content.SetParameter(PhysicallyBased.BaseColor, Color4f.ApplyGamma(new Color4f(albedo, albedo, albedo, 1f), 1f / gamma))),
-            Steps.Of<RenderContent>(static content => content.SetParameter(PhysicallyBased.Roughness, 0.5))])
+            Step.Of<RenderContent>(content => content.SetParameter(PhysicallyBased.BaseColor, Color4f.ApplyGamma(new Color4f(albedo, albedo, albedo, 1f), 1f / gamma))),
+            Step.Of<RenderContent>(static content => content.SetParameter(PhysicallyBased.Roughness, 0.5))])
         from provider in Register(() => new ClayMeshProvider(document.RuntimeSerialNumber, material))
         select unit;
 

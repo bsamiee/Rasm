@@ -64,7 +64,7 @@ public static class CurveConstruction {
     // --- [CHAMFERS]
 
     public static Step<Curve> Chamfer(Tolerances tolerances, double before, double after) =>
-        Steps.Derived<Curve>(curve =>
+        Step.Derived<Curve>(curve =>
             from kinks in IO.lift(() => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))
             from corners in IO.lift(curve.IsClosed && kinks.Exists(t => t >= curve.Domain.T1)
                 ? Reseated(curve, kinks.Filter(t => t < curve.Domain.T1).Last.IfNone(curve.Domain.T0), after / (before + after)).Map(_ => CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous))

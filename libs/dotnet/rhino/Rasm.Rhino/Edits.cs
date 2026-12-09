@@ -10,7 +10,7 @@ public sealed record Stage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchanged, F
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Steps {
+public static class Step {
 
     // --- [STEPS]
 
@@ -81,7 +81,7 @@ public static class Steps {
         geometry is T held ? Some(holds(held, index)) : None;
 }
 
-public static class Stages {
+public static class Stage {
 
     // --- [IN_PLACE]
 

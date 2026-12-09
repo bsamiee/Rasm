@@ -20,8 +20,8 @@ public static class Framing {
     // --- [EXTENTS]
 
     public static ReadModel<Size> Extent { get; } = new(
-        [ReadModels.Marks(Documents.PropertiesChanged.Documents()),
-         ReadModels.Marks(Subscriptions.On<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h).Documents(static args => args.DocumentSerialNumber))],
+        [ReadModel.Marks(Documents.PropertiesChanged.Documents()),
+         ReadModel.Marks(Subscriptions.On<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h).Documents(static args => args.DocumentSerialNumber))],
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
 
     // --- [SIZES]

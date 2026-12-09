@@ -61,7 +61,7 @@ public static class Instances {
     public static Fin<Seq<Step<ObjectAttributes>>> Filled(InstanceDefinition definition, HashMap<string, string> values) =>
         toHashSet(Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)).Map(static field => field.Key)) switch {
             var keys => Products.Each(toSeq<(string Key, string Value)>(values), (entry, index) => Fault.Unless(keys.Contains(entry.Key), RhinoReason.Missing, entry.Key, index)
-                .Map(_ => Steps.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value)))),
+                .Map(_ => Step.Of<ObjectAttributes>(staged => staged.SetUserString(entry.Key, entry.Value)))),
         };
 
     // --- [WRITES]
@@ -70,7 +70,7 @@ public static class Instances {
         RhinoDoc doc, InstanceDefinition definition, Seq<Transform> xforms, HashMap<string, string> fields, Option<ObjectAttributes> attributes, Option<HistoryRecord> history, bool reference) =>
         (from steps in IO.lift(() => Filled(definition, fields))
          from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
-         from filled in Edits.Apply(Stages.InPlace<ObjectAttributes>(), staged, steps)
+         from filled in Edits.Apply(Stage.InPlace<ObjectAttributes>(), staged, steps)
          from placed in IO.lift(Products.Each(xforms, (xform, index) =>
              Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, filled, history.ValueUnsafe(), reference)), index)))
          select placed).Bracket();

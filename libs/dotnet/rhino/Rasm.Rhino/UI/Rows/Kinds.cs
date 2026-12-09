@@ -71,7 +71,7 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 
     public static IO<RowCells> Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope) =>
         from first in latest
-        let stored = scope.Settings.Map(node => Preferences.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
+        let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
         from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
         from table in RowTable.Made(scope)
         from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })

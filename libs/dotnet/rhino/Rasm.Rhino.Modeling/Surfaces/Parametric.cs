@@ -41,12 +41,12 @@ public static class SurfaceLowerings {
             from net in IO.lift(() => patch.Net switch { var grid => (grid.X, grid.Y, grid.Z, grid.W) })
             let controls = Controls(net, frame)
             from surface in Products.Of(() => NurbsSurface.CreateFromPoints(controls.Map(static control => control.Place), net.X.RowCount, net.X.ColumnCount, net.X.RowCount - 1, net.X.ColumnCount - 1))
-            from shaped in Edits.Apply(Stages.Geometry<NurbsSurface>(), surface, [
+            from shaped in Edits.Apply(Stage.Geometry<NurbsSurface>(), surface, [
                 .. controls.ForAll(static control => control.Weight is 1d)
                     ? Seq<Step<NurbsSurface>>()
-                    : Seq(Steps.Of<NurbsSurface>(static held => held.MakeRational())) + controls.Map(static control => Steps.Of<NurbsSurface>(held => held.Points.SetPoint(control.U, control.V, control.Place, control.Weight))),
-                Steps.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))),
-                Steps.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))])
+                    : Seq(Step.Of<NurbsSurface>(static held => held.MakeRational())) + controls.Map(static control => Step.Of<NurbsSurface>(held => held.Points.SetPoint(control.U, control.V, control.Place, control.Weight))),
+                Step.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))),
+                Step.Of<NurbsSurface>(held => held.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))])
             select shaped;
     }
 

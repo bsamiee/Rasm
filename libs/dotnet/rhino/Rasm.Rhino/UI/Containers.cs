@@ -53,7 +53,7 @@ internal static class Containers {
 
     private static IO<Control> Split(ContainerRow.Split split, RowScope scope) =>
         from splitter in use(() => new Splitter { ID = split.Name, FixedPanel = SplitterFixedPanel.None, SplitterWidth = RhinoLayout.SplitterWidth })
-        let stored = Preferences.Setting(ViewCatalog.Settings.Child("splitter-positions"), split.Name, split.Position, hidden: true)
+        let stored = Preference.Setting(ViewCatalog.Settings.Child("splitter-positions"), split.Name, split.Position, hidden: true)
         from position in stored.Read
         from first in ViewOps.Realize(toSeq(split.First), scope)
         from second in ViewOps.Realize(toSeq(split.Second), scope)

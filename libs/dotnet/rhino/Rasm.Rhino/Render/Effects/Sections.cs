@@ -24,7 +24,7 @@ public sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSecti
 
     public DefinedEffectSection(PostEffect effect, TState initial, Func<Preference<TState>, View.Section> build) {
         (PostEffectId, _stage) = (effect.Id, effect.PostEffectType);
-        _row = build(Preferences.Of(
+        _row = build(Preference.Of(
             IO.lift(() => Optional(GetParameter(EffectList.StateKey, defaultValue: null) as string)).Bind(text => IO.lift(text.Match(Some: EffectList.Decoded<TState>, None: () => initial))),
             state => Products.Accepted(() => SetParameter(EffectList.StateKey, EffectList.Encoded(state)))));
         _id = _row.Identity.GUID;

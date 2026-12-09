@@ -22,7 +22,7 @@ public static class DimensionStyles {
 
     // --- [ROWS]
 
-    public static TableKind<DimensionStyle> Kind { get; } = TableKinds.DimensionStyles with {
+    public static TableKind<DimensionStyle> Kind { get; } = TableKind.DimensionStyles with {
         Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) => SameFont(live.Font, staged.Font) && StyleTables.Same(live, staged, static style => (
             style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow, UserStrings.Of(style.GetUserStrings()),
             s_fields.Map(field => (
@@ -148,7 +148,7 @@ public static class DimensionStyles {
     public static IO<Unit> Override(RhinoDoc doc, AnnotationBase annotation, Seq<Step<DimensionStyle>> steps) =>
         (from effective in Effective(doc, annotation, None)
          from child in Products.Of(() => effective.Duplicate("", Guid.Empty, annotation.DimensionStyleId))
-         from edited in Edits.Apply(Stages.InPlace<DimensionStyle>(), child, steps)
+         from edited in Edits.Apply(Stage.InPlace<DimensionStyle>(), child, steps)
          from assigned in Products.Accepted(() => annotation.SetOverrideDimStyle(edited))
          select assigned).Bracket();
 

@@ -16,7 +16,7 @@ public static class HatchPatterns {
 
     // --- [ROWS]
 
-    public static TableKind<HatchPattern> Kind { get; } = TableKinds.HatchPatterns with {
+    public static TableKind<HatchPattern> Kind { get; } = TableKind.HatchPatterns with {
         Unchanged = Some<Func<HatchPattern, HatchPattern, bool>>(static (live, staged) => StyleTables.Same(live, staged, static pattern =>
             (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description, UserStrings.Of(pattern.GetUserStrings()), Lines(pattern)))),
     };

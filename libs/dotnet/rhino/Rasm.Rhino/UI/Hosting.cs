@@ -189,7 +189,7 @@ internal sealed class HostedView {
                         Options =
                             from field in fields
                             let text = shown.Entries.Find(field.Key)
-                            select OptionSpecs.Plain(
+                            select OptionSpec.Plain(
                                 field.Caption,
                                 text.Bind(static held => Conversions.Present(held)),
                                 hidden: false,

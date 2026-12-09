@@ -70,27 +70,27 @@ public static class Diagnostics {
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, () => {
                 mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial);
                 return Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial));
-            }, [Steps.Count<Mesh>(static held => {
+            }, [Step.Count<Mesh>(static held => {
                 int repaired = 0;
                 return held.Faces.RemoveZeroAreaFaces(ref repaired) + repaired;
             }, static count => count >= 0)]),
-            (DefectKind.NakedEdges, counts.NakedEdgeCount, () => Edges(mesh, static faces => faces is 1), [Steps.Of<Mesh>(static held => held.FillHoles())]),
+            (DefectKind.NakedEdges, counts.NakedEdgeCount, () => Edges(mesh, static faces => faces is 1), [Step.Of<Mesh>(static held => held.FillHoles())]),
             (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount, () => Edges(mesh, static faces => faces > 2), []),
-            (DefectKind.ShortEdges, counts.ExtremelyShortEdgeCount, static () => [], [Steps.Count<Mesh>(held => held.CollapseFacesByEdgeLength(bGreaterThan: false, tolerances.Absolute), static count => count >= 0)]),
+            (DefectKind.ShortEdges, counts.ExtremelyShortEdgeCount, static () => [], [Step.Count<Mesh>(held => held.CollapseFacesByEdgeLength(bGreaterThan: false, tolerances.Absolute), static count => count >= 0)]),
             (DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, static () => [],
-                [Steps.Of<Mesh>(static held => held.FaceNormals.ComputeFaceNormals()), Steps.Of<Mesh>(static held => held.Normals.ComputeNormals())]),
-            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount, () => Components(ComponentIndexType.MeshFace, toSeq(mesh.Faces.GetDuplicateFaces())), [Steps.Of<Mesh>(static held => {
+                [Step.Of<Mesh>(static held => held.FaceNormals.ComputeFaceNormals()), Step.Of<Mesh>(static held => held.Normals.ComputeNormals())]),
+            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount, () => Components(ComponentIndexType.MeshFace, toSeq(mesh.Faces.GetDuplicateFaces())), [Step.Of<Mesh>(static held => {
                 using Mesh? removed = held.Faces.ExtractDuplicateFaces();
                 return removed is not null;
             })]),
-            (DefectKind.RandomNormals, counts.RandomFaceNormalCount, static () => [], [Steps.Count<Mesh>(static held => held.UnifyNormals(), static count => count >= 0)]),
+            (DefectKind.RandomNormals, counts.RandomFaceNormalCount, static () => [], [Step.Count<Mesh>(static held => held.UnifyNormals(), static count => count >= 0)]),
             (DefectKind.DisjointPieces, counts.DisjointMeshCount > 1 ? counts.DisjointMeshCount : 0, static () => [], []),
-            (DefectKind.UnusedVertices, counts.UnusedVertexCount, static () => [], [Steps.Count<Mesh>(static held => held.Vertices.CullUnused(), static count => count >= 0)]),
+            (DefectKind.UnusedVertices, counts.UnusedVertexCount, static () => [], [Step.Count<Mesh>(static held => held.Vertices.CullUnused(), static count => count >= 0)]),
             (DefectKind.SelfIntersections, counts.SelfIntersectingPairsCount,
                 () => Components(ComponentIndexType.MeshFace, toSeq(mesh.Faces.GetClashingFacePairs(counts.SelfIntersectingPairsCount)).Bind(static pair => Seq(pair.I, pair.J)).Distinct()), []),
             (DefectKind.InvalidNgons, counts.InvalidNgonCount, () => Components(ComponentIndexType.MeshNgon, Ngons(mesh)),
-                [Steps.Of<Mesh>(static held => Ngons(held) switch { var invalid => held.Ngons.RemoveNgons(invalid) == invalid.Count })]),
-            (DefectKind.InwardSolid, manifold is MeshManifold.Solid { Outward: false } ? 1 : 0, static () => [], [Steps.Then<Mesh>(static held => {
+                [Step.Of<Mesh>(static held => Ngons(held) switch { var invalid => held.Ngons.RemoveNgons(invalid) == invalid.Count })]),
+            (DefectKind.InwardSolid, manifold is MeshManifold.Solid { Outward: false } ? 1 : 0, static () => [], [Step.Then<Mesh>(static held => {
                 Mesh rebuilt = new();
                 rebuilt.Append(held);
                 rebuilt.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true);
@@ -110,11 +110,11 @@ public static class Diagnostics {
         return (
             Seq(brep.IsValidTopology(out string topology) ? None : Conversions.Present(topology), brep.IsValidGeometry(out string shape) ? None : Conversions.Present(shape), brep.IsValidTolerancesAndFlags(out string flags) ? None : Conversions.Present(flags)).Somes(),
             Located<T, Brep>([
-                (DefectKind.Invalid, invalid, static () => [], [Steps.Of<Brep>(held => held.Repair(tolerances.Absolute))]),
+                (DefectKind.Invalid, invalid, static () => [], [Step.Of<Brep>(held => held.Repair(tolerances.Absolute))]),
                 (DefectKind.NakedEdges, edges[EdgeAdjacency.Naked].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(edges[EdgeAdjacency.Naked])),
-                    [Steps.Count<Brep>(held => held.JoinNakedEdges(tolerances.Absolute), static count => count >= 0)]),
+                    [Step.Count<Brep>(held => held.JoinNakedEdges(tolerances.Absolute), static count => count >= 0)]),
                 (DefectKind.NonManifoldEdges, edges[EdgeAdjacency.NonManifold].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(edges[EdgeAdjacency.NonManifold])), []),
-                (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, static () => [], [Steps.Of<Brep>(static held => {
+                (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, static () => [], [Step.Of<Brep>(static held => {
                     held.Flip();
                     return true;
                 })]),
@@ -125,9 +125,9 @@ public static class Diagnostics {
 
     private static Seq<Defect<T>> CurveDefects<T>(Tolerances tolerances, Curve curve, int invalid) where T : GeometryBase =>
         Located<T, Curve>([
-            (DefectKind.Invalid, invalid, static () => [], [Steps.Of<Curve>(held => held.Repair(tolerances.Absolute))]),
+            (DefectKind.Invalid, invalid, static () => [], [Step.Of<Curve>(held => held.Repair(tolerances.Absolute))]),
             (DefectKind.ShortCurve, curve.IsShort(tolerances.Absolute) ? 1 : 0, static () => [], []),
-            (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, static () => [], [Steps.Of<Curve>(held => held.MakeClosed(tolerances.Absolute))]),
+            (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, static () => [], [Step.Of<Curve>(held => held.MakeClosed(tolerances.Absolute))]),
             (DefectKind.SeamKink, curve.IsClosed && CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous).Exists(t => t >= curve.Domain.T1) ? 1 : 0, static () => [], []),
         ]);
 

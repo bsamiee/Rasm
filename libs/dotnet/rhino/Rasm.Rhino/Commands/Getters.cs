@@ -420,11 +420,11 @@ public static class Getters {
                     Number = request.Accept.Number | Some<NumberEntry<T>>(new NumberEntry<T>.Plain(Zero: true, amount => Committed(slider, request.Slide with { Amount = amount }, slid))),
                 },
                 Options = request.Options + Seq(
-                    OptionSpecs.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), request.Slide.Across,
+                    OptionSpec.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), request.Slide.Across,
                         across => Sliding(doc, request with { Slide = request.Slide with { Across = across } }, slider, preview, color, scope, slid)),
-                    OptionSpecs.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), request.Slide.Absolute,
+                    OptionSpec.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), request.Slide.Absolute,
                         absolute => Sliding(doc, request with { Slide = request.Slide with { Absolute = absolute } }, slider, preview, color, scope, slid)),
-                    OptionSpecs.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), request.Slide.Smoothness,
+                    OptionSpec.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), request.Slide.Smoothness,
                         smoothness => Sliding(doc, request with { Slide = request.Slide with { Smoothness = smoothness } }, slider, preview, color, scope, slid))),
                 Configure = request.Configure.Add(getter => request.Geometry switch {
                     Mesh mesh => Products.Accepted(() => getter.Constrain(mesh, allowPickingPointOffObject: true)),

@@ -15,7 +15,7 @@ public sealed record SmoothOptions(double Factor, bool X, bool Y, bool Z, bool F
     public Option<Seq<int>> Vertices { get; init; }
 
     public Step<T> Step<T>() where T : GeometryBase =>
-        Steps.Derived<T>(target => (GeometryBase)target switch {
+        Rhino.Step.Derived<T>(target => (GeometryBase)target switch {
             Curve curve => Transformations.Successor<T>(Products.Of<GeometryBase>(() => curve.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))),
             Surface surface => Transformations.Successor<T>(Products.Of<GeometryBase>(() => surface.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))),
             Mesh mesh => Vertices.Match(
@@ -34,7 +34,7 @@ public static class Smoothing {
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
-        Steps.Derived<T>(target => ((GeometryBase)target switch {
+        Step.Derived<T>(target => ((GeometryBase)target switch {
             Brep brep => NativeGeometry.Made<T>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_straighten(source, tolerances.Absolute, made)),
             Surface surface => NativeGeometry.Made<T>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_straighten(source, tolerances.Absolute, made)),
             var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other.ObjectType)),
@@ -42,5 +42,5 @@ public static class Smoothing {
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Step<NurbsSurface> Linearize(Tolerances tolerances) =>
-        Steps.Derived<NurbsSurface>(surface => NativeGeometry.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
+        Step.Derived<NurbsSurface>(surface => NativeGeometry.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
 }

@@ -21,7 +21,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
 
     internal static IO<GaussLegendreRule> Integration { get; } =
         IO.lift(static () => new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)))
-            .Bind(static node => Preferences.Setting(node, "Samples", 32, Some<Func<int, bool>>(static count => count > 0)).Read)
+            .Bind(static node => Preference.Setting(node, "Samples", 32, Some<Func<int, bool>>(static count => count > 0)).Read)
             .Map(static count => new GaussLegendreRule(0d, 1d, count));
 
     public static PlugInDefinition Definition { get; } = new() {

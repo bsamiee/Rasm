@@ -93,7 +93,7 @@ public static class Contents {
          from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
          from edited in (from begun in IO.lift(() => content.BeginChange(cc))
                          from ended in Products.Released(content.EndChange)
-                         from staged in Edits.Apply(Stages.InPlace<RenderContent>(), content, steps)
+                         from staged in Edits.Apply(Stage.InPlace<RenderContent>(), content, steps)
                          select staged).Bracket()
          select edited).Bracket();
 

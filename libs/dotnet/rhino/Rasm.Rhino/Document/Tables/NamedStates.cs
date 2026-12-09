@@ -159,7 +159,7 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
     // --- [CAPABILITIES]
 
     public static HostEvent<Option<uint>> DocumentProperties { get; } =
-        ReadModels.Marks(Documents.PropertiesChanged.Documents());
+        ReadModel.Marks(Documents.PropertiesChanged.Documents());
 
     public IEqualityComparer<string> Comparer => comparer;
 
@@ -225,8 +225,8 @@ public sealed class NamedTable(string name, IEqualityComparer<string> comparer) 
         new(
             toSeq(tables.Bind(static table => table.Marks).Distinct())
             + Seq(
-                ReadModels.Marks(Subscriptions.On<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h).Documents(static args => args.DocumentSerialNumber)),
-                ReadModels.Marks(Subscriptions.Watched<DocumentOpenEventArgs>(static (watcher, h) => watcher.EndOpenDocument += h).Documents())),
+                ReadModel.Marks(Subscriptions.On<UndoRedoEventArgs>(static h => Command.UndoRedo += h, static h => Command.UndoRedo -= h).Documents(static args => args.DocumentSerialNumber)),
+                ReadModel.Marks(Subscriptions.Watched<DocumentOpenEventArgs>(static (watcher, h) => watcher.EndOpenDocument += h).Documents())),
             doc => Read(doc, tables));
 
     // --- [HOLDS]

@@ -103,16 +103,16 @@ internal static partial class Dispatch {
                          from window in IO.lift(SunWindow.Read(copy).Bind(found => found.ToFin(Fault.Of(DarkroomReason.SunStudy, doc.Name))))
                          select Seq(QueuePlacement.Active with { Sun = window })).Bracket(),
                         doc, request, transitions),
-                    OptionSpecs.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => transitions.Advance(request with { Clay = clay ? Some(Albedo) : None })),
-                    OptionSpecs.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => transitions.Advance(request with { Overscan = overscan })),
-                    OptionSpecs.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => transitions.Advance(request with { Region = region })),
-                    OptionSpecs.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => transitions.Advance(request with { Resume = resume })),
-                    OptionSpecs.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> transitions.Advance(request)),
-                    OptionSpecs.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
+                    OptionSpec.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => transitions.Advance(request with { Clay = clay ? Some(Albedo) : None })),
+                    OptionSpec.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => transitions.Advance(request with { Overscan = overscan })),
+                    OptionSpec.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => transitions.Advance(request with { Region = region })),
+                    OptionSpec.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => transitions.Advance(request with { Resume = resume })),
+                    OptionSpec.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> transitions.Advance(request)),
+                    OptionSpec.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
                         QueueState.Read(doc).Bind(state => state.Entries.At(index - 1).ToFin(Fault.Of(DarkroomReason.Unqueued, index)).Match(
                             Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> transitions.Advance(request),
                             Fail: transitions.Retry))),
-                    OptionSpecs.Of(
+                    OptionSpec.Of(
                         nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key)),
                         targets[0], target => transitions.Done(Send(doc, target, request.Resume))),
                 ],
@@ -122,7 +122,7 @@ internal static partial class Dispatch {
 
     private static OptionSpec<StageStep<QueueRequest, IO<Unit>>> Added(
         string caption, IO<Seq<QueuePlacement>> placed, RhinoDoc doc, QueueRequest request, StageTransitions<QueueRequest, IO<Unit>> transitions) =>
-        OptionSpecs.Plain(caption, None, hidden: false, _ =>
+        OptionSpec.Plain(caption, None, hidden: false, _ =>
             from placements in placed
             from extent in SaveSource.Extent(doc)
             let size = new Size(extent.Width, extent.Height)

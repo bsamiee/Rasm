@@ -14,7 +14,7 @@ public static class Environments {
     private static readonly Seq<string> s_gainParameters = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
 
     public static Preference<double> Intensity(RenderEnvironment lighting) =>
-        Preferences.Of(
+        Preference.Of(
             from texture in Lit(lighting)
             from gain in Gain(texture)
             select gain.Value,
@@ -26,14 +26,14 @@ public static class Environments {
         IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))));
 
     private static IO<(string Parameter, double Value)> Gain(RenderContent texture) =>
-        from found in s_gainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
+        from found in s_gainParameters.TraverseM(parameter => ContentField.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
         from gain in IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, s_gainParameters))))
         select gain;
 
     private static Step<RenderContent> Gained(double intensity) =>
-        Steps.Derived<RenderContent>(texture =>
+        Step.Derived<RenderContent>(texture =>
             from gain in Gain(texture)
-            from written in ContentFields.SetParameter(texture, gain.Parameter, intensity)
+            from written in ContentField.SetParameter(texture, gain.Parameter, intensity)
             select texture);
 
     // --- [LIGHTING]
@@ -66,14 +66,14 @@ public static class Environments {
         Products.Transfer(() => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc) as RenderEnvironment, created =>
             from slot in IO.lift(() => created.TextureChildSlotName)
             from named in Contents.Edit(created, RenderContent.ChangeContexts.Program, [
-                Steps.Then<RenderContent>(content => {
+                Step.Then<RenderContent>(content => {
                     content.SetName(name, renameEvents: false, ensureNameUnique: false);
                     return content;
                 }),
                 Contents.Child(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicalSkyTextureType, doc), slot)])
             from texture in IO.lift(Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
             from configured in Contents.Edit(texture, RenderContent.ChangeContexts.Program, [
-                Steps.Derived<RenderContent>(sky => ContentFields.SetParameter(sky, "use-document-sun", useDocumentSun).Map(_ => sky)),
+                Step.Derived<RenderContent>(sky => ContentField.SetParameter(sky, "use-document-sun", useDocumentSun).Map(_ => sky)),
                 Gained(intensity)])
             from attached in Contents.Attach(doc, created)
             select created.Id);

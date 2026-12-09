@@ -26,7 +26,7 @@ public sealed record ContentField<TState> where TState : notnull {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class ContentFields {
+public static class ContentField {
 
     // --- [FIELDS]
 

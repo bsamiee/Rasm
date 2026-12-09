@@ -106,5 +106,5 @@ public static class AppSettings {
 
     // --- [HOSTS]
 
-    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) => Preferences.Of(read, write, Some(Preferences.AppSettingsChanged));
+    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) => Preference.Of(read, write, Some(Preference.AppSettingsChanged));
 }

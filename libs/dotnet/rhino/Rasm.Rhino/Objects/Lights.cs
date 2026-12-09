@@ -170,7 +170,7 @@ public static class Lights {
     // --- [STAGES]
 
     public static Step<Light> Written(LightSpec spec, float gamma) =>
-        Steps.Then<Light>(staged => Written(staged, spec, spec.Color.Emitted(gamma)));
+        Step.Then<Light>(staged => Written(staged, spec, spec.Color.Emitted(gamma)));
 
     private static Light Written(Light light, LightSpec spec, (Color Diffuse, double Gain) emitted) {
         (light.LightStyle, light.Name, light.IsEnabled, light.Diffuse, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =

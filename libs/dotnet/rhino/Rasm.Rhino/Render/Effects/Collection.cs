@@ -68,7 +68,7 @@ public static class EffectList {
 
     public static IO<TState> State<TState>(RenderSettings settings, Guid effect, TState @default) where TState : notnull =>
         Within(settings, (_, held) => held.Find(data => data.Id == effect).Match(
-            Some: data => Recalled(ContentFields.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey), @default),
+            Some: data => Recalled(ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey), @default),
             None: () => IO.pure(@default)));
 
     public static IO<TState> State<TEffect, TState>(EffectSource source) where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull =>
@@ -96,7 +96,7 @@ public static class EffectList {
 
     public static IO<Unit> Edit(RenderSettings settings, Seq<Step<PostEffectCollection>> steps) =>
         (from effects in use(Products.Of(() => settings.PostEffects))
-         from edited in Edits.Apply(Stages.InPlace<PostEffectCollection>(), effects, steps)
+         from edited in Edits.Apply(Stage.InPlace<PostEffectCollection>(), effects, steps)
          select unit).Bracket();
 
     public static Step<PostEffectCollection> Shown(Guid effect, bool on, bool shown) =>
@@ -138,7 +138,7 @@ public static class EffectList {
         from tuned in when(!running.IsEmpty,
             from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
                 RenderSettingsSources.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
-                        held.Traverse(static data => ContentFields.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
+                        held.Traverse(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
                             .Map(static rows => toHashMap(rows.Somes()))))
                     .Map(states => (doc.RuntimeSerialNumber, States: states)))))
             let current = toHashMap(stored)

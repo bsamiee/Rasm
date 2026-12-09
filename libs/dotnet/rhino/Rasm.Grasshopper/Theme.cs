@@ -74,7 +74,7 @@ public sealed record GrasshopperTheme(string Name) {
         select unit;
 
     private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write) =>
-        from recorded in IO.lift(() => Preferences.Setting(ViewCatalog.Settings.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
+        from recorded in IO.lift(() => Preference.Setting(ViewCatalog.Settings.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
         from prior in recorded.Read
         from present in IO.lift(() => Some(read(path))).Catch(
             static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
@@ -90,7 +90,7 @@ public sealed record GrasshopperTheme(string Name) {
     private static readonly AtomHashMap<string, IO<Unit>> s_applied = AtomHashMap<string, IO<Unit>>();
 
     public Preference<bool> Active =>
-        Preferences.Of(
+        Preference.Of(
             IO.lift(() => s_applied.Find(Name).IsSome),
             active => active
                 ? IO.lift(() => s_applied.Add(Name, unitIO))
@@ -102,7 +102,7 @@ public sealed record GrasshopperTheme(string Name) {
     public IO<Unit> Scoped(Canvas canvas) =>
         from definition in IO.lift(() => Definition)
         from restore in use(
-            Preferences.Property<(Skin? Lit, Skin? Dim)>(
+            Preference.Property<(Skin? Lit, Skin? Dim)>(
                 () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
                 skins => {
                     canvas.SkinLit = skins.Lit;
@@ -116,7 +116,7 @@ public sealed record GrasshopperTheme(string Name) {
         from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
         from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
         from restores in GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name).Map(restore => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, restore).As()))
-            .Cons(document.Bind(_ => Preview).Map(static preview => Preferences.Property(
+            .Cons(document.Bind(_ => Preview).Map(static preview => Preference.Property(
                     static () => ReferenceEquals(Defaults.UserDefault, Defaults.GrasshopperDefault) ? null : Defaults.UserDefault,
                     static guises => Defaults.UserDefault = guises)
                 .Swap(preview(Defaults.GrasshopperDefault))).ToSeq()

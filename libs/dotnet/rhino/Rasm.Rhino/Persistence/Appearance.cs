@@ -147,10 +147,10 @@ public static class Appearance {
     // --- [MODES]
 
     public static Preference<bool> DarkMode { get; } =
-        Preferences.Of(
+        Preference.Of(
             IO.lift(static () => HostUtils.RunningInDarkMode),
             static dark => Products.Accepted(() => dark ? AppearanceSettings.SetToDarkMode() : AppearanceSettings.SetToLightMode()),
-            Some(Preferences.AppSettingsChanged));
+            Some(Preference.AppSettingsChanged));
 
     // --- [PROMPT]
 
@@ -159,13 +159,13 @@ public static class Appearance {
     private const string StyleKey = "CommandPromptStyle";
 
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
-        Preferences.Of(
+        Preference.Of(
             NamedCallbacks.Execute(GetPresentationStyle, static args => Conversions.Present(args.TryGetInt(ModeEntry, out int mode), mode).Bind(static mode => Optional(CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? held : null))),
             static location => CommandMode($"_Location=_{location.Name}"),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } =
-        Preferences.Of(
+        Preference.Of(
             from location in PromptLocation.Read
             from found in SettingsNode.Options.Existing
             let text = found.Bind(static node => Conversions.Present(node.TryGetString(StyleKey, out string held), held)).Bind(Conversions.Present)
@@ -176,9 +176,9 @@ public static class Appearance {
             static style => CommandMode($"_Style=_{style.Name}"),
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<bool> AutocompleteCommands { get; } = Preferences.Setting(SettingsNode.Options.Child("Appearance"), "AutocompleteCommands", fallback: true);
+    public static Preference<bool> AutocompleteCommands { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "AutocompleteCommands", fallback: true);
 
-    public static Preference<bool> FuzzyAutocomplete { get; } = Preferences.Setting(SettingsNode.Options.Child("Appearance"), "FuzzyAutocomplete", fallback: true);
+    public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "FuzzyAutocomplete", fallback: true);
 
     private static IO<Unit> CommandMode(string option) =>
         Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false));
@@ -194,7 +194,7 @@ public static class Appearance {
         Delay(Products.Scoped(static () => get_StepEventsDelay(owner: null)), "StepEventsDelay");
 
     private static Preference<Duration> Delay(IO<double> seconds, string key) =>
-        Preferences.Of(
+        Preference.Of(
             seconds.Map(Duration.FromSeconds),
             delay => s_runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
             Some(s_runtime.Saved));
@@ -202,13 +202,13 @@ public static class Appearance {
     // --- [ICONS]
 
     public static Preference<int> TabIconSize { get; } =
-        Preferences.Of(
+        Preference.Of(
             Products.Scoped(static () => TabPanelIconSize(owner: null)),
             static size => Products.Scoped(() => TabPanelIconSize(owner: null, size)),
             Some(s_tabIconSizeChanged));
 
     public static Preference<int> ToolBarImageSize { get; } =
-        Preferences.Of(
+        Preference.Of(
             Products.Scoped(static () => TabPanelToolBarImageSize(owner: null)),
             static size => Products.Scoped(() => TabPanelToolBarImageSize(owner: null, size))
                 >> Products.Scoped(() => ButtonSize(ToolbarButtons, size))
@@ -224,13 +224,13 @@ public static class Appearance {
     public static Preference<int> SelectionFilterIconSize { get; } = Strip("SelectionFilterIconSize", Products.Scoped(static () => SelectionFilterUiIconSize(owner: null)));
 
     private static Preference<int> Toolbar(Func<object> setting) =>
-        Preferences.Of(
+        Preference.Of(
             Products.Scoped(() => Get(setting())),
             size => Products.Scoped(() => Set(setting(), size)),
             Some(s_buttonsChanged));
 
     private static Preference<int> Strip(string key, IO<int> current) =>
-        Preferences.Of(
+        Preference.Of(
             current,
             size =>
                 from node in SettingsNode.Application.Created

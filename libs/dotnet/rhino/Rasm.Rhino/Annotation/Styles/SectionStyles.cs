@@ -14,7 +14,7 @@ public static class SectionStyles {
 
     // --- [ROWS]
 
-    public static TableKind<SectionStyle> Kind { get; } = TableKinds.SectionStyles with {
+    public static TableKind<SectionStyle> Kind { get; } = TableKind.SectionStyles with {
         Unchanged = Some<Func<SectionStyle, SectionStyle, bool>>(static (live, staged) => SameLinetype(live, staged) && StyleTables.Same(live, staged, static style => (
             style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor,
             style.BoundaryVisible, style.BoundaryWidthScale, style.BoundaryPlotWeightMillimeters, style.BoundaryColor, style.BoundaryPrintColor, style.BoundaryLinetypeIndex,
@@ -40,7 +40,7 @@ public static class SectionStyles {
     public static RowEdit<SectionStyle> SetBoundary(Seq<RowEdit<Linetype>> linetype) =>
         Rows.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
-             from written in Edits.Apply(Stages.InPlace<Linetype>(), fresh, linetype.Map(static edit => edit.Write))
+             from written in Edits.Apply(Stage.InPlace<Linetype>(), fresh, linetype.Map(static edit => edit.Write))
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
              select held).Bracket());
 

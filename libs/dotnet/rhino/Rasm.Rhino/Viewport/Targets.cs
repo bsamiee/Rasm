@@ -162,7 +162,7 @@ public static class Viewports {
     // --- [STORES]
 
     public static Preference<T> Member<T>(RhinoDoc doc, ViewportTarget target, Func<RhinoViewport, IO<T>> read, Func<RhinoViewport, T, IO<Unit>> write) where T : notnull =>
-        Preferences.Of(
+        Preference.Of(
             With(doc, target, row => read(row.Viewport)),
             value => Edit(doc, new ViewportSet.One(target), port => write(port, value), new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
             Some(Changed(doc).Choose(id => Conversions.Present(Found(doc, target).Exists(row => {

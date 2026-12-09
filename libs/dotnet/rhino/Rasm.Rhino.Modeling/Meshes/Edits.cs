@@ -13,7 +13,7 @@ public sealed partial class QuadSplit {
     public static readonly QuadSplit MaximumNormalAngle = new(6);
 
     public Step<Mesh> Triangulate(Option<double> planarTolerance, Option<double> angleTolerance) =>
-        Steps.Count<Mesh>(mesh => mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(planarTolerance), Conversions.Unset(angleTolerance), Key), static count => count >= 0);
+        Step.Count<Mesh>(mesh => mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(planarTolerance), Conversions.Unset(angleTolerance), Key), static count => count >= 0);
 }
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -29,7 +29,7 @@ public abstract partial record FacePatch {
             vertexEdge: static patch => (Corners: Seq(patch.Vertex), Edges: Seq(patch.Edge)),
             twoEdges: static patch => (Corners: Seq<ComponentIndex>(), Edges: Seq(patch.EdgeA, patch.EdgeB)),
             threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>())) switch {
-                var (vertices, edges) => Steps.Derived<Mesh>(mesh =>
+                var (vertices, edges) => Step.Derived<Mesh>(mesh =>
                     from held in IO.lift(() =>
                         from corners in Products.Each(vertices, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
                             ? Fin.Succ(vertex)
@@ -48,7 +48,7 @@ public static class MeshEdits {
     // --- [REDUCTION]
 
     public static Step<Mesh> Reduce(Func<ReduceMeshParameters> parameters, bool threaded) =>
-        Steps.Derived<Mesh>(mesh =>
+        Step.Derived<Mesh>(mesh =>
             from fresh in IO.lift(parameters)
             from reduced in IO.lift(env => {
                 fresh.CancelToken = env.Token;
@@ -60,15 +60,15 @@ public static class MeshEdits {
     // --- [COMPONENTS]
 
     public static Step<Mesh> UnweldVertices(Seq<int> topologyVertices, bool modifyNormals) =>
-        Steps.At<Mesh>(ComponentIndexType.MeshTopologyVertex, topologyVertices, (mesh, vertices) =>
+        Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, topologyVertices, (mesh, vertices) =>
             mesh.UnweldEdge(toSeq(vertices.Bind(vertex => toSeq(mesh.TopologyVertices.ConnectedEdges(vertex))).Distinct()), modifyNormals));
 
     public static Step<Mesh> Align(double distance, bool average, Seq<int> vertices) =>
-        Steps.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, toSeq(Range(0, mesh.Vertices.Count)).Map(toHashSet(held).Contains)) >= 0);
+        Step.At<Mesh>(ComponentIndexType.MeshVertex, vertices, (mesh, held) => mesh.Vertices.Align(distance, average, toSeq(Range(0, mesh.Vertices.Count)).Map(toHashSet(held).Contains)) >= 0);
 
     public static Step<Mesh> Subdivide(Seq<int> faces) =>
-        Steps.At<Mesh>(ComponentIndexType.MeshFace, faces, static (mesh, held) => mesh.Subdivide(held));
+        Step.At<Mesh>(ComponentIndexType.MeshFace, faces, static (mesh, held) => mesh.Subdivide(held));
 
     public static Step<Mesh> DeleteFaces(Seq<int> faces, bool compactVertices) =>
-        Steps.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
+        Step.At<Mesh>(ComponentIndexType.MeshFace, faces, (mesh, held) => mesh.Faces.DeleteFaces(held, compactVertices) == held.Count);
 }

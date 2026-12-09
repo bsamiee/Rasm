@@ -171,6 +171,6 @@ public static class Plans {
         from shape in IO.lift(() => Shaped(doc.InstanceDefinitions, member, index))
         from geometry in shape
         from defaults in use(doc.CreateDefaultAttributes)
-        from attributes in Edits.Apply(Stages.InPlace<ObjectAttributes>(), defaults, member.Attributes.Map(static edit => edit.Write))
+        from attributes in Edits.Apply(Stage.InPlace<ObjectAttributes>(), defaults, member.Attributes.Map(static edit => edit.Write))
         select (geometry, attributes);
 }

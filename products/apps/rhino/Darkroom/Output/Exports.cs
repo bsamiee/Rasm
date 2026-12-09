@@ -42,28 +42,28 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
 
     public Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputCapture> transitions) =>
         [
-            OptionSpecs.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
+            OptionSpec.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
                 transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.Add(OutputTarget.Default.Retyped(file)) }, Capture.Targets.Count))),
             Exports.Literal(doc, "Folder", Capture.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Capture = Capture with { Folder = held } }), transitions),
             Exports.Literal(doc, nameof(Stem), Capture.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Capture = Capture with { Stem = held } }), transitions),
-            OptionSpecs.Of(nameof(Capture.Overwrite), OptionType.Toggle(LabelPair.NoYes), Capture.Overwrite, overwrite => transitions.Advance(this with { Capture = Capture with { Overwrite = overwrite } })),
-            .. Capture.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Capture.Targets.Count), Current + 1, index => transitions.Advance(this with { Current = index - 1 }))),
+            OptionSpec.Of(nameof(Capture.Overwrite), OptionType.Toggle(LabelPair.NoYes), Capture.Overwrite, overwrite => transitions.Advance(this with { Capture = Capture with { Overwrite = overwrite } })),
+            .. Capture.Targets.IsEmpty ? [] : Seq(OptionSpec.Of(nameof(Target), OptionType.Integer(1, Capture.Targets.Count), Current + 1, index => transitions.Advance(this with { Current = index - 1 }))),
             .. Target.ToSeq().Bind(target => Targeted(target, transitions)),
         ];
 
     private Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputCapture> transitions) =>
         [
-            OptionSpecs.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
-            OptionSpecs.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(transitions, target.Retyped(file))),
-            OptionSpecs.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(transitions, target with { Alpha = alpha })),
-            OptionSpecs.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(transitions, target with { ColorDepth = depth })),
+            OptionSpec.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
+            OptionSpec.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(transitions, target.Retyped(file))),
+            OptionSpec.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(transitions, target with { Alpha = alpha })),
+            OptionSpec.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(transitions, target with { ColorDepth = depth })),
             .. target.FileFormat == TargetFile.Exr
-                ? Seq(OptionSpecs.Of(nameof(target.Codec), OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(transitions, target with { Codec = codec })))
+                ? Seq(OptionSpec.Of(nameof(target.Codec), OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(transitions, target with { Codec = codec })))
                 : [],
-            OptionSpecs.Of(nameof(target.Reader), OptionType.List(Option<LayerReader>.None.Cons(toSeq(LayerReader.Items).Map(Some)), static reader => reader.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+            OptionSpec.Of(nameof(target.Reader), OptionType.List(Option<LayerReader>.None.Cons(toSeq(LayerReader.Items).Map(Some)), static reader => reader.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
                 target.Reader, reader => Edited(transitions, target with { Reader = reader })),
-            OptionSpecs.Of(nameof(target.Position), OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(transitions, target with { Position = position })),
-            OptionSpecs.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(transitions, target with { Quality = quality })),
+            OptionSpec.Of(nameof(target.Position), OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(transitions, target with { Position = position })),
+            OptionSpec.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(transitions, target with { Quality = quality })),
         ];
 
     private IO<StageStep<OutputEdit, OutputCapture>> Edited(StageTransitions<OutputEdit, OutputCapture> transitions, OutputTarget target) =>
@@ -107,12 +107,12 @@ internal static class Exports {
         from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {
             Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, transitions.Done(choice))) },
             Options = [
-                OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
-                OptionSpecs.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
-                OptionSpecs.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
-                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
+                OptionSpec.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
+                OptionSpec.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
+                OptionSpec.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
+                OptionSpec.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
                 Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
-                OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
+                OptionSpec.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
             ],
         }))
         from table in Getters.Await(doc, "Baking LUT", None, _ => chosen.Bake(colors, context.Working))
@@ -133,10 +133,10 @@ internal static class Exports {
         from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
             Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, transitions.Done(choice))) },
             Options = [
-                OptionSpecs.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
-                OptionSpecs.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+                OptionSpec.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
+                OptionSpec.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
                     choice.Distribution, distribution => transitions.Advance(choice with { Distribution = distribution })),
-                OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
+                OptionSpec.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
             ],
         }))
         let pass = chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed)
@@ -175,7 +175,7 @@ internal static class Exports {
 
     internal static OptionSpec<StageStep<TStage, TValue>> Literal<TStage, TValue>(
         RhinoDoc doc, string caption, string current, Func<string, Fin<TStage>> parsed, StageTransitions<TStage, TValue> transitions) =>
-        OptionSpecs.Plain(caption, Conversions.Present(current), hidden: false, _ => Getters.Text(
+        OptionSpec.Plain(caption, Conversions.Present(current), hidden: false, _ => Getters.Text(
             doc,
             new EntryRequest<GetString, string, StageStep<TStage, TValue>>(caption) {
                 Accept = new() { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(Conversions.Present(current), parsed(current).Match(Succ: transitions.Replace, Fail: transitions.Retry))) },

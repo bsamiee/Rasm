@@ -29,7 +29,7 @@ public static class ViewCaptures {
             if (row.Viewport.ParentView is null)
                 settings.Document = row.View.Document;
         })
-        from applied in Edits.Apply(Stages.InPlace<ViewCaptureSettings>(), settings, request.Steps)
+        from applied in Edits.Apply(Stage.InPlace<ViewCaptureSettings>(), settings, request.Steps)
         select applied;
 
     // --- [STEPS]
@@ -45,7 +45,7 @@ public static class ViewCaptures {
         }, member, line);
 
     public static Step<ViewCaptureSettings> Margins(PrinterMargins inset) =>
-        Steps.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
+        Step.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
 
     public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, Length x, Length y) =>
         Set(settings => {
@@ -57,7 +57,7 @@ public static class ViewCaptures {
         Set(settings => settings.SetModelScaleToValue(Millimeters(scale.ToModel(Length.FromMillimeters(1)))));
 
     private static Step<ViewCaptureSettings> Set(Action<ViewCaptureSettings> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        Steps.Derived<ViewCaptureSettings>(settings => IO.lift(() => write(settings)).Map(_ => settings), member, line);
+        Step.Derived<ViewCaptureSettings>(settings => IO.lift(() => write(settings)).Map(_ => settings), member, line);
 
     private static double Millimeters(Length length) => length.Millimeters.ToDouble();
 

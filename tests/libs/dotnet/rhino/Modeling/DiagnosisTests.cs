@@ -25,7 +25,7 @@ public sealed class DiagnosisTests {
             using PolylineCurve open = new([new Point3d(0, 0, 0), new Point3d(width, 0, 0), new Point3d(width, depth, 0), new Point3d(0, depth, 0), new Point3d(0, 0, gap * ModelGrid.Model.Absolute / 1000d)]);
             Diagnosis<PolylineCurve> found = await RhinoHost.RunAsync(open.Diagnose(ModelGrid.Model));
             Assert.Equal([DefectKind.OpenCurve], found.Defects.Map(static defect => defect.Kind));
-            using PolylineCurve closed = await RhinoHost.RunAsync(Edits.Apply(Stages.Geometry<PolylineCurve>(), open, found.Repair));
+            using PolylineCurve closed = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<PolylineCurve>(), open, found.Repair));
             Assert.Equal((false, true), (open.IsClosed, closed.IsClosed));
             Assert.Equal([DefectKind.SeamKink], (await RhinoHost.RunAsync(closed.Diagnose(ModelGrid.Model))).Defects.Map(static defect => defect.Kind));
         });
@@ -53,7 +53,7 @@ public sealed class DiagnosisTests {
             box.Flip();
             Diagnosis<Brep> found = await RhinoHost.RunAsync(box.Diagnose(ModelGrid.Model));
             Assert.Equal([DefectKind.InwardSolid], found.Defects.Map(static defect => defect.Kind));
-            using Brep repaired = await RhinoHost.RunAsync(Edits.Apply(Stages.Geometry<Brep>(), box, found.Repair));
+            using Brep repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Brep>(), box, found.Repair));
             Assert.Equal((BrepSolidOrientation.Inward, BrepSolidOrientation.Outward), (box.SolidOrientation, repaired.SolidOrientation));
             Assert.Equal(x * y * z, repaired.GetVolume(), ModelGrid.Model.Absolute * ((x * y) + (y * z) + (x * z)) * 2d);
             Assert.Empty((await RhinoHost.RunAsync(repaired.Diagnose(ModelGrid.Model))).Defects);
@@ -80,7 +80,7 @@ public sealed class DiagnosisTests {
             mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true);
             Diagnosis<Mesh> found = await RhinoHost.RunAsync(mesh.Diagnose(ModelGrid.Model));
             Assert.Equal([DefectKind.InwardSolid], found.Defects.Map(static defect => defect.Kind));
-            using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stages.Geometry<Mesh>(), mesh, found.Repair));
+            using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Mesh>(), mesh, found.Repair));
             Point3d center = new(x / 2, y / 2, z / 2);
             Assert.All(Enumerable.Range(0, repaired.Faces.Count), face => Assert.True(repaired.FaceNormals[face] * (repaired.Faces.GetFaceCenter(face) - center) > 0d, string.Create(CultureInfo.InvariantCulture, $"face {face} points inward")));
             Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * ((x * y) + (y * z) + (x * z)) * 2d);
@@ -99,7 +99,7 @@ public sealed class DiagnosisTests {
             Diagnosis<Mesh> found = await RhinoHost.RunAsync(mesh.Diagnose(ModelGrid.Model));
             Defect<Mesh> stray = Assert.Single(found.Defects);
             Assert.Equal((true, DefectKind.UnusedVertices, strays.Length), (found.Valid, stray.Kind, stray.Count));
-            using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stages.Geometry<Mesh>(), mesh, stray.Repair));
+            using Mesh repaired = await RhinoHost.RunAsync(Edits.Apply(Stage.Geometry<Mesh>(), mesh, stray.Repair));
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
             Assert.Equal(mesh.Faces.Count, repaired.Faces.Count);
             Assert.Empty((await RhinoHost.RunAsync(repaired.Diagnose(ModelGrid.Model))).Defects);

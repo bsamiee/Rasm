@@ -111,7 +111,7 @@ public static class RhinoObjects {
     // --- [REPLACEMENT]
 
     public static Stage<T> Replacement<T>(Func<T, IO<Unit>> commit) where T : GeometryBase =>
-        Stages.Geometry<T>() switch {
+        Stage.Geometry<T>() switch {
             var geometry => geometry with {
                 Commit = (live, staged) =>
                     from valid in geometry.Commit(live, staged)

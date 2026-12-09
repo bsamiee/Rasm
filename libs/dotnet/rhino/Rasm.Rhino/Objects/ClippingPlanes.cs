@@ -13,7 +13,7 @@ public static class ClippingPlanes {
 
     public static IO<Guid> Add(RhinoDoc doc, Plane plane, Seq<Step<ClippingPlaneSurface>> steps, Option<ObjectAttributes> attributes, Option<HistoryRecord> history) =>
         (from surface in use(() => new ClippingPlaneSurface(plane))
-         from staged in Edits.Apply(Stages.InPlace<ClippingPlaneSurface>(), surface, steps)
+         from staged in Edits.Apply(Stage.InPlace<ClippingPlaneSurface>(), surface, steps)
          from id in Products.Accepted(() => doc.Objects.AddClippingPlaneSurface(staged, attributes.ValueUnsafe(), history.ValueUnsafe(), reference: false) switch { var added => (added != Guid.Empty, added) })
          select id).Bracket();
 
@@ -25,19 +25,19 @@ public static class ClippingPlanes {
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<RhinoViewport> viewports) =>
         IO.lift(() => toSeq(viewports.Bind(viewport => Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true))).DistinctBy(static plane => plane.Id)).Strict())
             .Bind(planes => Edit(doc, planes, plane => viewports.Map(static viewport => viewport.Id).Filter(toHashSet(plane.ClippingPlaneGeometry.ViewportIds()).Contains)
-                .Map(static id => Steps.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id)))));
+                .Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id)))));
 
     // --- [STEPS]
 
     public static Step<ClippingPlaneSurface> Participation(Seq<Guid> objects, Seq<int> layers, bool exclusion) =>
-        Steps.Then<ClippingPlaneSurface>(surface => {
+        Step.Then<ClippingPlaneSurface>(surface => {
             surface.SetClipParticipation(objects, layers, exclusion);
             surface.ParticipationListsEnabled = true;
             return surface;
         });
 
     public static Step<ClippingPlaneSurface> Unrestricted { get; } =
-        Steps.Then<ClippingPlaneSurface>(static surface => {
+        Step.Then<ClippingPlaneSurface>(static surface => {
             surface.ClearClipParticipationLists();
             surface.ParticipationListsEnabled = false;
             return surface;

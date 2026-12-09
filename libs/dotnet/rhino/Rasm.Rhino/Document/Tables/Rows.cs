@@ -104,7 +104,7 @@ public sealed partial class Prune {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-public static class TableKinds {
+public static class TableKind {
     public static TableKind<SectionStyle> SectionStyles { get; } = new(
         static doc => doc.SectionStyles,
         static () => new SectionStyle(),
@@ -214,7 +214,7 @@ public static class Rows {
     public static IO<T> Add<T>(RhinoDoc doc, TableKind<T> kind, Option<string> key, Seq<RowEdit<T>> edits) where T : ModelComponent =>
         (from fresh in use(kind.Fresh)
          from placed in IO.lift(kind.Place(doc, None, key.IfNone(() => kind.FreeName(doc))))
-         from staged in Edits.Apply(Stages.InPlace<T>(), fresh, (placed + edits).Map(static edit => edit.Write))
+         from staged in Edits.Apply(Stage.InPlace<T>(), fresh, (placed + edits).Map(static edit => edit.Write))
          from index in IO.lift(Conversions.Present(kind.Add(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
          from added in Find(kind.Table(doc), new ComponentRef<T>.ByIndex(index))
          select added).Bracket();

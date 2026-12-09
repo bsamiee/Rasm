@@ -45,7 +45,7 @@ internal static class ArchCommand {
             starting: static (at, start) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
                 Accept = at.Transitions.Accept,
                 Options = Seq(
-                    OptionSpecs.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => at.Transitions.Replace(start with { Choice = ArchChoice.First(type) })),
+                    OptionSpec.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => at.Transitions.Replace(start with { Choice = ArchChoice.First(type) })),
                     Toggle(at.Transitions, nameof(ArchStage.Starting.BothSides), LabelPair.NoYes, start.BothSides, both => start with { BothSides = both })),
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Transitions.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
@@ -84,13 +84,13 @@ internal static class ArchCommand {
     // --- [TRANSITIONS]
 
     private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageTransitions<ArchStage, Unit> transitions, string caption, LabelPair labels, bool initial, Func<bool, ArchStage> next) =>
-        OptionSpecs.Of(caption, OptionType.Toggle(labels), initial, value => transitions.Replace(next(value)));
+        OptionSpec.Of(caption, OptionType.Toggle(labels), initial, value => transitions.Replace(next(value)));
 
     private static Seq<OptionSpec<StageStep<ArchStage, Unit>>> Varied<T>(
         StageTransitions<ArchStage, Unit> transitions, ArchStage.Ending end, string caption, IterableNE<T> values, Func<Seq<T>, OptionType<T>> type, Func<ArchChoice, T> held, Func<ArchChoice, T, Fin<ArchChoice>> chosen) =>
         toSeq(values) switch {
             { Tail.IsEmpty: true } => [],
-            var several => [OptionSpecs.Of(caption, type(several), held(end.Choice), value => chosen(end.Choice, value).Match(Succ: choice => transitions.Replace(end with { Choice = choice }), Fail: transitions.Retry))],
+            var several => [OptionSpec.Of(caption, type(several), held(end.Choice), value => chosen(end.Choice, value).Match(Succ: choice => transitions.Replace(end with { Choice = choice }), Fail: transitions.Retry))],
         };
 
     private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageTransitions<ArchStage, Unit> transitions, ArchState arch) =>

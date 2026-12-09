@@ -15,20 +15,20 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
 
     public static IO<QueueSettings> Read =>
         IO.lift(static () => new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)).Child("Queue")).Bind(static node =>
-            (Preferences.Setting(node, "Retries", 3, Some<Func<int, bool>>(static count => count >= 0)).Read,
-             Preferences.Setting(node, "DelaySeconds", 1d, Some<Func<double, bool>>(static seconds => seconds >= 0d)).Read,
-             Preferences.Setting(node, "SampleEstimate", fallback: true).Read,
-             Preferences.Setting(node, "KeepAwake", fallback: true).Read,
-             Preferences.Setting(node, "ShutDownAfterSuccess", fallback: false).Read,
-             Preferences.Setting(node, "HeartbeatSeconds", 3d, Some<Func<double, bool>>(static seconds => seconds > 0d)).Read,
-             Preferences.Setting(node, "HeartbeatMisses", 10, Some<Func<int, bool>>(static misses => misses > 0)).Read,
+            (Preference.Setting(node, "Retries", 3, Some<Func<int, bool>>(static count => count >= 0)).Read,
+             Preference.Setting(node, "DelaySeconds", 1d, Some<Func<double, bool>>(static seconds => seconds >= 0d)).Read,
+             Preference.Setting(node, "SampleEstimate", fallback: true).Read,
+             Preference.Setting(node, "KeepAwake", fallback: true).Read,
+             Preference.Setting(node, "ShutDownAfterSuccess", fallback: false).Read,
+             Preference.Setting(node, "HeartbeatSeconds", 3d, Some<Func<double, bool>>(static seconds => seconds > 0d)).Read,
+             Preference.Setting(node, "HeartbeatMisses", 10, Some<Func<int, bool>>(static misses => misses > 0)).Read,
              Notified(node))
             .Apply(static (retries, delay, sample, awake, shutDown, beat, misses, notices) => new QueueSettings(
                 retries, Duration.FromSeconds(delay), sample, awake, shutDown, new QueueHeartbeat(Duration.FromSeconds(beat), misses), notices))
             .As());
 
     private static IO<NoticeSettings> Notified(SettingsNode node) =>
-        (Preferences.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preferences.Setting(node, "NoticeTopic").Read)
+        (Preference.Setting(node, "NoticeServer", "https://ntfy.sh").Read, Preference.Setting(node, "NoticeTopic").Read)
             .Apply(static (server, topic) => Uri.TryCreate(server, UriKind.Absolute, out Uri? uri)
                 ? Fin.Succ(new NoticeSettings(uri, topic))
                 : Fault.Of(DarkroomReason.Address, server))

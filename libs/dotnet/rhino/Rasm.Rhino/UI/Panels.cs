@@ -55,7 +55,7 @@ public static class HostPanels {
         new(RhinoGet.StringToCommandOptionName(row.Caption), new CommandInput.Run((doc, mode, _) =>
             (mode is RunMode.Scripted
                 ? Getters.Choice(doc, new GetterRequest<GetOption, Panels.FloatPanelMode>(row.Caption) {
-                    Options = toSeq(Enum.GetValues<Panels.FloatPanelMode>()).Map(static action => OptionSpecs.Plain(action.ToString(), None, hidden: false, _ => IO.pure(action))),
+                    Options = toSeq(Enum.GetValues<Panels.FloatPanelMode>()).Map(static action => OptionSpec.Plain(action.ToString(), None, hidden: false, _ => IO.pure(action))),
                 })
                 : IO.pure(Panels.FloatPanelMode.Toggle))
             .Bind(action => Show(row, action)))) { Help = row.Help };

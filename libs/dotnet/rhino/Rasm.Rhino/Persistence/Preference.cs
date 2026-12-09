@@ -50,7 +50,7 @@ public sealed class Preference<T> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Preferences {
+public static class Preference {
 
     // --- [SIGNALS]
 

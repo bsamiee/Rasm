@@ -45,24 +45,24 @@ public static class AttributeEdits {
     // --- [STEPS]
 
     public static Seq<Step<ObjectAttributes>> UserStrings(HashMap<string, Option<string>> edits) =>
-        toSeq<(string Key, Option<string> Value)>(edits).Map(static edit => Steps.Of<ObjectAttributes>(staged => Conversions.Present(staged.GetUserString(edit.Key)) == edit.Value.Bind(Conversions.Present)
+        toSeq<(string Key, Option<string> Value)>(edits).Map(static edit => Step.Of<ObjectAttributes>(staged => Conversions.Present(staged.GetUserString(edit.Key)) == edit.Value.Bind(Conversions.Present)
             || edit.Value.Match(Some: text => staged.SetUserString(edit.Key, text), None: () => staged.DeleteUserString(edit.Key)))).Strict();
 
     public static Step<ObjectAttributes> HiddenInDetails(Seq<Guid> details) =>
-        Steps.Of<ObjectAttributes>(staged => {
+        Step.Of<ObjectAttributes>(staged => {
             HashSet<Guid> held = toHashSet(staged.GetHideInDetailOverrides());
             HashSet<Guid> wanted = toHashSet(details);
             return toSeq(held - wanted).ForAll(staged.RemoveHideInDetailOverride) && toSeq(wanted - held).ForAll(staged.AddHideInDetailOverride);
         });
 
     public static Step<ObjectAttributes> AddDecal(DecalCreateParams decal) =>
-        Steps.Of<ObjectAttributes>(staged => {
+        Step.Of<ObjectAttributes>(staged => {
             using Decal? created = Decal.Create(decal);
             return created is not null && staged.Decals.Add(created) is not 0u;
         });
 
     public static Step<ObjectAttributes> AddMaterialRef(Guid plugIn, ObjectMaterialSource source, Guid frontId, int frontIndex, Guid backId, int backIndex) =>
-        Steps.Of<ObjectAttributes>(staged => {
+        Step.Of<ObjectAttributes>(staged => {
             using MaterialRef? created = staged.MaterialRefs.Create(new MaterialRefCreateParams {
                 PlugInId = plugIn, MaterialSource = source, FrontFaceMaterialId = frontId, FrontFaceMaterialIndex = frontIndex, BackFaceMaterialId = backId, BackFaceMaterialIndex = backIndex,
             });

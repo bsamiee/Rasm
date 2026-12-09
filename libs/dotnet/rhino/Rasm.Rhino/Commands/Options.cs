@@ -88,7 +88,7 @@ public static class OptionType {
         Fault.Unless(index > 0, RhinoReason.Declined, index).Map(_ => index);
 }
 
-public static class OptionSpecs {
+public static class OptionSpec {
     public static OptionSpec<T> Plain<T>(string caption, Option<string> value, bool hidden, Func<CommandLineOption, IO<T>> chosen) =>
         new(caption, (getter, name) => IO.lift(() => OptionType.Indexed(getter.AddOption(name, value.Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
             .Map(index => new AddedOption<T>(index, chosen)));

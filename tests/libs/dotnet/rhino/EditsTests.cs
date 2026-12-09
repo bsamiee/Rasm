@@ -17,7 +17,7 @@ public sealed class EditsTests {
             Seq<bool> accepted = toSeq(outcomes);
             Option<int> declined = accepted.Map(static (accepts, at) => (Accepts: accepts, At: at)).Find(static step => !step.Accepts).Map(static step => step.At);
             Fin<LineCurve> edited = await RhinoHost.RunSafeAsync(
-                Edits.Apply(Stages.InPlace<LineCurve>(), line, accepted.Map((accepts, at) => Steps.Of<LineCurve>(_ => {
+                Edits.Apply(Stage.InPlace<LineCurve>(), line, accepted.Map((accepts, at) => Step.Of<LineCurve>(_ => {
                     ran.Swap(held => held.Add(at));
                     return accepts;
                 }))));
@@ -31,9 +31,9 @@ public sealed class EditsTests {
     [Fact]
     public async Task DerivedStepFailingWithAFaultKeepsItsReasonAtTheStepPosition() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stages.InPlace<LineCurve>(), line, [
-            Steps.Of<LineCurve>(static _ => true),
-            Steps.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]));
+        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.InPlace<LineCurve>(), line, [
+            Step.Of<LineCurve>(static _ => true),
+            Step.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]));
         Assert.Equal((RhinoReason.OutOfRange, Some(1), (object?)1d), (fault.Reason, fault.Index, fault.Subject));
     }
 
@@ -41,17 +41,17 @@ public sealed class EditsTests {
     public async Task DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
         Error inner = Error.New(nameof(DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stages.InPlace<LineCurve>(), line, [
-            Steps.Of<LineCurve>(static _ => true),
-            Steps.Of<LineCurve>(static _ => true),
-            Steps.Derived<LineCurve>(_ => IO.fail<LineCurve>(inner))]));
+        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.InPlace<LineCurve>(), line, [
+            Step.Of<LineCurve>(static _ => true),
+            Step.Of<LineCurve>(static _ => true),
+            Step.Derived<LineCurve>(_ => IO.fail<LineCurve>(inner))]));
         Assert.Equal((RhinoReason.Declined, Some(2), Some(inner)), (fault.Reason, fault.Index, fault.Inner));
     }
 
     [Fact]
     public async Task GeometryStageFailsAsInvalidOnAnInvalidResultAndLeavesTheLiveGeometry() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stages.Geometry<LineCurve>(), line, [Steps.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))]));
+        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.Geometry<LineCurve>(), line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))]));
         Assert.Equal((RhinoReason.Invalid, true), (fault.Reason, fault.Inner.IsSome));
         Assert.Equal((true, 1.0), (line.IsValid, line.GetLength()));
     }

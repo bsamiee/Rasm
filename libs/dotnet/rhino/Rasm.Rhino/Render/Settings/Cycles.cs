@@ -17,7 +17,7 @@ public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : not
         from value in settings.Bind(held => SettingOverloads<T>.Read(held, Key)).Match(Some: static held => IO.pure(Some(held)), None: () => Default)
         select value;
 
-    public IO<Preference<T>> Application(T fallback) => Cycles.Node.Map(node => Preferences.Setting(node, Key, fallback));
+    public IO<Preference<T>> Application(T fallback) => Cycles.Node.Map(node => Preference.Setting(node, Key, fallback));
 }
 
 public sealed record CyclesDocumentSetting<T>([CallerMemberName] string Key = "") : CyclesSetting<T>(Key) where T : notnull {
@@ -25,7 +25,7 @@ public sealed record CyclesDocumentSetting<T>([CallerMemberName] string Key = ""
         RenderSettingsSources.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
             .Bind(stored => stored.Match(Some: static held => IO.pure(Some(held)), None: () => Applied));
 
-    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preferences.Dictionary(RenderSettingsSources.Dictionary(source), Key, fallback);
+    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Dictionary(RenderSettingsSources.Dictionary(source), Key, fallback);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

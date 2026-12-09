@@ -93,5 +93,5 @@ public static class CurveLowerings {
         select joined;
 
     private static IO<NurbsCurve> Appended(Seq<NurbsCurve> pieces) =>
-        Edits.Apply(Stages.Geometry<NurbsCurve>(), pieces[0], pieces.Tail.Map(static next => Steps.Of<NurbsCurve>(whole => whole.Append(next))));
+        Edits.Apply(Stage.Geometry<NurbsCurve>(), pieces[0], pieces.Tail.Map(static next => Step.Of<NurbsCurve>(whole => whole.Append(next))));
 }

@@ -203,7 +203,7 @@ public static class Toolbars {
             select unit).As().Map(unit);
 
     private static IO<Unit> Placed(Guid file, Seq<ToolbarGroupRow> rows) =>
-        Preferences.Setting(ViewCatalog.Settings.Child(nameof(Toolbars)), nameof(Placed), fallback: false) switch {
+        Preference.Setting(ViewCatalog.Settings.Child(nameof(Toolbars)), nameof(Placed), fallback: false) switch {
             var placed => placed.Read.Bind(held => unless(held,
                 from groups in Groups(file)
                 from applied in IO.lift(() => rows.Iter(row => groups.Find(shown => shown.Id == GroupId(file, row)).Iter(shown => shown.Visible = row.Visible)))
@@ -232,5 +232,5 @@ public static class Toolbars {
             .Map(static open => Conversions.Rows(toSeq(Range(0, open.GroupCount)).Map(open.GetGroup))));
 
     public static Preference<bool> Sidebar { get; } =
-        Preferences.Property(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
+        Preference.Property(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
 }
