@@ -770,7 +770,7 @@ package actor ApplicationSession {
         let touched: Set<Int> = Set(
             try rewalked.keys.map { (element: AXUIElement) throws(ApplicationFailure) -> Int? in
                 guard let rooted = table[element].flatMap({ id in owners[id] }).flatMap({ ref in root(of: locators[ref]) }) else {
-                    return try readAvailable(element)?.values[.topLevelUIElement]?.element
+                    return try readAvailable(element).flatMap { (read: Element) -> Int? in read.values[.window]?.element ?? read.values[.topLevelUIElement]?.element }
                 }
                 return rooted
             }.compactMap(\.self)
