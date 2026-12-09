@@ -79,6 +79,7 @@ const AutomationRpcs = RpcGroup.make(
         error: ApplicationFailure.Thrown,
     }),
     Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Result, error: ApplicationFailure.Thrown }),
+    Rpc.make('screen', { payload: Struct.pick(Capture.fields, ['longestSide']), success: Capture.Result, error: ApplicationFailure.Thrown }),
     Rpc.make('scale', {
         payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide },
         success: Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int }),

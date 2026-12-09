@@ -126,6 +126,25 @@ package struct Capture: Encodable, Sendable {
     package static func png(of image: CGImage) throws(ApplicationFailure) -> Data {
         try image.png()
     }
+
+    // --- [SCREEN]
+
+    package static func screen(longestSide: LongestSide?) async throws(ApplicationFailure) -> [Result<Self, ApplicationFailure>] {
+        if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "screenshot", reason: .privacy(missing)) }
+        let plans: [CapturePlan] = try await CapturePlan.displays()
+        let taken: [Int: Result<Self, ApplicationFailure>] = await withTaskGroup(of: (Int, Result<Self, ApplicationFailure>).self) { group in
+            for (index, plan) in plans.enumerated() {
+                group.addTask {
+                    let shot = await Result { () async throws(ApplicationFailure) -> Self in
+                        Self(image: try await plan.capture(longestSide: longestSide), frame: plan.frame, windows: plan.windows, backingStore: false, document: nil, recognized: nil)
+                    }
+                    return (index, shot)
+                }
+            }
+            return await group.reduce(into: [:]) { held, entry in held[entry.0] = entry.1 }
+        }
+        return plans.indices.compactMap { index in taken[index] }
+    }
 }
 
 struct CapturePlan: Sendable {
@@ -159,6 +178,30 @@ struct CapturePlan: Sendable {
     }
 
     // --- [CAPTURE]
+
+    static func shareable() async throws(ApplicationFailure) -> SCShareableContent {
+        let subject = "ScreenCaptureKit"
+        await NSApplication.loadApplication()
+        return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> SCShareableContent in
+            do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
+                throw ApplicationFailure(subject: subject, reason: .cancelled)
+            } catch {
+                throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+            }
+        }
+    }
+
+    static func displays() async throws(ApplicationFailure) -> [Self] {
+        let content: SCShareableContent = try await shareable()
+        return content.displays.map { display in
+            let shown: [SCWindow] = content.windows.filter { window in window.frame.intersects(display.frame) }
+            return Self(
+                content: .composite(SCContentFilter(display: display, excludingWindows: []), windows: shown, displays: [display]),
+                frame: display.frame,
+                subject: "display \(display.displayID)",
+            )
+        }
+    }
 
     private static func take(subject: String, _ work: @escaping @Sendable () async throws -> SCScreenshotOutput) async throws(ApplicationFailure) -> CGImage {
         try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
@@ -305,18 +348,6 @@ struct CapturePlan: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    nonisolated func shareable() async throws(ApplicationFailure) -> SCShareableContent {
-        let subject = "ScreenCaptureKit"
-        await NSApplication.loadApplication()
-        return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> SCShareableContent in
-            do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
-                throw ApplicationFailure(subject: subject, reason: .cancelled)
-            } catch {
-                throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
-            }
-        }
-    }
-
     nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
         if let missing = Permission.screenCapture.missing { throw ApplicationFailure(subject: "screenshot", reason: .privacy(missing)) }
         guard let plan = try await capturePlan(.element(ref: ref), showing: []).plans.first else { throw ApplicationFailure(subject: "window ref \(ref)", reason: .absent) }
@@ -362,7 +393,7 @@ extension ApplicationSession {
             if let existing = cachedContent {
                 content = existing
             } else {
-                content = try await shareable()
+                content = try await CapturePlan.shareable()
                 fetchedContent = content
             }
             return (content.windows.filter { window in window.owningApplication?.processID == process }, content.displays)

@@ -264,7 +264,7 @@ extension ApplicationSession {
             guard let application = windows.first?.owningApplication else { throw unshown }
             let bound: Duration = messagingTimeout * 2
             let (expired, cancelled) = (ApplicationFailure(subject: subject, reason: .unanswered), ApplicationFailure(subject: subject, reason: .cancelled))
-            let content: SCShareableContent = if let cached = resolved.content { cached } else { try await shareable() }
+            let content: SCShareableContent = if let cached = resolved.content { cached } else { try await CapturePlan.shareable() }
             let others: [SCRunningApplication] = content.applications.filter { running in running.processID != application.processID }
             let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
             let shown: CGRect = joint.frame.intersection(display.frame)

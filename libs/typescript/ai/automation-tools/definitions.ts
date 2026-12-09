@@ -102,7 +102,7 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
                 shown,
                 At,
                 Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(([x, y, wide, high]: readonly [number, number, number, number]) => x >= 0 && y >= 0 && wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' })),
-            ]).annotate({ description: `front when absent, ${EITHER.format(named)} by id, or rectangle [x, y, width, height] of window image pixels` }),
+            ]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${EITHER.format(named)} by id, or rectangle [x, y, width, height] of window image pixels` }),
         ),
         in: Schema.optionalKey(At.annotate({ description: 'Window of the rectangle, among several viewed' })),
         id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
@@ -165,7 +165,7 @@ const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or pixel rectangles as images or key frames; act points count pixels of the last whole window image',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
-        captures: Schema.Array(Capture.Result.mapFields(Struct.assign({ instance: Instance.fields.instance, frames: Schema.Array(ApplicationFailure.read(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
+        captures: Schema.Array(Capture.Result.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(ApplicationFailure.read(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
         elements: Element.pipe(Schema.Array, Schema.optionalKey),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(Frame.fields, ['width', 'height']) })),
         ...condition,

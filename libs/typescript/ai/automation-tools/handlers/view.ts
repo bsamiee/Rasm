@@ -139,10 +139,18 @@ const View = {
                 .some(({ element }) => element._tag === 'container' && element.window !== undefined && numbers.has(element.window) && isSparseContainer(element));
             return { ...still, text: (described && targeted.some(({ container }) => container === undefined)) || sparse } satisfies Capture['mode'];
         });
-        const captured = yield* Match.value(of).pipe(
+        const captured: Shown = yield* Match.value(of).pipe(
             Match.when(
                 Match.is('front', 'all'),
                 Effect.fnUntraced(function* (scope: 'front' | 'all') {
+                    const { held } = yield* Server.Handle.use((handle) => handle.get(Target));
+                    if (scope === 'all' && Option.isNone(held)) {
+                        const [server, side, { add }] = yield* Effect.all([AutomationClient, Side, ToolCall]);
+                        yield* Effect.when(new Cause.IllegalArgumentError('of:"all" without a target takes no duration or text'), Effect.succeed(duration !== undefined || text === true));
+                        const screen = yield* server.screen({ longestSide: Option.some(side) });
+                        yield* Effect.forEach(Array.getSuccesses(screen.frames), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
+                        return { captures: [{ frames: screen.frames.map(Result.map(Struct.omit(['png']))) }] } satisfies Shown;
+                    }
                     const { row, live } = yield* target;
                     const presented = windows(live.state).filter(Struct.get('presented'));
                     const numbers = scope === 'front' ? [...Option.toArray(front(live.state)), ...presented.filter(({ kind }) => kind === 'menu').map(Struct.get('number'))] : presented.map(Struct.get('number'));
@@ -208,7 +216,7 @@ const View = {
                 }),
             ),
         );
-        return { ...captured, ...(yield* Target.condition(captured.captures.map(Struct.get('instance')))) };
+        return { ...captured, ...(yield* Target.condition(captured.captures.flatMap(({ instance }) => (instance === undefined ? [] : [instance])))) };
     }, Effect.scoped),
     Side,
     FrameStore,

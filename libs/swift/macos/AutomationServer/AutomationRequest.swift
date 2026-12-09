@@ -96,6 +96,7 @@ enum AutomationRequest: Decodable, Sendable {
     case dictionary(url: URL)
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: Capture.Source, longestSide: Capture.LongestSide?, mode: Capture.Mode)
+    case screen(longestSide: Capture.LongestSide?)
     case scale(image: Data, longestSide: Capture.LongestSide)
     case diagnostics(application: Application?, folders: [LogLine.Folder], since: DiagnosticLookback?, limit: UInt, find: String?)
 }
@@ -274,6 +275,9 @@ extension AutomationRequest {
                 }
                 try recorded.value.get()
                 return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
+            case .screen(let longestSide):
+                try LoginSession.require("capture")
+                return try await .value(CaptureResult(frames: Capture.screen(longestSide: longestSide).map(EncodedResult.init), restored: nil))
             case .scale(let image, let longestSide):
                 let scaled = try Capture.scale(image, longestSide: longestSide)
                 return try .value(Scaled(png: Capture.png(of: scaled), width: scaled.width, height: scaled.height))
