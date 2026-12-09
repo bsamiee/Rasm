@@ -247,6 +247,34 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
     rasm_rhino_conduit_flags_extents = 1U << 1U,
 } rasm_rhino_conduit_flags;
 
+typedef enum rasm_rhino_display_pool : uint32_t {
+    rasm_rhino_display_pool_components,
+    rasm_rhino_display_pool_values,
+    rasm_rhino_display_pool_operations,
+    rasm_rhino_display_pool_scalars,
+    rasm_rhino_display_pool_pieces,
+    rasm_rhino_display_pool_formats,
+    rasm_rhino_display_pool_graduations,
+    rasm_rhino_display_pool_stops,
+    rasm_rhino_display_pool_gradients,
+    rasm_rhino_display_pool_styles,
+    rasm_rhino_display_pool_fonts,
+    rasm_rhino_display_pool_readout_runs,
+    rasm_rhino_display_pool_rails,
+    rasm_rhino_display_pool_motions,
+    rasm_rhino_display_pool_joins,
+    rasm_rhino_display_pool_drags,
+    rasm_rhino_display_pool_primitives,
+    rasm_rhino_display_pool_parts,
+    rasm_rhino_display_pool_cells,
+    rasm_rhino_display_pool_panels,
+    rasm_rhino_display_pool_keys,
+    rasm_rhino_display_pool_objects,
+    rasm_rhino_display_pool_texts,
+    rasm_rhino_display_pool_characters,
+    rasm_rhino_display_pool_geometries,
+} rasm_rhino_display_pool;
+
 typedef enum rasm_rhino_display_event_kind : uint32_t {
     rasm_rhino_display_event_kind_moved,
     rasm_rhino_display_event_kind_dropped,
@@ -654,57 +682,13 @@ typedef struct rasm_rhino_key_edit {
 
 // --- [LISTS]
 
+typedef struct rasm_rhino_span {
+    const void* _Nullable data;
+    size_t count;
+} rasm_rhino_span;
+
 typedef struct rasm_rhino_display_list {
-    const rasm_rhino_component* _Nullable components;
-    size_t component_count;
-    const double* _Nullable values;
-    size_t value_count;
-    const rasm_rhino_operation* _Nullable operations;
-    size_t operation_count;
-    const rasm_rhino_scalar* _Nullable scalars;
-    size_t scalar_count;
-    const rasm_rhino_piece* _Nullable pieces;
-    size_t piece_count;
-    const rasm_rhino_format* _Nullable formats;
-    size_t format_count;
-    const rasm_rhino_graduation* _Nullable graduations;
-    size_t graduation_count;
-    const rasm_rhino_stop* _Nullable stops;
-    size_t stop_count;
-    const rasm_rhino_gradient* _Nullable gradients;
-    size_t gradient_count;
-    const rasm_rhino_style* _Nullable styles;
-    size_t style_count;
-    const rasm_rhino_font* _Nullable fonts;
-    size_t font_count;
-    const rasm_rhino_readout_run* _Nullable readout_runs;
-    size_t readout_run_count;
-    const rasm_rhino_rail* _Nullable rails;
-    size_t rail_count;
-    const rasm_rhino_motion* _Nullable motions;
-    size_t motion_count;
-    const rasm_rhino_join* _Nullable joins;
-    size_t join_count;
-    const rasm_rhino_drag* _Nullable drags;
-    size_t drag_count;
-    const rasm_rhino_primitive* _Nullable primitives;
-    size_t primitive_count;
-    const rasm_rhino_part* _Nullable parts;
-    size_t part_count;
-    const rasm_rhino_cell* _Nullable cells;
-    size_t cell_count;
-    const rasm_rhino_panel* _Nullable panels;
-    size_t panel_count;
-    const rasm_rhino_key_edit* _Nullable keys;
-    size_t key_count;
-    const rasm_rhino_uuid* _Nullable objects;
-    size_t object_count;
-    const rasm_rhino_range* _Nullable texts;
-    size_t text_count;
-    const uint16_t* _Nullable characters;
-    size_t character_count;
-    const void* _Nullable const* _Nullable geometries;
-    size_t geometry_count;
+    rasm_rhino_span pools[rasm_rhino_display_pool_geometries + 1];
     double refresh;
     double scale;
     rasm_rhino_range singular;

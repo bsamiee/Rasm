@@ -632,7 +632,7 @@ public static unsafe class Hosts {
     // --- [DECLARATIONS]
 
     public static Seq<DeclaredProperty<T>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull {
-        using Pool<double> values = new();
+        using Pool<double> values = new(rasm_rhino_display_pool.values);
         Declarations<T> declarations = new(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length);
         _ = definition(declarations.State);
         return declarations.Properties;

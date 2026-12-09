@@ -17,6 +17,8 @@ namespace Rasm.Rhino.Widgets;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal abstract class Pool : IDisposable {
+    public abstract MemoryHandle Pinned(ref rasm_rhino_display_list list);
+
     public abstract void Clear();
 
     public abstract bool Same(Pool other);
@@ -27,7 +29,7 @@ internal abstract class Pool : IDisposable {
         MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
 }
 
-internal sealed class Pool<T> : Pool where T : unmanaged {
+internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unmanaged {
 
     // --- [ROWS]
 
@@ -70,6 +72,12 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
 
     // --- [LIFECYCLE]
 
+    public override unsafe MemoryHandle Pinned(ref rasm_rhino_display_list list) {
+        MemoryHandle pinned = _rows.WrittenMemory.Pin();
+        list.pools[(int)kind] = new rasm_rhino_span { data = pinned.Pointer, count = (nuint)_rows.WrittenCount };
+        return pinned;
+    }
+
     public override void Clear() => _rows.Clear();
 
     public override bool Same(Pool other) => other is Pool<T> held && MemoryMarshal.AsBytes(Rows).SequenceEqual(MemoryMarshal.AsBytes(held.Rows));
@@ -82,53 +90,53 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
 
     // --- [POOLS]
 
-    private readonly Pool<rasm_rhino_component> _components = new();
+    private readonly Pool<rasm_rhino_component> _components = new(rasm_rhino_display_pool.components);
 
-    public Pool<double> Values { get; } = new();
+    public Pool<double> Values { get; } = new(rasm_rhino_display_pool.values);
 
-    private readonly Pool<rasm_rhino_operation> _operations = new();
+    private readonly Pool<rasm_rhino_operation> _operations = new(rasm_rhino_display_pool.operations);
 
-    public Pool<rasm_rhino_scalar> Scalars { get; } = new();
+    public Pool<rasm_rhino_scalar> Scalars { get; } = new(rasm_rhino_display_pool.scalars);
 
-    private readonly Pool<rasm_rhino_piece> _pieces = new();
+    private readonly Pool<rasm_rhino_piece> _pieces = new(rasm_rhino_display_pool.pieces);
 
-    private readonly Pool<rasm_rhino_format> _formats = new();
+    private readonly Pool<rasm_rhino_format> _formats = new(rasm_rhino_display_pool.formats);
 
-    private readonly Pool<rasm_rhino_graduation> _graduations = new();
+    private readonly Pool<rasm_rhino_graduation> _graduations = new(rasm_rhino_display_pool.graduations);
 
-    public Pool<rasm_rhino_stop> Stops { get; } = new();
+    public Pool<rasm_rhino_stop> Stops { get; } = new(rasm_rhino_display_pool.stops);
 
-    private readonly Pool<rasm_rhino_gradient> _gradients = new();
+    private readonly Pool<rasm_rhino_gradient> _gradients = new(rasm_rhino_display_pool.gradients);
 
-    private readonly Pool<rasm_rhino_style> _styles = new();
+    private readonly Pool<rasm_rhino_style> _styles = new(rasm_rhino_display_pool.styles);
 
-    public Pool<rasm_rhino_font> Fonts { get; } = new();
+    public Pool<rasm_rhino_font> Fonts { get; } = new(rasm_rhino_display_pool.fonts);
 
-    private readonly Pool<rasm_rhino_readout_run> _readoutRuns = new();
+    private readonly Pool<rasm_rhino_readout_run> _readoutRuns = new(rasm_rhino_display_pool.readout_runs);
 
-    private readonly Pool<rasm_rhino_rail> _rails = new();
+    private readonly Pool<rasm_rhino_rail> _rails = new(rasm_rhino_display_pool.rails);
 
-    private readonly Pool<rasm_rhino_motion> _motions = new();
+    private readonly Pool<rasm_rhino_motion> _motions = new(rasm_rhino_display_pool.motions);
 
-    private readonly Pool<rasm_rhino_join> _joins = new();
+    private readonly Pool<rasm_rhino_join> _joins = new(rasm_rhino_display_pool.joins);
 
-    private readonly Pool<rasm_rhino_drag> _drags = new();
+    private readonly Pool<rasm_rhino_drag> _drags = new(rasm_rhino_display_pool.drags);
 
-    private readonly Pool<rasm_rhino_primitive> _primitives = new();
+    private readonly Pool<rasm_rhino_primitive> _primitives = new(rasm_rhino_display_pool.primitives);
 
-    private readonly Pool<rasm_rhino_part> _parts = new();
+    private readonly Pool<rasm_rhino_part> _parts = new(rasm_rhino_display_pool.parts);
 
-    private readonly Pool<rasm_rhino_cell> _cells = new();
+    private readonly Pool<rasm_rhino_cell> _cells = new(rasm_rhino_display_pool.cells);
 
-    private readonly Pool<rasm_rhino_panel> _panels = new();
+    private readonly Pool<rasm_rhino_panel> _panels = new(rasm_rhino_display_pool.panels);
 
-    private readonly Pool<rasm_rhino_key_edit> _keys = new();
+    private readonly Pool<rasm_rhino_key_edit> _keys = new(rasm_rhino_display_pool.keys);
 
-    private readonly Pool<Guid> _objects = new();
+    private readonly Pool<Guid> _objects = new(rasm_rhino_display_pool.objects);
 
-    private readonly Pool<rasm_rhino_range> _texts = new();
+    private readonly Pool<rasm_rhino_range> _texts = new(rasm_rhino_display_pool.texts);
 
-    private readonly Pool<char> _characters = new();
+    private readonly Pool<char> _characters = new(rasm_rhino_display_pool.characters);
 
     private Pool[] Shapes =>
         field ??= [_components, _operations, Scalars, _pieces, _formats, _graduations, Stops, _gradients, _styles, Fonts, _readoutRuns, _rails, _motions, _joins, _drags, _primitives, _parts, _cells, _panels, _keys, _objects, _texts, _characters];
@@ -749,88 +757,22 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
         using SpanOwner<nint> pointers = SpanOwner<nint>.Allocate(crossings.Count);
         for (int at = 0; at < crossings.Count; at++)
             pointers.Span[at] = at < kept.Count && crossings[at].Keeps(kept[at]) ? 0 : crossings[at].Pointer;
-        fixed (rasm_rhino_component* component = _components.Rows)
-        fixed (double* value = Values.Rows)
-        fixed (rasm_rhino_operation* operation = _operations.Rows)
-        fixed (rasm_rhino_scalar* scalar = Scalars.Rows)
-        fixed (rasm_rhino_piece* piece = _pieces.Rows)
-        fixed (rasm_rhino_format* format = _formats.Rows)
-        fixed (rasm_rhino_graduation* graduation = _graduations.Rows)
-        fixed (rasm_rhino_stop* stop = Stops.Rows)
-        fixed (rasm_rhino_gradient* gradient = _gradients.Rows)
-        fixed (rasm_rhino_style* style = _styles.Rows)
-        fixed (rasm_rhino_font* font = Fonts.Rows)
-        fixed (rasm_rhino_readout_run* readoutRun = _readoutRuns.Rows)
-        fixed (rasm_rhino_rail* rail = _rails.Rows)
-        fixed (rasm_rhino_motion* motion = _motions.Rows)
-        fixed (rasm_rhino_join* join = _joins.Rows)
-        fixed (rasm_rhino_drag* drag = _drags.Rows)
-        fixed (rasm_rhino_primitive* primitive = _primitives.Rows)
-        fixed (rasm_rhino_part* part = _parts.Rows)
-        fixed (rasm_rhino_cell* cell = _cells.Rows)
-        fixed (rasm_rhino_panel* panel = _panels.Rows)
-        fixed (rasm_rhino_key_edit* key = _keys.Rows)
-        fixed (Guid* id = _objects.Rows)
-        fixed (rasm_rhino_range* text = _texts.Rows)
-        fixed (char* character = _characters.Rows)
-        fixed (nint* geometry = pointers.Span) {
-            rasm_rhino_display_list rows = _header with {
-                components = component,
-                component_count = (nuint)_components.Rows.Length,
-                values = value,
-                value_count = (nuint)Values.Rows.Length,
-                operations = operation,
-                operation_count = (nuint)_operations.Rows.Length,
-                scalars = scalar,
-                scalar_count = (nuint)Scalars.Rows.Length,
-                pieces = piece,
-                piece_count = (nuint)_pieces.Rows.Length,
-                formats = format,
-                format_count = (nuint)_formats.Rows.Length,
-                graduations = graduation,
-                graduation_count = (nuint)_graduations.Rows.Length,
-                stops = stop,
-                stop_count = (nuint)Stops.Rows.Length,
-                gradients = gradient,
-                gradient_count = (nuint)_gradients.Rows.Length,
-                styles = style,
-                style_count = (nuint)_styles.Rows.Length,
-                fonts = font,
-                font_count = (nuint)Fonts.Rows.Length,
-                readout_runs = readoutRun,
-                readout_run_count = (nuint)_readoutRuns.Rows.Length,
-                rails = rail,
-                rail_count = (nuint)_rails.Rows.Length,
-                motions = motion,
-                motion_count = (nuint)_motions.Rows.Length,
-                joins = join,
-                join_count = (nuint)_joins.Rows.Length,
-                drags = drag,
-                drag_count = (nuint)_drags.Rows.Length,
-                primitives = primitive,
-                primitive_count = (nuint)_primitives.Rows.Length,
-                parts = part,
-                part_count = (nuint)_parts.Rows.Length,
-                cells = cell,
-                cell_count = (nuint)_cells.Rows.Length,
-                panels = panel,
-                panel_count = (nuint)_panels.Rows.Length,
-                keys = key,
-                key_count = (nuint)_keys.Rows.Length,
-                objects = id,
-                object_count = (nuint)_objects.Rows.Length,
-                texts = text,
-                text_count = (nuint)_texts.Rows.Length,
-                characters = (ushort*)character,
-                character_count = (nuint)_characters.Rows.Length,
-                geometries = (void**)geometry,
-                geometry_count = (nuint)_lowering.Crossings.Count,
-            };
-            rasm_rhino_status status = prior.IsSome
-                ? NativeMethods.rasm_rhino_display_list_define(session, *list, &rows)
-                : NativeMethods.rasm_rhino_display_list_add(session, &rows, callbacks, list);
-            GC.KeepAlive(_lowering.Crossings);
-            return status;
+        rasm_rhino_display_list rows = _header;
+        MemoryHandle[] pins = new MemoryHandle[All.Length];
+        try {
+            for (int at = 0; at < All.Length; at++)
+                pins[at] = All[at].Pinned(ref rows);
+            fixed (nint* geometry = pointers.Span) {
+                rows.pools[(int)rasm_rhino_display_pool.geometries] = new rasm_rhino_span { data = geometry, count = (nuint)crossings.Count };
+                rasm_rhino_status status = prior.IsSome
+                    ? NativeMethods.rasm_rhino_display_list_define(session, *list, &rows)
+                    : NativeMethods.rasm_rhino_display_list_add(session, &rows, callbacks, list);
+                GC.KeepAlive(_lowering.Crossings);
+                return status;
+            }
+        } finally {
+            foreach (MemoryHandle pin in pins)
+                pin.Dispose();
         }
     }
 
