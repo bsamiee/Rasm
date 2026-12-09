@@ -10,7 +10,8 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "*.dylib"
     ],
     "os": [
         "darwin"
