@@ -260,8 +260,7 @@ public:
                 if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
                     return nullptr;
                 }
-                const ON_UUID source = this->ModelObjectId();
-                static_cast<Defined_object&>(*copied).pending_drop_ = Pending_drop{.source = source, .held = std::move(held)};
+                static_cast<Defined_object&>(*copied).pending_drop_ = Pending_drop{.source = this->ModelObjectId(), .held = std::move(held)};
                 return std::unique_ptr<CRhinoObject>{static_cast<Defined_object*>(copied.release())};
             },
             display::Clock::now());
