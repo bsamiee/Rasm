@@ -78,9 +78,9 @@ steps {
     glob = "**/.clang-tidy"
     workspace_indicator = ".clang-tidy"
     check = new CommandSpec {
-      command = new Command {
-        argv = List("clang-tidy", "--verify-config", "--config-file={{workspace_indicator}}")
-      }
+      // `--verify-config` parses no `CustomChecks` query, so a run over an empty unit parses each one
+      command =
+        #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
       effect = "read"
     }
   }
