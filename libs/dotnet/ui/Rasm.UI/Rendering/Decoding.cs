@@ -146,8 +146,8 @@ internal sealed class Decoding {
     }
 
     private static readonly Seq<(string Keyword, Token Token)> s_systemColors = [
-        ("Canvas", Token.Canvas), ("Window", Token.Canvas), ("CanvasText", Token.CanvasText), ("WindowText", Token.CanvasText), ("GrayText", Token.s_grayText),
-        ("AccentColor", Token.AccentColor), ("LinkText", Token.AccentColor), ("AccentColorText", Token.AccentColorText),
+        ("Canvas", Token.Canvas), ("Window", Token.Canvas), ("CanvasText", Token.CanvasText), ("WindowText", Token.CanvasText), ("GrayText", Token.GrayText),
+        ("AccentColor", Token.AccentColor), ("LinkText", Token.LinkText), ("AccentColorText", Token.AccentColorText),
         ("Highlight", Token.Highlight), ("SelectedItem", Token.Highlight), ("HighlightText", Token.HighlightText), ("SelectedItemText", Token.HighlightText),
         ("ButtonFace", Token.ButtonFace), ("ButtonText", Token.ButtonText), ("ButtonBorder", Token.ButtonBorder), ("Field", Token.Field), ("FieldText", Token.FieldText)];
 

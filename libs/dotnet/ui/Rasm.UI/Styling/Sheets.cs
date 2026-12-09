@@ -285,7 +285,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(StyleState.Warning), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = new TextFace { Italic = true } }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
-        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Face = s_semiBold.Combine(TextFace.Tabular), Metrics = HashMap((Metric.FontSize, 2.15f)), States = s_signaled }),
         (StyleRole.ListRow, new ViewStyle {
             Strokes = s_strokeless,

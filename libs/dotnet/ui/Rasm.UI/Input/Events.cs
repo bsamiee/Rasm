@@ -17,25 +17,20 @@ public sealed record KeyModifiers(bool Primary, bool Alternate, bool Shift) {
 }
 
 public sealed record Shortcut(ConsoleKey Key, KeyModifiers Modifiers) {
+    private static readonly HashMap<ConsoleKey, (string Symbol, string Name)> s_named = HashMap(
+        (ConsoleKey.Escape, ("⎋", "Esc")), (ConsoleKey.Tab, ("⇥", "Tab")), (ConsoleKey.Enter, ("↩", "Enter")), (ConsoleKey.Spacebar, ("Space", "Spacebar")),
+        (ConsoleKey.Backspace, ("⌫", "Backspace")), (ConsoleKey.Delete, ("⌦", "Del")), (ConsoleKey.Insert, ("⎀", "Insert")), (ConsoleKey.Home, ("↖", "Home")), (ConsoleKey.End, ("↘", "End")),
+        (ConsoleKey.PageUp, ("⇞", "Page up")), (ConsoleKey.PageDown, ("⇟", "Page down")), (ConsoleKey.LeftArrow, ("←", "Left arrow")), (ConsoleKey.RightArrow, ("→", "Right arrow")),
+        (ConsoleKey.UpArrow, ("↑", "Up arrow")), (ConsoleKey.DownArrow, ("↓", "Down arrow")), (ConsoleKey.OemComma, (",", "Comma")), (ConsoleKey.OemPeriod, (".", "Period")),
+        (ConsoleKey.OemMinus, ("-", "Minus sign")), (ConsoleKey.OemPlus, ("=", "=")), (ConsoleKey.Oem1, (";", ";")), (ConsoleKey.Oem2, ("/", "/")), (ConsoleKey.Oem3, ("`", "`")),
+        (ConsoleKey.Oem4, ("[", "[")), (ConsoleKey.Oem5, ("\\", "\\")), (ConsoleKey.Oem6, ("]", "]")), (ConsoleKey.Oem7, ("'", "'")));
+
     internal string Spelled =>
-        (OperatingSystem.IsMacOS()
-            ? (Modifiers.Alternate ? "⌥" : "") + (Modifiers.Shift ? "⇧" : "") + (Modifiers.Primary ? "⌘" : "")
-            : (Modifiers.Primary ? "Ctrl+" : "") + (Modifiers.Alternate ? "Alt+" : "") + (Modifiers.Shift ? "Shift+" : ""))
-        + Key switch {
-            >= ConsoleKey.D0 and <= ConsoleKey.Z => char.ToString((char)Key),
-            ConsoleKey.OemMinus => "-",
-            ConsoleKey.OemPlus => "=",
-            ConsoleKey.OemComma => ",",
-            ConsoleKey.OemPeriod => ".",
-            ConsoleKey.Oem1 => ";",
-            ConsoleKey.Oem2 => "/",
-            ConsoleKey.Oem3 => "`",
-            ConsoleKey.Oem4 => "[",
-            ConsoleKey.Oem5 => "\\",
-            ConsoleKey.Oem6 => "]",
-            ConsoleKey.Oem7 => "'",
-            _ => Key.ToString(),
-        };
+        s_named.Find(Key).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name)
+            .IfNone(() => Key is >= ConsoleKey.D0 and <= ConsoleKey.Z ? char.ToString((char)Key) : Key.ToString()) switch {
+                var key when OperatingSystem.IsMacOS() => (Modifiers.Alternate ? "⌥" : "") + (Modifiers.Shift ? "⇧" : "") + (Modifiers.Primary ? "⌘" : "") + key,
+                var key => string.Join('+', Seq((On: Modifiers.Primary, Name: "Ctrl"), (On: Modifiers.Alternate, Name: "Alt"), (On: Modifiers.Shift, Name: "Shift")).Filter(static held => held.On).Map(static held => held.Name).Add(key)),
+            };
 }
 
 [SmartEnum]

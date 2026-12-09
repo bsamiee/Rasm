@@ -14,8 +14,10 @@ namespace Rasm.UI.Styling;
 public sealed record Token(StyleRole Role, Channel Channel) {
     public static readonly Token Canvas = new(StyleRole.Window, Channel.Fill);
     public static readonly Token CanvasText = new(StyleRole.Window, Channel.Text);
+    public static readonly Token GrayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
     public static readonly Token AccentColor = new(StyleRole.Accent, Channel.Fill);
     public static readonly Token AccentColorText = new(StyleRole.Accent, Channel.Text);
+    public static readonly Token LinkText = new(StyleRole.Link, Channel.Text);
     public static readonly Token Highlight = new(StyleRole.Selection, Channel.Fill);
     public static readonly Token HighlightText = new(StyleRole.Selection, Channel.Text);
     public static readonly Token ButtonFace = new(StyleRole.Button, Channel.Fill);
@@ -23,7 +25,6 @@ public sealed record Token(StyleRole Role, Channel Channel) {
     public static readonly Token ButtonBorder = new(StyleRole.Button, Channel.Stroke);
     public static readonly Token Field = new(StyleRole.Field, Channel.Fill);
     public static readonly Token FieldText = new(StyleRole.Field, Channel.Text);
-    internal static readonly Token s_grayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
 
     public Option<StyleState> State { get; init; }
     public Option<Interaction> Interaction { get; init; }
@@ -120,13 +121,13 @@ public sealed partial class Theme {
         (Tone.Border, Rows(Channel.Fill, [StyleRole.Switch, StyleRole.Scrollbar]) + Rows(Channel.Stroke, [StyleRole.Toggle, StyleRole.Track])),
         (Tone.Secondary, Rows(Channel.Text, [StyleRole.Gutter, StyleRole.Tab]) + Rows(Channel.Fill, [StyleRole.Scrollbar], interactions: [Interaction.Hover])),
         (Tone.Text, [Token.CanvasText, Token.FieldText, Token.ButtonText, Token.HighlightText, .. Rows(Channel.Text, [StyleRole.Panel]), .. Rows(Channel.Text, [StyleRole.Tab], [StyleState.Selected])]),
-        (Tone.Solid, Token.AccentColor.Cons(Rows(Channel.Fill, [StyleRole.Indicator]) + Rows(Channel.Stroke, [StyleRole.FocusRing]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Default])
-            + Rows(Channel.Fill, [StyleRole.Toggle, StyleRole.Switch], [StyleState.Selected]) + Rows(Channel.Fill, [StyleRole.Toggle], [StyleState.Mixed]))),
+        (Tone.Solid, Seq(Token.AccentColor, Token.LinkText) + Rows(Channel.Fill, [StyleRole.Indicator]) + Rows(Channel.Stroke, [StyleRole.FocusRing]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Default])
+            + Rows(Channel.Fill, [StyleRole.Toggle, StyleRole.Switch], [StyleState.Selected]) + Rows(Channel.Fill, [StyleRole.Toggle], [StyleState.Mixed])),
         (Tone.SolidHover, Rows(Channel.Fill, [StyleRole.Button], [StyleState.Default], [Interaction.Hover, Interaction.Pressed]) + Rows(Channel.Fill, [StyleRole.Accent], interactions: [Interaction.Hover])),
         (Tone.Tint, Token.Highlight.Cons(Rows(Channel.Fill, [StyleRole.Chip, StyleRole.ListRow, StyleRole.Cell], [StyleState.Selected])) + Rows(Channel.Fill, [StyleRole.ListRow], [StyleState.Selected], [Interaction.Hover])),
         (Tone.OnSolid, Token.AccentColorText.Cons(Rows(Channel.Text, [StyleRole.Button], [StyleState.Default]) + Rows(Channel.Text, [StyleRole.Toggle], [StyleState.Selected, StyleState.Mixed]))),
         (Tone.Clear, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.ListRow, StyleRole.Cell, StyleRole.Lane, StyleRole.Line]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Borderless])),
-        (Tone.Muted, [Token.s_grayText]),
+        (Tone.Muted, [Token.GrayText]),
         (Tone.Success, Rows(Channel.Text, [StyleRole.Window], [StyleState.Success])),
         (Tone.Warning, Rows(Channel.Text, [StyleRole.Window], [StyleState.Warning])),
         (Tone.Faulted, Rows(Channel.Text, [StyleRole.Window], [StyleState.Faulted])))
@@ -180,7 +181,7 @@ public sealed partial class Theme {
     internal float DisabledOpacity(SKColorSpace target) {
         Vector3 text = Offset(Chrome[Token.CanvasText], Chrome[Token.Canvas], target);
         float span = Vector3.Dot(text, text);
-        return span > 0f ? float.Clamp(Vector3.Dot(text, Offset(Chrome[Token.s_grayText], Chrome[Token.Canvas], target)) / span, 0f, 1f) : 1f;
+        return span > 0f ? float.Clamp(Vector3.Dot(text, Offset(Chrome[Token.GrayText], Chrome[Token.Canvas], target)) / span, 0f, 1f) : 1f;
     }
 
     private static Vector3 Offset(SKColorF color, SKColorF background, SKColorSpace target) => (Channels(color, target) - Channels(background, target)) * color.Alpha;

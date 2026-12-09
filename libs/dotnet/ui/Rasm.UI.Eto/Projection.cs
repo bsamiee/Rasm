@@ -18,8 +18,8 @@ internal static class Projection {
         Font font = SystemFonts.Default();
         return Styling.Theme.Validated(new Seeds(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)),
             new TextFace { Family = font.FamilyName }, font.Size, toHashMap(Seq<(Token Token, Color Color)>(
-                (Token.Canvas, SystemColors.WindowBackground), (Token.CanvasText, SystemColors.ControlText),
-                (Token.AccentColor, SystemColors.Highlight), (Token.AccentColorText, SystemColors.HighlightText),
+                (Token.Canvas, SystemColors.WindowBackground), (Token.CanvasText, SystemColors.ControlText), (Token.GrayText, SystemColors.DisabledText),
+                (Token.AccentColor, SystemColors.Highlight), (Token.AccentColorText, SystemColors.HighlightText), (Token.LinkText, SystemColors.LinkText),
                 (Token.Highlight, SystemColors.Selection), (Token.HighlightText, SystemColors.SelectionText),
                 (Token.ButtonFace, SystemColors.Control), (Token.ButtonText, SystemColors.ControlText),
                 (Token.Field, SystemColors.ControlBackground), (Token.FieldText, SystemColors.ControlText))
