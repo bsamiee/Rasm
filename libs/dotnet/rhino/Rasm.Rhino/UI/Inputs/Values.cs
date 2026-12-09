@@ -51,7 +51,7 @@ public sealed record ValueRow<TControl, T>(Func<TControl> Make, Func<TControl, R
             from reshaped in row.Shaped(control, value, scope)
             from written in show(value)
             select unit
-        from changes in first.Changes.TraverseM(change => change.Attach(_ => shown.OnUiThread())).As()
+        from changes in Subscriptions.Merged(first.Changes).Attach(_ => shown.OnUiThread())
         select new RowCells(control, shown) { Menu = first.Menu(latest) };
 }
 

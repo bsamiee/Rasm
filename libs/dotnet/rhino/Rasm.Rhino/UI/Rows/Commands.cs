@@ -87,7 +87,7 @@ internal sealed record CommandHost(RowScope Scope) {
     private IO<Unit> Refreshed(IO<Unit> refresh, Seq<RowRule> rules) =>
         from shown in refresh
         from heard in Refreshes.Listen(_ => refresh)
-        from watched in rules.Bind(rule => rule.Changes(Scope)).TraverseM(change => change.Attach(_ => refresh.OnUiThread())).As()
+        from watched in Subscriptions.Merged(rules.Bind(rule => rule.Changes(Scope))).Attach(_ => refresh.OnUiThread())
         select unit;
 
     // --- [PRESSES]

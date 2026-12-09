@@ -459,12 +459,12 @@ public static class Subscriptions {
                 | @catch(
                     static error => error.HasException<ArgumentException>() || error.HasException<FileNotFoundException>(),
                     error => IO.fail<FileSystemWatcher>(Fault.Of(RhinoReason.Missing, directory.FullName, inner: error)))
-            from changed in Seq(
+            from changed in Merged(
                     On<FileSystemEventHandler, FileSystemEventArgs>(h => watcher.Changed += h, h => watcher.Changed -= h, static handler => handler.Invoke),
                     On<FileSystemEventHandler, FileSystemEventArgs>(h => watcher.Created += h, h => watcher.Created -= h, static handler => handler.Invoke),
                     On<FileSystemEventHandler, FileSystemEventArgs>(h => watcher.Deleted += h, h => watcher.Deleted -= h, static handler => handler.Invoke),
                     On<RenamedEventHandler, FileSystemEventArgs>(h => watcher.Renamed += h, h => watcher.Renamed -= h, static handler => handler.Invoke))
-                .TraverseM(row => row.Attach(args => deliver(args))).As()
+                .Attach(args => deliver(args))
             from failed in On<ErrorEventHandler, ErrorEventArgs>(h => watcher.Error += h, h => watcher.Error -= h, static handler => handler.Invoke)
                 .Attach(args => deliver(args))
             from enabled in IO.lift(() => {

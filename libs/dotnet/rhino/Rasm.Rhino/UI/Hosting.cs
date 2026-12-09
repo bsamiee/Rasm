@@ -106,7 +106,7 @@ internal sealed class ViewBody {
 
     private IO<Unit> Listening =>
         from heard in Scope.Listen(_ => Evaluated)
-        from changed in (_row.Visible.ToSeq() + _row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope)).TraverseM(change => change.Attach(_ => Evaluated)).As()
+        from changed in Subscriptions.Merged((_row.Visible.ToSeq() + _row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope))).Attach(_ => Evaluated)
         from extra in _listening.Traverse(listen => listen(this)).As()
         from reread in Reread
         select unit;

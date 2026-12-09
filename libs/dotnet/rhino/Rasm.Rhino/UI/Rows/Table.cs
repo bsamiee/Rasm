@@ -28,7 +28,7 @@ internal sealed class RowTable {
         let shown = rows.Read(scope).Bind(made.Show)
         from post in Mailboxes.Idle<Unit, Unit>(_ => shown)
         from signals in rows.Signals(scope)
-        from attached in signals.TraverseM(signal => signal.Attach(raised => post(raised, raised))).As()
+        from attached in Subscriptions.Merged(signals).Attach(raised => post(raised, raised))
         from heard in scope.Listen(_ => post(unit, unit))
         from first in shown
         select made;
@@ -88,7 +88,7 @@ internal sealed class RowTable {
     private IO<Unit> Watching(Seq<Row> rows) =>
         from cleared in Products.Clear(_watched)
         let changes = rows.Bind(static row => row.Visible.ToSeq() + row.Enabled.ToSeq()).Bind(rule => rule.Changes(_scope))
-        from attached in unless(changes.IsEmpty, Products.Replace(_watched, changes.TraverseM(change => change.Attach(raised => _post(this, raised))).As().Map(unit))).As()
+        from attached in unless(changes.IsEmpty, Products.Replace(_watched, Subscriptions.Merged(changes).Attach(raised => _post(this, raised)))).As()
         select unit;
 
     private IO<Unit> Released =>

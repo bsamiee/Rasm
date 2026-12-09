@@ -53,7 +53,7 @@ public static class DisplayModes {
         from opened in when(!spec.Successors.IsEmpty, Subscriptions.Watched<DocumentOpenEventArgs>(static (watcher, h) => watcher.EndOpenDocument += h).Documents()
             .Attach(args => IO.lift(() => Conversions.Required(args.Document)).Bind(doc =>
                 Reassigned(doc, toHashMap(spec.Successors.AsIterable().Map(static pair => (Uuid.NewNameBased(Session.PlugIn.Id, pair.Key), Id(Session.PlugIn.Id, pair.Value)))))))).As()
-        from refreshed in spec.Refreshed.TraverseM(signal => signal.Attach(_ => Reconcile(spec).Map(unit))).As()
+        from refreshed in Subscriptions.Merged(spec.Refreshed).Attach(_ => Reconcile(spec).Map(unit))
         select unit;
 
     // --- [RECONCILIATION]
