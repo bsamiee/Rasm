@@ -20,7 +20,8 @@ internal sealed class Desktop : IDisposable {
     private const string Profile = """
         (version 1)
         (allow default)
-        (deny file-write* (subpath (param "preferences")) (subpath (param "mcneel")))
+        (deny file-write* (subpath (param "owner")))
+        (allow file-write* (subpath (param "scratch")))
         (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
         (deny process-exec (literal "/usr/bin/osascript"))
         """;
@@ -280,12 +281,12 @@ internal sealed class Desktop : IDisposable {
     // --- [PROCESSES]
 
     private static ProcessStartInfo Isolated(string executable, string[] arguments, string home) {
-        string ownerData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string ownerPreferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Preferences");
         ProcessStartInfo start = StartInfo("/usr/bin/sandbox-exec", [
-            "-p", Profile, "-D", $"preferences={ownerPreferences}", "-D", $"mcneel={Path.Combine(ownerData, "McNeel")}",
+            "-p", Profile, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={Parent(home)}",
             executable, .. arguments,
         ], home);
+        foreach (string variable in start.Environment.Keys.Where(static name => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal)).ToArray())
+            start.Environment.Remove(variable);
         start.Environment["HOME"] = home;
         start.Environment["CFFIXED_USER_HOME"] = home;
         return start;
