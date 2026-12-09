@@ -7,11 +7,12 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino.Tests.Grasshopper.Components;
+using Rasm.Grasshopper.Tests.Components;
+using Rasm.Rhino;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Grasshopper.Doc;
+namespace Rasm.Grasshopper.Tests.Doc;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

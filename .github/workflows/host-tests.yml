@@ -52,7 +52,7 @@ jobs:
             contents: read
         env:
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
-            PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
+            PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests,Rasm.Rhino.Modeling.Tests,Rasm.Grasshopper.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Rasm.Rhino.Modeling.Tests,Rasm.Grasshopper.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
             CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', '') }}
         steps:
             - &checkout

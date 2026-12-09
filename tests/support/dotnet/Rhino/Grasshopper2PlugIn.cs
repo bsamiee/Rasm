@@ -1,9 +1,10 @@
 using Grasshopper2.Framework;
+using Rasm.Rhino;
 using Rasm.Rhino.PlugIns;
 using Rhino.PlugIns;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Host;
+namespace Rasm.Testing.Rhino;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

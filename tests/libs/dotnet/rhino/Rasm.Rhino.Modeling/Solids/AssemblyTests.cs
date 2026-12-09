@@ -1,7 +1,7 @@
 using Rasm.Rhino.Modeling.Solids;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Modeling.Solids;
+namespace Rasm.Rhino.Modeling.Tests.Solids;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

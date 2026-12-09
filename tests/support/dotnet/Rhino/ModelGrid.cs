@@ -2,7 +2,7 @@ using CsCheck;
 using Rasm.Rhino.Document.Units;
 using Rhino;
 
-namespace Rasm.Rhino.Tests.Host;
+namespace Rasm.Testing.Rhino;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

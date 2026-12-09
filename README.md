@@ -169,10 +169,12 @@ Suites mirror source paths under `tests/`, leaving out nested tool roots that st
 |  [01]   | Blender extension                 | `nx run rasm-extension-tests:test-host`       |
 |  [02]   | Blender extension UI              | `nx run rasm-extension-tests:test-host -c ui` |
 |  [03]   | Blender Darkroom queue            | `nx run rasm-darkroom-tests:test-host`        |
-|  [04]   | RhinoCommon and Grasshopper 2     | `nx run Rasm.Rhino.Tests:test-host`           |
-|  [05]   | Arches in Rhino                   | `nx run Arches.Tests:test-host`               |
-|  [06]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Tests:test-host`             |
-|  [07]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host`           |
+|  [04]   | RhinoCommon                       | `nx run Rasm.Rhino.Tests:test-host`           |
+|  [05]   | Rasm.Rhino.Modeling               | `nx run Rasm.Rhino.Modeling.Tests:test-host`  |
+|  [06]   | Grasshopper 2                     | `nx run Rasm.Grasshopper.Tests:test-host`     |
+|  [07]   | Arches in Rhino                   | `nx run Arches.Tests:test-host`               |
+|  [08]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Tests:test-host`             |
+|  [09]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host`           |
 
 Host prerequisites:
 - Blender suites run built ZIPs inside the pinned `http:blender` binary from `.config/mise.lock`

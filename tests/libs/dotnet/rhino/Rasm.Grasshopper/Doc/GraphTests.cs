@@ -6,7 +6,7 @@ using Rasm.Grasshopper.Doc;
 using Rasm.Rhino.Blocks;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Grasshopper.Doc;
+namespace Rasm.Grasshopper.Tests.Doc;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

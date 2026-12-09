@@ -10,10 +10,11 @@ using Grasshopper2.UI;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Doc;
+using Rasm.Rhino;
 using Rhino;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Grasshopper.Components;
+namespace Rasm.Grasshopper.Tests.Components;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

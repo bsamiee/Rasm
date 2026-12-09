@@ -57,6 +57,7 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(TargetFramework)' != ''">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoHost.cs" Link="Host/RhinoHost.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Expect.cs" Link="Host/Expect.cs" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))" Condition="'$(RhinoApplication)' != ''" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
@@ -67,6 +68,15 @@
 
     <ItemGroup Label="Rhino Plug-In Tests" Condition="'$(TargetFramework)' != '' and @(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">
         <Compile Include="$(MSBuildThisFileDirectory)PlugInIconTests.cs" Link="PlugInIconTests.cs" />
+    </ItemGroup>
+
+    <ItemGroup Label="Property Tests" Condition="'$(TargetFramework)' != '' and @(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))">
+        <Compile Include="$(MSBuildThisFileDirectory)ModelGrid.cs" Link="Host/ModelGrid.cs" />
+        <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" /> <!-- RhinoCommon and documents are single-threaded, so samples run on one thread -->
+    </ItemGroup>
+
+    <ItemGroup Label="Grasshopper 2 Tests" Condition="'$(TargetFramework)' != '' and @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))">
+        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetFramework)' != '' and '$(_RhinoBoot)' == ''">

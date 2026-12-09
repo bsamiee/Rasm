@@ -1,6 +1,6 @@
 using Xunit.Sdk;
 
-namespace Rasm.Rhino.Tests.Host;
+namespace Rasm.Testing.Rhino;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

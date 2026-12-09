@@ -55,7 +55,15 @@
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Tests.csproj">
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Interface" />
+        </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.Tests.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Interface" />
+        </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>

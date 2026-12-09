@@ -1,9 +1,8 @@
 using CsCheck;
-using Rasm.Rhino.Modeling;
 using Rhino;
 using Xunit;
 
-namespace Rasm.Rhino.Tests.Modeling;
+namespace Rasm.Rhino.Modeling.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
