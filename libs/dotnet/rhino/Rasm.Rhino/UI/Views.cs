@@ -114,11 +114,22 @@ public abstract partial record View {
         public bool NavigationBold { get; init; }
         public Option<Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
+
+        public static Page Preferences(Type key, string caption, PageDialog dialog, params Seq<Row> rows) =>
+            new() { Identity = key, Caption = caption, Kind = dialog, Commit = new CommitMode.Immediate(), Children = [ControlRows.Fixed(rows)] };
     }
 
     public sealed record PropertiesPage : View {
         public required PageSubject Subject { get; init; }
         public Option<int> Index { get; init; }
+
+        public static PropertiesPage Of<TObject>(Type key, string caption, ObjectType supported, Func<Seq<TObject>, Seq<Row>> rows) where TObject : RhinoObject =>
+            new() {
+                Identity = key,
+                Caption = caption,
+                Subject = new PageSubject.Objects { SupportedTypes = supported },
+                Children = [new ControlRows(scope => scope.Mode.Map(mode => rows(Optional(mode as CommitMode.Targets).ToSeq().Bind(static targets => toSeq(targets.Page.GetSelectedObjects<TObject>())).Strict())))],
+            };
     }
 
     public sealed record Tab : View {
