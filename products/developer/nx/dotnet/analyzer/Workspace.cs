@@ -115,11 +115,16 @@ internal static partial class Workspace {
     [GeneratedRegex("""--file-name[=:\s]\s*"?(?<name>[^\s"]+)"?""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex FileName { get; }
 
+    [GeneratedRegex("""\$\(\s*MSBuildThisFile\w*\s*\)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ThisFile { get; }
+
     public static Report Analyze(string root, Seq<string> files) {
         Probing probing = new();
         Reads reads = new();
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared, probing);
         using ProjectCollection collection = new(globalProperties: null, loggers: [reads], ToolsetDefinitionLocations.Default);
+        using ProjectCollection definitions = new(globalProperties: null, loggers: null, ToolsetDefinitionLocations.Default);
+        Func<string, ProjectInstance> definition = memoUnsafe((string file) => ProjectInstance.FromProjectRootElement(ProjectRootElement.Create(file, definitions), new ProjectOptions { ProjectCollection = definitions }));
         Seq<string> projects = files.Filter(static file => s_projects.Contains(Path.GetExtension(file)));
         Seq<string> solutions = files.Filter(static file => s_solutions.Contains(Path.GetExtension(file)));
         Seq<string> folders = (projects + solutions).Choose(file => Optional(Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, file))))).Distinct();
@@ -128,7 +133,7 @@ internal static partial class Workspace {
         FrozenDictionary<string, Fin<Location>> located = folders.AsEnumerable().ToFrozenDictionary(
             static folder => folder,
             folder => Try.lift(() => Walk(root, folder, listed, Settings.LoadDefaultSettings(folder, configFileName: null, new XPlatMachineWideSetting(), loading))).Run());
-        Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Result)> read = toSeq(projects.AsParallel().AsOrdered().Select(file => (file, Try.lift(() => Evaluate(root, file, located, probing, context, collection)).Run()))).Strict();
+        Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Result)> read = toSeq(projects.AsParallel().AsOrdered().Select(file => (file, Try.lift(() => Evaluate(root, file, located, probing, context, collection, definition)).Run()))).Strict();
         Seq<string> owned = read.Bind(static held => held.Result.Match(Succ: static evaluated => evaluated.Owned, Fail: static _ => Seq<string>()));
         Seq<(string File, Fin<Solution> Result)> listedSolutions = solutions
             .Map(file => (File: file, Result: ReadSolution(root, file, located, probing, context, collection))).Strict();
@@ -213,7 +218,7 @@ internal static partial class Workspace {
         return toSeq(ProjectInstance.FromProjectRootElement(wrapper, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition }).ImportPaths).Strict();
     }
 
-    private static Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Evaluate(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection) {
+    private static Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Evaluate(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection, Func<string, ProjectInstance> definition) {
         string path = Path.GetFullPath(Path.Combine(root, file));
         if (Path.GetDirectoryName(path) is not { } folder) return Error.New($"{path} names no folder");
         ProjectInstance outer = Load(path, Defaults, context, collection);
@@ -315,7 +320,7 @@ internal static partial class Workspace {
                 [.. Held(imports
                         .Append(content)
                         .Append(Items(Seq("Compile", "AdditionalFiles", "PotentialEditorConfigFiles", "GlobalAnalyzerConfigFiles", "UpToDateCheckInput")))
-                        .Append(from instance in instances from target in toSeq(instance.Targets.Values) from input in toSeq(instance.ExpandString(target.Inputs).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) select Path.GetFullPath(Path.Combine(instance.Directory, input))))
+                        .Append(from instance in instances from target in toSeq(instance.Targets.Values) from input in toSeq(instance.ExpandString(ThisFile.Replace(target.Inputs, reference => ProjectCollection.Escape(definition(target.FullPath).ExpandString(reference.Value)))).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) select Path.GetFullPath(Path.Combine(instance.Directory, input))))
                     .Append(held.Loaded)
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
