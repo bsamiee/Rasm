@@ -131,8 +131,8 @@ public static class Gizmos {
         (Most: radius.Measure.Components[0].Range.High,
          Grip: Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") }) switch {
              var (most, grip) =>
-                 new Part(new Primitive.Ruler(new Rail(new ArcCurve(new Circle(plane, most)), 0d, Math.Tau), Graduations.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
-                 + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduations.Linear(units, most))) {
+                 new Part(new Primitive.Ruler(new Rail(new ArcCurve(new Circle(plane, most)), 0d, Math.Tau), Graduation.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
+                 + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduation.Linear(units, most))) {
                      Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(Handles.Engaged(grip)),
                  }
                  + new Part(new Primitive.Sector(plane, 0d, radius, 0d, angle)) { Role = WidgetRole.Sweep }
@@ -146,9 +146,9 @@ public static class Gizmos {
              var (ring, arc, facing) => new Motion.Along(altitude, arc) switch {
                  var rising => Handles.Grip(rising) with { Motions = [facing, rising] } switch {
                      var sun =>
-                         new Part(new Primitive.Ruler(ring, Graduations.Compass(DisplayOf(azimuth)))) { Role = WidgetRole.Tick }
+                         new Part(new Primitive.Ruler(ring, Graduation.Compass(DisplayOf(azimuth)))) { Role = WidgetRole.Tick }
                          + Handles.Ring(new Motion.Along(azimuth, ring))
-                         + new Part(new Primitive.Ruler(arc, Graduations.Angular(DisplayOf(altitude)))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun) }
+                         + new Part(new Primitive.Ruler(arc, Graduation.Angular(DisplayOf(altitude)))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun) }
                          + Handles.Ring(sun)
                          + new Part(new Primitive.Path(ground.Origin, Place.Of(sun)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide },
                  },
@@ -193,7 +193,7 @@ public static class Gizmos {
                 new Part(new Primitive.Path(Place.On(plane, -half, -half), Place.On(plane, half, -half), Place.On(plane, half, half), Place.On(plane, -half, half)) { Closed = true }) {
                     Role = WidgetRole.Sweep, Motions = [push],
                 }
-                + new Part(new Primitive.Ruler(new Rail(new LineCurve(plane.PointAt(half, half, extent.T0), plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Graduations.Linear(units, extent.Length)) {
+                + new Part(new Primitive.Ruler(new Rail(new LineCurve(plane.PointAt(half, half, extent.T0), plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Graduation.Linear(units, extent.Length)) {
                     Drawn = Some<(Scalar, Scalar)>((extent.T0, depth)),
                 }) { Role = WidgetRole.Tick }
                 + Handles.Ring(Handles.Grip(new Drag(push) { Limits = [(extent.T0, extent.T1)] }) with {
@@ -245,7 +245,7 @@ public static class Gizmos {
                 }) with { Style = Handles.Diamond },
             }) switch {
                 var marks =>
-                    new Part(new Primitive.Ruler(rail, Graduations.Time())) {
+                    new Part(new Primitive.Ruler(rail, Graduation.Time())) {
                         Role = WidgetRole.Tick, Input = new PartInput.Enclose([.. marks.Zip(keys).Map(static pair => (Place.Of(pair.First), (Property)pair.Second.Chosen))]),
                     }
                     + new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead)), Labeled = false }) { Role = WidgetRole.Span }

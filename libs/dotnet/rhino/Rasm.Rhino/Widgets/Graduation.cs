@@ -8,9 +8,13 @@ using DocObjects = Rhino.DocObjects;
 
 namespace Rasm.Rhino.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-public static class Graduations {
+public sealed record Graduation(double Step, int Divisions, ValueFormat Format) {
+
+    // --- [MARKS]
+
+    public Seq<Scalar> Marks { get; init; }
 
     // --- [SERIES]
 

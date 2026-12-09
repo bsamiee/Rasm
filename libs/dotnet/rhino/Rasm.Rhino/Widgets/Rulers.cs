@@ -11,7 +11,7 @@ public static class Rulers {
         new Rail(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau) switch {
             var rail => Handles.Grip(new Motion.Along(angle, rail)) switch {
                 var grip =>
-                    Ruled(grip, rail, Graduations.Angular(display))
+                    Ruled(grip, rail, Graduation.Angular(display))
                     + new Part(new Primitive.Sector(plane, 0d, 0.35d * radius, 0d, angle)) { Role = WidgetRole.Sweep, Group = Some(grip) }
                     + new Part(new Primitive.Path(plane.Origin, plane.PointAt(radius, 0d)), new Primitive.Path(plane.Origin, Place.Polar(plane, radius, angle))) {
                         Role = WidgetRole.Guide, Group = Some(grip),

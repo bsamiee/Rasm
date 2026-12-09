@@ -327,8 +327,8 @@ public static class Fields {
 
     private static Part Edge(Primitive.Path along, MeasureComponent component, RulerSide side) =>
         new(new Primitive.Ruler(new Rail(along, component.Visible.T0, component.Visible.T1) { Scale = component.Range.Scale }, component.Format is ValueFormat.Angle { Display: var display }
-            ? Graduations.Angular(display)
-            : Graduations.Number(
+            ? Graduation.Angular(display)
+            : Graduation.Number(
                 component.Range.Decimals.IfNone(() => int.Max(0, (int)Math.Ceiling(-Math.Log10(component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low)))),
                 component.Visible.Length,
                 component.Format)) { Spacing = 40d, Major = 5d, Medium = 4d, Minor = 3d, Side = side }) { Role = WidgetRole.Tick };

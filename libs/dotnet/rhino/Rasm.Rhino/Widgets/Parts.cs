@@ -159,10 +159,6 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
 // --- [PRIMITIVES]
 
-public sealed record Graduation(double Step, int Divisions, ValueFormat Format) {
-    public Seq<Scalar> Marks { get; init; }
-}
-
 public sealed record Sweep(Interval Horizontal, Interval Vertical) {
     public int Latitudes { get; init; } = 5;
     public int Longitudes { get; init; } = 5;
