@@ -20,6 +20,10 @@
         </AssemblyAttribute>
     </ItemGroup>
 
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="QuikGraph" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
     </ItemGroup>

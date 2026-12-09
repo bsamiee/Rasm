@@ -27,6 +27,10 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
     </ItemGroup>
