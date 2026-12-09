@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -100,11 +101,11 @@ public static partial class RhinoProcess {
     private static partial IDisposable? Reserve() {
         FileStream lease = new(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try {
-            string bundle = NSBundle.FromPath(Option("RhinoApplication")).BundleIdentifier;
-            NSRunningApplication[] interactive = NSRunningApplication.GetRunningApplications(bundle);
+            string executable = Directory.EnumerateFiles(Path.Combine(Option("RhinoApplication"), "Contents", "MacOS")).Single();
+            int[] interactive = [.. Process.GetProcessesByName(Path.GetFileName(executable)).Where(process => string.Equals(process.MainModule?.FileName, executable, StringComparison.Ordinal)).Select(static process => process.Id)];
             return interactive.Length is 0
                 ? lease
-                : throw new InvalidOperationException($"Interactive {bundle} is running (PID {string.Join(", ", interactive.Select(static app => app.ProcessIdentifier))}); the test host cannot share its Cloud Zoo lease.");
+                : throw new InvalidOperationException($"Interactive {executable} is running (PID {string.Join(", ", interactive)}); the test host cannot share its Cloud Zoo lease.");
         } catch {
             lease.Dispose();
             throw;
