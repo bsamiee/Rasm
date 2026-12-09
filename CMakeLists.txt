@@ -38,7 +38,7 @@ enable_testing()
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
-file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/*/CMakeLists.txt" "tests/libs/cpp/*/*/*/CMakeLists.txt")
+file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/*/CMakeLists.txt" "tests/libs/cpp/*/*/*/CMakeLists.txt" "tests/support/cpp/*/*/CMakeLists.txt")
 list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
 foreach(member IN LISTS members)
     add_subdirectory("${member}")

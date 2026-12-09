@@ -135,10 +135,11 @@
         </MSBuild>
     </Target>
 
-    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
+    <Target Name="ResolveNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
         <ItemGroup>
-            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
-            <_PresetNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
+            <_LoadedNativeAsset Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
+            <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
+            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
             <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Library" />
             <_RuntimeNativeAsset Include="@(_PresetNativeAsset)" />
         </ItemGroup>

@@ -21,8 +21,10 @@ internal sealed partial class ScratchProfile : IDisposable {
     // --- [PROFILE]
 
     internal const string Root = "RASM_RHINO_SCRATCH";
+    internal const string Preferences = "RASM_RHINO_PREFERENCES";
+    internal const string Alerts = "RASM_RHINO_ALERTS";
 
-    private static readonly ImmutableArray<string> s_variables = [Root, "HOME", "CFFIXED_USER_HOME", "RASM_RHINO_PREFERENCES", "RASM_RHINO_ALERTS"];
+    private static readonly ImmutableArray<string> s_variables = [Root, "HOME", "CFFIXED_USER_HOME", Preferences, Alerts];
 
     private readonly DirectoryInfo _home = Directory.CreateTempSubdirectory("rasm-rhino-");
 
@@ -77,12 +79,14 @@ public static partial class RhinoProcess {
 
         if (Environment.GetEnvironmentVariable(ScratchProfile.Root) is { } inherited) {
             Environment.CurrentDirectory = inherited;
+            InstallBackground();
             Resolver.Initialize(application);
             return null;
         }
 
         ScratchProfile profile = new(SdkBuild.Major);
         try {
+            InstallBackground();
             Resolver.Initialize(application);
             return profile;
         } catch {
@@ -106,9 +110,18 @@ public static partial class RhinoProcess {
         }
     }
 
-    [LibraryImport("libbackground.dylib", EntryPoint = "rasm_background_set_license_progress")]
+    private static void InstallBackground() => Install(Required(ScratchProfile.Preferences), Required(ScratchProfile.Alerts));
+
+    private static string Required(string variable) =>
+        Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
+
+    [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial void SetLicenseProgress(int enabled);
+    private static partial void Install(string preferences, string alerts);
+
+    [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_license_progress_set")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void SetLicenseProgress(int active);
 
     static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);

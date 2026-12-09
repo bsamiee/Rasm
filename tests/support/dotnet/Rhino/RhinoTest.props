@@ -17,9 +17,21 @@
         <DebugSymbols>true</DebugSymbols> <!-- Test output never packs, so every configuration copies each native library's dSYM beside it for LLDB and crash reports -->
     </PropertyGroup>
 
+    <PropertyGroup Label="Background Library">
+        <_BackgroundLibrary>rasm-background</_BackgroundLibrary>
+        <_BackgroundMember>tests/support/cpp/rhino/background/</_BackgroundMember>
+    </PropertyGroup>
+
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(Configuration)' == 'Interface' or '$(Configuration)' == 'Headless' or '$(Configuration)' == 'guard-malloc'">
         <ProjectReference SetConfiguration="Configuration=Release" /> <!-- Test host modes share Release binaries of workspace libraries instead of building a separate copy per test configuration -->
     </ItemDefinitionGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Background Library" Condition="'$(_RhinoBoot)' == ''"> <!-- The outer build of a multi-targeting project imports this file and no RhinoTest.targets, and Nx reads native dependencies from that build -->
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_BackgroundMember)lib$(_BackgroundLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_BackgroundLibrary)" Inserted="true" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_BackgroundMember)lib$(_BackgroundLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_BackgroundLibrary)" Inserted="true" />
+    </ItemGroup>
 </Project>

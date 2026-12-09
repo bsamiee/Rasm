@@ -41,8 +41,16 @@ APPKIT_EXTERN NSString* const NSAccessibilitySectionObjectKey NS_SWIFT_NAME(sect
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+@interface NSApplication (SPI)
+- (void)_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(nullable NSWindow*)relative;
+@end
+
 @interface NSCursor (SPI)
 - (NSInteger)_coreCursorType;
+@end
+
+@interface NSWindow (SPI)
+- (void)setIsVisible:(BOOL)visible;
 @end
 
 NS_ASSUME_NONNULL_END
