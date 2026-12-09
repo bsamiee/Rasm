@@ -16,6 +16,7 @@ enable_tools = [
     "cmake",
     "conda:clang-tools",
     "conda:clangxx",
+    "conda:pkgconf",
     "dotnet",
     "dotnet:dotnet-dump",
     "github:microsoft/vcpkg-tool",

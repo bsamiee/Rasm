@@ -77,7 +77,7 @@ RYL_SCHEMA_CACHE_DIR           = "{{ env.CACHE_DIR }}/ryl/schemas"
 SE_CACHE_PATH                  = "{{ env.CACHE_DIR }}/selenium"
 TOMBI_CACHE_HOME               = "{{ env.CACHE_DIR }}/tombi"
 UV_CACHE_DIR                   = "{{ env.CACHE_DIR }}/uv"
-VCPKG_BINARY_SOURCES           = "clear;files,{{ env.CACHE_DIR }}/vcpkg/archives,readwrite"
+VCPKG_DEFAULT_BINARY_CACHE     = "{{ env.CACHE_DIR }}/vcpkg/archives"
 VCPKG_DOWNLOADS                = "{{ env.CACHE_DIR }}/vcpkg/downloads"
 X_VCPKG_REGISTRIES_CACHE       = "{{ env.CACHE_DIR }}/vcpkg/registries"
 
@@ -167,8 +167,8 @@ run     = "pixi run --locked uv sync --locked --all-packages"
 sources = []
 
 [deps.vcpkg]
-outputs = [".cache/vcpkg/registries", ".cache/vcpkg/functions/installed"]
-run     = '''node -e "const { globSync, mkdirSync, readFileSync } = require('node:fs'); const { execFileSync } = require('node:child_process'); const { join } = require('node:path'); const root = join(process.env.CACHE_DIR, 'vcpkg', 'functions'); mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true }); const ports = globSync('.config/cmake/ports/*/vcpkg.json').map((manifest) => JSON.parse(readFileSync(manifest, 'utf8'))).flatMap((port) => [port.dependencies, ...Object.values(port.features ?? {}).map((feature) => feature.dependencies)].flat()).filter((dependency) => dependency?.host).map((dependency) => dependency.name); execFileSync('vcpkg', ['x-set-installed', ...new Set(ports), '--x-install-root=' + join(root, 'installed'), '--x-buildtrees-root=' + join(root, 'buildtrees'), '--x-packages-root=' + join(root, 'packages')], { stdio: 'inherit' })"'''
+outputs = [".cache/vcpkg/archives", ".cache/vcpkg/registries", ".cache/vcpkg/functions/installed"]
+run     = '''node -e "const { globSync, mkdirSync, readFileSync } = require('node:fs'); const { execFileSync } = require('node:child_process'); const { join } = require('node:path'); const root = join(process.env.CACHE_DIR, 'vcpkg', 'functions'); mkdirSync(process.env.VCPKG_DEFAULT_BINARY_CACHE, { recursive: true }); mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true }); const ports = globSync('.config/cmake/ports/*/vcpkg.json').map((manifest) => JSON.parse(readFileSync(manifest, 'utf8'))).flatMap((port) => [port.dependencies, ...Object.values(port.features ?? {}).map((feature) => feature.dependencies)].flat()).filter((dependency) => dependency?.host).map((dependency) => dependency.name); execFileSync('vcpkg', ['x-set-installed', ...new Set(ports), '--x-install-root=' + join(root, 'installed'), '--x-buildtrees-root=' + join(root, 'buildtrees'), '--x-packages-root=' + join(root, 'packages')], { stdio: 'inherit' })"'''
 sources = ["vcpkg.json", ".config/cmake/ports/*/vcpkg.json"]
 
 # --- [HOOKS] ----------------------------------------------------------------------------

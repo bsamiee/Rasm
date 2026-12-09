@@ -47,11 +47,11 @@ set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH)
 
 Archive names are package hashes, and each variable decides one kind of reuse:
 
-| [INDEX] | [VARIABLE]                 | [HOLDS]                                                           |
-| :-----: | :------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `VCPKG_BINARY_SOURCES`     | Archive stores, `clear;files,<folder>,readwrite` for one          |
-|  [02]   | `VCPKG_DOWNLOADS`          | Source archives and tools a port fetches, `VCPKG_ROOT` when unset |
-|  [03]   | `X_VCPKG_REGISTRIES_CACHE` | Registry clones, which must exist as a folder before vcpkg runs   |
+| [INDEX] | [VARIABLE]                   | [HOLDS]                                                                 |
+| :-----: | :--------------------------- | :---------------------------------------------------------------------- |
+|  [01]   | `VCPKG_DEFAULT_BINARY_CACHE` | Archive folder of the default store, which must exist before vcpkg runs |
+|  [02]   | `VCPKG_DOWNLOADS`            | Source archives and tools a port fetches, `VCPKG_ROOT` when unset       |
+|  [03]   | `X_VCPKG_REGISTRIES_CACHE`   | Registry clones, which must exist as a folder before vcpkg runs         |
 
 CI caches key the archive folder by a hash of its file names, which changes exactly when one package's hash does.
 
