@@ -65,7 +65,7 @@ internal sealed class ViewBody {
             .Traverse(static held => held)
             .As())
         let nested = enclosing.Nested(
-            ViewCatalog.Settings.Child(EntryKey.TypeOwner(row.Identity.GUID)),
+            SettingsNode.Current.Child(EntryKey.TypeOwner(row.Identity.GUID)),
             history,
             from doc in enclosing.Document
             from locks in row.Store.Bind(static store => store.Locks)

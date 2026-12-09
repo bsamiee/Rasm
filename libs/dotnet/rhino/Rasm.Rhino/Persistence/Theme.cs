@@ -172,7 +172,7 @@ public sealed record RhinoTheme(string Name) {
     public Seq<IO<IO<Unit>>> Overrides { get; init; }
 
     private static Preference<Option<string>> Stored =>
-        Preference.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)), nameof(RhinoTheme), hidden: true);
+        Preference.Setting(SettingsNode.Current, nameof(RhinoTheme), hidden: true);
 
     public static Preference<Option<string>> Current { get; } =
         Preference.Of(IO.lift(static () => Stored).Bind(static stored => stored.Read), static name => IO.lift(static () => Stored).Bind(stored => stored.Write(name)));

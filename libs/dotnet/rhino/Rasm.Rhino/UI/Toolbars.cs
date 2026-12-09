@@ -197,7 +197,7 @@ public static class Toolbars {
             select unit).As().Map(unit);
 
     private static IO<Unit> Placed(Guid file, Seq<ToolbarGroupRow> rows) =>
-        Preference.Setting(ViewCatalog.Settings.Child(nameof(Toolbars)), nameof(Placed), fallback: false) switch {
+        Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false) switch {
             var placed => placed.Read.Bind(held => unless(held,
                 from groups in Groups(file)
                 from applied in IO.lift(() => rows.Iter(row => groups.Find(shown => shown.Id == GroupId(file, row)).Iter(shown => shown.Visible = row.Visible)))

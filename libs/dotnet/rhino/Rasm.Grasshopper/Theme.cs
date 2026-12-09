@@ -11,7 +11,6 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
 using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
-using Rasm.Rhino.UI;
 using Rhino;
 
 namespace Rasm.Grasshopper;
@@ -74,7 +73,7 @@ public sealed record GrasshopperTheme(string Name) {
         select unit;
 
     private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write) =>
-        from recorded in IO.lift(() => Preference.Setting(ViewCatalog.Settings.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
+        from recorded in IO.lift(() => Preference.Setting(SettingsNode.Current.Child(nameof(GrasshopperTheme)), Path.GetFileName(path), hidden: true))
         from prior in recorded.Read
         from present in IO.lift(() => Some(read(path))).Catch(
             static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),

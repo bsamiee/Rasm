@@ -1,4 +1,3 @@
-using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
 
 namespace Darkroom.Queue;
@@ -14,7 +13,7 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
     // --- [SETTINGS]
 
     public static IO<QueueSettings> Read =>
-        IO.lift(static () => new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)).Child("Queue")).Bind(static node =>
+        IO.lift(static () => SettingsNode.Current.Child("Queue")).Bind(static node =>
             (Preference.Setting(node, "Retries", 3, Some<Func<int, bool>>(static count => count >= 0)).Read,
              Preference.Setting(node, "DelaySeconds", 1d, Some<Func<double, bool>>(static seconds => seconds >= 0d)).Read,
              Preference.Setting(node, "SampleEstimate", fallback: true).Read,

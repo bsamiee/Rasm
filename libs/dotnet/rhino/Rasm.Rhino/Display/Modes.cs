@@ -149,7 +149,7 @@ public static class DisplayModes {
     // --- [RECORDS]
 
     private static Preference<Option<string>> Stored(Guid id) =>
-        Preference.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)).Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
+        Preference.Setting(SettingsNode.Current.Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
 
     private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Map(ModeTable.Parse));
 

@@ -175,7 +175,7 @@ public static class Appearance {
 
     // --- [EDIT_DELAYS]
 
-    private static readonly SettingsNode s_runtime = new SettingsNode(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId)).Child("UI").Child("Settings");
+    private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
 
     public static Preference<Duration> TextChangingDelay { get; } =
         Delay(Products.Scoped(static () => get_TextChangingEventsDelay(owner: null)), "TextChangingEventsDelay");

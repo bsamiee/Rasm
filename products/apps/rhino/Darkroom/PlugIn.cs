@@ -20,7 +20,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static TimeProvider Clock { get; } = TimeProvider.System;
 
     internal static IO<GaussLegendreRule> Integration { get; } =
-        IO.lift(static () => new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)))
+        IO.lift(static () => SettingsNode.Current)
             .Bind(static node => Preference.Setting(node, "Samples", 32, Some<Func<int, bool>>(static count => count > 0)).Read)
             .Map(static count => new GaussLegendreRule(0d, 1d, count));
 

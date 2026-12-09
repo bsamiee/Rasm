@@ -45,6 +45,8 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public static SettingsNode Application => new(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId));
 
+    public static SettingsNode Current => new(new SettingsRoot.PlugInNode(Session.PlugIn.Id));
+
     public static SettingsNode Options => Application.Child("Options");
 
     internal bool OwnedByRhino => Root == Application.Root;
