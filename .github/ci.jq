@@ -6,44 +6,44 @@ import "c-family" as $family {search: "./../.config"};
 def triggers: {
     all: [
         "^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml)",
-        "^\\.config/(mise\\.(toml|lock|(macos|linux|windows)\\.toml)|miserc\\.toml|hk\\.pkl|c-family\\.json)",
+        "^\\.config/(mise/(config\\.((macos|linux|windows)\\.)?toml|mise\\.lock)|miserc\\.toml|hk\\.pkl|c-family\\.json)",
         "^\\.github/(actions/|(ci|format)\\.jq$|workflows/ci\\.yml$)",
         "^(libs/typescript/developer/nx|products/developer/nx/workspace|tools/(conformance|ast-grep|oxlint))/"
     ],
     any: [""],
     ts_test: ["^(vitest\\.config\\.|tests/support/typescript/)"],
     node_workspace: ["^(pnpm-(lock|workspace)\\.yaml|tsconfig\\.base\\.json)$"],
-    java: ["\\.java$", "^\\.config/(pmd\\.xml$|mise\\.ci-java\\.)"],
+    java: ["\\.java$", "^\\.config/(pmd\\.xml$|mise/(config|mise)\\.ci-java\\.)"],
     cpp: [
         "\\.(\($family::family[0] | join("|"))|cmake)$",
         "(^|/)(CMakeLists\\.txt|CMakePresets\\.json|vcpkg(-configuration)?\\.json|\\.clang-(tidy|format)|\\.clangd)$",
-        "^\\.config/(cmake/|mise\\.ci-cpp\\.)",
+        "^\\.config/(cmake/|mise/(config|mise)\\.ci-cpp\\.)",
         "^products/developer/nx/cpp/"
     ],
     cpp_test: ["^tests/products/developer/nx/cpp/"],
     dotnet: [
         "\\.(cs|fs|vb|csproj|fsproj|vbproj|slnx?|props|targets)$",
         "(^|/)(global\\.json|[Nn]u[Gg]et\\.[Cc]onfig|manifest\\.yml|packages\\.lock\\.json)$",
-        "^\\.config/((patches/)?ClangSharp|licenses/|mise\\.ci-dotnet)",
+        "^\\.config/((patches/)?ClangSharp|licenses/|mise/(config|mise)\\.ci-dotnet)",
         "^(products|tests/products)/developer/nx/dotnet/"
     ],
     rust: [
         "\\.rs$",
         "(^|/)(Cargo\\.(toml|lock)|rust-toolchain\\.toml)$",
         "^\\.cargo/",
-        "^\\.config/(clippy|deny|nextest|mise\\.ci-(rust|derang))",
+        "^\\.config/(clippy|deny|nextest|mise/(config|mise)\\.ci-(rust|derang))",
         "^((products|tests/products)/developer/nx/rust|tools/dylint)/"
     ],
     python: [
         "\\.pyi?$",
         "(^|/)(pyproject\\.toml|uv\\.lock|blender_manifest\\.toml)$",
-        "^\\.config/(pixi\\.|mise\\.ci-python)",
+        "^\\.config/(pixi\\.|mise/(config|mise)\\.ci-python)",
         "^((products|tests/products)/developer/nx/(python|blender)|tools/refurb)/"
     ],
     ts: [
         "\\.([cm]?[jt]s|css|html|svg)$",
         "(^|/)(package\\.json|pnpm-(lock|workspace)\\.yaml|tsconfig.*\\.json|\\.ox(lint|fmt)rc\\.json)$",
-        "^\\.config/(knip|jscpd|oxlintrc|stylelint|mise\\.ci-ts)",
+        "^\\.config/(knip|jscpd|oxlintrc|stylelint|mise/(config|mise)\\.ci-ts)",
         "^(infra|plugins|(products|tests/products)/developer/nx/(typescript|vite|vitest|playwright|chrome|uxp|claude-code|docker|pulumi|blender|unreal|workspace|graph))/",
         "^products/developer/nx/[^/]+/(executors|generators)(\\.json|/)"
     ],
@@ -51,16 +51,16 @@ def triggers: {
         "playwright\\.config\\.",
         "\\.media\\.ts$",
         "^(tests/(e2e|products/apps/chrome|libs/typescript/web|products/web)|products/(web|apps/chrome|developer/nx/(playwright|chrome|vite|vitest))|libs/typescript/(web|graphics|developer/vite))/",
-        "^\\.config/mise\\.ci-browser"
+        "^\\.config/mise/(config|mise)\\.ci-browser"
     ],
     apple: [
         "\\.swift$",
         "(^|/)(Package\\.resolved|Info\\.plist|\\.swiftlint\\.yml|\\.swift-format)$",
         "\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)",
-        "^\\.config/(ExportOptions\\.plist|mise\\.ci-apple)",
+        "^\\.config/(ExportOptions\\.plist|mise/(config|mise)\\.ci-apple)",
         "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/(harfbuzz|icu))|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
     ],
-    unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/", "^\\.config/mise\\.ci-unreal"]
+    unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/", "^\\.config/mise/(config|mise)\\.ci-unreal"]
 };
 
 def selectors: {

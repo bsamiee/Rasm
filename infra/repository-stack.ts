@@ -76,7 +76,7 @@ class Repository extends Data.Class<{
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const manifest = yield* Effect.flatMap(fs.readFileString(path.join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest));
         const xcconfig = yield* fs.readFileString(path.join(workspaceRoot, '.config/sparkle.xcconfig'));
-        const { bootstrap } = yield* fs.readFileString(path.join(workspaceRoot, '.config/mise.runner.toml')).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Runner)));
+        const { bootstrap } = yield* fs.readFileString(path.join(workspaceRoot, '.config/mise/config.runner.toml')).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Runner)));
         const [runner] = yield* Effect.fromOption(Option.liftPredicate(Record.keys(bootstrap.users), (users) => Predicate.isTupleOf(users, 1)));
         const { stdout } = yield* run(['git', 'ls-files', '-z', '--', '*.uproject'], { cwd: workspaceRoot });
         const engines = yield* Effect.forEach(stdout.split('\0').filter(String.isNonEmpty), (project) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, project)), Schema.decodeEffect(Uproject)));

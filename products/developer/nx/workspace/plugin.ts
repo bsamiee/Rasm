@@ -8,7 +8,13 @@ import { Array, Cause, Config, Console, Effect, Option, Order, Predicate, Record
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT_GLOBS = ['{.config/mise.toml,mise.toml}', '{.config/mise.*.lock,mise.*.lock}', '{.config/hk.pkl,hk.pkl}', '{.github/workflows/*,**/action.{yml,yaml}}'];
+const MISE_LAYOUTS = [
+    { config: '.config/mise/config.toml', sidecars: '.config/mise/locks' },
+    { config: '.config/mise.toml', sidecars: '.config/mise/locks' },
+    { config: 'mise.toml', sidecars: '.mise/locks' },
+] as const;
+const MISERC = ['.miserc.toml', '.config/miserc.toml'] as const;
+const ROOT_GLOBS = [`{${MISE_LAYOUTS.map(({ config }) => config).join(',')}}`, `{${MISE_LAYOUTS.map(({ config }) => posix.join(posix.dirname(config), 'mise.*.lock')).join(',')}}`, '{.config/hk.pkl,hk.pkl}', '{.github/workflows/*,**/action.{yml,yaml}}'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -20,8 +26,8 @@ const plugin = createPlugin({
         const rootFile = ['package.json', 'project.json'].find((candidate) => configFiles.includes(candidate));
         const [miseFiles = [], lockFiles = [], hkFiles = [], actions = []] = Option.getOrElse(yield* Effect.when(glob(ROOT_GLOBS), Effect.succeed(rootFile !== undefined && missed.includes(rootFile))), () => []);
         const mise = UndefinedOr.map(
-            ['.config/mise.toml', 'mise.toml'].find((candidate) => miseFiles.includes(candidate)),
-            (config) => ({ config, dir: posix.dirname(config) }),
+            MISE_LAYOUTS.find(({ config }) => miseFiles.includes(config)),
+            (layout) => ({ ...layout, dir: posix.dirname(layout.config), stem: posix.basename(layout.config, '.toml') }),
         );
         const hkConfig = ['.config/hk.pkl', 'hk.pkl'].find((candidate) => hkFiles.includes(candidate));
         const environments = Array.sort(
@@ -69,7 +75,7 @@ const plugin = createPlugin({
                                                     executor: nxExecutor('run'),
                                                     options: { commands: envFlags.map((envFlag) => ['mise', ...envFlag, 'lock', '--check']) },
                                                     cache: true,
-                                                    inputs: [...['mise*.toml', 'miserc.toml', 'mise*.lock'].map((name) => paths.fileset(mise.dir, name)), ...(mise.dir === '.config' ? ['{workspaceRoot}/.config/mise/locks/**/*'] : []), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
+                                                    inputs: [paths.fileset(mise.dir, `${mise.stem}*.toml`), paths.fileset(mise.dir, 'mise*.lock'), paths.fileset(mise.sidecars, '**/*'), ...MISERC.map((rc) => paths.fileset(rc)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
                                                     metadata: {
                                                         description: `Reports tool rows of ${mise.config} and each locked environment that their lock lacks for a locked platform`,
                                                         help: { command: 'mise lock --help', example: { args: ['--check'] } },

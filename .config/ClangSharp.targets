@@ -23,8 +23,8 @@
         <NxRuntimeInput Include="mise current http:clangsharp;clang++ -dumpversion" />
         <Compile Include="$(MSBuildThisFileDirectory)ClangSharp.NativeLibrary.cs" Condition="'$(NativeMember)' != ''" />
         <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise.lock')" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.toml" Condition="Exists('$(RepositoryRoot).config/mise.toml')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise/mise.lock')" />
+        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise/config.toml" Condition="Exists('$(RepositoryRoot).config/mise/config.toml')" />
         <FileWrites Include="$(_BindingResourcesStamp);$(_BindingVersionStamp)" />
         <_BindingFlag Include="-ffreestanding;--target=arm64-apple-macos" />
     </ItemGroup>

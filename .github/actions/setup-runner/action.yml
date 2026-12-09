@@ -7,7 +7,7 @@ description: Frees hosted Linux disk, exports tool paths, and installs a job's m
 
 inputs:
     mise-env:
-        description: Mise environment to install, naming one .config/mise.<env>.toml
+        description: Mise environment to install, naming one .config/mise/config.<env>.toml
         required: true
     analyzers:
         description: Restores Nx graph analyzers on GitHub-hosted runners, saving changed builds on main pushes
@@ -48,13 +48,13 @@ runs:
                   products/developer/nx/swift/analyzer/dist/out/Products/Release/nx-swift-analyzer.hash
                   products/developer/nx/dotnet/analyzer/dist
           run: |-
-              [[ -f ".config/mise.${MISE_ENV_NAME}.toml" ]] || { printf '::error title=Unknown mise environment::.config/mise.%s.toml does not exist, set mise-env to an existing environment\n' "${MISE_ENV_NAME}"; exit 1; }
+              [[ -f ".config/mise/config.${MISE_ENV_NAME}.toml" ]] || { printf '::error title=Unknown mise environment::.config/mise/config.%s.toml does not exist, set mise-env to an existing environment\n' "${MISE_ENV_NAME}"; exit 1; }
               tools="${CONTAINER_TOOLS:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/mise}}" state="${MISE_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/mise}"
               [[ "${RUNNER_OS}" != Windows ]] || tools="${GITHUB_WORKSPACE:0:2}/mise" state="${GITHUB_WORKSPACE:0:2}/mise/state"
               {
                   printf 'TMPDIR=%s\n' "${RUNNER_TEMP}"
                   [[ "${RUNNER_OS}" != Windows ]] || printf 'MISE_STATE_DIR=%s\n' "${state}"
-                  ! grep -Eq '^[[:space:]]*"rust",?$' ".config/mise.${MISE_ENV_NAME}.toml" || printf 'RUSTUP_HOME=%s/rustup\nCARGO_HOME=%s/cargo\nRUSTUP_INIT_SKIP_PATH_CHECK=yes\n' "${tools}" "${tools}"
+                  ! grep -Eq '^[[:space:]]*"rust",?$' ".config/mise/config.${MISE_ENV_NAME}.toml" || printf 'RUSTUP_HOME=%s/rustup\nCARGO_HOME=%s/cargo\nRUSTUP_INIT_SKIP_PATH_CHECK=yes\n' "${tools}" "${tools}"
               } | tee -a "${GITHUB_ENV}"
               printf 'save=%s\ntools=%s\nstate=%s\nanalyzers<<PATHS\n%s\n%s/deps\nPATHS\n' "${SAVE}" "${tools}" "${state}" "${ANALYZERS}" "${state}" | tee -a "${GITHUB_OUTPUT}"
         - id: analyzers
@@ -84,7 +84,7 @@ runs:
               # Restoring beats a cold install for these environments alone, the rest install faster than their entry restores
               cache: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && contains(fromJSON('["ci-derang", "ci-dotnet-macos"]'), inputs.mise-env) }}
               cache_save: ${{ steps.paths.outputs.save }}
-              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.toml', '.config/mise.lock', '.config/patches/ClangSharp.patch', '.config/mise.macos.toml', 'rust-toolchain.toml', format('.config/mise.{0}.*', inputs.mise-env)) }}"
+              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise/config.toml', '.config/mise/mise.lock', '.config/patches/ClangSharp.patch', '.config/mise/config.macos.toml', 'rust-toolchain.toml', format('.config/mise/*.{0}.*', inputs.mise-env)) }}"
               github_token: ${{ inputs.github-token }}
         - name: Install Xcode Metal toolchain when missing
           if: ${{ runner.os == 'macOS' && inputs.metal == 'true' }}

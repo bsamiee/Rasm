@@ -42,7 +42,7 @@ Rules every workflow follows:
 
 ## [04]-[TOOLS]
 
-Jobs install tools through `.github/actions/setup-runner`, and its input `mise-env` names one `.config/mise.ci-<env>.toml`:
+Jobs install tools through `.github/actions/setup-runner`, and its input `mise-env` names one `.config/mise/config.ci-<env>.toml`:
 - Environments stay self-contained, as mise replaces arrays (`enable_tools`, `[deps] disable`) in place of merging them across files
 - Environments building the Nx graph install the pinned nightly Rust (`minimal` profile) and uv, as `cargo metadata` and uv workspaces feed the graph
 

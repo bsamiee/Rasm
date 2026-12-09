@@ -1789,7 +1789,7 @@ url = "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-win-
 
 [[tools."npm:@modelcontextprotocol/conformance"]]
 version = "0.2.0-alpha.12"
-aube = { path = "mise/locks/npm-modelcontextprotocol-conformance/0.2.0-alpha.12", digest = "sha256:a07ad770187281094073fff740f8c7a453ceaab39acb3a9ecf08fb81a4485fdc" }
+aube = { path = "locks/npm-modelcontextprotocol-conformance/0.2.0-alpha.12", digest = "sha256:a07ad770187281094073fff740f8c7a453ceaab39acb3a9ecf08fb81a4485fdc" }
 backend = "npm:@modelcontextprotocol/conformance"
 specifiers = ["latest"]
 

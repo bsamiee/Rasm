@@ -16,9 +16,7 @@ platforms            = ["darwin"]
 [package.metadata.nx.targets.test]
 inputs = [
     "...",
-    "{workspaceRoot}/.config/mise*.toml",
-    "{workspaceRoot}/.config/mise*.lock",
-    "{workspaceRoot}/.config/mise/locks/**/*",
+    "{workspaceRoot}/.config/mise/**/*",
     { runtime = "mise --version" },
     { runtime = "xcodebuild -version" },
     { runtime = "darwin-version --json" },

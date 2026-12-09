@@ -4,7 +4,7 @@
 
 [bootstrap.remote]
 mise_env = ["machine"]
-source   = "."
+source   = ".."
 
 # --- [HOSTS]
 

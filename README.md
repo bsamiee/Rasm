@@ -90,9 +90,9 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
 - `mise install` installs every tool and project dependency and sets rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` when `.rustc_info.json` matches a different compiler commit
-- `.config/mise.toml` `[tools]` rows stay at `latest` where a backend lists releases, and `version_regex` excludes builds missing a locked platform
+- `.config/mise/config.toml` `[tools]` rows stay at `latest` where a backend lists releases, and `version_regex` excludes builds missing a locked platform
 - LLVM rows and `http:clangsharp` take the major `vars.llvm` states, as libClangSharp builds against `conda:clangdev` and reads `clang++` headers
-- Platform rows sit in `.config/mise.<os>.toml`, and CI jobs load lean self-contained `.config/mise.ci-*.toml` allowlists
+- Platform rows sit in `.config/mise/config.<os>.toml`, and CI jobs load lean self-contained `.config/mise/config.ci-*.toml` allowlists
 - `nx run rasm:check--mise` runs `mise lock --check` across every locked environment, and `nx upgrade` updates mise pins and lockfiles
 - Lockfiles stay unwritten if any tool fails on a `lockfile_platforms` platform, so every tool uses a source publishing all locked platforms
 - `[env]` rows calling `exec()` omit `tools = true` and run commands from inherited PATH
@@ -179,7 +179,7 @@ Suites mirror source paths under `tests/`, leaving out nested tool roots that st
 |  [09]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host`           |
 
 Host prerequisites:
-- Blender suites run built ZIPs inside the pinned `http:blender` binary from `.config/mise.lock`
+- Blender suites run built ZIPs inside the pinned `http:blender` binary from `.config/mise/mise.lock`
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build version to `RhinoSdkVersion` in [Directory.Build.props](Directory.Build.props)
 - Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs

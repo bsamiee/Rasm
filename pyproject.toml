@@ -914,9 +914,5 @@ path    = "https://www.schemastore.org/cargo.json" # Bundled copy lacks the arti
 include = ["**/Cargo.toml"]
 
 [[tool.tombi.schemas]]
-path    = "https://mise.jdx.dev/schema/mise.json"
-include = [".config/mise.*.toml"]
-
-[[tool.tombi.schemas]]
 path    = "https://pixi.prefix.dev/latest/schema/manifest/schema.json" # SchemaStore's partial copy lacks the platform `subdir` key Pixi 0.85 reads
 include = [".config/pixi.toml"]

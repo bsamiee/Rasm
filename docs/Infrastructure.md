@@ -50,11 +50,11 @@ Pulumi state and operations:
 ## [05]-[MACHINES]
 
 Machines, roles, and reinstall steps:
-- Table `hosts` in `infra/platform-stack.ts` keys machines by DNS name, paired with `[bootstrap.remote.hosts]` in `.config/mise.remote.toml`
+- Table `hosts` in `infra/platform-stack.ts` keys machines by DNS name, paired with `[bootstrap.remote.hosts]` in `.config/mise/config.remote.toml`
 - Each machine gets DNS record `<name>.<zone>`, tailnet name `<name>`, and Pulumi stack `<name>.<zone>`
 - `mise bootstrap remote` sends `.config` over Tailscale SSH as `root@<name>` under environment `machine` (and `runner` on Derby)
 - Remote bootstrap runs `--only accounts,packages,files,services` so checkout-only mise tools stay off servers
-- Named input `deployed` tracks `.config/mise.remote.toml`, `.config/sparkle.xcconfig`, and host files so `deploy` runs only on infra edits
+- Named input `deployed` tracks `.config/mise/config.remote.toml`, `.config/sparkle.xcconfig`, and host files so `deploy` runs only on infra edits
 - Role `Cache` serves Nx remote cache (30-day retention on Derby)
 - Role `Bucket` serves Derby S3 bucket `cargo` (14-day retention for CI pnpm, NuGet, Xcode, and Cargo caches), writing `RUNS_ON_S3_*` and `AWS_*`
 - Role `History` runs Atuin sync server, and role `NixCache` runs a private niks3 Nix binary cache backed by PostgreSQL and Cloudflare R2
