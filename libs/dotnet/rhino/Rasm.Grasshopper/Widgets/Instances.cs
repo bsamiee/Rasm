@@ -128,21 +128,13 @@ internal sealed class WidgetInstances<TState>(
     // --- [SOLUTION]
 
     public Fin<TState> Read(IDataAccess access, TState state) =>
-        Address(access) switch {
-            var at =>
-                from read in inputs.Fold(Fin.Succ(state), (current, port) => current.Bind(next => port.Read(access, index(port.Parameter), at, next)))
-                from added in Added(access, new Instance<TState>(
-                    this, at, read, access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None))
-                select read,
+        (access.CountOut > 0 && access.AccessOut(0) is Access.Item ? access.CoverageOut(0) switch { var coverage => (coverage.TwigIndex, coverage.ItemIndex) } : (0, access.Index)) switch {
+            var at => inputs.Fold(Fin.Succ(state), (current, port) => current.Bind(next => port.Read(access, index(port.Parameter), at, next))).Map(read => {
+                access.CustomData.Add(new Instance<TState>(
+                    this, at, read, access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
+                return read;
+            }),
         };
-
-    private static Fin<Unit> Added(IDataAccess access, Instance<TState> row) {
-        access.CustomData.Add(row);
-        return unit;
-    }
-
-    private static WidgetAddress Address(IDataAccess access) =>
-        access.CountOut > 0 && access.AccessOut(0) is Access.Item ? access.CoverageOut(0) switch { var coverage => (coverage.TwigIndex, coverage.ItemIndex) } : (0, access.Index);
 
     // --- [PUBLICATION]
 
@@ -203,16 +195,6 @@ internal sealed class WidgetInstances<TState>(
     private IO<Instance<TState>> Presented(Instance<TState> row, UnitsAndTolerances tolerances) =>
         IO.lift(() => row with { Presence = Presences.Of(owner, inputs, Declarations(row.State, tolerances), presence(row.State), row.Tint) });
 
-    private IO<Unit> Dressed =>
-        from tolerances in Tolerances
-        from slots in IO.lift(() => toSeq(_shown.Value.Values))
-        from dressed in slots.TraverseM(slot =>
-            from row in IO.lift(() => slot.Value.Cell.Value)
-            from next in Presented(row, tolerances)
-            from swapped in Swapped(slot.Value.Cell, current => current == row && current.Presence != next.Presence ? Some(next) : None)
-            select unit).As()
-        select unit;
-
     // --- [KNOBS]
 
     public IO<Seq<Knob>> Knobs =>
@@ -231,38 +213,31 @@ internal sealed class WidgetInstances<TState>(
                 bound.Property.Captioned(at),
                 component,
                 bound.Property.Values[at],
-                edit => Sent(cell, bound.Position, at, edit))));
-
-    private IO<Unit> Sent(Ref<Instance<TState>> cell, int position, int component, Edit<double> edit) =>
-        edit.Switch(
-            (Self: this, Cell: cell, Position: position, Component: component),
-            changed: static (at, changed) =>
-                from tolerances in Tolerances
-                from property in IO.lift(at.Self.Declarations(at.Cell.Value.State, tolerances).At(at.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, at.Position)))
-                from edited in at.Self.Edited(at.Cell, new Edit<Func<TState, Fin<TState>>>.Changed(changed.Applies, property.With(at.Component, changed.Value)))
-                select edited,
-            cancel: static (at, _) => at.Self.Edited(at.Cell, new Edit<Func<TState, Fin<TState>>>.Cancel()));
+                edit => edit.Switch(
+                    (Self: this, Cell: cell, bound.Position, Component: at),
+                    changed: static (held, changed) =>
+                        from current in Tolerances
+                        from property in IO.lift(held.Self.Declarations(held.Cell.Value.State, current).At(held.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, held.Position)))
+                        from edited in held.Self.Edited(held.Cell, new Edit<Func<TState, Fin<TState>>>.Changed(changed.Applies, property.With(held.Component, changed.Value)))
+                        select edited,
+                    cancel: static (held, _) => held.Self.Edited(held.Cell, new Edit<Func<TState, Fin<TState>>>.Cancel())))));
 
     public IO<Unit> Posed(HashMap<KnobAt, double> values) =>
         from tolerances in Tolerances
         from slots in IO.lift(() => toSeq(_shown.Value.Values))
-        from moves in slots.TraverseM(slot => Moved(slot.Value.Cell, values, tolerances)).As()
+        from moves in slots.TraverseM(slot => atomicIO(() => (Before: slot.Value.Cell.Value.State, After: slot.Value.Cell.Swap(row => row with {
+            State = Declarations(row.State, tolerances)
+                .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At, position, at)).IfNone(value))))
+                .Filter(static posed => !posed.Values.Equals(posed.Property.Values))
+                .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Property.Set(current, posed.Values.ToArray())))
+                .IfFail(row.State),
+        }).State))).As()
         let moved = inputs.Filter(port => !port.Driven && moves.Exists(move => !port.Same(move.Before, move.After))).Strict()
         from written in IO.lift(() => {
             Stored(moved);
             moved.Iter(static port => port.Parameter.Expire());
         })
         select unit;
-
-    private IO<(TState Before, TState After)> Moved(Ref<Instance<TState>> cell, HashMap<KnobAt, double> values, UnitsAndTolerances tolerances) =>
-        atomicIO(() => (Before: cell.Value.State, After: cell.Swap(row => row with { State = Pose(row, values, tolerances) }).State));
-
-    private TState Pose(Instance<TState> row, HashMap<KnobAt, double> values, UnitsAndTolerances tolerances) =>
-        Declarations(row.State, tolerances)
-            .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At, position, at)).IfNone(value))))
-            .Filter(static posed => !posed.Values.Equals(posed.Property.Values))
-            .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Property.Set(current, posed.Values.ToArray())))
-            .IfFail(row.State);
 
     // --- [GESTURE]
 
@@ -273,38 +248,31 @@ internal sealed class WidgetInstances<TState>(
             cancel: static (at, _) => at.Self.Restored);
 
     private IO<Unit> Changed(Ref<Instance<TState>> cell, Func<TState, Fin<TState>> change, bool applies) =>
-        from applied in IO.lift(() => Applied(cell, change))
-        from written in unless(applied.Moved.IsEmpty, Written(cell, applied.Before, applied.Moved)).As()
-        from closed in when(applies, _gesture.Exchange(static _ => None).Map(static _ => unit)).As()
-        select unit;
-
-    private Fin<(TState Before, Seq<WidgetInput<TState>> Moved)> Applied(Ref<Instance<TState>> cell, Func<TState, Fin<TState>> change) =>
-        atomic(() =>
+        from applied in IO.lift(() => atomic(() =>
             from row in Fin.Succ(cell.Value)
             from next in change(row.State)
             let moved = inputs.Filter(port => !port.Driven && !port.Same(row.State, next)).Strict()
             from swapped in Fin.Succ(moved.IsEmpty ? row : cell.Swap(current => current with { State = next }))
-            select (Before: row.State, Moved: moved));
-
-    private IO<Unit> Written(Ref<Instance<TState>> cell, TState before, Seq<WidgetInput<TState>> moved) =>
-        from opened in when(_gesture.Value.IsNone, Opened(cell, before)).As()
-        from written in IO.lift(() => {
-            Stored(moved);
-            Optional(owner.Document).Iter(document => moved.Iter(port => document.Solution.DelayedExpire(port.Parameter)));
-        })
+            select (Before: row.State, Moved: moved)))
+        from written in unless(applied.Moved.IsEmpty,
+            from opened in when(_gesture.Value.IsNone,
+                from prior in IO.lift(() => inputs.Map(static port => (port.Parameter, Data: port.Parameter.PersistentDataWeak)).Strict())
+                from withdrawn in DocumentEdits.Recorded(
+                    owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), [.. prior.Map(static row => (Grasshopper2.Undo.Action)new PersistentDataAction(row.Parameter, Guid.Empty))]))
+                from begun in _gesture.Exchange(_ => Some(new Gesture(cell, applied.Before, prior, withdrawn)))
+                select unit).As()
+            from stored in IO.lift(() => {
+                Stored(applied.Moved);
+                Optional(owner.Document).Iter(document => applied.Moved.Iter(port => document.Solution.DelayedExpire(port.Parameter)));
+            })
+            select unit).As()
+        from closed in when(applies, _gesture.Exchange(static _ => None).Map(static _ => unit)).As()
         select unit;
 
     private Unit Stored(Seq<WidgetInput<TState>> moved) =>
         _shown.Value.Map(static slot => slot.Value.Cell.Value.State) switch {
             var states => moved.Iter(port => port.Write(states)),
         };
-
-    private IO<Unit> Opened(Ref<Instance<TState>> cell, TState pressed) =>
-        from prior in IO.lift(() => inputs.Map(static port => (port.Parameter, Data: port.Parameter.PersistentDataWeak)).Strict())
-        from withdrawn in DocumentEdits.Recorded(
-            owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), [.. prior.Map(static row => (Grasshopper2.Undo.Action)new PersistentDataAction(row.Parameter, Guid.Empty))]))
-        from opened in _gesture.Exchange(_ => Some(new Gesture(cell, pressed, prior, withdrawn)))
-        select unit;
 
     private IO<Unit> Restored =>
         _gesture.Exchange(static _ => None).Bind(open => open.Traverse(begun =>
@@ -322,5 +290,15 @@ internal sealed class WidgetInstances<TState>(
         from kept in Products.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
         from cleared in Products.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
         from dressed in Presences.Changes(owner, document).Attach(_ => Dressed)
+        select unit;
+
+    private IO<Unit> Dressed =>
+        from tolerances in Tolerances
+        from slots in IO.lift(() => toSeq(_shown.Value.Values))
+        from presented in slots.TraverseM(slot =>
+            from row in IO.lift(() => slot.Value.Cell.Value)
+            from next in Presented(row, tolerances)
+            from swapped in Swapped(slot.Value.Cell, current => current == row && current.Presence != next.Presence ? Some(next) : None)
+            select unit).As()
         select unit;
 }

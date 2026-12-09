@@ -67,7 +67,11 @@ public static class Bakes {
         Seq<Part> parts = (
             from leaf in toSeq(desired.AllTwigs).Map(static (twig, index) => toSeq(twig.Pears).Map((pear, item) => (Twig: index, Item: item, Pear: pear))).Flatten()
             from pear in Optional(leaf.Pear).ToSeq()
-            from part in Parts(context, leaf.Twig, leaf.Item, pear, store.AddGroup)
+            from assistant in Optional(TypeAssistantServer.FindByType(pear.Type)).Filter(static assistant => assistant.ZupportsBake).ToSeq()
+            let shapes = Conversions.Rows(assistant.ToGeometry(pear))
+            let attributes = Attributes(context, pear, shapes.Count, store.AddGroup)
+            from part in shapes.Map((shape, at) => new Part(
+                new BakeKey(context.ProcessName, context.ProcessGuid, leaf.Twig, leaf.Item, at), ReferenceEquals(shape, pear.Item) ? shape.Duplicate() : shape, attributes))
             select part).Strict();
         HashSet<BakeKey> wanted = toHashSet(parts.Map(static part => part.Key));
         HashMap<BakeKey, Seq<Baked>> occupied = toHashMap(held.GroupBy(static row => row.Key).Select(static slot => (slot.Key, toSeq(slot).Strict())));
@@ -91,17 +95,6 @@ public static class Bakes {
     }
 
     // --- [PARTS]
-
-    private static Seq<Part> Parts(BakeContext context, int twig, int item, IPear pear, Func<int> addGroup) =>
-        Optional(TypeAssistantServer.FindByType(pear.Type)).Filter(static assistant => assistant.ZupportsBake).ToSeq()
-            .Bind(assistant => Conversions.Rows(assistant.ToGeometry(pear)) switch {
-                var shapes => Attributes(context, pear, shapes.Count, addGroup) switch {
-                    var attributes => shapes.Map((shape, part) => new Part(
-                        new BakeKey(context.ProcessName, context.ProcessGuid, twig, item, part),
-                        ReferenceEquals(shape, pear.Item) ? shape.Duplicate() : shape,
-                        attributes)),
-                },
-            });
 
     private static ObjectAttributes Attributes(BakeContext context, IPear pear, int count, Func<int> addGroup) {
         ObjectAttributes attributes = context.SpecificAttributes(pear);

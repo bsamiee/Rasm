@@ -130,7 +130,14 @@ public static class Placements {
 
     public static IO<Unit> Nudging(Canvas canvas, IO<bool> enabled) =>
         from gesture in use(IO.lift(static () => Ref(Option<Nudge>.None)), Ended)
-        from pressed in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => Offset(args).Filter(_ => !args.Handled).Match(
+        from pressed in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => (
+                from direction in Direction(args.Key)
+                from step in args.Modifiers switch {
+                    Keys.None => Some(new SizeF(1f, 1f)),
+                    Keys.Shift => Some(new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
+                    _ => Option<SizeF>.None,
+                }
+                select direction * step).Filter(_ => !args.Handled).Match(
             Some: offset =>
                 from moved in when(gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document)), Ended(gesture)).As()
                 from allowed in enabled
@@ -150,21 +157,11 @@ public static class Placements {
             _ => None,
         };
 
-    private static Option<SizeF> Offset(KeyEventArgs args) =>
-        from direction in Direction(args.Key)
-        from step in args.Modifiers switch {
-            Keys.None => Some(new SizeF(1f, 1f)),
-            Keys.Shift => Some(new SizeF(LayoutAxis.Horizontal.Gap(SnappingSettings.Current), LayoutAxis.Vertical.Gap(SnappingSettings.Current))),
-            _ => Option<SizeF>.None,
-        }
-        select direction * step;
-
     private static Unit Nudged(Canvas canvas, Document document, SizeF offset, Ref<Option<Nudge>> gesture, KeyEventArgs args) {
         Seq<IDocumentObject> rows = Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))));
         if (rows.IsEmpty) return unit;
-        atomic(() => gesture.Swap(held => Some(new Nudge(document, rows.Fold(
-            held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()),
-            static (started, row) => started.ContainsKey(row.InstanceId) ? started : started.Add(row.InstanceId, new PivotAction(row)))))));
+        atomic(() => gesture.Swap(held => Some(new Nudge(
+            document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(rows.Map(static row => (row.InstanceId, new PivotAction(row))))))));
         rows.Iter(row => row.Attributes.Pivot += offset);
         args.Handled = true;
         canvas.Invalidate();
@@ -181,14 +178,34 @@ public static class Placements {
 
     private sealed record WireLevel(Guid Source, Guid Target, float Offset);
 
-    private sealed record Move(IDocumentObject Object, PointF Pivot);
-
     public static IO<bool> Arrange(Document document, Seq<Guid> objects, Seq<ObjectPlacement> placements) =>
-        IO.lift(() => Solved(
-                document,
-                Rows(document, toHashSet(objects.Choose(id => Optional(document.Objects.Find(id))).Bind(item => Movable(document, item)))).Filter(static row => row.Attributes.Snappable).Strict(),
-                placements))
-            .Bind(moves => Placed(document, placements is [var single] ? single.Verb : "Arrange", moves));
+        IO.lift(() => {
+                Seq<IDocumentObject> rows = Rows(document, toHashSet(objects.Choose(id => Optional(document.Objects.Find(id))).Bind(item => Movable(document, item))))
+                    .Filter(static row => row.Attributes.Snappable).Strict();
+                HashMap<Guid, IDocumentObject> lookup = toHashMap(rows.Map(static row => (row.InstanceId, row)));
+                Memo<Seq<Seq<IDocumentObject>>> layers = memo(() =>
+                    WireGraph.Of(document.Objects.Connectivity).Layers().Map(layer => layer.Choose(id => lookup.Find(id))).Filter(static layer => !layer.IsEmpty).Strict());
+                Memo<Seq<WireLevel>> levels = memo(() => toSeq(document.Objects.AllWires).Choose(wire =>
+                    from outlet in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasOutlet)
+                    from inlet in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasInlet)
+                    from source in lookup.Find(Connectivity.GetConnectiveId(document, wire.Source))
+                    from target in lookup.Find(Connectivity.GetConnectiveId(document, wire.Target))
+                    where source.InstanceId != target.InstanceId
+                    select new WireLevel(source.InstanceId, target.InstanceId, outlet.Outlet.Y - source.Attributes.Pivot.Y - (inlet.Inlet.Y - target.Attributes.Pivot.Y))).Strict());
+                HashMap<Guid, float> x = Along(LayoutAxis.Horizontal, memo(static () => Seq<WireLevel>()));
+                HashMap<Guid, float> y = Along(LayoutAxis.Vertical, levels);
+                return rows.Map(row => (Object: row, Pivot: new PointF(x[row.InstanceId], y[row.InstanceId]))).Filter(static move => move.Pivot != move.Object.Attributes.Pivot).Strict();
+
+                HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired) =>
+                    new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
+            })
+            .Bind(changed => changed.IsEmpty
+                ? IO.pure(value: false)
+                : DocumentEdits.Commit(document, Named(placements is [var single] ? single.Verb : "Arrange", changed.Count), actions => IO.lift(() => {
+                    changed.Iter(move => actions.Add(new PivotAction(move.Object)));
+                    changed.Iter(static move => move.Object.Attributes.Pivot = move.Pivot);
+                    return true;
+                })));
 
     private static Seq<Guid> Movable(Document document, IDocumentObject item) {
         return item.Cons(Traversals.Reached(Seq(item), Children)).Filter(member => Children(member).IsEmpty).Map(static member => member.InstanceId).Strict();
@@ -203,25 +220,6 @@ public static class Placements {
     private static Seq<IDocumentObject> Rows(Document document, HashSet<Guid> objects) =>
         toSeq(document.Objects.Forwards).Filter(item => objects.Contains(item.InstanceId)).Strict();
 
-    private static Seq<Move> Solved(Document document, Seq<IDocumentObject> rows, Seq<ObjectPlacement> placements) {
-        HashMap<Guid, IDocumentObject> lookup = toHashMap(rows.Map(static row => (row.InstanceId, row)));
-        Memo<Seq<Seq<IDocumentObject>>> layers = memo(() =>
-            WireGraph.Of(document.Objects.Connectivity).Layers().Map(layer => layer.Choose(id => lookup.Find(id))).Filter(static layer => !layer.IsEmpty).Strict());
-        Memo<Seq<WireLevel>> levels = memo(() => toSeq(document.Objects.AllWires).Choose(wire =>
-            from outlet in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasOutlet)
-            from inlet in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes).Filter(static ends => ends.HasInlet)
-            from source in lookup.Find(Connectivity.GetConnectiveId(document, wire.Source))
-            from target in lookup.Find(Connectivity.GetConnectiveId(document, wire.Target))
-            where source.InstanceId != target.InstanceId
-            select new WireLevel(source.InstanceId, target.InstanceId, outlet.Outlet.Y - source.Attributes.Pivot.Y - (inlet.Inlet.Y - target.Attributes.Pivot.Y))).Strict());
-        HashMap<Guid, float> x = Along(LayoutAxis.Horizontal, memo(static () => Seq<WireLevel>()));
-        HashMap<Guid, float> y = Along(LayoutAxis.Vertical, levels);
-        return rows.Map(row => new Move(row, new PointF(x[row.InstanceId], y[row.InstanceId]))).Strict();
-
-        HashMap<Guid, float> Along(LayoutAxis axis, Memo<Seq<WireLevel>> wired) =>
-            new Arrangement(axis, rows, toHashMap(rows.Map(static row => (row.InstanceId, new Variable()))), SnappingSettings.Current, layers, wired).Solved(placements);
-    }
-
     private sealed record Arrangement(
         LayoutAxis Axis, Seq<IDocumentObject> Rows, HashMap<Guid, Variable> Pivots, SnappingSettings Settings, Memo<Seq<Seq<IDocumentObject>>> Layers, Memo<Seq<WireLevel>> Levels) {
 
@@ -231,13 +229,42 @@ public static class Placements {
 
         public HashMap<Guid, float> Solved(Seq<ObjectPlacement> placements) {
             Seq<Rule> rules = placements.Bind(placement => placement.Switch(this,
-                align: static (held, p) => p.Axis == held.Axis.Key ? held.Aligned(p.Edge) : [],
+                align: static (held, p) => p.Axis != held.Axis.Key ? [] : held.Rows.Map(row => held.Edge(row, p.Edge))
+                    .Fold((Low: float.MaxValue, High: float.MinValue), static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value))) switch {
+                        var range => held.Rows.Map(row => new Rule(Constraint.Equal(held.Side(row, p.Edge), range.Low + ((range.High - range.Low) * p.Edge), Strength.Strong), [])),
+                    },
                 space: static (held, p) => p.Axis == held.Axis.Key ? held.Spaced(toSeq(held.Rows.OrderBy(row => held.Edge(row, 0f))), p.Gap) : [],
                 level: static (held, _) => held.Levelled(),
-                tidy: static (held, _) => held.Tidied() + (held.Settings.AlignWires ? held.Levelled() : []),
-                layered: static (held, _) => held.Layered(),
-                frame: static (held, p) => held.Framed(p.Bounds),
-                grid: static (held, p) => held.Snapped(p.Snaps))).Strict();
+                tidy: static (held, _) => held.Pairs(held.Axis) switch {
+                    var along => along.Map(pair => Linked(Constraint.LessEqual(held.Side(pair.A, 1f), held.Side(pair.B, 0f), Strength.Required), pair.A, pair.B))
+                        + along.Filter(_ => held.Axis.SpacesGaps(held.Settings)).Map(pair => Linked(Constraint.Equal(held.Between(pair.A, pair.B), held.Axis.Gap(held.Settings), Strength.Strong), pair.A, pair.B))
+                        + held.Pairs(held.Axis == LayoutAxis.Horizontal ? LayoutAxis.Vertical : LayoutAxis.Horizontal).Choose(pair => (s_edges
+                            .Filter(edge => edge.Align.Axis == held.Axis.Key && held.Settings.Rules.HasFlag(edge.Rule))
+                            .Map(edge => (Fraction: edge.Align.Edge, Delta: Math.Abs(held.Edge(pair.A, edge.Align.Edge) - held.Edge(pair.B, edge.Align.Edge))))
+                            .Filter(candidate => candidate.Delta <= held.Settings.EdgeRadius)
+                            .Strict() switch {
+                                { IsEmpty: true } => None,
+                                var near => Some(near.MinBy(static candidate => candidate.Delta).Fraction),
+                            })
+                            .Map(edge => Linked(Constraint.Equal(held.Side(pair.A, edge), held.Side(pair.B, edge), Strength.Strong), pair.A, pair.B)))
+                        + (held.Settings.AlignWires ? held.Levelled() : []),
+                },
+                layered: static (held, _) => held.Axis == LayoutAxis.Horizontal
+                    ? toSeq(held.Layers.Value.Window(2, static window => (Left: window[0], Right: window[1]))).Bind(adjacent => new Variable() switch {
+                        var boundary => adjacent.Left.Map(a => Linked(Constraint.LessEqual(held.Side(a, 1f), boundary, Strength.Strong), a, adjacent.Right[0]))
+                            + adjacent.Right.Map(b => Linked(Constraint.GreaterEqual(held.Side(b, 0f) - boundary, held.Axis.Gap(held.Settings), Strength.Strong), adjacent.Left[0], b)),
+                    })
+                      + (from layer in held.Layers.Value
+                         from neighbours in toSeq(layer.Window(2, static window => (A: window[0], B: window[1])))
+                         select Linked(Constraint.Equal(held.Side(neighbours.A, 0f), held.Side(neighbours.B, 0f), Strength.Strong), neighbours.A, neighbours.B))
+                    : held.Layers.Value.Bind(layer => held.Spaced(layer, Some(held.Axis.Gap(held.Settings)))),
+                frame: static (held, p) => held.Rows.Bind(row => Seq(
+                    new Rule(Constraint.GreaterEqual(held.Side(row, 0f), held.Axis.Edge(p.Bounds, 0f), Strength.Strong), []),
+                    new Rule(Constraint.LessEqual(held.Side(row, 1f), held.Axis.Edge(p.Bounds, 1f), Strength.Strong), []))),
+                grid: static (held, p) => held.Rows.Map(row => {
+                    p.Snaps.Snap(row.Attributes.Pivot.X, row.Attributes.Pivot.Y, out double x, out double y, out _);
+                    return new Rule(Constraint.Equal(held.Pivots[row.InstanceId], held.Axis.Coordinate(new PointF((float)x, (float)y)), Strength.Strong), []);
+                }))).Strict();
             AdjacencyGraph<Guid, SEquatableEdge<Guid>> linked = rules.Bind(static rule => toSeq(rule.Linked.Window(2, static pair => new SEquatableEdge<Guid>(pair[0], pair[1])))).ToAdjacencyGraph<Guid, SEquatableEdge<Guid>>(allowParallelEdges: false);
             linked.AddVertexRange(Rows.Map(static row => row.InstanceId));
             IOrderedEnumerable<IDocumentObject> ordered = Rows.OrderBy(row => Axis.Coordinate(row.Attributes.Pivot));
@@ -254,11 +281,6 @@ public static class Placements {
 
         // --- [CONSTRAINTS]
 
-        private Seq<Rule> Aligned(float edge) =>
-            Rows.Map(row => Edge(row, edge)).Fold((Low: float.MaxValue, High: float.MinValue), static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value))) switch {
-                var range => Rows.Map(row => new Rule(Constraint.Equal(Side(row, edge), range.Low + ((range.High - range.Low) * edge), Strength.Strong), [])),
-            };
-
         private Seq<Rule> Spaced(Seq<IDocumentObject> ordered, Option<int> gap) =>
             gap.Match(
                 Some: size => toSeq(ordered.Window(2, static pair => (A: pair[0], B: pair[1]))).Map(pair => Linked(Constraint.Equal(Between(pair.A, pair.B), size, Strength.Strong), pair.A, pair.B)),
@@ -268,46 +290,6 @@ public static class Placements {
 
         private Seq<Rule> Levelled() =>
             Levels.Value.Map(wire => new Rule(Constraint.Equal(Pivots[wire.Target] - Pivots[wire.Source], wire.Offset, Strength.Medium), Seq(wire.Source, wire.Target)));
-
-        private Seq<Rule> Tidied() =>
-            Pairs(Axis) switch {
-                var along => along.Map(pair => Linked(Constraint.LessEqual(Side(pair.A, 1f), Side(pair.B, 0f), Strength.Required), pair.A, pair.B))
-                    + along.Filter(_ => Axis.SpacesGaps(Settings)).Map(pair => Linked(Constraint.Equal(Between(pair.A, pair.B), Axis.Gap(Settings), Strength.Strong), pair.A, pair.B))
-                    + Pairs(Axis == LayoutAxis.Horizontal ? LayoutAxis.Vertical : LayoutAxis.Horizontal).Choose(pair => Nearest(pair.A, pair.B)
-                        .Map(edge => Linked(Constraint.Equal(Side(pair.A, edge), Side(pair.B, edge), Strength.Strong), pair.A, pair.B))),
-            };
-
-        private Option<float> Nearest(IDocumentObject a, IDocumentObject b) =>
-            s_edges
-                .Filter(edge => edge.Align.Axis == Axis.Key && Settings.Rules.HasFlag(edge.Rule))
-                .Map(edge => (Fraction: edge.Align.Edge, Delta: Math.Abs(Edge(a, edge.Align.Edge) - Edge(b, edge.Align.Edge))))
-                .Filter(candidate => candidate.Delta <= Settings.EdgeRadius)
-                .Strict() switch {
-                    { IsEmpty: true } => None,
-                    var near => Some(near.MinBy(static candidate => candidate.Delta).Fraction),
-                };
-
-        private Seq<Rule> Layered() =>
-            Axis == LayoutAxis.Horizontal
-                ? toSeq(Layers.Value.Window(2, static window => (Left: window[0], Right: window[1]))).Bind(adjacent => new Variable() switch {
-                    var boundary => adjacent.Left.Map(a => Linked(Constraint.LessEqual(Side(a, 1f), boundary, Strength.Strong), a, adjacent.Right[0]))
-                        + adjacent.Right.Map(b => Linked(Constraint.GreaterEqual(Side(b, 0f) - boundary, Axis.Gap(Settings), Strength.Strong), adjacent.Left[0], b)),
-                })
-                  + (from layer in Layers.Value
-                     from neighbours in toSeq(layer.Window(2, static window => (A: window[0], B: window[1])))
-                     select Linked(Constraint.Equal(Side(neighbours.A, 0f), Side(neighbours.B, 0f), Strength.Strong), neighbours.A, neighbours.B))
-                : Layers.Value.Bind(layer => Spaced(layer, Some(Axis.Gap(Settings))));
-
-        private Seq<Rule> Framed(RectangleF bounds) =>
-            Rows.Bind(row => Seq(
-                new Rule(Constraint.GreaterEqual(Side(row, 0f), Axis.Edge(bounds, 0f), Strength.Strong), []),
-                new Rule(Constraint.LessEqual(Side(row, 1f), Axis.Edge(bounds, 1f), Strength.Strong), [])));
-
-        private Seq<Rule> Snapped(SnapSpace snaps) =>
-            Rows.Map(row => {
-                snaps.Snap(row.Attributes.Pivot.X, row.Attributes.Pivot.Y, out double x, out double y, out _);
-                return new Rule(Constraint.Equal(Pivots[row.InstanceId], Axis.Coordinate(new PointF((float)x, (float)y)), Strength.Strong), []);
-            });
 
         private Seq<(IDocumentObject A, IDocumentObject B)> Pairs(LayoutAxis axis) {
             HashMap<Guid, int> order = toHashMap(Rows.Map(static (row, index) => (row.InstanceId, index)));
@@ -330,16 +312,6 @@ public static class Placements {
     }
 
     // --- [MOVES]
-
-    private static IO<bool> Placed(Document document, string verb, Seq<Move> moves) =>
-        moves.Filter(static move => move.Pivot != move.Object.Attributes.Pivot).Strict() switch {
-            { IsEmpty: true } => IO.pure(value: false),
-            var changed => DocumentEdits.Commit(document, Named(verb, changed.Count), actions => IO.lift(() => {
-                changed.Iter(move => actions.Add(new PivotAction(move.Object)));
-                changed.Iter(static move => move.Object.Attributes.Pivot = move.Pivot);
-                return true;
-            })),
-        };
 
     private static VerbNoun Named(string verb, int count) => new(verb, count is 1 ? "Object" : "Objects");
 }

@@ -164,7 +164,8 @@ public static class ObjectSelections {
     public static IO<int> Select(Document document, Relationship relation, int depth, SelectionMode mode) =>
         IO.lift(() => (
             Prior: toHashSet(toSeq(document.Objects.PrimaryAndSecondary).Filter(static member => member.Selected).Map(static member => member.InstanceId)),
-            Reached: toHashSet(relation.Reach(document, Roots(document), depth, static _ => true).Map(static member => member.InstanceId))) switch {
+            Reached: toHashSet(relation.Reach(document, toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member)).Distinct(), depth, static _ => true)
+                .Map(static member => member.InstanceId))) switch {
                 var (prior, reached) => Selected(document, mode switch {
                     SelectionMode.Promote => reached,
                     SelectionMode.Include => prior.Union(reached),
@@ -190,20 +191,16 @@ public static class ObjectSelections {
         from shown in IO.lift(() => canvas.ShowInlineEditor(
             anchor,
             "",
-            text => Session.Run(IO.lift(() => Matched(document, text, prior)), Result<int>.Fail("", text)),
+            text => Session.Run(
+                IO.lift(() => text.Length is 0
+                    ? Result<int>.Succeed(Selected(document, prior), text)
+                    : Find(document, text).Map(static member => member.InstanceId) switch {
+                        { IsEmpty: true } => Result<int>.Fail(Fault.Of(RhinoReason.Missing, text).Message, text),
+                        var found => Result<int>.Succeed(Selected(document, toHashSet(found)), text),
+                    }),
+                Result<int>.Fail("", text)),
             () => Session.Run(IO.lift(() => Selected(document, prior)), 0)))
         select unit;
-
-    private static Result<int> Matched(Document document, string text, LanguageExt.HashSet<Guid> prior) =>
-        text.Length is 0
-            ? Result<int>.Succeed(Selected(document, prior), text)
-            : Find(document, text).Map(static member => member.InstanceId) switch {
-                { IsEmpty: true } => Result<int>.Fail(Fault.Of(RhinoReason.Missing, text).Message, text),
-                var found => Result<int>.Succeed(Selected(document, toHashSet(found)), text),
-            };
-
-    private static Seq<Guid> Roots(Document document) =>
-        toSeq(toHashSet(toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member))));
 
     private static int Selected(Document document, LanguageExt.HashSet<Guid> chosen) {
         Seq<IDocumentObject> changed = toSeq(document.Objects.PrimaryAndSecondary).Filter(member => member.Selected != chosen.Contains(member.InstanceId)).Strict();

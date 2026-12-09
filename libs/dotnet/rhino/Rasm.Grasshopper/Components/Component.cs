@@ -82,13 +82,11 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [SOLUTION]
 
-    protected sealed override void Process(IDataAccess access) => _declared.Iter(held => ignore(held.Solve(access).IfFail(error => Reported(access, error))));
-
-    private static Unit Reported(IDataAccess access, Error error) {
-        Seq<Error> leaves = toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Strict();
-        leaves.Iter(leaf => access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe()));
-        return leaves.Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Failed(leaf));
-    }
+    protected sealed override void Process(IDataAccess access) =>
+        _declared.Iter(held => ignore(held.Solve(access).IfFail(error => toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Iter(leaf => {
+            access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe());
+            if (leaf.IsExceptional) Session.Failed(leaf);
+        }))));
 
     // --- [DISPLAY]
 
@@ -126,12 +124,14 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     public IObjectState Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) =>
         Session.Run(
-            from posed in (start, end) is (KnobState first, KnobState last) ? Posed(first.Toward(last, totalFrames > 1 ? double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d) : 0d)) : unitIO
+            from posed in (start, end) is (KnobState first, KnobState last)
+                ? first.Toward(last, totalFrames > 1 ? double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d) : 0d) switch {
+                    var values => Widgets.TraverseM(widget => widget.Posed(values)).As().Map(static _ => unit),
+                }
+                : unitIO
             from knobs in Knob.All(Widgets)
             select (IObjectState)KnobState.Of(knobs, static knob => knob.Value),
             KnobState.Of([], static knob => knob.Value));
-
-    private IO<Unit> Posed(HashMap<KnobAt, double> values) => Widgets.TraverseM(widget => widget.Posed(values)).As().Map(static _ => unit);
 
     // --- [PANELS]
 
@@ -184,7 +184,11 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
             parameter => owner.Parameters.RemoveOutput(parameter, undo: null),
             owner.Parameters.IndexOfOutput);
         _restored = _inputs.Saved + _outputs.Saved;
-        owner.DocumentChanged += (_, args) => Reattached(Optional(args.NewDocument));
+        owner.DocumentChanged += (_, args) => {
+            _attachment.Iter(static scope => scope.Dispose());
+            _attachment = _attachments.IsEmpty ? None : Optional(args.NewDocument).Map(static _ => EnvIO.New(token: CancellationToken.None));
+            _attachment.Iter(scope => Session.Run(IO.liftVAsync(_ => _attachments.TraverseM(acquire => acquire(Owner)).As().Map(static _ => unit).RunAsync(scope)), unit));
+        };
     }
 
     public TSelf Owner { get; }
@@ -351,17 +355,14 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen nomen, Seq<T> choices = default) where T : notnull {
         Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, nomen);
-        Rows = Rows.Add(() => Row(preference, fallback, nomen, choices));
-        return () => Session.Run(preference.Read, fallback);
-    }
-
-    private static Option<BarItem> Row<T>(Preference<T> preference, T fallback, Nomen nomen, Seq<T> choices) where T : notnull =>
-        (Session.Run(preference.Read, fallback), choices.IsEmpty && typeof(T).IsEnum ? toSeq(Enum.GetValues(typeof(T)).Cast<T>()) : choices) switch {
+        Rows = Rows.Add(() => (Session.Run(preference.Read, fallback), choices.IsEmpty && typeof(T).IsEnum ? toSeq(Enum.GetValues(typeof(T)).Cast<T>()) : choices) switch {
             (bool state, _) => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),
             (var current, { IsEmpty: false } offered) => Some<BarItem>(Choice(preference, current, nomen, offered)),
             (var current, _) => Typed(preference, current, nomen)
                 || Session.Run(IO.fail<Option<BarItem>>(Fault.Of(RhinoReason.Declined, typeof(T).ToString())), None),
-        };
+        });
+        return () => Session.Run(preference.Read, fallback);
+    }
 
     private static DropDown<T> Choice<T>(Preference<T> preference, T current, Nomen nomen, Seq<T> choices) where T : notnull {
         DropDown<T> choice = new(nomen, value => Written(preference, value));
@@ -397,11 +398,5 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Unit Attached(Func<TSelf, IO<Unit>> acquire) {
         _attachments = _attachments.Add(acquire);
         return unit;
-    }
-
-    private Unit Reattached(Option<Document> document) {
-        _attachment.Iter(static scope => scope.Dispose());
-        _attachment = _attachments.IsEmpty ? None : document.Map(static _ => EnvIO.New(token: CancellationToken.None));
-        return _attachment.Iter(scope => Session.Run(IO.liftVAsync(_ => _attachments.TraverseM(acquire => acquire(Owner)).As().Map(static _ => unit).RunAsync(scope)), unit));
     }
 }

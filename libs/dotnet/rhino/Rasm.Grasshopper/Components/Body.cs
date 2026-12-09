@@ -36,8 +36,42 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     public BodyAttributes(ModularComponent owner, Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
         (_component, _minimum, _maximum, _paint, _widget) = (owner, minimum, maximum, paint, widget);
         _modular = Create(owner);
-        Responder.OnDrag(static () => Editor.Instance?.Canvas, Resized);
-        widget.Iter(Forwarded);
+        Responder.OnDrag(static () => Editor.Instance?.Canvas, point => {
+            PaddingF margins = Margins;
+            ResizingFrame frame = new(Bounds, Minimum + margins.Size, Maximum + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
+            ResizeAction undo = new(Owner);
+            return Conversions.Present(frame.Begin(point, Drags.Bands(Minimum, Maximum)), new CanvasDrag(
+                location => {
+                    frame.Continue(location);
+                    Placed(frame.Resized.Size - margins.Size, RectangleF.Inset(frame.Resized, margins).Center);
+                },
+                () => Placed(undo.Size, undo.Pivot)) {
+                Commit = Some(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
+            });
+        });
+        widget.Iter(held => {
+            Responses target = held.Responder;
+            Responder.MouseDownHook += Inside(target.MouseDown);
+            Responder.MouseSingleClickHook += Inside(target.MouseSingleClick);
+            Responder.MouseDoubleClickHook += Inside(target.MouseDoubleClick);
+            Responder.MouseWheelHook += Inside(target.MouseWheel);
+            Responder.MouseOverHook += args => {
+                if (ContentBox.Contains(args.ContentLocation))
+                    target.MouseOver(args);
+            };
+            Responder.MouseDragHook += target.MouseDrag;
+            Responder.MouseUpHook += target.MouseUp;
+            Responder.MouseLeaveHook += target.MouseLeave;
+            Responder.KeyDownHook += target.KeyDown;
+            Responder.KeyUpHook += target.KeyUp;
+            Responder.TextInputHook += target.TextInput;
+            Responder.RotationHook += target.Rotation;
+            Responder.GotFocus += (_, _) => target.HasFocus = true;
+            Responder.LostFocus += (_, _) => target.HasFocus = false;
+
+            Func<ResponseMouseArgs, Response> Inside(Func<ResponseMouseArgs, Response> forward) =>
+                args => ContentBox.Contains(args.ContentLocation) ? forward(args) : Response.Ignored;
+        });
     }
 
     // --- [LAYOUT]
@@ -101,20 +135,6 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
 
     // --- [RESIZING]
 
-    private Option<CanvasDrag> Resized(PointF point) {
-        PaddingF margins = Margins;
-        ResizingFrame frame = new(Bounds, Minimum + margins.Size, Maximum + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
-        ResizeAction undo = new(Owner);
-        return Conversions.Present(frame.Begin(point, Drags.Bands(Minimum, Maximum)), new CanvasDrag(
-            location => {
-                frame.Continue(location);
-                Placed(frame.Resized.Size - margins.Size, RectangleF.Inset(frame.Resized, margins).Center);
-            },
-            () => Placed(undo.Size, undo.Pivot)) {
-            Commit = Some(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
-        });
-    }
-
     private void Placed(SizeF size, PointF pivot) {
         ((IResizableAttributes)this).Size = size;
         Pivot = pivot;
@@ -123,31 +143,5 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     Cursor? ICursorAwareAttributes.CursorAt(PointF point) {
         PaddingF margins = Margins;
         return Bounds.Contains(point, 0.5f) ? new ResizingFrame(Bounds, Minimum + margins.Size, Maximum + margins.Size).CursorAt(point, Drags.Bands(Minimum, Maximum)) : null;
-    }
-
-    // --- [WIDGET]
-
-    private void Forwarded(IResponsive held) {
-        Responses target = held.Responder;
-        Responder.MouseDownHook += Inside(target.MouseDown);
-        Responder.MouseSingleClickHook += Inside(target.MouseSingleClick);
-        Responder.MouseDoubleClickHook += Inside(target.MouseDoubleClick);
-        Responder.MouseWheelHook += Inside(target.MouseWheel);
-        Responder.MouseOverHook += args => {
-            if (ContentBox.Contains(args.ContentLocation))
-                target.MouseOver(args);
-        };
-        Responder.MouseDragHook += target.MouseDrag;
-        Responder.MouseUpHook += target.MouseUp;
-        Responder.MouseLeaveHook += target.MouseLeave;
-        Responder.KeyDownHook += target.KeyDown;
-        Responder.KeyUpHook += target.KeyUp;
-        Responder.TextInputHook += target.TextInput;
-        Responder.RotationHook += target.Rotation;
-        Responder.GotFocus += (_, _) => target.HasFocus = true;
-        Responder.LostFocus += (_, _) => target.HasFocus = false;
-
-        Func<ResponseMouseArgs, Response> Inside(Func<ResponseMouseArgs, Response> forward) =>
-            args => ContentBox.Contains(args.ContentLocation) ? forward(args) : Response.Ignored;
     }
 }

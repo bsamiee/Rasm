@@ -28,7 +28,16 @@ public static class Solutions {
              : IO.liftAsync(() => document.Solution.Start(source, mode))
                  .Catch(static error => error.Is(Errors.Cancelled), _ => IO.fail<Solution>(Cancellation(nameof(SolutionServer.Start), token)))
          from owned in IO.lift(Fault.Unless(solution.Token == source.Token, RhinoReason.Taken, solution.Id))
-         from finished in IO.lift(Finished(document, solution, faults.Value.Find(solution.Id), token))
+         from finished in IO.lift((Fin<Solution>)((solution.Phase, Messages: faults.Value.Find(solution.Id).ToSeq()
+             + (from member in toSeq(document.Objects.Forwards)
+                where member.State?.RelevantId == solution.Id
+                from message in toSeq(member.IterateOverAllMessages())
+                where message.Level is MessageLevel.Error
+                select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text), inner: Optional(message.Info).Filter(static info => info.Length > 0).Map(static info => Error.New(info))))) switch {
+                    (SolutionPhase.Cancelled, _) => Cancellation(solution.Id.ToString(), token),
+                    (SolutionPhase.Completed, { IsEmpty: true }) => solution,
+                    (var phase, var messages) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
+                }))
          select finished).Bracket();
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body) =>
@@ -42,18 +51,6 @@ public static class Solutions {
          })
          from value in body
          select value).Bracket();
-
-    private static Fin<Solution> Finished(Document document, Solution solution, Option<Error> fault, CancellationToken token) =>
-        (solution.Phase, Messages: fault.ToSeq()
-            + (from member in toSeq(document.Objects.Forwards)
-               where member.State?.RelevantId == solution.Id
-               from message in toSeq(member.IterateOverAllMessages())
-               where message.Level is MessageLevel.Error
-               select (Error)Fault.Of(RhinoReason.Unfinished, (Conversions.Present(member.DisplayName).IfNone(member.Nomen.Name), message.Text), inner: Optional(message.Info).Filter(static info => info.Length > 0).Map(static info => Error.New(info))))) switch {
-                   (SolutionPhase.Cancelled, _) => Cancellation(solution.Id.ToString(), token),
-                   (SolutionPhase.Completed, { IsEmpty: true }) => solution,
-                   (var phase, var messages) => Fault.Of(RhinoReason.Unfinished, (solution.Id, phase), inner: messages.IsEmpty ? None : Some(Error.Many(messages))),
-               };
 
     private static Error Cancellation(string subject, CancellationToken token) =>
         token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, subject);
@@ -132,7 +129,15 @@ public static class DocumentFiles {
         (from inner in use(() => GrasshopperIO.IO.Duplicate(document), static held => held.Close())
          from host in use(static () => Document.NewInertDocument(), static held => held.Close())
          from cluster in DocumentEdits.Add(host, new Cluster { InnerDocument = inner, RelayMessages = true })
-         from boundary in IO.lift(Boundary(cluster))
+         from boundary in IO.lift(() => {
+             cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
+             return (Conversions.Unique(Paired(listens, cluster.Parameters.Input), static port => port.Name, StringComparer.Ordinal),
+                     Conversions.Unique(Paired(shouts, cluster.Parameters.Output), static port => port.Name, StringComparer.Ordinal))
+                 .Apply(static (inputs, outputs) => (Inputs: toHashMap(inputs), Outputs: outputs)).As();
+
+             static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter) =>
+                 toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
+         })
          from fed in IO.lift(inputs.ToSeq()
              .Traverse(input => boundary.Inputs.Find(input.Key).ToFin(Fault.Of(RhinoReason.Missing, input.Key)).Map(parameter => (Parameter: parameter, Tree: input.Value)))
              .As())
@@ -140,14 +145,4 @@ public static class DocumentFiles {
          from solved in Solutions.Run(host, SolutionMode.Headless)
          select toMap(boundary.Outputs.Choose(static output => Optional(output.Parameter.State?.Data?.Tree()).Map(tree => (output.Name, tree)))))
         .Bracket();
-
-    private static Fin<(HashMap<string, IParameter> Inputs, Seq<(string Name, IParameter Parameter)> Outputs)> Boundary(Cluster cluster) {
-        cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
-        return (Conversions.Unique(Paired(listens, cluster.Parameters.Input), static port => port.Name, StringComparer.Ordinal),
-                Conversions.Unique(Paired(shouts, cluster.Parameters.Output), static port => port.Name, StringComparer.Ordinal))
-            .Apply(static (inputs, outputs) => (toHashMap(inputs), outputs)).As();
-
-        static Seq<(string Name, IParameter Parameter)> Paired(IEnumerable<IDocumentObject?> members, Func<int, IParameter> parameter) =>
-            toSeq(members).Map(static (member, index) => (Member: Optional(member), Index: index)).Choose(slot => slot.Member.Map(found => (found.UserName, parameter(slot.Index)))).Strict();
-    }
 }

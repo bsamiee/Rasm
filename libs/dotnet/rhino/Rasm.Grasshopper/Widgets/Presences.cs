@@ -18,25 +18,21 @@ internal static class Presences {
     public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<WidgetInput<TState>> inputs, Seq<DeclaredProperty<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
         (owner.Document?.Display.Guises ?? Defaults.UserDefault) switch {
             var guises => stated with {
-                Visible = stated.Visible && Drawn(owner),
+                Visible = stated.Visible
+                    && owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
+                    && (display.DrawWires || display.DrawMeshes)
+                    && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible),
                 Locked = stated.Locked + declared
                     .Map(static (property, position) => (Property: property, Position: position))
-                    .Filter(bound => inputs.Exists(port => port.Driven && Moves(bound.Property, port)))
+                    .Filter(bound => inputs.Exists(port => port.Driven && bound.Property
+                        .Set(bound.Property.State, bound.Property.Measure.Components.Map((component, at) => bound.Property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
+                        .Match(Succ: next => !port.Same(bound.Property.State, next), Fail: static _ => false)))
                     .Map(static bound => bound.Position),
                 StyleSheet = Tinted((tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                     .Combine(stated.StyleSheet)
                     .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty),
             },
         };
-
-    private static bool Drawn(IDocumentObject owner) =>
-        owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
-        && (display.DrawWires || display.DrawMeshes)
-        && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-
-    private static bool Moves<TState>(DeclaredProperty<TState> property, WidgetInput<TState> port) =>
-        property.Set(property.State, property.Measure.Components.Map((component, at) => property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
-            .Match(Succ: next => !port.Same(property.State, next), Fail: static _ => false);
 
     private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 

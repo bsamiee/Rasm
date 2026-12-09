@@ -37,25 +37,21 @@ internal sealed class WidgetSliders : Responses, IResponsive {
     // --- [DRAWING]
 
     public void Paint(Context context, Skin skin, RectangleF box) {
-        _rows = Placed(Session.Run(Numbered, []));
+        _rows = toHashMap(_rows.Map(static row => (row.Knob.At, row.Slider))) switch {
+            var prior => Session.Run(Numbered, []).Map(held => {
+                Slider slider = prior.Find(held.Knob.At).IfNone(() => new Slider(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" });
+                if (!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(held.Number))
+                    slider.SetLimits(held.Number);
+                slider.CustomFormatting = value => held.Knob.Text(slider.Limits, value);
+                return new Row(held.Knob, slider);
+            }).Strict(),
+        };
         float height = box.Height / int.Max(_rows.Count, 1);
         _rows.Map((row, index) => (row.Slider, Bounds: new RectangleF(box.Left, box.Top + (index * height), box.Width, height))).Iter(laid => {
             laid.Slider.Bounds = laid.Bounds;
             laid.Slider.SlabThickness = skin.Shape.Thickness;
             laid.Slider.Draw(context);
         });
-    }
-
-    private Seq<Row> Placed(Seq<(Knob Knob, UiNumber Number)> numbered) =>
-        toHashMap(_rows.Map(static row => (row.Knob.At, row.Slider))) switch {
-            var prior => numbered.Map(held => Synced(held.Knob, held.Number, prior.Find(held.Knob.At).IfNone(() => new Slider(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" }))).Strict(),
-        };
-
-    private Row Synced(Knob knob, UiNumber number, Slider slider) {
-        if (!_captured.Exists(held => ReferenceEquals(held.Slider, slider)) && !slider.Limits.EqualsFull(number))
-            slider.SetLimits(number);
-        slider.CustomFormatting = value => knob.Text(slider.Limits, value);
-        return new Row(knob, slider);
     }
 
     // --- [RESPONSES]

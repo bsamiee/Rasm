@@ -31,7 +31,14 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     private readonly float _opacity;
 
     public RoutedWire(PointF source, PointF target) : base(source, target) {
-        _line = Rounded(TRoute.Route(source, target), TRoute.Radius);
+        _line = TRoute.Route(source, target) switch {
+            var route => toSeq(route).Map(static point => point.ToPointF()).Strict() switch {
+                { Count: > 2 } points when TRoute.Radius > 0f => [.. (points.Take(1)
+                    + toSeq(points.Window(3, static corner => Corner(corner[0], corner[1], corner[2], TRoute.Radius))).Flatten()
+                    + points.Skip(points.Count - 1)).Map(static point => point.To3d())],
+                _ => route,
+            },
+        };
         Memo<Option<(IParameter Source, IParameter Target)>> ends = memo(() =>
             from objects in Optional((Canvas.CurrentlyDrawingCanvas ?? Editor.Instance?.Canvas)?.Document?.Objects)
             from start in Optional(objects.FindByOutlet(source))
@@ -52,14 +59,6 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
 
     public override bool Intersects(RectangleF box) =>
         _opacity > 0f && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => ((LineF)segment).Intersect(box, out _, out _) > 0));
-
-    private static Polyline Rounded(Polyline route, float radius) =>
-        toSeq(route).Map(static point => point.ToPointF()).Strict() switch {
-            { Count: > 2 } points when radius > 0f => [.. (points.Take(1)
-                + toSeq(points.Window(3, corner => Corner(corner[0], corner[1], corner[2], radius))).Flatten()
-                + points.Skip(points.Count - 1)).Map(static point => point.To3d())],
-            _ => route,
-        };
 
     private static Seq<PointF> Corner(PointF before, PointF at, PointF after, float radius) =>
         float.Min(radius, float.Min(at.Distance(before), at.Distance(after)) / 2f) switch {
