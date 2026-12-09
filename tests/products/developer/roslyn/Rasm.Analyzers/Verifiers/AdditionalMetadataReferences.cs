@@ -12,7 +12,7 @@ public static class AdditionalMetadataReferences {
         .Choose(static held => Optional(held.Value).Map(value => (held.Key, Value: value)))
         .ToFrozenDictionary(static held => held.Key, static held => held.Value, StringComparer.Ordinal);
 
-    private static readonly string[] s_targetingPack = s_stated[nameof(s_targetingPack)].Split('|');
+    private static readonly string[] s_targetingPack = s_stated["TargetingPack"].Split('|');
 
     public static ReferenceAssemblies Framework { get; } = new(s_targetingPack[2], new PackageIdentity(s_targetingPack[0], s_targetingPack[1]), Path.Combine("ref", s_targetingPack[2]));
 
