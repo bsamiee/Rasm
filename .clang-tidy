@@ -183,27 +183,32 @@ CustomChecks:
             Message: '`const_cast` outside an argument or receiver of a system header function, take the object through a mutable reference from its owner'
     - Name: unscoped-enum
       Query: |-
-          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           match enumDecl(unless(isScoped()), unless(isExpansionInSystemHeader()), unless(c)).bind("enum")
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
-    # A type that a declaration inside `extern "C"` or a C unit declares takes C naming at its C++ definition too, a specialization keeps its template's name, and an unnamed type prints a name ending in a parenthesis
+    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member
     - Name: type-name
       Query: |-
-          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
-          let type namedDecl(unless(isExpansionInSystemHeader()), anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(isImplicit()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("[)]$")), decl().bind("type"))
-          let declared anyOf(c, hasAncestor(translationUnitDecl(has(linkageSpecDecl(has(tagDecl(declaresSameEntityAsBoundNode("type"))))))))
-          match namedDecl(type, declared, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
-          match namedDecl(type, unless(declared), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$"))).bind("cpp")
+          let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let named namedDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(matchesName("[)]$")))
+          let declared hasAncestor(translationUnitDecl(has(linkageSpecDecl(unless(isExpansionInSystemHeader()), has(tagDecl(declaresSameEntityAsBoundNode("type")))))))
+          let prefixed matchesName("::[A-Z]{3,}([A-Z][a-z0-9]+)+$")
+          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), c, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
+          match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(declared)).bind("cpp")
+          match objcImplementationDecl(unless(prefixed)).bind("objc")
+          match objcProtocolDecl(unless(isExpansionInSystemHeader()), has(decl()), unless(prefixed)).bind("objc")
       Diagnostic:
           - BindName: c
             Message: 'C type name off `snake_case`, rename it in `snake_case`'
           - BindName: cpp
             Message: 'C++ type name off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`'
+          - BindName: objc
+            Message: 'Objective-C class or protocol name off `PascalCase` behind a prefix of 3 or more capitals, rename it in that form'
     - Name: union-access
       Query: |-
-          let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
+          let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(isUnion(), unless(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))), unless(isExpansionInSystemHeader()))))))
           match memberExpr(hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
       Diagnostic:
           - BindName: access
@@ -216,7 +221,7 @@ CustomChecks:
             Message: 'Pack expanded through an index sequence, index the pack, bind a structured binding pack, or expand with `template for`'
     - Name: leading-return
       Query: |-
-          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader()), unless(c)).bind("function")
       Diagnostic:
           - BindName: function
@@ -225,7 +230,7 @@ CustomChecks:
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType(unless(pointee(hasDeclaration(recordDecl(anyOf(hasAttr("attr::ObjCBridge"), hasAttr("attr::ObjCBridgeMutable")))))))), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
-          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
