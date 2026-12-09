@@ -28,6 +28,7 @@
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="LanguageExt.Streaming" />
     </ItemGroup>
 
@@ -57,6 +58,7 @@
 
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
     </ItemGroup>
 
     <ItemGroup Label="Mathematics">

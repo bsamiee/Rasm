@@ -32,6 +32,15 @@
         "resolved": "5.0.0-beta-78",
         "contentHash": "amBmQqt8sHehM1IVPZQuM1W/uFhQh3cTHkHCAk3pZzZ1nBZ48fs8nyh1URHRj5d3eIwNr8htKg3BcFD26KA9xw=="
       },
+      "LanguageExt.Json": {
+        "type": "Direct",
+        "requested": "[0.1.0, )",
+        "resolved": "0.1.0",
+        "contentHash": "JQxCqXcdi7J0yvVbQ3qVKzZZ+dVIxGwg3cQfb1GhTKPJaYeXivSoWdUPUoA48Ibey5VcfnI9vRg+3BbYqb0OGw==",
+        "dependencies": {
+          "LanguageExt.Core": "5.0.0-beta-77"
+        }
+      },
       "LanguageExt.Streaming": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78, )",
@@ -284,6 +293,15 @@
         "requested": "[6.0.0-pre021, )",
         "resolved": "6.0.0-pre021",
         "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
+      "UnitsNet.Serialization.SystemTextJson": {
+        "type": "Direct",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP+oPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
+        "dependencies": {
+          "UnitsNet": "6.0.0-pre021"
+        }
       },
       "UUIDNext": {
         "type": "Direct",

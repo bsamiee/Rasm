@@ -9,7 +9,7 @@ using NodaTime.Serialization.SystemTextJson;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Runtime;
-using UnitsNet;
+using UnitsNet.Serialization.SystemTextJson;
 using Wacton.Unicolour;
 
 namespace Rasm.Rhino.Persistence;
@@ -69,33 +69,19 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class TypeConverterFactory : JsonConverterFactory {
-    public override bool CanConvert(Type typeToConvert) =>
-        typeToConvert.IsValueType && (typeToConvert == typeof(Color) || typeToConvert.IsAssignableTo(typeof(IQuantity)));
+internal sealed class TypeConverterJson<T> : JsonConverter<T> {
+    private static readonly TypeConverter s_converter = TypeDescriptor.GetConverter(typeof(T));
 
-    public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
-        (JsonConverter?)(typeToConvert.IsAssignableTo(typeof(IQuantity)) ? new Func<JsonConverter>(Quantity<Length>) : Described<Color>).Method
-            .GetGenericMethodDefinition()
-            .MakeGenericMethod(typeToConvert)
-            .Invoke(obj: null, parameters: null);
-
-    private static TypeConverterJson<T> Quantity<T>() where T : struct, IQuantity => new(new QuantityTypeConverter<T>());
-
-    private static TypeConverterJson<T> Described<T>() => new(TypeDescriptor.GetConverter(typeof(T)));
-}
-
-internal sealed class TypeConverterJson<T>(TypeConverter converter) : JsonConverter<T> {
     public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.GetString() is { } text ? (T?)converter.ConvertFromInvariantString(text) : default;
+        reader.GetString() is { } text ? (T?)s_converter.ConvertFromInvariantString(text) : default;
 
     public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(converter.ConvertToInvariantString(value));
+        writer.WriteStringValue(s_converter.ConvertToInvariantString(value));
 }
 
 internal sealed class LanguageExtConverterFactory : JsonConverterFactory {
     private static readonly FrozenDictionary<Type, MethodInfo> s_converters = new Dictionary<Type, MethodInfo> {
         [typeof(Option<>)] = new Func<JsonConverter>(OptionOf<Unit>).Method.GetGenericMethodDefinition(),
-        [typeof(Seq<>)] = new Func<JsonConverter>(SeqOf<Unit>).Method.GetGenericMethodDefinition(),
         [typeof(Lst<>)] = new Func<JsonConverter>(LstOf<Unit>).Method.GetGenericMethodDefinition(),
         [typeof(HashMap<,>)] = new Func<JsonConverter>(HashMapOf<Unit, Unit>).Method.GetGenericMethodDefinition(),
     }.ToFrozenDictionary();
@@ -106,8 +92,6 @@ internal sealed class LanguageExtConverterFactory : JsonConverterFactory {
         (JsonConverter?)s_converters[typeToConvert.GetGenericTypeDefinition()].MakeGenericMethod(typeToConvert.GetGenericArguments()).Invoke(obj: null, parameters: null);
 
     private static OptionJson<T> OptionOf<T>() => new();
-
-    private static SeqJson<T> SeqOf<T>() => new();
 
     private static LstJson<T> LstOf<T>() => new();
 
@@ -122,16 +106,6 @@ internal sealed class OptionJson<T> : JsonConverter<Option<T>> {
 
     public override void Write(Utf8JsonWriter writer, Option<T> value, JsonSerializerOptions options) =>
         value.Match(Some: held => JsonSerializer.Serialize(writer, held, options), None: writer.WriteNullValue);
-}
-
-internal sealed class SeqJson<T> : JsonConverter<Seq<T>> {
-    public override bool HandleNull => false;
-
-    public override Seq<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        toSeq(JsonSerializer.Deserialize<T[]>(ref reader, options));
-
-    public override void Write(Utf8JsonWriter writer, Seq<T> value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, value.AsEnumerable(), options);
 }
 
 internal sealed class LstJson<T> : JsonConverter<Lst<T>> {
@@ -250,7 +224,7 @@ public static class ArchivableDictionaries {
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated } },
         IncludeFields = true,
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-        Converters = { new JsonStringEnumConverter(), new TypeConverterFactory(), new LanguageExtConverterFactory(), new UnicolourJson() },
+        Converters = { new JsonStringEnumConverter(), new AbbreviatedQuantityConverter(), new TypeConverterJson<Color>(), new LanguageExtConverterFactory(), new SeqConverterFactory(), new UnicolourJson() },
     }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));

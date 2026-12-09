@@ -147,6 +147,7 @@
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Json": "[0.1.0, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.Extensions.Configuration": "[10.0.15, 11.0.0)",
@@ -174,6 +175,7 @@
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta01, )",
           "UUIDNext": "[4.2.4, )",
           "UnitsNet": "[6.0.0-pre021, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "ini-parser-netstandard": "[2.5.3, )"
         }
@@ -224,6 +226,15 @@
         "requested": "[2.5.3, )",
         "resolved": "2.5.3",
         "contentHash": "Ht3UqRCqizBPbB5pvQ/yCNZIChY6Cy5nLn7TKIlJzWnf4pbqGKqDO+AY6MDTD+fXgEzzMb64Qzl4/Hy7vEqfLA=="
+      },
+      "LanguageExt.Json": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.0, )",
+        "resolved": "0.1.0",
+        "contentHash": "JQxCqXcdi7J0yvVbQ3qVKzZZ+dVIxGwg3cQfb1GhTKPJaYeXivSoWdUPUoA48Ibey5VcfnI9vRg+3BbYqb0OGw==",
+        "dependencies": {
+          "LanguageExt.Core": "5.0.0-beta-77"
+        }
       },
       "LanguageExt.Streaming": {
         "type": "CentralTransitive",
@@ -640,6 +651,15 @@
         "requested": "[6.0.0-pre021, )",
         "resolved": "6.0.0-pre021",
         "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
+      "UnitsNet.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP+oPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
+        "dependencies": {
+          "UnitsNet": "6.0.0-pre021"
+        }
       },
       "Wacton.Unicolour": {
         "type": "CentralTransitive",
