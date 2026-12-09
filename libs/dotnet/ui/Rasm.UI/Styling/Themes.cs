@@ -151,13 +151,11 @@ public sealed partial class Theme {
         (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
          Fault.Unless(float.IsFinite(fontSize) && fontSize > 0f && float.IsFinite(seeds.Control) && seeds.Control > 0f && seeds.Corner.ForAll(static corner => float.IsFinite(corner) && corner >= 0f),
              UIReason.Range, (fontSize, seeds.Control, seeds.Corner)))
-            .Apply((_, _) => Stated(seeds, stated) switch {
-                var held => configuration.IfNone(Configuration.Default) switch {
-                    var gamut => new Theme(
-                        Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
-                        held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
-                        held, face, fontSize, gamut),
-                },
+            .Apply((_, _) => (Stated(seeds, stated), configuration.IfNone(Configuration.Default)) switch {
+                var (held, gamut) => new Theme(
+                    Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
+                    held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
+                    held, face, fontSize, gamut),
             }).As();
 
     private static Seeds Stated(Seeds seeds, HashMap<Token, SKColorF> stated) =>

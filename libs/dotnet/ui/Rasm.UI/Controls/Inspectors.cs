@@ -292,16 +292,14 @@ public sealed record Inspector(Seq<Field> Fields) {
     private Seq<View> Cells(Field field, Search query, CultureInfo culture) =>
         (field is Field.Group group
             ? Seq(Grouped(group, query, culture))
-            : field.Caption(query.Marked(field.Label, culture)) switch {
-                var caption => field.Drawn(culture) switch {
-                    var control => Seq(
-                        caption with { Accessible = caption.Accessible.Combine(new Accessible { Help = field.Help }) },
-                        new View.Flex(PhysicalAxis.Horizontal, Seq(control) + (control.Width.Exists(static width => width.Stretches) ? [] : Seq<View>(new View.Box { Width = Sizing.Grow.Unit })) + Decor(field)) {
-                            Key = field.Key,
-                            Width = Sizing.Grow.Unit,
-                            Accessible = new Accessible { Label = field.Label, Help = field.Help },
-                        }),
-                },
+            : (field.Caption(query.Marked(field.Label, culture)), field.Drawn(culture)) switch {
+                var (caption, control) => Seq(
+                    caption with { Accessible = caption.Accessible.Combine(new Accessible { Help = field.Help }) },
+                    new View.Flex(PhysicalAxis.Horizontal, Seq(control) + (control.Width.Exists(static width => width.Stretches) ? [] : Seq<View>(new View.Box { Width = Sizing.Grow.Unit })) + Decor(field)) {
+                        Key = field.Key,
+                        Width = Sizing.Grow.Unit,
+                        Accessible = new Accessible { Label = field.Label, Help = field.Help },
+                    }),
             })
         .Map(cell => field.Enabled ? cell : cell.WithState(StyleState.Disabled));
 
