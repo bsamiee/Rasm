@@ -272,10 +272,10 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     internal static WidgetTransition ValueTransition { get; } = Over(150d);
 
     private static readonly WidgetStyle s_disabledDelta = new() {
-        Fill = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
-        Stroke = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
-        Ink = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
-        Halo = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
+        Fill = Toward(Ground, 0.7d),
+        Stroke = Toward(Ground, 0.7d),
+        Ink = Toward(Ground, 0.7d),
+        Halo = Toward(Ground, 0.7d),
         Opacity = Some<Scalar>(0.48d),
     };
 

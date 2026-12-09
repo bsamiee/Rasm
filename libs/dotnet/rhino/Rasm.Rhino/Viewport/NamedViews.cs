@@ -63,7 +63,7 @@ public static class NamedViews {
 
     public static NamedTable Table { get; } = new(nameof(NamedViews), StringComparer.OrdinalIgnoreCase) {
         Entries = static doc => Rows(doc, static view => IO.pure(Entry(view))),
-        Rename = Rename,
+        Rename = NamedTable.Renaming(static (doc, from, to) => Products.Accepted(() => doc.NamedViews.Rename(from, to))),
         Delete = static (doc, entry) => Written(doc, entry.Name, Deleted(doc, entry.Name), nameof(NamedTable.Delete)),
         Hold = static (doc, viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport))),
         TransformEntry = Some(Transform),
@@ -101,10 +101,6 @@ public static class NamedViews {
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves) =>
         Rows(doc, view => moves.Find(view.DisplayModeId).Traverse(target => IO.lift(() => { view.DisplayModeId = target; }) >> Added(doc, view)).As()).Map(unit);
-
-    private static IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name) =>
-        Commits.Undoable(doc, $"{nameof(Rename)} {entry.Name}", IO.pure((From: (string)name, To: entry.Name)),
-            names => Products.Accepted(() => doc.NamedViews.Rename(names.From, names.To)), (From: entry.Name, To: (string)name)).Map(static _ => NamedWrite.Undoable);
 
     private static IO<NamedWrite> Written(RhinoDoc doc, string name, IO<Unit> write, [CallerMemberName] string action = "") =>
         from prior in IO.lift(() => Conversions.Present(doc.NamedViews.FindByName(name))).Bind(found => found.Traverse(index => Snapshot(doc, index)).As())

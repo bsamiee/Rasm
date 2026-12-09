@@ -46,7 +46,7 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
     private Widget Overlay(string heading, Seq<double> fractions, Func<double, string> label) =>
         new Panel(
             new PanelRow { Caption = heading, Role = WidgetRole.Title },
-            new PanelRow(Fields.Gradient(Stops.Map(static stop => new GradientStop(stop.Position, new ColorBinding.Set(Colour(stop.Color)))))),
+            new PanelRow(Fields.Gradient(Stops.Map(static stop => new GradientStop(stop.Position, new ColorBinding.Set(RhinoTheme.ToUnicolour(stop.Color)))))),
             new PanelRow(new PanelField.Drawn(cell => new Part(fractions.Map((fraction, index) =>
                 (Primitive)new Primitive.Label(label(Range.ParameterAt(fraction)), new Place(cell.Width * fraction, cell.Height * 0.5d, 0d)) {
                     Horizontal = index is 0 ? TextHorizontalAlignment.Left : index == fractions.Count - 1 ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Center,
@@ -73,18 +73,9 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
         System.Array.BinarySearch(positions, at) switch {
             var found => (found >= 0 ? found : ~found) switch {
                 var high => (Low: ordered[int.Clamp(high - 1, 0, ordered.Length - 1)], High: ordered[int.Min(high, ordered.Length - 1)]) switch {
-                    var (low, upper) => Painted(Colour(low.Color).Mix(Colour(upper.Color), ColourSpace.Oklab,
+                    var (low, upper) => RhinoTheme.ToColor(RhinoTheme.ToUnicolour(low.Color).Mix(RhinoTheme.ToUnicolour(upper.Color), ColourSpace.Oklab,
                         upper.Position > low.Position ? double.Clamp((at - low.Position) / (upper.Position - low.Position), 0d, 1d) : 0d)),
                 },
-            },
-        };
-
-    private static Unicolour Colour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
-
-    private static Color Painted(Unicolour mixed) =>
-        mixed.MapToRgbGamut() switch {
-            var mapped => mapped.Rgb.Byte255 switch {
-                var rgb => Color.FromArgb(mapped.Alpha.A255, rgb.R, rgb.G, rgb.B),
             },
         };
 }
