@@ -8,6 +8,7 @@
         <_BindingVersionStamp>$(IntermediateOutputPath)bindings.version</_BindingVersionStamp>
         <_BindingLanguage>c</_BindingLanguage>
         <_BindingStandard>c23</_BindingStandard>
+        <_BindingExec>mise exec --</_BindingExec>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -31,11 +32,11 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ProbeBindingToolchain" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_BindingToolchainInput)" Outputs="$(_BindingResourcesStamp);$(_BindingVersionStamp)">
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+    <Target Name="ProbeBindingToolchain" Condition="'@(BindingHeader)' != ''" Inputs="@(_BindingToolchainInput)" Outputs="$(_BindingResourcesStamp);$(_BindingVersionStamp)">
+        <Exec Command="$(_BindingExec) clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_ProbedBindingResources" />
         </Exec>
-        <Exec Command="ClangSharpPInvokeGenerator --version" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="$(_BindingExec) ClangSharpPInvokeGenerator --version" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_ProbedBindingToolVersion" />
         </Exec>
         <WriteLinesToFile File="$(_BindingResourcesStamp)" Lines="$(_ProbedBindingResources)" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -58,7 +59,7 @@
         <ReadLinesFromFile File="$(_BindingVersionStamp)">
             <Output TaskParameter="Lines" ItemName="_BindingToolVersion" />
         </ReadLinesFromFile>
-        <Exec Condition="'$(DesignTimeBuild)' != 'true'" Command="clang++ -x $(_BindingLanguage) -std=$(_BindingStandard) @(_BindingFlag, ' ') -resource-dir &quot;$(_BindingResources)&quot; @(BindingHeader->HasMetadata('IncludeDirectory')->'-I &quot;%(IncludeDirectory)&quot;'->Distinct(), ' ') -MM -MT %(BindingHeader.MethodClassName) @(BindingHeader->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(IntermediateOutputPath)%(BindingHeader.MethodClassName).d&quot;" />
+        <Exec Command="$(_BindingExec) clang++ -x $(_BindingLanguage) -std=$(_BindingStandard) @(_BindingFlag, ' ') -resource-dir &quot;$(_BindingResources)&quot; @(BindingHeader->HasMetadata('IncludeDirectory')->'-I &quot;%(IncludeDirectory)&quot;'->Distinct(), ' ') -MM -MT %(BindingHeader.MethodClassName) @(BindingHeader->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(IntermediateOutputPath)%(BindingHeader.MethodClassName).d&quot;" />
         <ItemGroup>
             <_BindingArgument Include="@(_BindingSet->'--language%0A$(_BindingLanguage)%0A--std%0A$(_BindingStandard)%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingFlag->'--additional%0A%(Identity)')" MethodClassName="%(_BindingSet.Identity)" />
@@ -90,8 +91,8 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
         </PropertyGroup>
-        <Exec Condition="'$(DesignTimeBuild)' != 'true'" Command="ClangSharpPInvokeGenerator &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Move Condition="'$(DesignTimeBuild)' != 'true'" SourceFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
+        <Exec Command="$(_BindingExec) ClangSharpPInvokeGenerator &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <Move SourceFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
@@ -100,10 +101,10 @@
     </Target>
 
     <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''">
-        <Exec Condition="'$(DesignTimeBuild)' != 'true'" Command="cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="$(_BindingExec) cmake -Dinterface_headers:STRING=&quot;@(BindingHeader->HasMetadata('LibraryPath')->'%(FullPath)')&quot; -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
-        <WriteLinesToFile Condition="'$(DesignTimeBuild)' != 'true'" File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods {;@(_BindingSet->HasMetadata('LibraryPath')->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingSet->HasMetadata('LibraryPath')->'    static NativeMethods() => global::Rasm.ClangSharp.BundledNativeLibrary.Register(typeof(NativeMethods).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods {;@(_BindingSet->HasMetadata('LibraryPath')->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingSet->HasMetadata('LibraryPath')->'    static NativeMethods() => global::Rasm.ClangSharp.BundledNativeLibrary.Register(typeof(NativeMethods).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
