@@ -36,8 +36,7 @@ internal sealed class RowTable {
     public static IO<RowTable> Made(RowScope scope) =>
         from shows in Mailboxes.Idle<RowTable, Unit>(static marked => Products.Each(toSeq(marked.Keys).Map(static table => table._state.ValueIO.Bind(held => table.Show(held.Rows)))).Map(unit))
         from made in use(() => new RowTable(scope, new Panel(), shows), static table => table.Released)
-        from fits in Mailboxes.Idle<Unit, Unit>(_ => made.Fitted)
-        from sized in Subscriptions.On<EventArgs>(h => made._view.SizeChanged += h, h => made._view.SizeChanged -= h).Attach(_ => fits(unit, unit))
+        from sized in Subscriptions.On<EventArgs>(h => made._view.SizeChanged += h, h => made._view.SizeChanged -= h).Coalesced(static _ => unit, static _ => unit).Attach(_ => made.Fitted)
         select made;
 
     // --- [DISPLAY]

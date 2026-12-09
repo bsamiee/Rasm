@@ -466,8 +466,7 @@ public static unsafe class Hosts {
             from handles in IO.lift(static () => Ref(HashMap<Guid, Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>()))
             from panel in IO.lift(static () => Ref(Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>.None))
             let synced = Synced(doc, objects, definition, handles, panel).Scoped(scope)
-            from post in Mailboxes.Idle<Unit, Unit>(_ => synced)
-            from watched in Subscriptions.Merged(Selections(doc), Replaced(doc).Signal).Attach(_ => post(unit, unit))
+            from watched in Subscriptions.Merged(Selections(doc), Replaced(doc).Signal).Coalesced(static _ => unit, static _ => unit).Attach(_ => synced)
             from first in synced
             select unit);
 

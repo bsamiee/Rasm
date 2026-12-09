@@ -93,8 +93,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     [SupportedOSPlatform("macos27.0")]
     public static IO<Unit> Declared(Seq<DisplayModeRule> rules) =>
         from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
-        from post in Mailboxes.Idle<(uint Document, Option<Guid> Object), Unit>(pending => Drained(rules, pending))
-        from attached in Touched.Attach(key => post(key, unit))
+        from attached in Touched.Coalesced(static key => key, static _ => unit).Attach(pending => Drained(rules, pending))
         select unit;
 
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched =>

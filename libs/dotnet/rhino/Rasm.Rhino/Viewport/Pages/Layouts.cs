@@ -142,8 +142,6 @@ public static class Layouts {
         select unit;
 
     public static IO<Unit> NumberFollowsPages(NamingStandard grammar, HashMap<TitleField, TitleSource> sources) =>
-        from post in Mailboxes.Idle<uint, Unit>(serials =>
-            Products.Each(toSeq(serials.Keys).Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Number(doc, grammar, sources))).Map(unit))
         from attached in Subscriptions.Merged(
                 Subscriptions.Merged(
                         Subscriptions.On<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h),
@@ -152,7 +150,8 @@ public static class Layouts {
                     .Choose(static args => Optional(args.View as RhinoPageView).Bind(static page => Conversions.Serial(page.Document))),
                 Subscriptions.On<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
                     .Choose(static args => Some(args.DocumentSerialNumber)))
-            .Attach(serial => post(serial, unit))
+            .Coalesced(static serial => serial, static _ => unit)
+            .Attach(serials => Products.Each(toSeq(serials.Keys).Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Number(doc, grammar, sources))).Map(unit))
         select unit;
 
     private static IO<Unit> Numbered(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position, HashMap<TitleField, TitleSource> sources) =>

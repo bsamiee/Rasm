@@ -45,9 +45,7 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
     private string Label { get; } = string.Join(" | ", marks.Map(static mark => mark.Label));
 
     public IO<Unit> Attach =>
-        from post in Mailboxes.Idle<Option<uint>, Unit>(Refresh)
-        from attached in marks.TraverseM(mark => mark.Attach(serial => post(serial, unit))).As()
-        select unit;
+        Subscriptions.Merged(marks).Coalesced(static serial => serial, static _ => unit).Attach(Refresh);
 
     public IO<LiveModel<TState>> Watch(RhinoDoc doc) =>
         from found in Held(doc)

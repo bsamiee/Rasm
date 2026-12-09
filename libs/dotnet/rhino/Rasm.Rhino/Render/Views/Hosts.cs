@@ -81,11 +81,10 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
         select held;
 
     private IO<Unit> FieldChanges(RowScope rows) =>
-        from post in Mailboxes.Idle<EntryKey, Guid>(changed => IO.lift(() => toHashSet(Selected.Map(static content => content.Id)))
-            .Bind(selected => rows.Changed(toSeq(changed.Filter(selected.Contains).Keys))))
         from attached in Subscriptions.On<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
             .Documents(static args => args.Document)
-            .Attach(args => post(EntryKey.Named(EntryKey.TypeOwner(args.Content.TypeId), args.FieldName), args.Content.Id))
+            .Coalesced(static args => EntryKey.Named(EntryKey.TypeOwner(args.Content.TypeId), args.FieldName), static args => args.Content.Id)
+            .Attach(changed => IO.lift(() => toHashSet(Selected.Map(static content => content.Id))).Bind(selected => rows.Changed(toSeq(changed.Filter(selected.Contains).Keys))))
         select unit;
 
     protected override void Dispose(bool disposing) {

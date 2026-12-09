@@ -128,12 +128,11 @@ public static class LightRigs {
     private static IO<Unit> Following(RhinoDoc doc, LightRig rig, RigTarget.Subjects subjects, string undo, RedrawPolicy redraw) =>
         from initial in Target(doc, subjects)
         from previous in IO.lift(() => Ref(initial))
-        from post in Mailboxes.Idle<Unit, Unit>(_ =>
+        from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Coalesced(static _ => unit, static _ => unit).Attach(_ =>
             from target in Target(doc, subjects)
             from prior in previous.Exchange(_ => target)
             from reconciled in when(prior != target, Reconcile(doc, rig, undo, redraw).Map(unit)).As()
             select unit)
-        from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Attach(_ => post(unit, unit))
         select unit;
 
     private static HostEvent<Unit> Touched(uint serial, HashSet<Guid> ids) =>

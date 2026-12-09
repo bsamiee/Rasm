@@ -23,6 +23,12 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
 
     public HostEvent<Unit> Signal => Choose(static _ => Some(unit));
 
+    public HostEvent<HashMap<TKey, TValue>> Coalesced<TKey, TValue>(Func<TArgs, TKey> key, Func<TArgs, TValue> value) =>
+        new(Label, deliver =>
+            from post in Mailboxes.Idle(deliver)
+            from attached in Attach(args => post(key(args), value(args)))
+            select attached);
+
     public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull =>
         new(Label, deliver =>
             from marks in IO.lift(static () => Ref(HashMap<TKey, TMark>()))

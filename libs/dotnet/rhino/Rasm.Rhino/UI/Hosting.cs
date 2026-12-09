@@ -378,14 +378,13 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
         _row.Subject.Switch(
             this,
             objects: static (page, _) => Some<Func<ViewBody, IO<Unit>>>(body =>
-                from post in Mailboxes.Idle<Guid, Unit>(changed =>
-                    IO.lift(() => toHashSet(toSeq(page.SelectedObjects).Map(static target => target.Id)))
-                        .Bind(selected => when(changed.Keys.Exists(selected.Contains), body.Reread).As()))
-                from attached in body.Scope.Document.ToSeq()
+                from attached in Subscriptions.Merged(body.Scope.Document.ToSeq()
                     .Bind(static document => Seq(
                         Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h).Documents(static args => args.DocumentSerialNumber).In(document.RuntimeSerialNumber).Choose(static args => Some(args.RhinoObject.Id)),
-                        Subscriptions.Watched<RhinoReplaceObjectEventArgs>(static (watcher, h) => watcher.ReplaceRhinoObject += h).Documents(static args => args.DocumentSerialNumber).In(document.RuntimeSerialNumber).Choose(static args => Some(args.ObjectId))))
-                    .TraverseM(signal => signal.Attach(id => post(id, unit))).As()
+                        Subscriptions.Watched<RhinoReplaceObjectEventArgs>(static (watcher, h) => watcher.ReplaceRhinoObject += h).Documents(static args => args.DocumentSerialNumber).In(document.RuntimeSerialNumber).Choose(static args => Some(args.ObjectId)))))
+                    .Coalesced(static id => id, static _ => unit)
+                    .Attach(changed => IO.lift(() => toHashSet(toSeq(page.SelectedObjects).Map(static target => target.Id)))
+                        .Bind(selected => when(changed.Keys.Exists(selected.Contains), body.Reread).As()))
                 select unit),
             viewport: static (_, _) => Option<Func<ViewBody, IO<Unit>>>.None);
 }
