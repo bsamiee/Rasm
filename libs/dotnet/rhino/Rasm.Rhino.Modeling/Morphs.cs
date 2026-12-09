@@ -47,7 +47,7 @@ public abstract partial record MorphKind {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
+file sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
 
     // --- [STATE]
 

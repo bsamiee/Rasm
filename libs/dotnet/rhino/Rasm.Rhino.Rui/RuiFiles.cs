@@ -21,7 +21,7 @@ namespace Rasm.Rhino.Rui;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal, string, string>> Tables) {
+file sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal, string, string>> Tables) {
 
     // --- [LOCALIZATION]
 
@@ -55,7 +55,7 @@ internal sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class RuiFiles {
+file static class RuiFiles {
 
     // --- [FILES]
 
