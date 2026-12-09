@@ -7,6 +7,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
+using Rasm.Metal.Interop;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;

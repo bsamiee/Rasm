@@ -93,7 +93,7 @@
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/procedural/atmosphere.h;$(MetalIncludeRoot)metal/shaders/procedural/cells.h;$(MetalIncludeRoot)metal/shaders/procedural/particles.h;$(MetalIncludeRoot)metal/shaders/procedural/patterns.h;$(MetalIncludeRoot)metal/shaders/procedural/shapes.h;$(MetalIncludeRoot)metal/shaders/procedural/textures.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/render/guides.h" />
         <MetalSource Include="@(MetalHeader->'%(RootDir)%(Directory)%(Filename).metal')" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

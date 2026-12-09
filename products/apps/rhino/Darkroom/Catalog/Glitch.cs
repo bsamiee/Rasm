@@ -7,6 +7,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
+using Rasm.Metal.Interop;
 using UnitsNet;
 
 namespace Darkroom.Catalog;

@@ -68,6 +68,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Global Usings">
+        <Using Include="Rasm.Metal.Interop" />
         <Using Include="Rasm.Metal.Shaders" />
     </ItemGroup>
 
@@ -83,8 +84,8 @@
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/finish/dither.h;$(MetalIncludeRoot)metal/shaders/finish/television.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/optics/filtering.h;$(MetalIncludeRoot)metal/shaders/optics/maps.h" />
         <MetalHeader Include="$(MetalIncludeRoot)metal/shaders/render/positional.h;$(MetalIncludeRoot)metal/shaders/render/present.h" />
-        <BindingHeader Include="$(MetalIncludeRoot)metal/shaders/shared/*.h" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal" />
+        <BindingHeader Include="$(MetalIncludeRoot)metal/shaders/shared/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Interop" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Shaders" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">

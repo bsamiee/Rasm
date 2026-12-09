@@ -4,6 +4,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal;
+using Rasm.Metal.Interop;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
