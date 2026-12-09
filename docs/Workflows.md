@@ -49,7 +49,7 @@ Jobs install tools through `.github/actions/setup-runner`, and its input `mise-e
 ## [05]-[CACHE]
 
 Cache layers and save policies:
-- Derby S3 (`runs-on/cache`) holds `.cache/pnpm`, `.cache/nuget`, Xcode compilation and SwiftPM caches, and Cargo state
+- Derby S3 (`runs-on/cache`) holds `.cache/pnpm`, `.cache/nuget/packages`, Xcode compilation and SwiftPM caches, and Cargo state
 - GitHub Actions caches hold per-row Nx graph data, graph analyzers, uv, vcpkg, and hosted macOS `ci-derang` and `ci-dotnet-macos` tools
 - Saves run on pushes to `main` when an entry changed, after `pnpm store prune` and `uv cache prune --ci`
 - `Deploy` saves its Nx graph entry on any run that changed it

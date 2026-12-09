@@ -96,7 +96,6 @@ jobs:
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'pull_request', secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) }}
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
             NX_BATCH_MODE: ${{ matrix.batch }}
-            NUGET_PACKAGES: ${{ github.workspace }}/.cache/nuget
             S3_CACHE_ENABLED: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
             APPLE_SIGNING_ENABLED: ${{ secrets.APPLE_DEVELOPMENT_P12 != '' }}
         steps:
@@ -132,7 +131,7 @@ jobs:
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
-                  path: .cache/nuget
+                  path: &nuget .cache/nuget/packages
                   key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/packages.lock.json', 'Directory.Packages.props') }}
                   restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
             - id: xcode-cache
@@ -298,7 +297,7 @@ jobs:
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
-                  path: .cache/nuget
+                  path: *nuget
                   key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
             - name: Save Xcode compilation cache and SwiftPM packages to S3
               if: ${{ !cancelled() && github.event_name == 'push' && steps.xcode-cache.outcome == 'success' && steps.xcode-cache.outputs.cache-hit != 'true' }}
