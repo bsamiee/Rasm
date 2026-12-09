@@ -50,14 +50,6 @@ internal static class Semantics {
             },
             kinds);
 
-    internal static void Report(SymbolStartAnalysisContext context, Func<SymbolAnalysisContext, IEnumerable<Diagnostic>> found) =>
-        context.RegisterSymbolEndAction(end => {
-            foreach (Diagnostic diagnostic in found(end)) {
-                end.CancellationToken.ThrowIfCancellationRequested();
-                end.ReportDiagnostic(diagnostic);
-            }
-        });
-
     internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, DiagnosticDescriptor rule, Func<T, OperationAnalysisContext, bool> found) where T : IOperation =>
         Report<T>(context, kinds, (operation, analysis) => found(operation, analysis) ? [Diagnostic.Create(rule, operation.Syntax.GetLocation(), operation.Syntax)] : []);
 
@@ -105,8 +97,6 @@ internal static class Semantics {
     internal static bool Derives(ITypeSymbol? type, INamedTypeSymbol root) => Bases(type).Any(held => Same(held, root));
 
     internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
-
-    internal static AttributeData? Marked(ISymbol symbol, ImmutableArray<INamedTypeSymbol> attributes) => symbol.GetAttributes().FirstOrDefault(data => Among(data.AttributeClass, attributes));
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
