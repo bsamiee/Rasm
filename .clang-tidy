@@ -111,18 +111,10 @@ CheckOptions:
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
     readability-identifier-length.IgnoredVariableNames: '^_$'
-    readability-identifier-naming.ClassCase: Leading_upper_snake_case
-    readability-identifier-naming.StructCase: Leading_upper_snake_case
-    readability-identifier-naming.StructIgnoredRegexp: '^rasm_[a-z0-9]+(_[a-z0-9]+)+$'
-    readability-identifier-naming.UnionCase: Leading_upper_snake_case
-    readability-identifier-naming.UnionIgnoredRegexp: '^rasm_[a-z0-9]+(_[a-z0-9]+)+$'
-    readability-identifier-naming.EnumCase: Leading_upper_snake_case
-    readability-identifier-naming.EnumIgnoredRegexp: '^rasm_[a-z0-9]+(_[a-z0-9]+)+$'
+    # Records, enumerations, and typedefs take their name rule from `custom-type-name`, as no option here reads a declaration's language
     readability-identifier-naming.EnumConstantCase: lower_case
     readability-identifier-naming.ConceptCase: Leading_upper_snake_case
     readability-identifier-naming.TypeAliasCase: Leading_upper_snake_case
-    readability-identifier-naming.TypedefCase: Leading_upper_snake_case
-    readability-identifier-naming.TypedefIgnoredRegexp: '^rasm_[a-z0-9]+(_[a-z0-9]+)+$'
     readability-identifier-naming.TemplateParameterCase: CamelCase
     readability-identifier-naming.NamespaceCase: lower_case
     readability-identifier-naming.FunctionCase: lower_case
@@ -196,6 +188,19 @@ CustomChecks:
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
+    # A type that a declaration inside `extern "C"` or a C unit declares takes C naming at its C++ definition too, a specialization keeps its template's name, and an unnamed type prints a name ending in a parenthesis
+    - Name: type-name
+      Query: |-
+          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let type namedDecl(unless(isExpansionInSystemHeader()), anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(isImplicit()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("[)]$")), decl().bind("type"))
+          let declared anyOf(c, hasAncestor(translationUnitDecl(has(linkageSpecDecl(has(tagDecl(declaresSameEntityAsBoundNode("type"))))))))
+          match namedDecl(type, declared, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
+          match namedDecl(type, unless(declared), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$"))).bind("cpp")
+      Diagnostic:
+          - BindName: c
+            Message: 'C type name off `snake_case`, rename it in `snake_case`'
+          - BindName: cpp
+            Message: 'C++ type name off `Leading_upper_snake_case`, rename it in `Leading_upper_snake_case`'
     - Name: union-access
       Query: |-
           let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
