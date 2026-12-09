@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
@@ -9,16 +8,11 @@ using Rhino.Runtime;
 
 namespace Rasm.Rhino.Persistence;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum CommandPromptStyle { Links = 0, Graphical = 1, Buttons = 2 }
+
 // --- [MODELS] --------------------------------------------------------------------------
-
-[SmartEnum<int>]
-public sealed partial class CommandPromptStyle {
-    public static readonly CommandPromptStyle Links = new(0, "Links");
-    public static readonly CommandPromptStyle Graphical = new(1, "Graphical");
-    public static readonly CommandPromptStyle Buttons = new(2, "Buttons");
-
-    public string Name { get; }
-}
 
 [SmartEnum<int>]
 public sealed partial class CommandPromptLocation {
@@ -168,12 +162,8 @@ public static class Appearance {
         Preference.Of(
             from location in PromptLocation.Read
             from found in SettingsNode.Options.Existing
-            let text = found.Bind(static node => Conversions.Present(node.TryGetString(StyleKey, out string held), held)).Bind(Conversions.Present)
-            select text.Bind(static held => int.TryParse(held, NumberStyles.Integer, CultureInfo.InvariantCulture, out int key)
-                    ? Optional(CommandPromptStyle.TryGet(key, out CommandPromptStyle? keyed) ? keyed : null)
-                    : toSeq(CommandPromptStyle.Items).Find(item => string.Equals(item.Name, held, StringComparison.OrdinalIgnoreCase)))
-                .IfNone(location.Style),
-            static style => CommandMode($"_Style=_{style.Name}"),
+            select found.Bind(static node => Conversions.Present(node.TryGetEnumValue(StyleKey, out CommandPromptStyle held), held)).IfNone(location.Style),
+            static style => CommandMode($"_Style=_{style}"),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<bool> AutocompleteCommands { get; } = Preference.Setting(SettingsNode.Options.Child("Appearance"), "AutocompleteCommands", fallback: true);

@@ -14,7 +14,7 @@ public static class Appearances {
                 Row.Of("Theme", RhinoTheme.Current, themes.Map(static theme => new ChoiceItem<string>(theme.Name, theme.Name))),
                 Row.Of("Dark mode", Appearance.DarkMode),
                 Row.Of("Command prompt", Appearance.PromptLocation, toSeq(CommandPromptLocation.Items).Map(static location => new ChoiceItem<CommandPromptLocation>(location, location.Name))),
-                Row.Of("Prompt style", Appearance.PromptStyle, toSeq(CommandPromptStyle.Items).Map(static style => new ChoiceItem<CommandPromptStyle>(style, style.Name))),
+                Row.Of("Prompt style", Appearance.PromptStyle, toSeq(Enum.GetValues<CommandPromptStyle>()).Map(static style => new ChoiceItem<CommandPromptStyle>(style, style.ToString()))),
                 Row.Of("Autocomplete commands", Appearance.AutocompleteCommands),
                 Row.Of("Fuzzy autocomplete", Appearance.FuzzyAutocomplete),
                 Row.Of("Toolbar icon size", Whole(Appearance.ToolBarImageSize), s_iconRange),
