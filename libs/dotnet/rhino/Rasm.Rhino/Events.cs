@@ -27,14 +27,9 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
         new(Label, deliver =>
             from marks in IO.lift(static () => Ref(HashMap<TKey, TMark>()))
             from attached in Attach(args =>
-                from repeat in atomicIO(() => {
-                    HashMap<TKey, TMark> seen = marks.Value;
-                    TKey raised = key(args);
-                    TMark marked = mark(args);
-                    marks.Value = seen.AddOrUpdate(raised, marked);
-                    return seen.Find(raised) == Some(marked);
-                })
-                from delivered in unless(repeat, deliver(args)).As()
+                from raised in IO.lift(() => (Key: key(args), Mark: mark(args)))
+                from seen in marks.Exchange(held => held.AddOrUpdate(raised.Key, raised.Mark))
+                from delivered in unless(seen.Find(raised.Key) == Some(raised.Mark), deliver(args)).As()
                 select unit)
             select attached);
 }
@@ -511,17 +506,9 @@ public static class Mailboxes {
         let idle = Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)
             .Attach(_ =>
                 from detached in Products.Clear(waiting).Scoped(scope)
-                from taken in atomicIO(() => {
-                    HashMap<TKey, TValue> batch = pending.Value;
-                    pending.Value = [];
-                    return batch;
-                })
+                from taken in pending.Exchange(static _ => [])
                 from drained in unless(taken.IsEmpty, drain(taken)).As()
                 select unit)
         select fun((TKey key, TValue value) =>
-            atomicIO(() => {
-                bool first = pending.Value.IsEmpty;
-                pending.Value = pending.Value.AddOrUpdate(key, value);
-                return first;
-            }).Bind(first => when(first, Products.Replace(waiting, idle).Scoped(scope)).As()));
+            pending.Exchange(held => held.AddOrUpdate(key, value)).Bind(prior => when(prior.IsEmpty, Products.Replace(waiting, idle).Scoped(scope)).As()));
 }

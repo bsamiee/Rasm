@@ -34,11 +34,7 @@ internal sealed record MotionState(Seq<ViewportMotion> Viewports, CameraPose To,
 
 internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Duration>, IO<Unit>> Frames, Conduit<Duration, Duration> Ticks, Ref<MotionState> State) {
     public IO<(MotionState Prior, MotionState Next)> Transition(Func<MotionState, MotionState> next) =>
-        atomicIO(() => {
-            MotionState prior = State.Value;
-            State.Value = next(prior);
-            return (prior, State.Value);
-        });
+        atomicIO(() => (Prior: State.Value, Next: swap(State, next)));
 
     public IO<Unit> Halt() =>
         Transition(static state => state with { Phase = new Phase.Stopped() }).Bind(moved => moved.Prior.Phase.Switch(

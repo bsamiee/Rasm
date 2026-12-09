@@ -48,12 +48,8 @@ public static class RhinoObjects {
             from before in Subscriptions.On<RhinoTransformObjectsEventArgs>(static h => RhinoDoc.BeforeTransformObjects += h, static h => RhinoDoc.BeforeTransformObjects -= h).Attach(args =>
                 atomicIO(() => pending.Swap(held => held.AddOrUpdate(args.TransformEventId, TransformedObjects.Of(args)))).Map(unit))
             from after in Subscriptions.On<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h).Attach(args =>
-                from taken in atomicIO(() => {
-                    Option<TransformedObjects> found = pending.Value.Find(args.TransformEventId);
-                    pending.Value = pending.Value.Remove(args.TransformEventId);
-                    return found;
-                })
-                from delivered in taken.Traverse(deliver).As()
+                from prior in pending.Exchange(held => held.Remove(args.TransformEventId))
+                from delivered in prior.Find(args.TransformEventId).Traverse(deliver).As()
                 select unit)
             select unit,
         static args => args.Document);

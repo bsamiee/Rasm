@@ -130,12 +130,8 @@ public static class LightRigs {
         from previous in IO.lift(() => Ref(initial))
         from post in Mailboxes.Idle<Unit, Unit>(_ =>
             from target in Target(doc, subjects)
-            from moved in atomicIO(() => {
-                bool changed = previous.Value != target;
-                previous.Value = target;
-                return changed;
-            })
-            from reconciled in when(moved, Reconcile(doc, rig, undo, redraw).Map(unit)).As()
+            from prior in previous.Exchange(_ => target)
+            from reconciled in when(prior != target, Reconcile(doc, rig, undo, redraw).Map(unit)).As()
             select unit)
         from watched in Touched(doc.RuntimeSerialNumber, toHashSet(subjects.Ids)).Attach(_ => post(unit, unit))
         select unit;

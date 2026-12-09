@@ -68,21 +68,13 @@ public static class Values {
         from state in IO.lift(() => Ref((Shown: initial, Previewed: Option<T>.None)))
         let entered = fun((T value) =>
             from applies in IO.lift(() => !previewing(control))
-            from fresh in atomicIO(() => {
-                (Option<T> Shown, Option<T> Previewed) held = state.Value;
-                state.Value = applies ? (Shown: Some(value), Previewed: None) : held with { Previewed = Some(value) };
-                return applies ? held.Previewed.IsSome || held.Shown != Some(value) : (held.Previewed | held.Shown) != Some(value);
-            })
-            from sent in when(fresh, edited(new Edit<T>.Changed(applies, value))).As()
+            from held in state.Exchange(held => applies ? (Shown: Some(value), Previewed: None) : held with { Previewed = Some(value) })
+            from sent in when(applies ? held.Previewed.IsSome || held.Shown != Some(value) : (held.Previewed | held.Shown) != Some(value), edited(new Edit<T>.Changed(applies, value))).As()
             select unit)
         from dual in use(() => binding.Bind(Eto.Forms.Binding.Delegate(() => state.Value.Shown, held => Session.Run(held.Traverse(entered).As()))), static dual => dual.Unbind())
         from commits in committing.Traverse(signal => signal.Attach(_ =>
             from value in IO.lift(() => dual.Destination.DataValue)
-            from before in atomicIO(() => {
-                (Option<T> Shown, Option<T> Previewed) held = state.Value;
-                state.Value = (Shown: held.Previewed.IsSome ? value : held.Shown, Previewed: None);
-                return held;
-            })
+            from before in state.Exchange(held => (Shown: held.Previewed.IsSome ? value : held.Shown, Previewed: None))
             from sent in when(before.Previewed.IsSome, value == before.Shown
                 ? edited(new Edit<T>.Cancel())
                 : value.Traverse(held => edited(new Edit<T>.Changed(Applies: true, held))).As().Map(unit)).As()

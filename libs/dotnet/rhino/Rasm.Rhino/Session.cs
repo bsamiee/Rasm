@@ -62,11 +62,7 @@ public static class Session {
     public static IO<Unit> Bind(Skin skin, Type definition) => Open(Left(skin), definition);
 
     public static IO<Unit> Close =>
-        (from taken in atomicIO(static () => {
-            Option<Bound> bound = s_state.Value;
-            s_state.Value = None;
-            return bound;
-        })
+        (from taken in s_state.Exchange(static _ => None)
          from closed in taken.Traverse(Release).As()
          select unit).Uninterruptible();
 
