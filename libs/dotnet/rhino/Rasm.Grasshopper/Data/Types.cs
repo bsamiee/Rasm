@@ -78,7 +78,7 @@ public sealed class ValueParameter<T> : Parameter<T>, GrasshopperIO.ICustomIoId 
         toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(pear => TypeAssistant.Draw(pear, bag));
 }
 
-internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option<Func<ValueParameter<TValue>, Control>> control = default, Seq<Preset<TValue>> presets = default)
+file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option<Func<ValueParameter<TValue>, Control>> control = default, Seq<Preset<TValue>> presets = default)
     : ValueAssistant<TValue>($"{char.ToLowerInvariant(typeof(TValue).Name[0])}{typeof(TValue).Name[1..]}", presets)
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
     where TKey : notnull
@@ -133,7 +133,7 @@ internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Op
     public override Option<Control> CreateValueControl(ValueParameter<TValue> parameter) => control.Map(create => create(parameter));
 }
 
-internal sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key) : ValueAssistant<TValue, TKey, TError>(key)
+file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key) : ValueAssistant<TValue, TKey, TError>(key)
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>, IGeometric<TValue>
     where TKey : notnull
     where TError : class, IValidationError<TError> {
@@ -203,7 +203,7 @@ internal sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TK
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Conversions<TValue, TKey, TError>
+file static class Conversions<TValue, TKey, TError>
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
     where TKey : notnull
     where TError : class, IValidationError<TError> {
@@ -239,7 +239,7 @@ internal static class Conversions<TValue, TKey, TError>
             .Iter(static method => ignore(ConversionServer.TryAddConversion(method))));
 }
 
-internal static class NumberConversions<TValue, TKey, TError>
+file static class NumberConversions<TValue, TKey, TError>
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
     where TKey : struct, INumber<TKey>
     where TError : class, IValidationError<TError> {
