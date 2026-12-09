@@ -85,7 +85,7 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unm
     public override void Dispose() => _rows.Dispose();
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle> images) : IDisposable {
 
     // --- [POOLS]

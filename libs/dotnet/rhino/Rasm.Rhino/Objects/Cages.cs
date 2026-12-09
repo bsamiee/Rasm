@@ -36,14 +36,14 @@ public sealed record CageLocalizer(LocalizerShape Shape, double SupportDistance,
 }
 
 public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id) => Captured(doc, id, []);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives) =>
         Captured(doc, control, captives).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, (control, captives)))));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static unsafe IO<Option<CageCapture>> Captured(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
         (from joined in use(() => new SimpleArrayGuid(joining))
          from held in use(static () => new SimpleArrayGuid())
@@ -56,14 +56,14 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 
     // --- [DOCUMENTS]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced) =>
         from lowered in IO.lift(Lower)
         from id in Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
             NativeMethods.rasm_rhino_cages_cage_set(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, lowered, placed))
         select id;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives) =>
         from edited in Commits.Commit(doc, "Edit cage", new RedrawPolicy.Silent(),
             (from control in use(ToMorphControl(localizers))
@@ -76,7 +76,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 
     // --- [CONTROLS]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public unsafe IO<MorphControl> ToMorphControl(Seq<CageLocalizer> localizers) =>
         from lowered in IO.lift(Lower)
         from control in Native.Made<MorphControl>(this, (_, made) => {
@@ -100,7 +100,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 }
 
 public sealed record CageState(CageDefinition Definition, Seq<ControlPoint> Points) {
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<CageState> Read(GeometryBase cage) =>
         (from points in use(static () => new SimpleArrayPoint3d())
          from weights in use(static () => new SimpleArrayDouble())

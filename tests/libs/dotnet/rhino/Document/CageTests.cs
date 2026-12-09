@@ -13,7 +13,7 @@ namespace Rasm.Rhino.Tests.Document;
 
 [Collection(typeof(Grasshopper2PlugIn))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed class CageTests(Fixtures fixtures) {
 
     // --- [ROLLBACK]

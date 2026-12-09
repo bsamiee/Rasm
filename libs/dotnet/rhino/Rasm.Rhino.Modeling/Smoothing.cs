@@ -32,7 +32,7 @@ public sealed record SmoothOptions(double Factor, bool X, bool Y, bool Z, bool F
 
 public static class Smoothing {
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe Step<T> Straighten<T>(Tolerances tolerances) where T : GeometryBase =>
         Step.Derived<T>(target => ((GeometryBase)target switch {
             Brep brep => Native.Made<T>(brep, (source, made) => NativeMethods.rasm_rhino_modeling_brep_straighten(source, tolerances.Absolute, made)),
@@ -40,7 +40,7 @@ public static class Smoothing {
             var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other.ObjectType)),
         }) | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => IO.pure(target)));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe Step<NurbsSurface> Linearize(Tolerances tolerances) =>
         Step.Derived<NurbsSurface>(surface => Native.Made<NurbsSurface>(surface, (source, made) => NativeMethods.rasm_rhino_modeling_surface_linearize(source, tolerances.Absolute, made)));
 }

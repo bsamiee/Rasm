@@ -53,9 +53,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Desktop">
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
-            <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
-        </AssemblyAttribute>
         <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />

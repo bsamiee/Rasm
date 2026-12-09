@@ -171,7 +171,7 @@ internal sealed class CallbackGetTransform(RhinoDoc document, Func<RhinoViewport
         calculate(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(Getters.Located(viewport))));
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal sealed unsafe class EdgeSlider : IDisposable {
     private EdgeSlider(nint created) => _slider = created;
 
@@ -398,7 +398,7 @@ public static class Getters {
 
     // --- [SLIDES]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<T> Slide<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
         (from tolerances in Tolerances.Read(doc, Space.Model)
          from slider in Products.Acquired(EdgeSlider.Of(request.Geometry, request.Components, tolerances.Absolute))
@@ -408,7 +408,7 @@ public static class Getters {
          from value in Sliding(doc, request, slider, preview, color, scope, slid)
          select value).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<T> Sliding<TGeometry, T>(
         RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<(Point3d At, TGeometry Geometry)>>> preview, Color color, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
         where TGeometry : GeometryBase =>
@@ -455,7 +455,7 @@ public static class Getters {
                 from value in Committed(slider, slide, slid)
                 select value);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<T> Committed<TGeometry, T>(EdgeSlider slider, EdgeSlide slide, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
         slider.Slide<TGeometry>(slide).Bind(geometry => slid(geometry, slide));
 

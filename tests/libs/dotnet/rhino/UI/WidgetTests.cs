@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Tests.UI;
 
 [Collection(typeof(Grasshopper2PlugIn))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed class WidgetTests(Fixtures fixtures) {
 
     [Fact]

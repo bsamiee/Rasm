@@ -27,7 +27,7 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
 
     // --- [IMAGES]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) =>
         from handle in image.Acquire()
         from reported in IO.lift(static () => Ref(value: false))
@@ -63,7 +63,7 @@ public abstract partial record DisplayImage {
 
     // --- [NATIVE]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     internal unsafe IO<rasm_rhino_handle> Acquire() =>
         Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<rasm_rhino_handle>>(
             svg: static svg => (session, image) => {
@@ -85,7 +85,7 @@ public abstract partial record DisplayImage {
             }));
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed record Frame {
 
     // --- [STATE]
@@ -165,22 +165,22 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
 
     public static RenderState Clipped(Plane plane) => Pushed(pipeline => pipeline.AddClippingPlane(plane.Origin, plane.Normal), static (pipeline, index) => pipeline.RemoveClippingPlane(index));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState Projection(ViewportInfo viewport) => Framed(viewport, None, flags: default);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState Lights(Seq<Light> lights) => Framed(None, lights, flags: default);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState DepthClear => Framed(None, None, rasm_rhino_frame_push_flags.clears_depth);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState BackBuffer => Framed(None, None, rasm_rhino_frame_push_flags.saves_back_buffer);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState ColorWriteDisabled => Framed(None, None, rasm_rhino_frame_push_flags.disables_color_write);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
         Framed(None, None, rasm_rhino_frame_push_flags.saves_attributes) switch {
             var saved => new((pipeline, draw) => saved.Draw(pipeline, framed => {
@@ -211,7 +211,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
     private static RenderState Replaced<T>(Func<DisplayPipeline, T> read, Action<DisplayPipeline, T> write, T value) =>
         Pushed(pipeline => (Prior: read(pipeline), Written: fun(write)(pipeline, value)).Prior, write);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, rasm_rhino_frame_push_flags flags, [CallerMemberName] string member = "") =>
         Ref(value: false) switch {
             var reported => Pushed(pipeline => {

@@ -15,7 +15,7 @@ namespace Rasm.Rhino.Tests.Viewport;
 
 [Collection(typeof(Grasshopper2PlugIn))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed class MetalTests(Fixtures fixtures) {
 
     // --- [CAPTURE]

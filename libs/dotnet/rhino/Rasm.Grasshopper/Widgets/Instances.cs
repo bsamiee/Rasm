@@ -143,7 +143,7 @@ internal sealed class WidgetInstances<TState>(
     public Unit Published(SolutionData result, Option<DisplayRules> rules) =>
         OperatingSystem.IsMacOSVersionAtLeast(27) ? Session.Start(Reconciled(result, rules).OnUiThread()) : unit;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private IO<Unit> Reconciled(SolutionData result, Option<DisplayRules> rules) =>
         from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))
         from placed in open.Traverse(entered => (Rows(result, rules).Bind(Placed) >> IO.lift(() => {
@@ -160,7 +160,7 @@ internal sealed class WidgetInstances<TState>(
             .As()
         select rows;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private IO<Unit> Placed(Seq<Instance<TState>> rows) =>
         from cleared in Products.Each(toSeq(_shown.Value.Keys).Filter(at => !rows.Exists(row => row.At == at)).Map(at => Products.Clear(_shown, at)))
         from placed in Products.Each(rows.Map(row => _shown.Value.Find(row.At).Match(
@@ -168,7 +168,7 @@ internal sealed class WidgetInstances<TState>(
             None: () => Products.Replace(_shown, row.At, Shown(row)).Map(static _ => unit))))
         select unit;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private IO<(Ref<Instance<TState>> Cell, ShownWidget Widget)> Shown(Instance<TState> row) =>
         from cell in IO.lift(() => Ref(row))
         from widget in Hosts.Show(

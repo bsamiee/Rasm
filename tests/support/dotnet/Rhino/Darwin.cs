@@ -2,15 +2,12 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using AppKit;
 using CoreFoundation;
 using Foundation;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
-
-[assembly: SupportedOSPlatform("macos")]
 
 namespace Rasm.Testing.Rhino;
 

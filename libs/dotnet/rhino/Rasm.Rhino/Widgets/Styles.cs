@@ -388,7 +388,7 @@ internal sealed record StyleEnvironment(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal static class Styles {
 
     // --- [ENVIRONMENTS]

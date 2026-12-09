@@ -38,7 +38,7 @@ public static class CurveConstruction {
 
     // --- [OFFSETS]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling) =>
         (from path in Products.Acquired(Products.Of(curve.ToNurbsCurve))
          from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))

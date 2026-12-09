@@ -30,7 +30,7 @@ public static class Channels {
 
     // --- [TEXTURES]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static Fin<IMTLTexture> Texture(PostEffectChannel channel) {
         using RenderWindow.ChannelGPU? gpu = channel.GPU();
         return from held in Conversions.Required(gpu, subject: channel.Id)

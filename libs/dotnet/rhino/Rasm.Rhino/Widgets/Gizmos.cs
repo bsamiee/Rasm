@@ -330,7 +330,7 @@ public static class Gizmos {
             },
         };
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<(Transform Moved, GumballFrame Frame, Either<GumballMode, Vector3d> By)> Gumball(
         RhinoDoc doc, GumballFrame frame, Seq<Guid> objects, GumballAppearance appearance, Option<GumballDirections> directions) =>
         directions.Map(static held => held.Lowered).IfNone([]) switch {
@@ -343,7 +343,7 @@ public static class Gizmos {
             }).Map(dragged => (dragged.xform, Raised(dragged.frame), Conversions.Present(dragged.direction).Map(at => along[at]).ToEither(dragged.mode))),
         };
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<GumballFrame> Frame(RhinoDoc doc, Seq<Guid> objects, Option<Plane> plane) =>
         Native.Call<rasm_rhino_gumball_frame>((doc.RuntimeSerialNumber, objects, plane), (_, framed) => {
             Plane stated = plane.IfNone(Plane.Unset);

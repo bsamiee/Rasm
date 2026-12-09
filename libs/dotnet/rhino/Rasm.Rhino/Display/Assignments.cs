@@ -21,7 +21,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     // --- [OVERRIDES]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     internal static unsafe IO<HashMap<Guid, Guid>> DisplayMaterialRefs(RhinoDoc doc, Guid id) =>
         (from viewports in use(static () => new SimpleArrayGuid())
          from materials in use(static () => new SimpleArrayGuid())
@@ -29,7 +29,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
              new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
          select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Unit> RemoveDisplayMaterialRef(RhinoDoc doc, Guid id) =>
         Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_ref_remove(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }));
 
@@ -54,7 +54,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     // --- [RECONCILIATION]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<DisplayModeRule> rules, Seq<RhinoObject> objects, RedrawPolicy redraw) =>
         Commits.WithinRedraw(doc, redraw,
             from slots in Products.Each(rules.Map(rule => rule.Viewport
@@ -68,7 +68,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
                 select modified))
             select written.Flatten());
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Option<RuledObject>> Planned(RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
         from marked in Marked(found.Attributes)
         from current in DisplayMaterialRefs(doc, found.Id)
@@ -90,7 +90,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     // --- [REGISTRATION]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<Unit> Declared(Seq<DisplayModeRule> rules) =>
         from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
         from attached in Touched.Coalesced(static key => key, static _ => unit).Attach(pending => Drained(rules, pending))
@@ -111,7 +111,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<RhinoObject>> touched) =>
         row.Choose(args => row.Serial(args).Map(serial => (serial, touched(args).Map(static found => found.Id))));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Unit> Drained(Seq<DisplayModeRule> rules, HashMap<(uint Document, Option<Guid> Object), Unit> pending) =>
         Products.Each(toSeq(toSeq(pending.Keys).GroupBy(static key => key.Document, static key => key.Object))
             .Choose(static touched => Optional(RhinoDoc.FromRuntimeSerialNumber(touched.Key)).Map(doc => (Document: doc, Objects: toSeq(touched))))

@@ -138,7 +138,7 @@ public static class Cameras {
 
     // --- [MATCHING]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs) =>
         use(static () => new ViewportInfo()).Bind(matched =>
             from written in Native.Call<Unit>(view.ActiveViewportID, (_, _) => {

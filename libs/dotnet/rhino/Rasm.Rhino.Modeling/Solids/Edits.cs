@@ -39,7 +39,7 @@ public static class SolidEdits {
             from rebuilt in Products.Accepted(() => brep.Faces[face].RebuildEdges(tolerances.Absolute, rebuildSharedEdges, rebuildVertices))
             select brep);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe Step<Brep> MergeCylindricalFaces(Tolerances tolerances, int face0, int face1) =>
         Step.Derived<Brep>(brep => Native.Made<Brep>(brep, (source, made) =>
             NativeMethods.rasm_rhino_modeling_cylindrical_faces_merge(source, face0, face1, tolerances.Absolute, tolerances.Angle, made)));
@@ -65,7 +65,7 @@ public static class SolidEdits {
             from compacted in IO.lift(brep.Compact)
             select brep);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe Step<Brep> Combine(Tolerances tolerances, Seq<int> vertexMarks, Seq<int> edgeMarks) =>
         Step.Derived<Brep>(brep => Native.Made<Brep>(brep, (source, made) => {
             fixed (int* vertices = vertexMarks.AsSpan(), edges = edgeMarks.AsSpan())

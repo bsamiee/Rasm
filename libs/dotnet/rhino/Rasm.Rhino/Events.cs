@@ -46,7 +46,7 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit
     public HostEvent<TArgs> In(uint serial) => Choose(args => Conversions.Present(Serial(args) == Some(serial), args));
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
     internal EventFamily(string label, Option<Guid> subject, Seq<EventRow<TEvent>> rows)
         : base(label, deliver => rows.TraverseM(row => row.Attach(deliver)).As().Map(static _ => unit)) =>
@@ -316,7 +316,7 @@ public static class Subscriptions {
 
     internal const rasm_rhino_headless_flags Headless = rasm_rhino_headless_flags.documents | rasm_rhino_headless_flags.application;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<ObjectEvent> Objects =>
         new EventFamily<ObjectEvent>(nameof(Objects), None, [])
             .On(rasm_rhino_event_kind.update_object_mesh, static raised => from owner in raised.Object select new ObjectEvent.MeshUpdated(owner, (MeshType)raised.value))
@@ -330,13 +330,13 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.decal_changed, static raised =>
                 from owner in raised.Object select new ObjectEvent.DecalChanged(owner, Conversions.Present(raised.value), Conversions.Present(raised.previous)));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<ViewEvent> Views =>
         new EventFamily<ViewEvent>(nameof(Views), None, [])
             .On(rasm_rhino_event_kind.display_mode_settings_changed, static raised => Some(new ViewEvent.DisplayModeSettingsChanged(raised.id)))
             .On(rasm_rhino_event_kind.before_post_read_view_update, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag is not 0));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<RuiFileEvent> RuiFiles =>
         new EventFamily<RuiFileEvent>(nameof(RuiFiles), None, [])
             .On(rasm_rhino_event_kind.ui_file_open, static raised => Some(new RuiFileEvent.Opened(raised.id)))
@@ -345,7 +345,7 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.ui_file_macro_delete, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroDeleted(raised.id, macro))
             .On(rasm_rhino_event_kind.ui_file_macro_modified, static raised => from macro in raised.Ids.Head select new RuiFileEvent.MacroModified(raised.id, macro));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<ApplicationEvent> Application =>
         new EventFamily<ApplicationEvent>(nameof(Application), None, [])
             .On(rasm_rhino_event_kind.lazy_timer, static _ => Some(new ApplicationEvent.LazyTimer()))
@@ -355,7 +355,7 @@ public static class Subscriptions {
                 from change in toSeq(AliasChange.Items).Find(item => item.Lowered == (rasm_rhino_alias_event)raised.value)
                 select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag is not 0)) : None));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<ContentEvent> Contents =>
         new EventFamily<ContentEvent>(nameof(Contents), None, [])
             .On(rasm_rhino_event_kind.content_renaming, static raised => Some(new ContentEvent.Renaming(raised.id, raised.Document)))
@@ -378,7 +378,7 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.display_update_begin, static _ => Some(new ContentEvent.DisplayUpdateBegan()))
             .On(rasm_rhino_event_kind.display_update_ended, static _ => Some(new ContentEvent.DisplayUpdateEnded()));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<RenderingEvent> Rendering =>
         new EventFamily<RenderingEvent>(nameof(Rendering), None, [])
             .On(rasm_rhino_event_kind.rendering_settings_changed, static raised =>
@@ -393,7 +393,7 @@ public static class Subscriptions {
             .On(Inline<RhinoDoc.TextureMappingEventArgs>(static handler => RhinoDoc.TextureMappingEvent += handler, static handler => RhinoDoc.TextureMappingEvent -= handler)
                 .Choose(static args => from document in Optional(args.Document) select new RenderingEvent.TextureMappingsChanged(document, args.NewMapping.Id)));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static EventFamily<RenderWindowEvent> RenderWindow(Guid session) =>
         new EventFamily<RenderWindowEvent>(nameof(RenderWindow), Some(session), [])
             .On(rasm_rhino_event_kind.render_window_channel, static _ => Some(new RenderWindowEvent.ChannelChanged()))
@@ -402,7 +402,7 @@ public static class Subscriptions {
             .On(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new RenderWindowEvent.HistogramChanged()))
             .On(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new RenderWindowEvent.PostEffectToggled()));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless) =>
         new(nameof(LayerDeletions), answer => Registered(rasm_rhino_event_kind.delete_layer_check, headless ? Headless : default, None, nameof(LayerDeletions), raised =>
             raised.Document.Match(
@@ -410,12 +410,12 @@ public static class Subscriptions {
                     .Map(allowed => raised.Allow(allowed.Map(static layer => layer.Index))),
                 static () => IO.pure(unit))));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     internal static unsafe IO<Unit> Registered(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, Option<Guid> subject, string label, Func<rasm_rhino_event, IO<Unit>> on) =>
         Native.Register(label, on, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
             session, kind, headless, Conversions.Unset(subject), new rasm_rhino_event_watcher_callbacks { on = &Raised, released = &Native.Released, context = context }, handle)).Map(static _ => unit);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rasm_rhino_status Raised(void* context, rasm_rhino_event* raised) =>
         Native.Dispatch<Func<rasm_rhino_event, IO<Unit>>>(context, on => Session.RunSafe(on(*raised), CancellationToken.None).Map(static _ => rasm_rhino_status.done));

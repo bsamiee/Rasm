@@ -117,14 +117,14 @@ public static class Selections {
 
     // --- [FILTERS]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
         IO.lift(() => new PickFilter(definition))
             .Bind(filter => Native.Register(definition, filter, static (session, context, handle) =>
                 NativeMethods.rasm_rhino_input_pick_filter_register(session, new rasm_rhino_pick_filter_callbacks { on = &Decide, released = &Native.Released, context = context }, handle)))
             .Map(static _ => unit);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rasm_rhino_status Decide(void* context, rasm_rhino_pick_filter_event* candidate) =>
         Native.Dispatch<PickFilter>(context, filter => {

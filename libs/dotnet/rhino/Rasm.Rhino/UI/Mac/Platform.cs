@@ -14,7 +14,7 @@ namespace Rasm.Rhino.UI.Mac;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [CHANGES]
@@ -62,7 +62,7 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed class AppKitInitializer : IPlatformInitializer {
     public void Initialize(Platform platform) => platform.Add<IHostPlatform>(static () => new AppKitPlatform());
 }

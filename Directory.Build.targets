@@ -21,7 +21,7 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true'">
+    <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">
         <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
         <SupportedOSPlatformVersion Condition="'$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS'">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
@@ -69,7 +69,7 @@
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 
-    <ItemGroup Label="Apple Deployment" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(EmbedMetalLibrary)' != 'true'">
+    <ItemGroup Label="Apple Deployment" Condition="('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true') and '$(EmbedMetalLibrary)' != 'true'">
         <UpToDateCheckInput Include="$(XcodeConfigFile)" />
     </ItemGroup>
 
@@ -91,6 +91,11 @@
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
         <Using Include="Rhino.Geometry" />
         <Using Include="Rhino.Geometry.Interval" Alias="Interval" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform Attributes" Condition="('$(RhinoHost)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true') and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true'">
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'macOS'))"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute" Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'Windows'))"><_Parameter1>windows</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Platform References">

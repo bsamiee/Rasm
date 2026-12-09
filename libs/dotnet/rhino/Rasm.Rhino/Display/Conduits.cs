@@ -72,7 +72,7 @@ public sealed record ConduitChannel {
 
     // --- [LISTS]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static ConduitChannel List(ShownWidget shown) =>
         new() {
             Bind = (definition, viewports) =>
@@ -91,7 +91,7 @@ public sealed record ConduitChannel {
                         },
         };
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static unsafe IO<rasm_rhino_handle> Hosted(ShownWidget shown, rasm_rhino_conduit row, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting) =>
         Native.Acquire((row.document, row.viewport), (session, handle) => {
             using SimpleArrayGeometryPointer listed = new(lighting.Map(static held => held.Lights).IfNone([]));

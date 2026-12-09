@@ -13,11 +13,11 @@ namespace Rasm.Rhino.Render.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<RenderWindow.StandardChannels, IMTLTexture> Guides, IProgress<int> Progress);
 
-[method: SupportedOSPlatform("macos27.0")]
-public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos27.0")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
+[method: SupportedOSPlatform("macos")]
+public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
     public Func<TState, Seq<RenderWindow.StandardChannels>> Channels { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
@@ -67,7 +67,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) =>
         Session.Run(EncodeFrame(pipeline, rect, _held.Value).Map(static _ => true), failed: false);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state) =>
         (from rgba in IO.lift(static () => RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
          from read in use(Products.Of(() => pipeline.GetChannelForRead(rgba)))
@@ -83,13 +83,13 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          from committed in IO.lift(write.Commit)
          select unit).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Option<(RenderWindow.StandardChannels Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, RenderWindow.StandardChannels channel) =>
         from guide in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(RenderWindow.ChannelId(channel))))
         from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
         select texture.Map(bound => (channel, bound));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static Fin<Unit> Complete(IMTLCommandBuffer buffer) {
         buffer.Commit();
         buffer.WaitUntilCompleted();

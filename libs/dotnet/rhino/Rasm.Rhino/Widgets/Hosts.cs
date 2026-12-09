@@ -43,7 +43,7 @@ public abstract partial record WidgetHost {
 public sealed record ShownWidget(IO<BoundingBox> Bounds) {
     internal rasm_rhino_handle Handle { get; init; }
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     internal unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
         IO.lift(() => Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline))));
 }
@@ -149,7 +149,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     }
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal abstract unsafe class WidgetPeer : IDisposable {
 
     // --- [EVENTS]
@@ -191,7 +191,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
     public abstract void Dispose();
 }
 
-[SupportedOSPlatform("macos27.0")]
+[SupportedOSPlatform("macos")]
 internal sealed unsafe class WidgetPeer<T>(
     WidgetBinding<T> binding,
     Func<Declarations<T>, Widget> lower,
@@ -371,11 +371,11 @@ public static unsafe class Hosts {
 
     // --- [SHOWING]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<ShownWidget> Show<T>(WidgetBinding<T> binding, Func<WidgetState<T>, Widget> definition, WidgetHost host) where T : notnull =>
         Hosted(binding, fresh => definition(fresh.State), host, shown => Attached(shown, host), None).Map(static held => held.Widget);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<T> Preview<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> preview, Func<Seq<PointHandler>, IO<T>> prompt) =>
         (from cursor in atomIO(seed)
          from shown in Hosted(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Signal) },
@@ -385,11 +385,11 @@ public static unsafe class Hosts {
              PointHandler.DynamicDraw(args => shown.Widget.Draw(args.Display))])
          select step).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<Unit> Focus(RhinoDoc doc) =>
         Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_ui_object_focus(session, doc.RuntimeSerialNumber));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         (from held in IO.lift(() => Ref(initial))
          from shown in Show(
@@ -400,7 +400,7 @@ public static unsafe class Hosts {
          from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
          select value).Bracket();
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Hosted<T>(
         WidgetBinding<T> binding,
         Func<Declarations<T>, Widget> lower,
@@ -436,7 +436,7 @@ public static unsafe class Hosts {
 
     // --- [ATTACHING]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<rasm_rhino_handle> Attached(ShownWidget shown, WidgetHost host) =>
         host.Switch(
             shown,
@@ -464,7 +464,7 @@ public static unsafe class Hosts {
 
     // --- [FOLLOWING]
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     public static IO<Unit> Follow<T>(ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         Documents.Following(doc =>
             from scope in IO.env
@@ -475,7 +475,7 @@ public static unsafe class Hosts {
             from first in synced
             select unit);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<Unit> Synced<T>(
         RhinoDoc doc,
         ObjectDefinition<T> objects,
@@ -491,7 +491,7 @@ public static unsafe class Hosts {
             : panel.Value.Match(Some: static held => held.Value.Refreshed, None: () => Products.Replace(panel, Paneled(doc, objects, definition)).Map(static _ => unit))
         select unit;
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Handled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition, Guid owner)
         where T : notnull =>
         Hosted(
@@ -506,7 +506,7 @@ public static unsafe class Hosts {
                 NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = owner }, attached)),
             Some<Func<T, IO<RhinoObject>>>(state => objects.Construct(doc, state)));
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Paneled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         new WidgetHost.Overlay { Document = Some(doc) } switch {
             var host => Hosted(
@@ -545,7 +545,7 @@ public static unsafe class Hosts {
             Subscriptions.On<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
                 .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal);
 
-    [SupportedOSPlatform("macos27.0")]
+    [SupportedOSPlatform("macos")]
     private static HostEvent<Guid> Replaced(RhinoDoc doc) =>
         Subscriptions.Objects.Of<ObjectEvent.Replaced>().Documents(static replaced => replaced.Added.Document).In(doc.RuntimeSerialNumber).Choose(static replaced => Some(replaced.Added.Id));
 
