@@ -57,7 +57,8 @@ Machines, roles, and reinstall steps:
 - Named input `deployed` tracks `.config/mise.remote.toml`, `.config/sparkle.xcconfig`, and host files so `deploy` runs only on infra edits
 - Role `Cache` serves Nx remote cache (30-day retention on Derby)
 - Role `Bucket` serves Derby S3 bucket `cargo` (14-day retention for CI pnpm, NuGet, Xcode, and Cargo caches), writing `RUNS_ON_S3_*` and `AWS_*`
-- Role `History` runs Atuin sync server, role `NixCache` runs a private niks3 Nix binary cache backed by PostgreSQL and Cloudflare R2, role `Runner` runs ephemeral JIT runners and Unreal images, and role `Apps` serves Traefik, Authelia, RustFS
+- Role `History` runs Atuin sync server, and role `NixCache` runs a private niks3 Nix binary cache backed by PostgreSQL and Cloudflare R2
+- Role `Runner` runs ephemeral JIT runners and Unreal images, and role `Apps` serves Traefik, Authelia, RustFS, and Gotenberg at `office.<zone>`
 - Hostinger VPS nodes earn CPU credits below 60% vCPU usage and throttle to 30% when depleted
 - `[bootstrap]` sets `99lock-timeout`, mounts root `nodiscard`, masks `fstrim.timer` (guest agent trims daily), masks `rsyslog`, and bounds coredumps
 - Reinstall order: destroy stack, `tscli delete device`, `hostinger vps virtual-machines recreate`, `set-hostname`, then dispatch `deploy`
