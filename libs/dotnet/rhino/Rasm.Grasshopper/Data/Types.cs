@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using Eto.Forms;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
@@ -17,6 +16,7 @@ using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Rhino;
+using Rasm.Rhino.PlugIns;
 using UUIDNext;
 using static Rhino.Geometry.BoundingBox;
 
@@ -349,7 +349,7 @@ public static class DataTypes {
 
     internal static Guid IoId(Type type) =>
         Uuid.NewNameBased(
-            (Optional(type.Assembly.GetCustomAttribute<GuidAttribute>()).Bind(static declared => parseGuid(declared.Value))
+            (PlugInRegistry.Identity(type.Assembly).ToOption()
                 | Optional(Grasshopper2.Framework.PluginServer.FindPluginForObject(type)).Map(static plugin => plugin.Id)
                 | Session.BoundPlugIn.Map(static plugIn => plugIn.Id))
             .IfNone(() => throw Fault.Of(RhinoReason.Missing, type).ToException()),

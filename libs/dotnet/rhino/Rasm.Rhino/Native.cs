@@ -1,8 +1,8 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
+using Rasm.Rhino.PlugIns;
 using Rhino.PlugIns;
 using Rhino.Runtime;
 
@@ -25,8 +25,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
     public static Fin<NativeSession> Open(Either<Skin, PlugIn> host) =>
         host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly switch {
             var product when OperatingSystem.IsMacOSVersionAtLeast(27) =>
-                from declared in Optional(product.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, product))
-                from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, product))
+                from id in PlugInRegistry.Identity(product)
                 from session in Try.lift(() => {
                     rasm_rhino_session* opened = null;
                     return NativeMethods.rasm_rhino_open(NativeMethods.InterfaceDigest, id, &opened).ToFin(product, (nint)opened);

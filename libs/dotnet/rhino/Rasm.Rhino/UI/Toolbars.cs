@@ -1,9 +1,8 @@
 using System.Globalization;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
+using Rasm.Rhino.PlugIns;
 using Rasm.Rhino.UI.Rows;
 using Rhino;
 using Rhino.UI;
@@ -157,11 +156,6 @@ public abstract partial record MenuEntry {
 
 public static class Toolbars {
 
-    // --- [DECLARATIONS]
-
-    public static Fin<Guid> Identity(Assembly plugIn) =>
-        Conversions.Required(Optional(plugIn.GetCustomAttribute<GuidAttribute>()).Bind(static held => parseGuid(held.Value)));
-
     // --- [IDENTIFIERS]
 
     public static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
@@ -192,7 +186,7 @@ public static class Toolbars {
 
     internal static IO<Unit> Registered(Option<RuiFile> toolbars) =>
         toolbars.Traverse(static declared =>
-            from file in IO.lift(static () => Identity(Session.Assembly))
+            from file in IO.lift(static () => PlugInRegistry.Identity(Session.Assembly))
             let entries = declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu))
             let items = toHashMap(entries.Bind(static entry => entry.Flattened).Choose(static entry => Optional(entry as MenuEntry.Item)).Map(static item => (item.Id, item)))
             from live in use(static () => new CancellationTokenSource(), static source => Products.Each(Seq(IO.lift(source.Cancel), IO.lift(source.Dispose))).Map(unit))

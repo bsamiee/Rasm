@@ -5,7 +5,6 @@ using Grasshopper2.UI.Icon;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.PlugIns;
-using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Styling;
 using Rhino.FileIO;
 using Rhino.PlugIns;
@@ -29,7 +28,7 @@ public static class PluginShell {
         Hosted(host, typeof(TDefinition).Assembly, TDefinition.Definition.PlugIn);
 
     private static (Action OnLoaded, IIcon Icon) Hosted(Plugin host, Assembly assembly, PlugInDefinition definition) =>
-        (() => Toolbars.Identity(assembly)
+        (() => PlugInRegistry.Identity(assembly)
                 .Bind(static id => InputPath.Of(PlugIn.PathFromId(id)))
                 .Bind(static path => PlugInRegistry.LoadPlugIn(path).RunSafe())
                 .Bind(_ => Session.RunSafe(

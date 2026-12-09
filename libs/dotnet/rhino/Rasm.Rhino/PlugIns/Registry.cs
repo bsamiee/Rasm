@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Rasm.Rhino.Document.Files;
 using Rhino.PlugIns;
 
@@ -12,6 +13,11 @@ public static class PlugInRegistry {
 
     public static IO<Seq<PlugInInfo>> InstalledPlugIns =>
         Products.Many(static () => PlugIn.GetInstalledPlugIns().Keys.Select(PlugIn.GetPlugInInfo), required: false);
+
+    public static Fin<Guid> Identity(Assembly plugIn) =>
+        from declared in Optional(plugIn.GetCustomAttribute<GuidAttribute>()).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
+        from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, plugIn))
+        select id;
 
     public static Seq<Type> Types(Assembly plugIn) =>
         toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()

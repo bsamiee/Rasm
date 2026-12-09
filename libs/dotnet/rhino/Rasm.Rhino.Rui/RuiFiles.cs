@@ -95,7 +95,7 @@ internal static class RuiFiles {
         .Bind(static definition => definition.Toolbars);
 
     private static Fin<XDocument> Document(Assembly plugIn, RuiFile declared) =>
-        from file in Toolbars.Identity(plugIn)
+        from file in PlugInRegistry.Identity(plugIn)
         let text = Translations.Read(plugIn)
         let groups = declared.Groups + declared.Groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Choose(static tab => tab.Sidebar)
         let toolbars = Reached(declared.Toolbars + groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Map(static tab => tab.Toolbar))
