@@ -119,8 +119,7 @@ typedef struct Diffraction_iris_parameters {
 } Diffraction_iris_parameters;
 
 typedef struct Diffraction_lines {
-    float airy;
-    float circumradius;
+    float scale;
     Spread_block block;
     rasm_metal_table_texture matching;
 } Diffraction_lines;

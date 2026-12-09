@@ -162,15 +162,15 @@ internal static class Fourier {
     private static IO<Unit> Diffracted(CommandScope scope, PointSpread.Diffraction diffraction, PixelExtent extent, MPSImage destination) {
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(diffraction.Working);
         Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-        double reach = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy / rows.Fold(double.PositiveInfinity, static (least, row) => double.Min(least, row.Wavelength))
-            * (int.Max(extent.Width, extent.Height) - 1) / 2d;
+        double scale = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
+        double reach = scale / rows.Fold(double.PositiveInfinity, static (least, row) => double.Min(least, row.Wavelength)) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
         int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
             var framed when framed <= TexturePool.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
         Parameters Lines(Spread_block block) =>
             Parameters.Of(bind => new Diffraction_lines {
-                airy = (float)diffraction.Airy, circumradius = (float)diffraction.Pupil.Circumradius, block = block,
+                scale = (float)scale, block = block,
                 matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
             });
         return (

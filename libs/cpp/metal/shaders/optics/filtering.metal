@@ -508,8 +508,7 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     const uint2 position = grid_position(within, origin);
     const int grid = int(spectrum.get_height());
     const int2 center = (int2(parameters.block.width, parameters.block.height) - 1) / 2;
-    const float wavelength = parameters.matching.read(uint2(position.x, 0)).w;
-    const float scale = 550.0F * 1.22F * parameters.circumradius / parameters.airy / wavelength;
+    const float scale = parameters.scale / parameters.matching.read(uint2(position.x, 0)).w;
     float sum = 0.0F;
     for (int down = int(position.y); down < parameters.block.height; down += int(output.get_height())) {
         for (int across = 0; across < parameters.block.width; ++across) {
@@ -535,13 +534,12 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     const int grid = int(spectrum.get_height());
     const int2 center = (size - 1) / 2;
     const float2 offset = float2(at - center);
-    const float spread = 550.0F * 1.22F * parameters.circumradius / parameters.airy;
     float3 sum = float3(0.0F);
     for (uint row = 0; row < parameters.matching.get_width(); ++row) {
         const float normalization = sums.read(uint2(row, 0)).r;
         if (normalization > 0.0F) {
             const float4 matching = parameters.matching.read(uint2(row, 0));
-            sum += matching.rgb * diffracted(spectrum, grid, spread / matching.w, offset) / normalization;
+            sum += matching.rgb * diffracted(spectrum, grid, parameters.scale / matching.w, offset) / normalization;
         }
     }
     output.write(float4(sum, metal::all(at == center) ? 1.0F : 0.0F), position);
