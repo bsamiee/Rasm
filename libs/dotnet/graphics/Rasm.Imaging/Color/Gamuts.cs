@@ -41,6 +41,9 @@ public sealed partial record Gamut : IConvertible<string> {
     internal Matrix4x4 FromXyz { get; }
     public Vector3 Luminance { get; }
 
+    public Vector4 Linear(Unicolour color) =>
+        color.ConvertToConfiguration(Configuration) switch { var held => new((float)held.RgbLinear.R, (float)held.RgbLinear.G, (float)held.RgbLinear.B, (float)held.Alpha.A) };
+
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && _primaries == other._primaries;
 
     public override int GetHashCode() => _primaries.GetHashCode();

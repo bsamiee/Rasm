@@ -91,6 +91,14 @@ public static class ShaderTypes {
         public rasm_metal_wave_profile_code Code => item.Map(sine: rasm_metal_wave_profile_code.sine, saw: rasm_metal_wave_profile_code.saw, triangle: rasm_metal_wave_profile_code.triangle, square: rasm_metal_wave_profile_code.square);
     }
 
+    extension(GradientKind item) {
+        internal Gradient_kind_code Code => item.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
+    }
+
+    extension(GridPattern item) {
+        internal Grid_pattern_code Code => item.Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick);
+    }
+
     extension(SpotFunction item) {
         public rasm_metal_spot_function_code Code => item.Map(
             round: rasm_metal_spot_function_code.round, ellipse: rasm_metal_spot_function_code.ellipse, diamond: rasm_metal_spot_function_code.diamond, square: rasm_metal_spot_function_code.square,

@@ -95,6 +95,4 @@ public abstract partial record DistanceField {
     public sealed record Morph(DistanceField First, DistanceField Second, float Progress) : DistanceField;
 }
 
-public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band);
-
 public sealed record Extinction(float Start, float AttenuationLength, Option<float> Cutoff = default);

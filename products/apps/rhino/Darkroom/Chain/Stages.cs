@@ -36,6 +36,7 @@ internal sealed record PassContext(
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
     public bool Formed => Signal is not Transfer.Linear;
+    public ColorEncoding Encoding => new(Working, Signal);
 
     public Option<PixelPass> Guide(GuideRole role) => Planes.Find(role);
 

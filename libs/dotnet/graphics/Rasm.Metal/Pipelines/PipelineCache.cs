@@ -19,6 +19,7 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using TinyEXR;
+using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -511,6 +512,20 @@ internal static class ShaderCalls {
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
             stMap: static stMap => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
                 .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
+            rampGradient: static gradient => Kernel(
+                new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, None)),
+            stripes: static stripes => Kernel(
+                new PixelKernel<Stripe_layer>(new Stripe_layer { frame = stripes.Frame, bend = (float)stripes.Bend.Radians, wavelength = stripes.Wavelength, start = stripes.Start }),
+                Summed(stripes.Colors, stripes.Encoding, Some(stripes.Profile))),
+            cornerColors: static corners => new Work.Kernel(
+                Parameters.Empty.Called(Named(corners)), [Table(corners.Encoding, corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft)]),
+            grid: static grid => Kernel(
+                new PixelKernel<Grid_layer>(new Grid_layer {
+                    frame = grid.Frame, seed = grid.Seed.Parameters, pattern = grid.Pattern.Code, row_height = grid.Lattice.RowHeight, brick_width = grid.Lattice.BrickWidth, offset = grid.Lattice.Offset,
+                    offset_frequency = grid.Lattice.OffsetFrequency, squash = grid.Lattice.Squash, squash_frequency = grid.Lattice.SquashFrequency, mortar_size = grid.Lattice.MortarSize,
+                    band = grid.Lattice.Band,
+                }),
+                [Table(grid.Encoding, grid.Line, grid.Cell, grid.Alternate)]),
             glitchOffsets: static offsets => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
             glitchCorruption: static corruption => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
             videoSync: static sync => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
@@ -522,6 +537,8 @@ internal static class ShaderCalls {
     private static readonly ConditionalWeakTable<ColorRamp, PixelPass> s_ramps = [];
     private static readonly PixelExtent s_texel = PixelExtent.Validated(1, 1).ThrowIfFail();
     private static readonly PixelExtent s_acesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
+    private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
+    private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
 
     internal static PixelPass Lit(SignalLight light) =>
         new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<Signal_color>(new Signal_color { color = new Vector4(light.Linear.AsVector3(), 1f) }), [], s_texel), light.Encoding);
@@ -549,6 +566,23 @@ internal static class ShaderCalls {
             edgeResponse: static _ => [],
             lines: static lines => [lines.Line, lines.Under],
             outlines: static outlines => outlines.Strokes.Map(static stroke => stroke.Color) + outlines.Paper.ToSeq()).Map(Lit);
+
+    private static PixelPass Table(ReadOnlySpan<Vector4> lights, Transfer signal) =>
+        PixelFrame.Row(lights).Map(PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)) switch {
+            var straight => new PixelPass.Point(straight.Opaque, signal.Encode).WithAlpha(straight),
+        }).ThrowIfFail();
+
+    private static PixelPass Table(ColorEncoding encoding, params ReadOnlySpan<Unicolour> colors) =>
+        Table([.. toSeq(colors.ToArray()).Map(encoding.Gamut.Linear)], encoding.Transfer);
+
+    private static Seq<PixelPass> Summed(ColorRamp ramp, ColorEncoding encoding, Option<WaveProfile> profile) {
+        PixelPass bins = new PixelPass.Kernel(
+            new PixelKernel<Ramp_bins>(new Ramp_bins { has_profile = profile.IsSome.Flag, profile = profile.Map(static wave => wave.Code).IfNone(default(rasm_metal_wave_profile_code)), offset = ramp.Sampling.Offset }),
+            [Table(ramp.Samples.AsSpan(), encoding.Transfer)], s_rampBins);
+        PixelPass within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
+        PixelPass totals = new PixelPass.Kernel(PixelKernel.Named(typeof(KernelDispatch).Assembly, "ramp_totals"), [bins, within], s_rampBlocks);
+        return [bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];
+    }
 
     private static TextureBinding.Texels Texels(ReadOnlyMemory2D<float> values) =>
         new([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);

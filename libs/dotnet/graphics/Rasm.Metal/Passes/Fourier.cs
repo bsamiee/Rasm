@@ -122,6 +122,10 @@ internal static class Fourier {
             glyphs: static (_, glyphs) => Unsupported(glyphs),
             noise: static (_, noise) => Unsupported(noise),
             stMap: static (_, stMap) => Unsupported(stMap),
+            rampGradient: static (_, gradient) => Unsupported(gradient),
+            stripes: static (_, stripes) => Unsupported(stripes),
+            cornerColors: static (_, corners) => Unsupported(corners),
+            grid: static (_, grid) => Unsupported(grid),
             glitchOffsets: static (_, offsets) => Unsupported(offsets),
             glitchCorruption: static (_, corruption) => Unsupported(corruption),
             videoSync: static (_, sync) => Unsupported(sync));
