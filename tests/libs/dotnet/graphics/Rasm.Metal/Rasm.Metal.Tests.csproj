@@ -35,7 +35,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Stock Open Image Denoise" Condition="'$(_MetalHost)' == 'true'">
-        <_StockOidnVersion>2.5.1</_StockOidnVersion>
+        <_StockOidnVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepositoryRoot).config/cmake/ports/oidn/vcpkg.json')), '"version": *"([^"]+)"').Groups[1].Value)</_StockOidnVersion>
         <_StockOidnRelease>oidn-$(_StockOidnVersion).arm64.macos</_StockOidnRelease>
         <_StockOidnSha256>98e0aca8e7ab69e9f4f0191582a500fd8b0d9085d68662f18ab6469e934a6efd</_StockOidnSha256>
     </PropertyGroup>
@@ -64,6 +64,7 @@
     <ItemGroup Label="Stock Open Image Denoise" Condition="'$(_MetalHost)' == 'true'">
         <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" />
         <_StockOidnFile Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h" />
+        <FetchedFile Include="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" Sha256="$(_StockOidnSha256)" />
         <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />
         <BundleResource Include="@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
         <BundleResource Update="$(IntermediateOutputPath)stock-oidn/lib/libOpenImageDenoise.$(_StockOidnVersion).dylib" LogicalName="stock-oidn/lib/libOpenImageDenoise.2.dylib" />
@@ -72,12 +73,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildProjectFullPath);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')">
-        <DownloadFile SourceUrl="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="$(_StockOidnSha256)" Retries="3" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
-        <VerifyFileHash File="$(IntermediateOutputPath)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
-        <MakeDir Directories="$(_FetchedStore)" Condition="!Exists('$(_FetchedStore)')" />
-        <Move SourceFiles="$(IntermediateOutputPath)$(_StockOidnSha256)" DestinationFiles="$(_FetchedStore)$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
-        <VerifyFileHash File="$(_FetchedStore)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" />
+    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles" Inputs="$(MSBuildProjectFullPath);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')">
         <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />
         <Exec Command="tar -xf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnFile->'$(_StockOidnRelease)/%(Identity)', ' ') @(_StockOidnLibrary->'$(_StockOidnRelease)/lib/%(Identity).$(_StockOidnVersion).dylib', ' ')" />
         <Touch Files="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" />
