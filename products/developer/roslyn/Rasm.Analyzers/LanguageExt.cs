@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Lift = (Microsoft.CodeAnalysis.IOperation Operation, Microsoft.CodeAnalysis.INamedTypeSymbol Target, Microsoft.CodeAnalysis.IMethodSymbol Conversion, Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax Value, Microsoft.CodeAnalysis.SyntaxNode Scope);
 
 namespace Rasm.Analyzers;
 
@@ -124,7 +125,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                 "M:LanguageExt.Prelude.Fail``2(``0)");
             ImmutableArray<INamedTypeSymbol> targets = [fin, either, validation, attempt];
             ImmutableArray<INamedTypeSymbol> cases = [.. targets.SelectMany(static target => target.GetTypeMembers().Where(nested => Derives(nested, target)))];
-            (IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)? Candidate(IOperation operation) {
+            Lift? Candidate(IOperation operation) {
                 IParameterSymbol? parameter = operation switch {
                     IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, factories) => arguments[0].Parameter,
                     IObjectCreationOperation { Arguments: { Length: 1 } arguments, Initializer: null, Constructor: { } made } when Among(made.ContainingType, cases) => arguments[0].Parameter,
@@ -146,14 +147,13 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                 IEnumerable<Diagnostic> found =
                     from scope in block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())
                         .Where(static operation => operation.Kind is OperationKind.Invocation or OperationKind.ObjectCreation or OperationKind.Conversion)
-                        .Select(Candidate).OfType<(IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)>()
+                        .Select(Candidate).OfType<Lift>()
                         .GroupBy(static candidate => candidate.Scope)
-                    let lifts = scope.OrderByDescending(static lift => lift.Lift.Syntax.SpanStart).ThenBy(static lift => lift.Lift.Syntax.Span.Length).ToImmutableArray()
-                    let calls = Calls(lifts[0].Lift.SemanticModel!.GetOperation(scope.Key, block.CancellationToken))
-                    from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts.Length is 1 ? [] : lifts.Aggregate(
-                        ImmutableArray<(IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)>.Empty,
+                    let lifts = scope.OrderByDescending(static lift => lift.Operation.Syntax.SpanStart).ThenBy(static lift => lift.Operation.Syntax.Span.Length).ToImmutableArray()
+                    let calls = Calls(lifts[0].Operation.SemanticModel!.GetOperation(scope.Key, block.CancellationToken))
+                    from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts.Length is 1 ? [] : lifts.Aggregate(ImmutableArray<Lift>.Empty,
                         (held, next) => Removable(scope.Key, calls, held.Add(next), block.CancellationToken) ?? held))
-                    select Diagnostic.Create(s_rule, lift.Lift.Syntax.GetLocation(), lift.Lift.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown));
+                    select Diagnostic.Create(s_rule, lift.Operation.Syntax.GetLocation(), lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown));
                 foreach (Diagnostic diagnostic in found) block.ReportDiagnostic(diagnostic);
             });
         });
@@ -194,11 +194,10 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                 : null;
     }
 
-    private static ImmutableArray<(IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)>? Removable(
-        SyntaxNode scope, ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> calls, ImmutableArray<(IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)> removed, CancellationToken token) {
+    private static ImmutableArray<Lift>? Removable(SyntaxNode scope, ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> calls, ImmutableArray<Lift> removed, CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        SemanticModel model = removed[0].Lift.SemanticModel!;
-        ImmutableDictionary<SyntaxNode, SyntaxAnnotation> marked = removed.ToImmutableDictionary(static lift => lift.Lift.Syntax, static _ => new SyntaxAnnotation());
+        SemanticModel model = removed[0].Operation.SemanticModel!;
+        ImmutableDictionary<SyntaxNode, SyntaxAnnotation> marked = removed.ToImmutableDictionary(static lift => lift.Operation.Syntax, static _ => new SyntaxAnnotation());
         SyntaxAnnotation outer = new();
         SyntaxNode unlifted = scope.ReplaceNodes(marked.Keys, (site, rewritten) => SyntaxFactory.ParenthesizedExpression(Unlifted(rewritten)!.WithoutTrivia()).WithTriviaFrom(rewritten).WithAdditionalAnnotations(marked[site]))
             .WithAdditionalAnnotations(outer);
@@ -210,7 +209,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
         };
         if (speculative is null) return null;
         SyntaxNode rebound = speculative.SyntaxTree.GetRoot(token).GetAnnotatedNodes(outer).First();
-        return removed.Select(lift => (Lift: lift, Site: (ExpressionSyntax)rebound.GetAnnotatedNodes(marked[lift.Lift.Syntax]).First()))
+        return removed.Select(lift => (Lift: lift, Site: (ExpressionSyntax)rebound.GetAnnotatedNodes(marked[lift.Operation.Syntax]).First()))
             .All(held => speculative.GetConversion(held.Site, token) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: var conversion }
                 && SymbolEqualityComparer.Default.Equals(conversion, held.Lift.Conversion)
                 && SymbolEqualityComparer.Default.Equals(speculative.GetTypeInfo(held.Site, token).ConvertedType, held.Lift.Target))

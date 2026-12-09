@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Tally = (Microsoft.CodeAnalysis.IOperation Read, Microsoft.CodeAnalysis.ISymbol Reader, int Count);
 
 namespace Rasm.Analyzers;
 
@@ -213,8 +214,8 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 _ => false,
             };
         ConcurrentDictionary<ISymbol, IOperation> values = new(SymbolEqualityComparer.Default);
-        ConcurrentDictionary<ISymbol, (IOperation Read, ISymbol Reader, int Count)> reads = new(SymbolEqualityComparer.Default);
-        ConcurrentDictionary<ISymbol, (IOperation Read, ISymbol Reader, int Count)> assembled = new(SymbolEqualityComparer.Default);
+        ConcurrentDictionary<ISymbol, Tally> reads = new(SymbolEqualityComparer.Default);
+        ConcurrentDictionary<ISymbol, Tally> assembled = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<ISymbol, byte> pinned = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<IPropertySymbol, IOperation> forwards = new(SymbolEqualityComparer.Default);
         ConcurrentBag<(IPropertyReferenceOperation Read, INamedTypeSymbol Reader)> uses = [];
@@ -252,7 +253,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             OperationKind.NameOf);
         Complete(context, (end, models) => {
             ImmutableHashSet<ISymbol> candidates = ImmutableHashSet.CreateRange(SymbolEqualityComparer.Default,
-                values.Keys.Where(member => reads.TryGetValue(member, out (IOperation Read, ISymbol Reader, int Count) read) && read.Count is 1));
+                values.Keys.Where(member => reads.TryGetValue(member, out Tally read) && read.Count is 1));
             bool Passed(IOperation value, IOperation? instance, ImmutableArray<IArgumentOperation> arguments) {
                 ILookup<ISymbol?, IOperation> used = value.DescendantsAndSelf()
                     .Where(static held => held is IParameterReferenceOperation or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
@@ -308,7 +309,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
             HashSet<ISymbol> processed = [with(SymbolEqualityComparer.Default)];
             HashSet<ISymbol> cyclic = [with(SymbolEqualityComparer.Default)];
             ISymbol? Reader(ISymbol member) =>
-                (candidates.Contains(member) ? reads : assembled).TryGetValue(member, out (IOperation Read, ISymbol Reader, int Count) read) && read.Count is 1 ? read.Reader : null;
+                (candidates.Contains(member) ? reads : assembled).TryGetValue(member, out Tally read) && read.Count is 1 ? read.Reader : null;
             foreach (ISymbol member in candidates.Concat(assembled.Keys)) {
                 end.CancellationToken.ThrowIfCancellationRequested();
                 List<ISymbol> path = [];
@@ -323,7 +324,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 processed.UnionWith(path);
             }
             HashSet<ISymbol> reported = [with(SymbolEqualityComparer.Default)];
-            foreach (KeyValuePair<ISymbol, (IOperation Read, ISymbol Reader, int Count)> pair in reads) {
+            foreach (KeyValuePair<ISymbol, Tally> pair in reads) {
                 end.CancellationToken.ThrowIfCancellationRequested();
                 if (pair.Value.Count is 1 && !pinned.ContainsKey(pair.Key) && !cyclic.Contains(pair.Key) && values.TryGetValue(pair.Key, out IOperation? value) && Inlined(pair.Key, value, pair.Value.Read, pair.Value.Reader)) {
                     reported.Add(pair.Key);
@@ -371,7 +372,7 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
                 reported.Add(pair.Key);
                 end.ReportDiagnostic(Diagnostic.Create(s_forwarded, pair.Key.Locations[0], pair.Key.Name, pair.Value.Syntax));
             }
-            foreach (KeyValuePair<ISymbol, (IOperation Read, ISymbol Reader, int Count)> pair in assembled) {
+            foreach (KeyValuePair<ISymbol, Tally> pair in assembled) {
                 end.CancellationToken.ThrowIfCancellationRequested();
                 (ISymbol member, IOperation site, ISymbol reader) = (pair.Key, pair.Value.Read, pair.Value.Reader);
                 (IOperation? instance, ImmutableArray<IArgumentOperation> arguments) = site is IInvocationOperation call ? (call.Instance, call.Arguments) : ((site as IMemberReferenceOperation)?.Instance, []);
