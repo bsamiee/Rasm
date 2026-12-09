@@ -71,7 +71,7 @@ Checks:
     - -cppcoreguidelines-pro-type-const-cast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
-    # Inside a template, `performance-unnecessary-value-param` reports a parameter moved into a designated initializer beside a type-dependent value as only read, and no option exempts that form
+    # `performance-unnecessary-value-param` reports a parameter moved into a designated initializer of a type-dependent braced list as only read, and no option exempts that form
     - -performance-unnecessary-value-param
 WarningsAsErrors: '*'
 # Clang verifies no borrow through `std::expected` or a range adaptor, and a compile command of an older compiler cannot turn the group off
