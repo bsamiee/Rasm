@@ -166,7 +166,11 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Option<Key> lead = Sort.Head.Map(static entry => entry.Column);
         return Sorted.IsSome || Arranged.IsSome
             ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead, Focus = lead }, edit => Sorted.Filter(_ => edit.Phase != EditPhase.Step).Match(
-                Some: sorted => sorted(edit.Map(next => Resorted(next, keys)).As()),
+                Some: sorted => sorted(edit.Map(next => keys.Filter(next.Holds) switch {
+                    var held => next.Lead.Filter(lead => held == Seq(lead)).Match(
+                        Some: only => Sort.ForAll(entry => entry.Column == only) ? Cycled(only) : [new ColumnSort(only, Descending: false)],
+                        None: () => Sort.Filter(entry => next.Holds(entry.Column)) + held.Filter(key => !Sort.Exists(entry => entry.Column == key)).Map(static key => new ColumnSort(key, Descending: false))),
+                }).As()),
                 None: static () => IO.pure(unit))) {
                 Reorder = Arranged.Map(arranged => Arranging<Seq<Key>>(arranged, order => order.Choose(toHashMap(Columns.Map(static column => (column.Key, column))).Find) + Columns.Filter(static column => column.Hidden))),
             }.Drawn(heads, Lined), [new View.Layer(Menu) { Trigger = new Trigger.Secondary() }]) { Width = Sizing.Grow.Unit }
@@ -225,13 +229,6 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
     // --- [ARRANGEMENT]
 
     private HashSet<StyleState> Direction(Key key) => toHashSet(Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? StyleState.Descending : StyleState.Selected).ToSeq());
-
-    private Seq<ColumnSort> Resorted(Selection next, Seq<Key> keys) =>
-        keys.Filter(next.Holds) switch {
-            var held => next.Lead.Filter(lead => held == Seq(lead)).Match(
-                Some: only => Sort.ForAll(entry => entry.Column == only) ? Cycled(only) : [new ColumnSort(only, Descending: false)],
-                None: () => Sort.Filter(entry => next.Holds(entry.Column)) + held.Filter(key => !Sort.Exists(entry => entry.Column == key)).Map(static key => new ColumnSort(key, Descending: false))),
-        };
 
     private Seq<ColumnSort> Cycled(Key key) =>
         Sort.Find(entry => entry.Column == key).Match(

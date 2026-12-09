@@ -166,17 +166,16 @@ public sealed record Stat(string Label, float Value, Axis Axis) {
                 Sheet = (from mode in Coloring from held in color select mode.Sheet(held)).IfNone(StyleSheet.Empty),
                 Accessible = new Accessible { Role = AccessRole.Group, Label = Label, Value = new AccessValue.Ranged(Axis, Value) },
             }.Grown;
-        return Trend.Bind(trend => Sparkline(trend, color)).Match(
+        Option<View> sparkline = Trend.Bind(trend =>
+            from across in AxisRange.Validated(0f, trend.Values.Length - 1).ToOption()
+            from extent in trend.Extent
+            select new View.Plot(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(extent)), [
+                new View.Mark(new Figure.Curve(across, trend) { Fill = new Floor.Baseline(extent.Low) }) { Role = StyleRole.Series, Series = new DataSeries(0) { Color = color } },
+            ]).Grown);
+        return sparkline.Match(
             Some: spark => new View.Choice(PhysicalAxis.Vertical, [Card(head.Add(spark)), Card(head)]).Grown,
             None: () => Card(head));
     }
-
-    private static Option<View> Sparkline(Samples trend, Option<ColorValue> color) =>
-        from across in AxisRange.Validated(0f, trend.Values.Length - 1).ToOption()
-        from extent in trend.Extent
-        select new View.Plot(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(extent)), [
-            new View.Mark(new Figure.Curve(across, trend) { Fill = new Floor.Baseline(extent.Low) }) { Role = StyleRole.Series, Series = new DataSeries(0) { Color = color } },
-        ]).Grown;
 
     private View.Text Changed(float prior, CultureInfo culture) {
         float change = Value - prior;

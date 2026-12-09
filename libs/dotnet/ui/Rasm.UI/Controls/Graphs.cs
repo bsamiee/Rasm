@@ -160,7 +160,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             .IfNone(static () => new View.Box { Width = Sizing.Grow.Unit });
 
     private View.Pin Ported(Slot slot, HashMap<Socket, Slot> slots, Seq<Key> keys) =>
-        new(slot.Unit, new Part.Choice([slot.Socket.Port], new Selection.One(None), edit => Focused(edit, slot.Socket.Node, keys)) {
+        new(slot.Unit, new Part.Choice([slot.Socket.Port], new Selection.One(None), edit => Selected.Map(selected => selected(edit.Map(_ => Selection.Navigated(keys, slot.Socket.Node, extend: false)).As())).IfNone(unitIO)) {
             Hover = hovered => Hover.Map(report => report(hovered.Map(_ => slot.Socket))),
         }.Drawn(
             _ => new View.Box {
@@ -182,9 +182,6 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             })) {
             Align = UnitPoint.Center,
         };
-
-    private IO<Unit> Focused(Edit<Selection> edit, Key node, Seq<Key> keys) =>
-        Selected.Map(selected => selected(edit.Map(_ => Selection.Navigated(keys, node, extend: false)).As())).IfNone(unitIO);
 
     // --- [WIRES]
 

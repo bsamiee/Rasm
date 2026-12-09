@@ -274,18 +274,15 @@ internal static class Dispatch {
              }).IfNone(() => mount.Routing.Focus.Match(
                     Some: focus => mount.Chained(mount.Scene.Owners(focus.Element).Map(owner => (Owner: owner, Hit: focus.Element)), Some(focus.Element), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)),
                     None: () => mount.Unhandled)
-                .Otherwise(next => next.Defaulted(gesture.Act)));
-
-        private Mount Defaulted(Act act) =>
-            act.SwitchPartially(
-                mount,
-                @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
-                confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
-                    .Find(layout => layout.Style.States.Contains(StyleState.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
-                    .Match(Some: target => held.Addressed(new Gesture.Perform(Act.Press), target.Path), None: () => held.Unhandled),
-                cancel: static held => held.Dismissible.Last.Match(Some: layer => held.Closed([layer]).Handled, None: () => held.Unhandled),
-                next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
-                previous: static held => held.Traversing(held.Focused, -1, held.Host.Cycles));
+                .Otherwise(next => gesture.Act.SwitchPartially(
+                    next,
+                    @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
+                    confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
+                        .Find(layout => layout.Style.States.Contains(StyleState.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
+                        .Match(Some: target => held.Addressed(new Gesture.Perform(Act.Press), target.Path), None: () => held.Unhandled),
+                    cancel: static held => held.Dismissible.Last.Match(Some: layer => held.Closed([layer]).Handled, None: () => held.Unhandled),
+                    next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
+                    previous: static held => held.Traversing(held.Focused, -1, held.Host.Cycles))));
 
         private Mount NavigatedSpatially(Bearing toward) =>
             mount.Traversed(

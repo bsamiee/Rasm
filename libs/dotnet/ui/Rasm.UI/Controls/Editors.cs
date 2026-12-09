@@ -106,7 +106,12 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         View slid = new Handles<Seq<float>>(Value, Thumbs(plane), Edited) { Rest = Rest }.Drawn(plane,
             (filled ? [] : Seq(new View.Box { Role = Role }.Stretched(Along))) + Background
             + (from first in ends.Head from last in ends.Last from span in Gauge.Span(Along, first, last, Gauge.s_band with { Role = StyleRole.Span }) select span).ToSeq());
-        return (filled ? new View.Overlay(slid, Seq(Readout(axis, culture, marks)) + Entry(axis, culture).ToSeq()) { Role = Role, States = marks } : slid).Stretched(Along);
+        return (filled ? new View.Overlay(slid, Seq(Value.Last.Map(last => (View)new View.Text([culture.TextInfo.Listed(Value.Init.Map(value => axis.Formatted(value, culture)).Add(axis.Spoken(last, culture)))]) {
+            Role = StyleRole.Label,
+            MaxLines = 1,
+            Align = UnitPoint.Center,
+            States = marks,
+        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center })) + Entry(axis, culture).ToSeq()) { Role = Role, States = marks } : slid).Stretched(Along);
     }
 
     private Option<View> Entry(Axis axis, CultureInfo culture) =>
@@ -118,14 +123,6 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
                 Trigger = new Trigger.Press(),
             })
             : None;
-
-    private View Readout(Axis axis, CultureInfo culture, HashSet<StyleState> marks) =>
-        Value.Last.Map(last => (View)new View.Text([culture.TextInfo.Listed(Value.Init.Map(value => axis.Formatted(value, culture)).Add(axis.Spoken(last, culture)))]) {
-            Role = StyleRole.Label,
-            MaxLines = 1,
-            Align = UnitPoint.Center,
-            States = marks,
-        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center });
 
     private Points<Seq<float>> Thumbs(PlotPlane.Track plane) =>
         new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),
@@ -174,17 +171,16 @@ public sealed record SwatchList(Seq<Unicolour> Colors, Selection Selection, Func
             Seq<Key> keys = Colors.Map(static (_, index) => (Key)new Key.Ordinal((uint)index)).Strict();
             return new Part.Choice(keys, Selection, Selected).Drawn(Colors.Map(static colour => (View)Swatch.Patch(colour)), static items => new View.Flex(PhysicalAxis.Horizontal, items) { Width = Sizing.Grow.Unit }) with {
                 Lift = new Lift(moved => IO.lift(moved.Head.Bind(key => keys.Position(key)).Bind(index => Colors.At(index)).Map(static colour => (Transfer)new Transfer.Color(colour.ToSKColorF())).ToFin(Fault.Of(UIReason.Missing, moved)))),
-                Drop = Edited.Map(edited => Drop.Of<Transfer.Color>((color, target, placement) => edited(Edit.Of(EditPhase.Commit, Inserted(keys, color.Value.ToUnicolour(), target, placement))))),
+                Drop = Edited.Map(edited => Drop.Of<Transfer.Color>((color, target, placement) => color.Value.ToUnicolour() switch {
+                    var colour => edited(Edit.Of(EditPhase.Commit, target.Bind(key => keys.Position(key)).Match(
+                        Some: index => placement.Map(before: (Cut: index, Resume: index), inside: (Cut: index, Resume: index + 1), after: (Cut: index + 1, Resume: index + 1)) switch {
+                            var (cut, resume) => toSeq(Enumerable.Take(Colors, cut)) + Seq(colour) + Colors.Skip(resume),
+                        },
+                        None: () => Colors.Add(colour)))),
+                })),
             };
         }
     }
-
-    private Seq<Unicolour> Inserted(Seq<Key> keys, Unicolour colour, Option<Key> target, Placement placement) =>
-        target.Bind(key => keys.Position(key)).Match(
-            Some: index => placement.Map(before: (Cut: index, Resume: index), inside: (Cut: index, Resume: index + 1), after: (Cut: index + 1, Resume: index + 1)) switch {
-                var (cut, resume) => toSeq(Enumerable.Take(Colors, cut)) + Seq(colour) + Colors.Skip(resume),
-            },
-            None: () => Colors.Add(colour));
 }
 
 public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>> Edited) {

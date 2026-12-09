@@ -163,7 +163,9 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                 @default: static (state, act) => act.Toward.Bind(toward =>
                     toward.Granularity == Granularity.Step && state.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
                         ? state.Handles.Incrementing(state.Aim, state.Frame, state.Modifiers, toward.Sign * state.Frame.Sign(toward.Along))
-                        : state.Handles.Nudged(state.Aim, state.Modifiers, point => Navigated(state.Aim, state.Frame, toward, point))),
+                        : state.Handles.Nudged(state.Aim, state.Modifiers, point => toward.Granularity.Distance(Extent(state.Aim, point.Key), state.Aim.Owner.Layout.Styled(StyleRole.Grid).Metrics[Metric.Spacing]).Match(
+                            Some: stride => state.Frame.Stepped(point.At, toward.Along, toward.Sign * state.Frame.Sign(toward.Along), stride),
+                            None: () => state.Frame.Ended(point.At, toward.Along, toward.Sign)))),
                 increment: static state => state.Handles.Incrementing(state.Aim, state.Frame, state.Modifiers, 1),
                 decrement: static state => state.Handles.Incrementing(state.Aim, state.Frame, state.Modifiers, -1),
                 reset: static state => state.Handles.Stepped(start => state.Handles.Rest.Map(rest => start with { Value = rest })),
@@ -265,11 +267,6 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         Aimed(aim).Bind(point => Stepped(start =>
             Points.Incremented(start.Value, point.Key, sign).Map(value => start with { Value = value })
             || Some(Moved(start, [point with { At = frame.Plane.Dimensions.Head.Map(first => frame.Stepped(point.At, first.Along, sign, Extent(aim, point.Key))).IfNone(point.At) }], modifiers))));
-
-    private static Vector2 Navigated(HitTarget aim, PlotFrame frame, Bearing toward, HandlePoint point) =>
-        toward.Granularity.Distance(Extent(aim, point.Key), aim.Owner.Layout.Styled(StyleRole.Grid).Metrics[Metric.Spacing]).Match(
-            Some: stride => frame.Stepped(point.At, toward.Along, toward.Sign * frame.Sign(toward.Along), stride),
-            None: () => frame.Ended(point.At, toward.Along, toward.Sign));
 
     private static Vector2 Snapped(PlotFrame frame, Vector2 value, bool snaps, float spacing) =>
         snaps ? frame.Plane.Dimensions.Fold(value, (held, free) => frame.Stepped(held, free.Along, 0, spacing)) : value;

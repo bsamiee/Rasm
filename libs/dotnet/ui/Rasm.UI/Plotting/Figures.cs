@@ -86,7 +86,11 @@ public sealed partial class Interpolation {
                 path.CubicTo((SKPoint)along.With(from, middle), (SKPoint)along.With(to, middle), pair.Second);
             });
         } else {
-            path.AddPoly([.. Simplified(knots, 0.5f / density, closed)], closed);
+            path.AddPoly([.. knots.Count < 3
+                ? knots
+                : toSeq(DouglasPeuckerSimplifier.Simplify(GeometryFactory.Default.CreateLineString((closed ? knots + knots.Take(1) : knots).Coordinates), 0.5f / density).Coordinates).Map(static at => at.Point) switch {
+                    var line => closed && line.Count > 1 ? line.Init : line,
+                }], closed);
             return;
         }
         if (closed) path.Close();
@@ -107,10 +111,6 @@ public sealed partial class Interpolation {
               let steps = int.Max(1, (int)MathF.Ceiling(SKPoint.Distance(knots[index], knots[index + 1]) * density))
               from step in Enumerable.Range(0, steps)
               select at(index, step / (float)steps)).Add(knots[knots.Count - 1]);
-
-    private static Seq<SKPoint> Simplified(Seq<SKPoint> knots, float tolerance, bool closed) =>
-        knots.Count < 3 ? knots : toSeq(DouglasPeuckerSimplifier.Simplify(GeometryFactory.Default.CreateLineString((closed ? knots + knots.Take(1) : knots).Coordinates), tolerance).Coordinates)
-            .Map(static at => at.Point) switch { var line => closed && line.Count > 1 ? line.Init : line };
 }
 
 public sealed record Marker(GlyphSource Art, float Size);

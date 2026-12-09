@@ -201,7 +201,9 @@ public sealed partial class Theme {
                 host: static (held, host) => held.Theme.Chrome.Find(host.Token),
                 current: static (held, current) => held.Theme.RoleColor(current, held.Style, current.Interaction)
                     || (current.Channel.Inherited ? held.Style.Enclosing.Bind(enclosing => held.Theme.Color(enclosing.Text, enclosing, held.Series)) : None),
-                data: static (held, _) => held.Series.Bind(series => held.Theme.SeriesColor(series, held.Style)),
+                data: static (held, _) => held.Series.Bind(series => series.Color.Bind(color => held.Theme.Color(color, held.Style)) || series.Value.Match(
+                    Some: value => double.IsFinite(value) ? held.Style.Cascaded.Scale.Bind(scale => scale.Valued(value)).Bind(color => held.Theme.Color(color, held.Style)) || held.Theme.Ordinal(series, held.Style) : None,
+                    None: () => held.Theme.Ordinal(series, held.Style))),
                 mixed: static (held, mixed) =>
                     from start in held.Theme.Color(mixed.From, held.Style, held.Series)
                     from end in held.Theme.Color(mixed.To, held.Style, held.Series)
@@ -238,11 +240,6 @@ public sealed partial class Theme {
     // --- [SERIES]
 
     private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
-
-    private Option<SKColorF> SeriesColor(DataSeries series, RoleStyle style) =>
-        series.Color.Bind(color => Color(color, style)) || series.Value.Match(
-            Some: value => double.IsFinite(value) ? style.Cascaded.Scale.Bind(scale => scale.Valued(value)).Bind(color => Color(color, style)) || Ordinal(series, style) : None,
-            None: () => Ordinal(series, style));
 
     private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style) =>
         style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))

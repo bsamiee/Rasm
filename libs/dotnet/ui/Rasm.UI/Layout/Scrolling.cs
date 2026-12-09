@@ -21,7 +21,12 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal Option<float> Navigated(Bearing toward) =>
         toward.Along == Axis
-            ? Some(toward.Granularity.Distance(Step, Overflow.Viewport).Match(Some: stride => Snapped(Value + (toward.Sign * stride), toward.Sign), None: () => toward.Sign < 0 ? 0f : Overflow.Max))
+            ? Some(toward.Granularity.Distance(Step, Overflow.Viewport).Match(
+                Some: stride => (Value + (toward.Sign * stride), Stops.Filter(stop => toward.Sign * (stop - Value) > 0f)) switch {
+                    (var target, { IsEmpty: true }) => target,
+                    var (target, ahead) => ahead.MinBy(stop => MathF.Abs(stop - target)),
+                },
+                None: () => toward.Sign < 0 ? 0f : Overflow.Max))
             : None;
 
     internal float Revealing(SKRect viewport, SKRect target) {
@@ -32,12 +37,6 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     }
 
     internal bool Scrolls(Vector2 delta) => Overflow.Max > 0f && MathF.Abs(Axis.Of(delta)) >= MathF.Abs(Axis.Cross.Of(delta));
-
-    private float Snapped(float target, int sign) =>
-        Stops.Filter(stop => sign * (stop - Value) > 0f) switch {
-            var ahead when ahead.IsEmpty => target,
-            var ahead => ahead.MinBy(stop => MathF.Abs(stop - target)),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

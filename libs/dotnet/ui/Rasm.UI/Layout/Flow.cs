@@ -119,31 +119,28 @@ internal static partial class Layouts {
     private static float Boxed(LayoutNode layout, PhysicalAxis along, float measure, bool least) {
         float boxed = (2f * layout.Inset) + layout.Switch(
             (Along: along, Measure: measure, Least: least),
-            box: static (held, box) => Contained(box, held.Along, held.Measure, held.Least),
+            box: static (held, box) => box.View.SwitchPartially(
+                (Layout: box, held.Along, held.Measure, held.Least),
+                @default: static (held, _) => Widest(held.Layout.Children, held.Along, held.Least),
+                flex: static (held, flex) => Gap(held.Layout) switch {
+                    var gap when flex.Axis == held.Along && !(held.Least && flex.Wraps) => Summed(held.Layout.Children.Map(child => Reach(child, held.Along, held.Least)), gap),
+                    var gap => Summed((flex.Wraps ? Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, gap) : [held.Layout.Children]).Map(line => Widest(line, held.Along, held.Least)), gap),
+                },
+                grid: static (held, grid) => held.Least ? 0f : Lattice.Of(held.Layout, grid).Extent(held.Layout, held.Along),
+                lazy: static (held, lazy) => held.Least ? 0f : Lattice.Of(held.Layout, lazy).Extent(held.Layout, held.Along),
+                overlay: static (held, _) => Widest(held.Layout.Children.Head.ToSeq(), held.Along, held.Least),
+                choice: static (held, choice) => Widest(
+                    held.Least ? held.Layout.Members.Last.ToSeq() : (held.Along == choice.Axis ? held.Layout.Members : held.Along.Map(horizontal: held.Layout.Members, vertical: held.Layout.Children)).Take(1),
+                    held.Along, held.Least),
+                scroll: static (held, _) => held.Least ? 0f : Widest(Panes(held.Layout), held.Along),
+                plot: static (held, _) => held.Least ? 0f : Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
+                glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
+                image: static (held, image) => held.Least ? 0f : held.Along.Of(image.Source.Info.Size) / (float)image.Density),
             text: static (held, text) => held.Least ? text.Typeset.MinContent : MathF.Ceiling(held.Along.Of(text.Typeset.Size)));
         return layout.View.Role.IsNone
             ? boxed
             : float.Max(along == PhysicalAxis.Horizontal && !least ? float.Min(boxed, layout.Style.Metrics[Metric.Measure]) : boxed, layout.Style.Metrics[Metric.Extent]);
     }
-
-    private static float Contained(LayoutNode.Box layout, PhysicalAxis along, float measure, bool least) =>
-        layout.View.SwitchPartially(
-            (Layout: layout, Along: along, Measure: measure, Least: least),
-            @default: static (held, _) => Widest(held.Layout.Children, held.Along, held.Least),
-            flex: static (held, flex) => Gap(held.Layout) switch {
-                var gap when flex.Axis == held.Along && !(held.Least && flex.Wraps) => Summed(held.Layout.Children.Map(child => Reach(child, held.Along, held.Least)), gap),
-                var gap => Summed((flex.Wraps ? Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, gap) : [held.Layout.Children]).Map(line => Widest(line, held.Along, held.Least)), gap),
-            },
-            grid: static (held, grid) => held.Least ? 0f : Lattice.Of(held.Layout, grid).Extent(held.Layout, held.Along),
-            lazy: static (held, lazy) => held.Least ? 0f : Lattice.Of(held.Layout, lazy).Extent(held.Layout, held.Along),
-            overlay: static (held, _) => Widest(held.Layout.Children.Head.ToSeq(), held.Along, held.Least),
-            choice: static (held, choice) => Widest(
-                held.Least ? held.Layout.Members.Last.ToSeq() : (held.Along == choice.Axis ? held.Layout.Members : held.Along.Map(horizontal: held.Layout.Members, vertical: held.Layout.Children)).Take(1),
-                held.Along, held.Least),
-            scroll: static (held, _) => held.Least ? 0f : Widest(Panes(held.Layout), held.Along),
-            plot: static (held, _) => held.Least ? 0f : Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
-            glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
-            image: static (held, image) => held.Least ? 0f : held.Along.Of(image.Source.Info.Size) / (float)image.Density);
 
     private static float Reach(LayoutNode child, PhysicalAxis along, bool least) => least ? Sized(child.View, PhysicalAxis.Horizontal).Floor(Least(child)) : Basis(child, along, float.PositiveInfinity);
 

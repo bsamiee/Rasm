@@ -63,7 +63,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
 
     public View Drawn(CultureInfo culture) {
         Seq<(Series<TEntity> Series, uint Ordinal)> shown = Ordered.Filter(static held => held.Series.Visible).Strict();
-        Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers = shown.Rev().Map(held => (held.Series, Members(held.Series, held.Ordinal))).Strict();
+        Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers = shown.Rev().Map(held => (held.Series, held.Series.Entities.Current.ToSeq().Flatten().Choose(entity => Member(held.Series, held.Ordinal, entity)))).Strict();
         Part.Choice chosen = Choice(layers.Bind(static layer => layer.Members).Map(static member => member.Key));
         Func<View, Key, View> highlighted = (face, key) => chosen.Highlighted.Contains(key) ? face.WithState(StyleState.Highlighted) : face;
         View entities = Tool is Tool.Select ? chosen.Drawn(member => Entities(View, layers, member)) : Entities(View, layers, highlighted);
@@ -102,8 +102,6 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             States = layer.Series.Entities.States,
             Accessible = new Accessible { Role = AccessRole.Group, Label = layer.Series.Label },
         }.Grown)).Grown;
-
-    private Seq<(Key Key, View View)> Members(Series<TEntity> series, uint ordinal) => series.Entities.Current.ToSeq().Flatten().Choose(entity => Member(series, ordinal, entity));
 
     private Option<(Key Key, View View)> Member(Series<TEntity> series, uint ordinal, TEntity entity) {
         Key key = Keyed(entity);

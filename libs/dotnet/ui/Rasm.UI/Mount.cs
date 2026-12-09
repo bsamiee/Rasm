@@ -221,7 +221,10 @@ public sealed record Mount {
         ReferenceEquals(prior.Scene, Scene) && prior.Nearest == Nearest && prior.Routing.Capture.IsNone && Routing.Capture.IsNone
             ? Unhandled
             : toHashMap(Nearest.Bind(near => Scene.Index.Find(near.Plot).Bind(static layout => Optional(layout.View as View.Plot)).Bind(static plot => plot.Crosshair).Map(crosshair => (near.Plot, crosshair(near)))).ToSeq())
-                .AddOrUpdateRange(Routing.Part.Bind(part => (Previewed(part) | part.Track.Preview.Map(figure => Selected(part.Owner, figure))).Map(overlay => (part.Owner, overlay))).ToSeq()) switch {
+                .AddOrUpdateRange(Routing.Part.Bind(part => (Previewed(part) | part.Track.Preview.Map(figure => new View.Mark(figure) { Role = StyleRole.Selection } switch {
+                    var mark when (from layout in Scene.Index.Find(part.Owner) from place in Scene.Places.Find(part.Owner) from plot in place.Plotted(layout) select plot).IsSome => mark,
+                    var mark => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown,
+                })).Map(overlay => (part.Owner, overlay))).ToSeq()) switch {
                     var wanted => toSeq(wanted.Keys).Concat(Scene.Fragments.Keys).Distinct().Fold(Unhandled, (routed, path) =>
                         wanted.Find(path) == routed.Scene.Fragments.Find(path).Map(static layout => layout.View) ? routed : routed.Then(next => next.Applied(next.Scene.Fragment(path, wanted.Find(path))))),
                 };
@@ -307,12 +310,6 @@ public sealed record Mount {
     private Seq<Seq<Key>> Clocks(Seq<Seq<Key>> animated) =>
         Scene.Timed.Map(static layout => layout.Path).Concat(in animated).Filter(path =>
             !Host.Theme.States.Contains(StyleState.ReduceMotion) || path.Inits.Exists(above => Scene.Index.Find(above).Exists(static layout => layout.Style.States.Contains(StyleState.Busy))));
-
-    private View Selected(Seq<Key> owner, Figure figure) =>
-        new View.Mark(figure) { Role = StyleRole.Selection } switch {
-            var mark when (from layout in Scene.Index.Find(owner) from place in Scene.Places.Find(owner) from plot in place.Plotted(layout) select plot).IsSome => mark,
-            var mark => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown,
-        };
 
     private Option<View> Previewed(PointerCapture.Part part) =>
         from lifting in part.Track.Lifted

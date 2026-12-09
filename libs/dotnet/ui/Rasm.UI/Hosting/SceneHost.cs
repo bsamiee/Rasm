@@ -116,7 +116,10 @@ public sealed class SceneHost : IDisposable {
         from damaged in IO.lift(() => Damaged(mount))
         from invalidated in unless(mount.Output.Damage.IsEmpty, _backend.Invalidated(mount.Output.Damage.Map(static rect => SKRectI.Ceiling(rect, outwards: true)).Distinct())).As()
         from linked in Linked(running, mount)
-        from armed in Scheduled(mount.Timers.Due)
+        from context in IO.syncContext
+        from now in Now
+        from stored in IO.lift(() => Stored(held => (held with { Context = context }, unit)))
+        from armed in IO.lift(() => _timer.Change(mount.Timers.Due.Map(at => Duration.Max(at - now, Duration.Zero).ToTimeSpan()).IfNone(Timeout.InfiniteTimeSpan), period: Timeout.InfiniteTimeSpan))
         from applied in _backend.Applied(mount)
         from answered in mount.Output.Effects.IfNone([]).Iter(static effect => effect).As()
         from lifted in (from held in mount.Output.Lifted from export in _backend.Lifted select held.Transfer.Bind(transfer => export(transfer, held.At))).IfNone(IO.pure(unit))
@@ -140,13 +143,6 @@ public sealed class SceneHost : IDisposable {
         select unit;
 
     // --- [TIMER]
-
-    private IO<Unit> Scheduled(Option<Duration> deadline) =>
-        from context in IO.syncContext
-        from now in Now
-        from stored in IO.lift(() => Stored(held => (held with { Context = context }, unit)))
-        from changed in IO.lift(() => _timer.Change(deadline.Map(at => Duration.Max(at - now, Duration.Zero).ToTimeSpan()).IfNone(Timeout.InfiniteTimeSpan), period: Timeout.InfiniteTimeSpan))
-        select unit;
 
     private void TimerElapsed() {
         Session held = Volatile.Read(ref _session);
