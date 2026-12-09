@@ -58,7 +58,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
 
     internal virtual void Projected(Span<float> x, Span<float> y) { }
 
-    internal virtual Vector2 Unprojected(SKPoint square) => square;
+    private protected virtual Vector2 Unprojected(SKPoint square) => square;
 
     internal virtual float Length(PhysicalAxis along) => 1f;
 
@@ -147,7 +147,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             TensorPrimitives.MultiplyAdd(held, y, 0.5f, y);
         }
 
-        internal override Vector2 Unprojected(SKPoint square) {
+        private protected override Vector2 Unprojected(SKPoint square) {
             Vector2 offset = (Vector2)square - new Vector2(0.5f);
             return new Vector2(Euclid.Modulus(MathF.Atan2(offset.Y, offset.X) / MathF.Tau, 1f), 2f * offset.Length());
         }
@@ -233,7 +233,7 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             TensorPrimitives.Divide(y, _world.Height, y);
         }
 
-        internal override Vector2 Unprojected(SKPoint square) {
+        private protected override Vector2 Unprojected(SKPoint square) {
             Span<double> x = [_world.Left + (square.X * _world.Width)];
             Span<double> y = [_world.Top + (square.Y * _world.Height)];
             _inverse(x, y);

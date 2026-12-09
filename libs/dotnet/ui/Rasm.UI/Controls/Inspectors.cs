@@ -28,7 +28,7 @@ public abstract record Field {
     public bool Visible { get; init; } = true;
     public bool Overridden { get; init; }
 
-    internal virtual bool Modified => false;
+    private protected virtual bool Modified => false;
 
     internal virtual Option<IO<Unit>> Reset => None;
 
@@ -56,7 +56,7 @@ public abstract record Field {
         public Func<Edit<T>, IO<Unit>> Edited { get; init; }
         public Option<T> Rest { get; init; }
 
-        internal override bool Modified => Edit.Restoring(Rest, Value).IsSome;
+        private protected override bool Modified => Edit.Restoring(Rest, Value).IsSome;
 
         internal override Option<IO<Unit>> Reset => Edit.Restoring(Rest, Value).Filter(_ => !ReadOnly).Map(rest => Edited(Edit.Of(EditPhase.Commit, rest)));
 
@@ -107,7 +107,7 @@ public abstract record Field {
     public sealed record Vector(string Label, Seq<Number> Components) : Field(Label) {
         public Option<Boolean> Linked { get; init; }
 
-        internal override bool Modified => Components.Exists(static component => component.Modified);
+        private protected override bool Modified => Components.Exists(static component => component.Modified);
 
         internal override Option<IO<Unit>> Reset => ReadOnly ? None : Sequenced(Components);
 
@@ -238,7 +238,7 @@ public abstract record Field {
         public bool Expanded { get; init; } = true;
         public Option<Func<Edit<bool>, IO<Unit>>> Edited { get; init; }
 
-        internal override bool Modified => Fields.Exists(static held => held.Modified);
+        private protected override bool Modified => Fields.Exists(static held => held.Modified);
 
         internal override Option<IO<Unit>> Reset => ReadOnly ? None : Sequenced(Fields);
 

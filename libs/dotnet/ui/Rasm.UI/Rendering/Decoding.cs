@@ -24,7 +24,7 @@ internal sealed record ArtKey(GlyphSource Source, bool Shaded, Option<SKColor> C
 internal abstract class LoadedMedia : IDisposable {
     private LoadedMedia() { }
 
-    internal virtual SKRect Bounds => Still.Map(static picture => picture.CullRect).IfNone(SKRect.Empty);
+    private protected virtual SKRect Bounds => Still.Map(static picture => picture.CullRect).IfNone(SKRect.Empty);
 
     internal virtual bool Animated => false;
 
@@ -73,7 +73,7 @@ internal abstract class LoadedMedia : IDisposable {
     }
 
     internal sealed class Lottie(Animation motion) : LoadedMedia {
-        internal override SKRect Bounds => SKRect.Create(motion.Size);
+        private protected override SKRect Bounds => SKRect.Create(motion.Size);
 
         internal override bool Animated => true;
 

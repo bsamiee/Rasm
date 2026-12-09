@@ -166,7 +166,7 @@ public abstract partial record Filter {
 
     internal virtual bool Pointing => false;
 
-    internal abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
+    private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target) =>
         filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
@@ -194,7 +194,7 @@ public abstract partial record Filter {
 
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input, target.Space);
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input, target.Space);
     }
 
     public sealed record Displace(Material Source, float Scale) : Filter {
@@ -204,7 +204,7 @@ public abstract partial record Filter {
 
         internal override bool Pointing => Source.Pointing;
 
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
             Source.Shader(target).Map(map => {
                 using SKShader owned = map;
                 using SKImageFilter displacement = SKImageFilter.CreateShader(owned);
@@ -215,14 +215,14 @@ public abstract partial record Filter {
     public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
         public Option<float> Shine { get; init; }
 
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
             target.Resolve(Light).Map(light => Shine.Match(
                 Some: shine => SKImageFilter.CreateDistantLitSpecular(Direction, (SKColor)light, SurfaceScale, Strength, shine, input),
                 None: () => SKImageFilter.CreateDistantLitDiffuse(Direction, (SKColor)light, SurfaceScale, Strength, input)));
     }
 
     public sealed record Magnify(float Zoom, float Inset) : Filter {
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
             SKImageFilter.CreateMagnifier(target.Frame, Zoom, Inset, new SKSamplingOptions(SKFilterMode.Linear), input);
     }
 
@@ -237,7 +237,7 @@ public abstract partial record Filter {
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias) =>
             Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count)).Map(_ => new Convolve(size, kernel, gain, bias));
 
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
             SKImageFilter.CreateMatrixConvolution(Size, [.. Kernel], Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
     }
 
@@ -255,7 +255,7 @@ public abstract partial record Filter {
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default) =>
             RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, floats, children).Map(static effect => new Effect(effect));
 
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
             _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))
                 .Map(filter => {
                     using SKColorFilter owned = filter;
@@ -264,7 +264,7 @@ public abstract partial record Filter {
     }
 
     public sealed record ColorFilter(SKColorFilter Source) : Filter {
-        internal override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => SKImageFilter.CreateColorFilter(Source, input);
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => SKImageFilter.CreateColorFilter(Source, input);
     }
 }
 
