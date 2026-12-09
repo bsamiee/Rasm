@@ -255,21 +255,16 @@ public sealed class EncodedHandoffAnalyzer : DiagnosticAnalyzer {
                     : []);
         });
         static IInvocationOperation? Encoded(IOperation decode, ImmutableArray<IMethodSymbol> encoders, ControlFlow flow, CancellationToken token) {
-            Stack<ControlFlow.Value> pending = new(decode.ChildOperations.OfType<IArgumentOperation>().Select(static argument => ControlFlow.At(argument.Value)));
-            HashSet<ControlFlow.Value> seen = [];
             HashSet<ISymbol> carriers = [with(SymbolEqualityComparer.Default)];
-            while (pending.Count is > 0) {
-                token.ThrowIfCancellationRequested();
-                ControlFlow.Value current = pending.Pop();
-                if (!seen.Add(current)) continue;
+            return ControlFlow.Trace(decode.ChildOperations.OfType<IArgumentOperation>().Select(static argument => ControlFlow.At(argument.Value)), current => {
                 ImmutableArray<IOperation> parts = [.. current.Operation.DescendantsAndSelf()];
-                if (parts.OfType<IInvocationOperation>().FirstOrDefault(call => Among(call.TargetMethod, encoders)) is { } encoded) return encoded;
                 ImmutableArray<IOperation> references = [.. parts.Where(static part => part is ILocalReferenceOperation or IFlowCaptureReferenceOperation)];
                 carriers.UnionWith(references.Select(Variable).OfType<ISymbol>());
-                foreach (Optional<ControlFlow.Value> definition in references.SelectMany(part => flow.Values(current.With(part), token)).Where(static definition => definition.HasValue)) pending.Push(definition.Value);
-            }
-            return Root(decode).DescendantsAndSelf().OfType<IInvocationOperation>()
-                .FirstOrDefault(call => Among(call.TargetMethod, encoders) && call.Arguments.Any(argument => Variable(Stripped(argument.Value)) is { } held && carriers.Contains(held)));
+                return (references.SelectMany(part => flow.Values(current.With(part), token)).Where(static definition => definition.HasValue).Select(static definition => definition.Value),
+                    parts.OfType<IInvocationOperation>().Where(call => Among(call.TargetMethod, encoders)));
+            }, depthFirst: true, token).FirstOrDefault()
+                ?? Root(decode).DescendantsAndSelf().OfType<IInvocationOperation>()
+                    .FirstOrDefault(call => Among(call.TargetMethod, encoders) && call.Arguments.Any(argument => Variable(Stripped(argument.Value)) is { } held && carriers.Contains(held)));
         }
     }
 }
