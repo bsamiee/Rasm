@@ -21,6 +21,7 @@ using Grasshopper2.UI.Toolbar;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
 using Rasm.Rhino;
+using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Widgets;
 using Rhino;
@@ -148,7 +149,6 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     // --- [STATE]
 
-    private const byte RoundTripDigits = 17;
     private readonly PortSide _inputs;
     private readonly PortSide _outputs;
     private Seq<IParameter> _restored;
@@ -239,7 +239,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<IDataAccess, Fin<Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
         Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
         Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
-        return access => read(access).Map(value => UnitsNet.Length.FromMeters(UnitsNet.QuantityValue.FromDoubleRounded(value / scale(access), RoundTripDigits)));
+        return access => read(access).Map(value => UnitsNet.Length.FromMeters(Quantities.Exact(value / scale(access))));
     }
 
     private Func<IDataAccess, Fin<TOut>> Read<TOut>(IParameter bound, Func<IDataAccess, int, Fin<TOut>> get) =>

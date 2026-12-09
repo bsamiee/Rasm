@@ -11,9 +11,6 @@ public static class FilePublication {
 
     // --- [WRITES]
 
-    private const int FileExists = unchecked((int)0x80070050);
-    private const int AlreadyExists = unchecked((int)0x800700B7);
-
     public static IO<Unit> Write(OutputPath path, bool overwrite, Func<FileStream, IO<Unit>> encode) =>
         Faulted(path, RhinoReason.Unwritable,
             from staged in IO.lift(() => Path.Join(Directory.CreateDirectory(path.Folder).FullName, $"{Path.GetRandomFileName()}.tmp"))
@@ -31,7 +28,7 @@ public static class FilePublication {
             else
                 UnixMarshal.ThrowExceptionForLastErrorIf(Syscall.link(staged, path));
             return unit;
-        })).MapFail(error => !overwrite && error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: FileExists or AlreadyExists }
+        })).MapFail(error => !overwrite && error.Exception.Case is UnixIOException { ErrorCode: Errno.EEXIST } or IOException { HResult: unchecked((int)0x80070050) or unchecked((int)0x800700B7) }
             ? Fault.Of(RhinoReason.Taken, path, inner: error)
             : error);
 

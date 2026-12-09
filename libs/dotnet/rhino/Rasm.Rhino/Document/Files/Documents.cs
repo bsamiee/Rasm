@@ -35,8 +35,6 @@ public static class Documents {
 
     // --- [SOURCES]
 
-    private const string WorksessionExtension = ".rws";
-
     public static IO<T> With<T>(DocumentSource source, Func<RhinoDoc, IO<T>> body) =>
         (from doc in source.Switch(
                  live: static live => IO.pure(live.Doc),
@@ -59,7 +57,7 @@ public static class Documents {
         use(open, static held => IO.lift(held.Dispose).OnUiThread()).Uninterruptible();
 
     private static IO<RhinoDoc> Opened(InputPath path) =>
-        string.Equals(Path.GetExtension(path), WorksessionExtension, StringComparison.OrdinalIgnoreCase)
+        string.Equals(Path.GetExtension(path), ".rws", StringComparison.OrdinalIgnoreCase)
             ? IO.lift(() => Conversions.Required(Worksession.Open(path)))
             : OperatingSystem.IsMacOS()
                 ? OpenedModel(path)

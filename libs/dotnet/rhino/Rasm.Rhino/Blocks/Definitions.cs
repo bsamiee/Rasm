@@ -26,8 +26,6 @@ public static class Definitions {
 
     // --- [STATE]
 
-    private const string ClippingDrawingKey = "SectionTools";
-
     private static readonly Ref<bool> s_watching = Ref(value: false);
 
     private static readonly Ref<HashMap<PreviewKey, Owned<Bitmap>>> s_previews = Ref(HashMap<PreviewKey, Owned<Bitmap>>());
@@ -43,7 +41,7 @@ public static class Definitions {
     extension(InstanceDefinition definition) {
         public bool Hidden => definition.Name.StartsWith('*');
 
-        public bool ClippingDrawing => Conversions.Present(definition.GetUserString(ClippingDrawingKey)).IsSome;
+        public bool ClippingDrawing => Conversions.Present(definition.GetUserString("SectionTools")).IsSome;
 
         public IO<UInt128> Key() =>
             from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())

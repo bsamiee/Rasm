@@ -102,9 +102,7 @@ public sealed partial class Space {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Quantities {
-    private const byte RoundTripDigits = 17;
-
-    public static QuantityValue Exact(double value) => QuantityValue.FromDoubleRounded(value, RoundTripDigits);
+    public static QuantityValue Exact(double value) => QuantityValue.FromDoubleRounded(value, 17);
 
     public static Length From(double value, LengthUnit spaceUnit) => Scaled(Exact(value), spaceUnit);
 
