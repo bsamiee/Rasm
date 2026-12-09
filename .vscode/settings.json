@@ -200,13 +200,6 @@
     "ruff.configurationPreference": "filesystemFirst",
     "ty.experimental.useUv": "on",
 
-    // --- [RUST] ------------------------------------------------------------------------
-
-    "rust-analyzer.cargo.targetDir": true,
-    "rust-analyzer.checkOnSave": false,
-    "rust-analyzer.rustc.source": "discover",
-    "rust-analyzer.rustfmt.extraArgs": ["--config-path", "${workspaceFolder}/.config/rustfmt.toml"],
-
     // --- [SHELL] -----------------------------------------------------------------------
 
     "bashIde.backgroundAnalysisIgnore": [
