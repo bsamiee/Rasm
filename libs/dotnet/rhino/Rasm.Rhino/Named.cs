@@ -9,7 +9,7 @@ namespace Rasm.Rhino;
 
 public static class NamedStates {
     public static Seq<NamedTable> Tables { get; } =
-        [LayerStates.Table, NamedViews.Table, ConstructionPlanes.Table, NamedPositions.Table, Snapshots.Table, NamedSelections.Table, Markups.Table];
+        [LayerStates.Table, NamedViews.Table, ConstructionPlanes.Table, NamedPosition.Table, Snapshots.Table, NamedSelection.Table, Markups.Table];
 
     public static ReadModel<Seq<NamedEntry>> Catalog { get; } = NamedTable.Catalog(Tables);
 }
