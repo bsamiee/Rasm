@@ -214,8 +214,7 @@ extension ApplicationSession {
         }
         for (ref, container) in fresh where opened[ref] != nil || entered[ref] != nil {
             let activation: ActivationState? = entered[ref].map { _ in instance.application.isActive ? .foreground : .background }
-            let prompting = InstanceEvent.Change(prompting: container, secure: entered[ref], activation: activation)
-            emit(container.prompting ? prompting : .opened(container: ref, kind: container.kind, title: container.title))
+            emit(InstanceEvent.Change(opened: container, secure: entered[ref], activation: activation))
         }
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
@@ -406,7 +405,7 @@ extension ApplicationSession {
         locate(tree)
         open[container.ref] = container
         if let opener { openedBy[container.ref] = opener }
-        if appeared { emit(.opened(container: container.ref, kind: .menu, title: container.title)) }
+        if appeared { emit(InstanceEvent.Change(opened: container, secure: nil, activation: nil)) }
         try observe(container, opener: opener)
     }
 

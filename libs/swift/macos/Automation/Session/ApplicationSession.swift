@@ -532,13 +532,13 @@ package actor ApplicationSession {
                         instance: instance.process,
                         sequence: sequence,
                         at: .now,
-                        change: .started(identifier: instance.application.bundleIdentifier, name: instance.application.localizedName, url: instance.application.bundleURL),
+                        change: .started(identifier: instance.application.bundleIdentifier, name: instance.application.localizedName, url: instance.url),
                     )
                 )
             )
             for container in open.values where container.prompting {
                 let activation: ActivationState? = secured[container.ref].map { _ in instance.application.isActive ? .foreground : .background }
-                let prompting = InstanceEvent.Change(prompting: container, secure: secured[container.ref], activation: activation)
+                let prompting = InstanceEvent.Change(opened: container, secure: secured[container.ref], activation: activation)
                 continuation.yield(.event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: prompting)))
             }
         }
@@ -964,7 +964,7 @@ package actor ApplicationSession {
             case .title(let control): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .title) : nil
             case .expanded(let control): owned(control) ? ActionStep.StepOutcome.Evidence(ref: control, change: .expanded) : nil
             case .focused(let control, _): control == target.control ? ActionStep.StepOutcome.Evidence(ref: control, change: .focused) : nil
-            case .opened(let container, let kind, _), .prompting(let container, let kind, _, _, _, _, _, _, _, _):
+            case .opened(let container, let kind, _, _, _), .prompting(let container, let kind, _, _, _, _, _, _, _, _):
                 shown(container, kind) ? ActionStep.StepOutcome.Evidence(ref: container, change: .opened) : nil
             case .closed(let container, let kind, _, _): kind == .menu || windowed(target.placed[container]) ? ActionStep.StepOutcome.Evidence(ref: container, change: .closed) : nil
             case .window(let notice, let window): window.number == target.window && [.destroyed, .hidden].contains(notice) ? ActionStep.StepOutcome.Evidence(ref: nil, change: .window) : nil

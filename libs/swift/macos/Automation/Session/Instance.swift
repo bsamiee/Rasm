@@ -32,11 +32,11 @@ package struct Instance: Hashable, Sendable {
             listeningPorts: Result<[in_port_t], Errno>? = nil,
         ) throws(ApplicationFailure) {
             let subject: String = "process \(instance.process.pid)"
-            guard let bundle = instance.application.bundleURL, bundle != instance.application.executableURL else { throw ApplicationFailure(subject: "bundle path of \(subject)", reason: .absent) }
+            guard let url = instance.url else { throw ApplicationFailure(subject: "bundle path of \(subject)", reason: .absent) }
             guard let identifier = instance.application.bundleIdentifier else { throw ApplicationFailure(subject: "bundle identifier of \(subject)", reason: .absent) }
             self.instance = instance
             self.identifier = identifier
-            url = URL(filePath: bundle.resolvingSymlinksInPath().path(percentEncoded: false), directoryHint: .isDirectory)
+            self.url = url
             self.language = language
             self.usage = usage
             self.powerAssertions = powerAssertions
@@ -71,6 +71,12 @@ extension Instance {
         guard !application.isTerminated else { throw ApplicationFailure(subject: application.name, reason: .system(.noSuchProcess)) }
         do throws(Errno) { process = try ProcessInstance(of: application.processIdentifier) } catch { throw ApplicationFailure(subject: application.name, reason: .system(error)) }
         self.application = application
+    }
+
+    package var url: URL? {
+        application.bundleURL.flatMap { bundle in
+            bundle == application.executableURL ? nil : URL(filePath: bundle.resolvingSymlinksInPath().path(percentEncoded: false), directoryHint: .isDirectory)
+        }
     }
 }
 

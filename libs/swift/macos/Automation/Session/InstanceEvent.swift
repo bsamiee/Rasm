@@ -1,3 +1,4 @@
+import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import CasePaths
 import Diagnostics
@@ -32,7 +33,7 @@ package struct InstanceEvent: Encodable, Sendable {
         }
 
         case started(identifier: String?, name: String?, url: URL?)
-        case opened(container: Int, kind: Container.Kind, title: String?)
+        case opened(container: Int, kind: Container.Kind, title: String?, text: [String], buttons: [Answer])
         case closed(container: Int, kind: Container.Kind, title: String?, front: String?)
         case prompting(
             container: Int,
@@ -77,21 +78,25 @@ package struct InstanceEvent: Encodable, Sendable {
 }
 
 extension InstanceEvent.Change {
-    init(prompting container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
+    init(opened container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
         let labels: [Int: String] = Dictionary(container.controls.compactMap { control in control.label.map { label in (control.ref, label.text) } }) { first, _ in first }
-        let marked: OrderedSet<Int> = OrderedSet([container.default, container.cancel].compactMap(\.self))
-        let staticText: [String] = container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
-        self = .prompting(
-            container: container.ref,
-            kind: container.kind,
-            title: container.title,
-            text: container.text + staticText,
-            answers: marked.map { answer in InstanceEvent.Answer(ref: answer, label: labels[answer]) },
-            default: container.default,
-            cancel: container.cancel,
-            close: container.close,
-            secure: secure,
-            activation: activation,
-        )
+        let chrome: Set<Int> = Set(container.windowButtons ?? [])
+        let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)
+        let buttons: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in InstanceEvent.Answer(ref: ref, label: labels[ref]) }
+        let text: [String] = container.text + container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
+        self =
+            container.prompting
+            ? .prompting(
+                container: container.ref,
+                kind: container.kind,
+                title: container.title,
+                text: text,
+                answers: buttons,
+                default: container.default,
+                cancel: container.cancel,
+                close: container.close,
+                secure: secure,
+                activation: activation,
+            ) : .opened(container: container.ref, kind: container.kind, title: container.title, text: text, buttons: buttons)
     }
 }

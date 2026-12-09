@@ -12,7 +12,7 @@ const control = { control: Element.Ref, kind: Element.cases.control.fields.kind 
 const answer = Schema.Struct({ ref: Element.Ref, label: Schema.optionalKey(Schema.String) });
 const Change = Schema.TaggedUnion({
     started: { identifier: Schema.optionalKey(Instance.fields.identifier), name: Instance.fields.name, url: Schema.optionalKey(Instance.fields.url) },
-    opened: container,
+    opened: { ...container, buttons: Schema.Array(answer), ...Struct.pick(Element.cases.container.fields, ['text']) },
     closed: { ...container, front: Schema.optionalKey(Schema.String) },
     prompting: { ...container, answers: Schema.Array(answer), secure: Schema.optionalKey(answer), activation: Schema.optionalKey(Instance.ActivationState), ...Struct.pick(Element.cases.container.fields, ['text', 'default', 'cancel', 'close']) },
     consenting: { granted: Schema.optionalKey(Schema.Boolean) },
