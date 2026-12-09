@@ -163,7 +163,7 @@ Rhino writes settings, logs, templates, and plug-in registration under its profi
 - Set `HOME`, `CFFIXED_USER_HOME`, and the working directory before the resolver runs. Set the managed and native environment: .NET maintains a separate process environment cache on Unix
 - The dump-controller child uses its parent's scratch path. The parent deletes it after the child exits. The scratch environment stays in effect until each process exits
 - `cfprefsd` ignores the redirected home, so `background.m` diverts the Rhino preference domains to the scratch profile
-- Tests exec desktop Rhino under `sandbox-exec` denying `cfprefsd` and owner preference writes, as LaunchServices launches write the real domain
+- Tests exec desktop Rhino under `sandbox-exec` denying `cfprefsd` and owner home writes, minus `XDG_*_HOME`, as LaunchServices writes the real domain
 - `rhino_test_install` takes the preferences and alerts paths before the resolver runs, prohibits activation, and orders document windows transparent and click-through below every window
 - Hidden document windows keep their display pipelines
 - Refuse interactive modal prompts and record the reason in the scratch profile. During license refresh, allow the nonblocking native progress session to run without showing its window. Fail on any refused prompt
