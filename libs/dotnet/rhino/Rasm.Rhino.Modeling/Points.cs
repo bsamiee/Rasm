@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Search;
-using Rasm.Rhino.Modeling.Curves;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -48,17 +47,4 @@ public static class Points {
         walk.Compute();
         return toSeq(oriented);
     }
-
-    // --- [TANGENCY]
-
-    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond) =>
-        from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond)).Apply((t1, t2) => Circle.TryFitCircleTT(first, second, t1, t2)).As()
-        from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
-        select circle;
-
-    public static Fin<Circle> TangentCircle(Curve first, CurveAddress nearFirst, Curve second, CurveAddress nearSecond, Curve third, CurveAddress nearThird) =>
-        from circle in (CurveEvaluation.Resolve(first, nearFirst), CurveEvaluation.Resolve(second, nearSecond), CurveEvaluation.Resolve(third, nearThird))
-            .Apply((t1, t2, t3) => Circle.TryFitCircleTTT(first, second, third, t1, t2, t3)).As()
-        from valid in Fault.Unless(circle.IsValid, RhinoReason.Declined, circle)
-        select circle;
 }
