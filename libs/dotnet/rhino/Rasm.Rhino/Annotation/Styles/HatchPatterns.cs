@@ -16,7 +16,14 @@ public static class HatchPatterns {
 
     // --- [ROWS]
 
-    public static TableKind<HatchPattern> Kind { get; } = TableKind.HatchPatterns with {
+    public static TableKind<HatchPattern> Kind { get; } = new(
+        static doc => doc.HatchPatterns,
+        static () => new HatchPattern(),
+        static live => new HatchPattern(live),
+        static (doc, row) => doc.HatchPatterns.Add(row),
+        static (doc, row, index) => doc.HatchPatterns.Modify(row, index, quiet: true),
+        static doc => doc.HatchPatterns.GetUnusedHatchPatternName()) {
+        InUse = static doc => row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || SectionStyles.Kind.Live(doc).Exists(style => style.HatchIndex == row.Index),
         Unchanged = Some<Func<HatchPattern, HatchPattern, bool>>(static (live, staged) => StyleTables.Same(live, staged, static pattern =>
             (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description, UserStrings.Of(pattern.GetUserStrings()), Lines(pattern)))),
     };

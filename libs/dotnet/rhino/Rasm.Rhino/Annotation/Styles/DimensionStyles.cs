@@ -22,13 +22,32 @@ public static class DimensionStyles {
 
     // --- [ROWS]
 
-    public static TableKind<DimensionStyle> Kind { get; } = TableKind.DimensionStyles with {
+    public static TableKind<DimensionStyle> Kind { get; } = new(
+        static doc => doc.DimStyles,
+        static () => new DimensionStyle(),
+        static live => live.Duplicate(),
+        static (doc, row) => doc.DimStyles.Add(row, reference: false),
+        static (doc, row, index) => doc.DimStyles.Modify(row, index, quiet: true),
+        static doc => doc.DimStyles.GetUnusedStyleName()) {
+        Parent = static row => Conversions.Present(row.ParentId),
+        InUse = InUse,
         Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) => SameFont(live.Font, staged.Font) && StyleTables.Same(live, staged, static style => (
             style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow, UserStrings.Of(style.GetUserStrings()),
             s_fields.Map(field => (
                 style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetString(style, field), GetGuid(style, field), GetColor(style, field).ToArgb()))
             .Strict()))),
     };
+
+    private static Func<DimensionStyle, bool> InUse(RhinoDoc doc) =>
+        toHashSet(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+            ObjectTypeFilter = ObjectType.Annotation | ObjectType.ClipPlane, HiddenObjects = true, ReferenceObjects = true, IdefObjects = true,
+        })).Choose(static user => user switch {
+            AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
+            ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
+            _ => Option<Guid>.None,
+        })) switch {
+            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || Kind.Live(doc).Exists(child => child.ParentId == row.Id),
+        };
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs) =>
         from edges in specs.TraverseM(spec => Source(doc, specs, spec)).As()

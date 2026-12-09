@@ -24,7 +24,16 @@ public static class Linetypes {
 
     // --- [ROWS]
 
-    public static TableKind<Linetype> Kind { get; } = TableKind.Linetypes with { Unchanged = Some(Unchanged) };
+    public static TableKind<Linetype> Kind { get; } = new(
+        static doc => doc.Linetypes,
+        static () => new Linetype(),
+        static live => new Linetype(live),
+        static (doc, row) => doc.Linetypes.Add(row),
+        static (doc, row, index) => doc.Linetypes.Modify(row, index, quiet: true),
+        static doc => doc.Linetypes.GetUnusedLinetypeName()) {
+        InUse = static doc => row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || SectionStyles.Kind.Live(doc).Exists(style => style.BoundaryLinetypeIndex == row.Index),
+        Unchanged = Some(Unchanged),
+    };
 
     public static TableKind<Linetype> References { get; } = Kind with { Add = static (doc, row) => doc.Linetypes.AddReferenceLinetype(row) };
 

@@ -14,7 +14,14 @@ public static class SectionStyles {
 
     // --- [ROWS]
 
-    public static TableKind<SectionStyle> Kind { get; } = TableKind.SectionStyles with {
+    public static TableKind<SectionStyle> Kind { get; } = new(
+        static doc => doc.SectionStyles,
+        static () => new SectionStyle(),
+        static live => new SectionStyle(live),
+        static (doc, row) => doc.SectionStyles.Add(row),
+        static (doc, row, index) => doc.SectionStyles.Modify(row, index, quiet: true),
+        static doc => doc.SectionStyles.GetUnusedSectionStyleName()) {
+        InUse = static _ => static row => row.InUse,
         Unchanged = Some<Func<SectionStyle, SectionStyle, bool>>(static (live, staged) => SameLinetype(live, staged) && StyleTables.Same(live, staged, static style => (
             style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor,
             style.BoundaryVisible, style.BoundaryWidthScale, style.BoundaryPlotWeightMillimeters, style.BoundaryColor, style.BoundaryPrintColor, style.BoundaryLinetypeIndex,
