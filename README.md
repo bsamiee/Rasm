@@ -91,6 +91,7 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `mise install` installs every tool and project dependency and sets rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` when `.rustc_info.json` matches a different compiler commit
 - `.config/mise.toml` `[tools]` rows stay at `latest` where a backend lists releases, and `version_regex` excludes builds missing a locked platform
+- LLVM rows and `http:clangsharp` take the major `vars.llvm` states, as libClangSharp builds against `conda:clangdev` and reads `clang++` headers
 - Platform rows sit in `.config/mise.<os>.toml`, and CI jobs load lean self-contained `.config/mise.ci-*.toml` allowlists
 - `nx run rasm:check--mise` runs `mise lock --check` across every locked environment, and `nx upgrade` updates mise pins and lockfiles
 - Lockfiles stay unwritten if any tool fails on a `lockfile_platforms` platform, so every tool uses a source publishing all locked platforms

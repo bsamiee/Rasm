@@ -540,7 +540,7 @@ conda_deps = [
 [[tools."conda:clang-tools"]]
 version = "23.1.7"
 backend = "conda:clang-tools"
-specifiers = ["latest"]
+specifiers = ["23"]
 
 [tools."conda:clang-tools".options]
 channel = "conda-forge"
@@ -567,7 +567,7 @@ conda_deps = [
 [[tools."conda:clangdev"]]
 version = "23.1.7"
 backend = "conda:clangdev"
-specifiers = ["latest"]
+specifiers = ["23"]
 
 [tools."conda:clangdev".options]
 channel = "conda-forge"
@@ -623,7 +623,7 @@ conda_deps = [
 [[tools."conda:clangxx"]]
 version = "23.1.7"
 backend = "conda:clangxx"
-specifiers = ["latest"]
+specifiers = ["23"]
 
 [tools."conda:clangxx".options]
 channel = "conda-forge"
@@ -1084,7 +1084,7 @@ url_api = "https://api.github.com/repos/harehare/mq/releases/assets/836752461"
 [[tools."github:llvm/llvm-project"]]
 version = "23.1.7"
 backend = "github:llvm/llvm-project"
-specifiers = ["latest"]
+specifiers = ["23"]
 
 [tools."github:llvm/llvm-project".options]
 matching_regex = '^(clang\+)?(?i:llvm)-\d'
@@ -1386,7 +1386,7 @@ url = "https://maven-central.storage-download.googleapis.com/maven2/org/checkerf
 [[tools."http:clangsharp"]]
 version = "23.1.5"
 backend = "http:clangsharp"
-specifiers = ["latest"]
+specifiers = ["23"]
 
 [tools."http:clangsharp".options]
 strip_components = "1"
