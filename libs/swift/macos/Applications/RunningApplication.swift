@@ -1,5 +1,4 @@
 package import AppKit
-import AsyncAlgorithms
 package import CodeSigning
 package import Foundation
 package import Processes
@@ -66,25 +65,25 @@ extension RunningApplication {
         try CodeSignature.runsInstalledCode(process)
     }
 
-    package func wait<Value: Equatable & Sendable, C: Clock<Duration> & Sendable>(
-        for property: KeyPath<NSRunningApplication, Value>,
-        equals target: Value,
-        until deadline: C.Instant,
-        clock: C,
-    ) async -> Bool {
+    package func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
         guard application[keyPath: property] != target else { return true }
-        let remaining = clock.now.duration(to: deadline)
-        guard remaining > .zero else { return false }
         let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observation = application.observe(property, options: [.initial, .new]) { _, change in
-            if change.newValue == target {
-                continuation.yield(true)
-                continuation.finish()
-            }
-        }
-        defer { observation.invalidate() }
-        let expired = AsyncTimerSequence(interval: remaining, clock: clock).prefix(1).map { _ in false }
-        return await merge(matched, expired).first { _ in true } ?? false
+        let observations: [NSKeyValueObservation] = [
+            application.observe(property, options: [.initial, .new]) { _, change in
+                if change.newValue == target {
+                    continuation.yield(true)
+                    continuation.finish()
+                }
+            },
+            application.observe(\.isTerminated, options: [.initial, .new]) { _, change in
+                if change.newValue == true {
+                    continuation.yield(false)
+                    continuation.finish()
+                }
+            },
+        ]
+        defer { for observation in observations { observation.invalidate() } }
+        return await matched.first { _ in true } ?? false
     }
 
     @discardableResult package func activate() -> Bool { application.activate() }

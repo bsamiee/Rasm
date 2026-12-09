@@ -28,10 +28,8 @@ extension NSWorkspace {
         arguments: [String],
         environment: [String: String],
         newInstance: Bool,
-        within deadline: Duration,
         sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation,
-        clock: some Clock<Duration> & Sendable,
     ) async throws(ApplicationFailure) -> (session: ApplicationSession, settled: InstanceState?) {
         for document in documents where document.isFileURL {
             do { _ = try document.checkResourceIsReachable() } catch { throw ApplicationFailure(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
@@ -60,7 +58,6 @@ extension NSWorkspace {
             fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
             configuration.appleEvent = fresh
         }
-        let ends = clock.now.advanced(by: deadline)
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
             { () async throws(ApplicationFailure) -> (session: ApplicationSession, settled: InstanceState?) in
@@ -98,11 +95,13 @@ extension NSWorkspace {
                 let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let finishing = instance.application.observe(\.isFinishedLaunching, options: [.initial, .new]) { _, change in if change.newValue == true { launched.yield() } }
                 defer { finishing.invalidate() }
-                let states = await session.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState, ready: Bool)? in (state, false) }
+                let states = chain(
+                    await session.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState, ready: Bool)? in (state, false) },
+                    [(state: InstanceState, ready: Bool)?.none].async,
+                )
                 let ready = launches.map { () async -> (state: InstanceState, ready: Bool)? in (await session.update(), true) }
-                let expiry = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).prefix(1).map { _ in (state: InstanceState, ready: Bool)?.none }
                 var settled: InstanceState?
-                for await element in merge(states, ready, expiry) {
+                for await element in merge(states, ready) {
                     guard case (let state, let finished)? = element else { break }
                     if state != settled { output.yield(.state(state: state)) }
                     settled = state
@@ -110,12 +109,7 @@ extension NSWorkspace {
                     if finished || reported || state.is(\.failed) || state[case: \.running]?.prompting.isEmpty == false { break }
                 }
                 if creates, let requested = await session.reveal() {
-                    let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(
-                        for: \.isHidden,
-                        equals: false,
-                        until: ends,
-                        clock: clock,
-                    )
+                    let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(for: \.isHidden, equals: false)
                     if !unhidden { output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
                 }
                 return (session, settled)
@@ -135,7 +129,6 @@ extension NSWorkspace {
         arguments: [String] = [],
         environment: [String: String] = [:],
         newInstance: Bool = false,
-        clock: some Clock<Duration> & Sendable = ContinuousClock(),
     ) -> some AsyncSequence<LaunchEvent, Never> & Sendable {
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
         let launching = Task {
@@ -147,10 +140,8 @@ extension NSWorkspace {
                     arguments: arguments,
                     environment: environment,
                     newInstance: newInstance,
-                    within: deadline,
                     sessions: sessions,
                     reporting: output,
-                    clock: clock,
                 )
             }
             if case .failure(let error) = launched { output.yield(.failed(failure: error)) }
