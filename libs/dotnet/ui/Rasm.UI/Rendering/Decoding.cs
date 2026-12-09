@@ -145,10 +145,16 @@ internal sealed class Decoding {
         return Optional(builder.Build(key.Source.Shown(key.Shaded))).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Map(static motion => (LoadedMedia)new LoadedMedia.Lottie(motion));
     }
 
+    private static readonly Seq<(string Keyword, Token Token)> s_systemColors = [
+        ("Canvas", Token.Canvas), ("Window", Token.Canvas), ("CanvasText", Token.CanvasText), ("WindowText", Token.CanvasText), ("GrayText", Token.s_grayText),
+        ("AccentColor", Token.AccentColor), ("LinkText", Token.AccentColor), ("AccentColorText", Token.AccentColorText),
+        ("Highlight", Token.Highlight), ("SelectedItem", Token.Highlight), ("HighlightText", Token.HighlightText), ("SelectedItemText", Token.HighlightText),
+        ("ButtonFace", Token.ButtonFace), ("ButtonText", Token.ButtonText), ("ButtonBorder", Token.ButtonBorder), ("Field", Token.Field), ("FieldText", Token.FieldText)];
+
     private Fin<LoadedMedia> Vector(ArtKey key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
-        SvgDictionarySystemColorProvider colors = new(toSeq(Token.s_systemColors.AsIterable()).Choose(pair => key.Chrome.Find(pair.Value).Map(color => (Name: pair.Key, Color: (SKColor)color)))
-            .ToDictionary(static pair => pair.Name, static pair => Drawn(pair.Color), StringComparer.OrdinalIgnoreCase));
+        SvgDictionarySystemColorProvider colors = new(s_systemColors.Choose(pair => key.Chrome.Find(pair.Token).Map(color => (pair.Keyword, Color: Drawn((SKColor)color))))
+            .ToDictionary(static pair => pair.Keyword, static pair => pair.Color, StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
         string css = string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture, $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{pair.Value.Alpha / 255f}}}")));
         SvgParameters parameters = new(Entities: null, Css: css.Length > 0 ? css : null, CurrentColor: key.Current.Map(Drawn).ToNullable());

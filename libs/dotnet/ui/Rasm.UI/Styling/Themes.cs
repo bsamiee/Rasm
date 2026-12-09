@@ -25,12 +25,6 @@ public sealed record Token(StyleRole Role, Channel Channel) {
     public static readonly Token FieldText = new(StyleRole.Field, Channel.Text);
     internal static readonly Token s_grayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
 
-    internal static readonly HashMap<string, Token> s_systemColors = HashMap(
-        (nameof(Canvas), Canvas), ("Window", Canvas), (nameof(CanvasText), CanvasText), ("WindowText", CanvasText), (nameof(s_grayText), s_grayText),
-        (nameof(AccentColor), AccentColor), ("LinkText", AccentColor), (nameof(AccentColorText), AccentColorText),
-        (nameof(Highlight), Highlight), ("SelectedItem", Highlight), (nameof(HighlightText), HighlightText), ("SelectedItemText", HighlightText),
-        (nameof(ButtonFace), ButtonFace), (nameof(ButtonText), ButtonText), (nameof(ButtonBorder), ButtonBorder), (nameof(Field), Field), (nameof(FieldText), FieldText));
-
     public Option<StyleState> State { get; init; }
     public Option<Interaction> Interaction { get; init; }
 }
