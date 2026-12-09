@@ -20,10 +20,10 @@ internal sealed class WpfPlatform : IHostPlatform {
         Subscriptions.Merged(
             Subscriptions.On<UserPreferenceChangedEventHandler, UserPreferenceChangedEventArgs>(
                     static handler => SystemEvents.UserPreferenceChanged += handler, static handler => SystemEvents.UserPreferenceChanged -= handler, static handler => handler.Invoke)
-                .Choose(static _ => Some(unit)),
+                .Signal,
             Subscriptions.On<EventHandler, EventArgs>(
                     static handler => SystemEvents.DisplaySettingsChanged += handler, static handler => SystemEvents.DisplaySettingsChanged -= handler, static handler => handler.Invoke)
-                .Choose(static _ => Some(unit)));
+                .Signal);
 
     // --- [ACCESSIBILITY]
 

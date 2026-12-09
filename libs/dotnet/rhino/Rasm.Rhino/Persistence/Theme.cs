@@ -356,7 +356,7 @@ public sealed record RhinoTheme(string Name) {
     // --- [SIGNALS]
 
     internal static readonly HostEvent<Unit> s_themeChanged =
-        Subscriptions.On<EventHandler, EventArgs>(static h => ThemeSettings.ThemeChanged += h, static h => ThemeSettings.ThemeChanged -= h, static handler => handler.Invoke).Choose(static _ => Some(unit));
+        Subscriptions.On<EventHandler, EventArgs>(static h => ThemeSettings.ThemeChanged += h, static h => ThemeSettings.ThemeChanged -= h, static handler => handler.Invoke).Signal;
 
     public static IO<Unit> Changed(Func<bool, IO<Unit>> react) => HostTheme.Changed.Attach(_ => Running.Bind(react));
 

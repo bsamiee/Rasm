@@ -86,7 +86,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     // --- [EVENTS]
 
-    public HostEvent<Unit> Saved => Saves.Choose(static _ => Some(unit));
+    public HostEvent<Unit> Saved => Saves.Signal;
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino =>
         Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));

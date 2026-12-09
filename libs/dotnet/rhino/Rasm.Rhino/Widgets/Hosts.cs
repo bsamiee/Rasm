@@ -422,11 +422,11 @@ public static unsafe class Hosts {
 
     private static HostEvent<Unit> Opened(RhinoDoc doc) =>
         Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
-            .Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
+            .Documents().In(doc.RuntimeSerialNumber).Signal;
 
     private static HostEvent<Unit> Scaled(RhinoDoc doc) =>
         Subscriptions.On<UnitsChangedWithScalingEventArgs>(static h => RhinoDoc.UnitsChangedWithScaling += h, static h => RhinoDoc.UnitsChangedWithScaling -= h)
-            .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
+            .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Signal;
 
     // --- [ATTACHING]
 
@@ -467,7 +467,7 @@ public static unsafe class Hosts {
             from panel in IO.lift(static () => Ref(Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>.None))
             let synced = Synced(doc, objects, definition, handles, panel).Scoped(scope)
             from post in Mailboxes.Idle<Unit, Unit>(_ => synced)
-            from watched in Subscriptions.Merged(Selections(doc), Replaced(doc).Choose(static _ => Some(unit))).Attach(_ => post(unit, unit))
+            from watched in Subscriptions.Merged(Selections(doc), Replaced(doc).Signal).Attach(_ => post(unit, unit))
             from first in synced
             select unit);
 
@@ -535,11 +535,11 @@ public static unsafe class Hosts {
     private static HostEvent<Unit> Selections(RhinoDoc doc) =>
         Subscriptions.Merged(
             Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
-                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)),
+                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal,
             Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h)
-                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)),
+                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal,
             Subscriptions.On<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
-                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)));
+                .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal);
 
     [SupportedOSPlatform("macos27.0")]
     private static HostEvent<Guid> Replaced(RhinoDoc doc) =>

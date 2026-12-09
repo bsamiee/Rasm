@@ -77,7 +77,7 @@ internal sealed record Entry(Control Shown, TextControl Field, Func<string> Read
 internal static class Entries {
     internal static HostEvent<Unit> Committing(TextControl field) =>
         Subscriptions.Merged(
-            Subscriptions.Inline<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Choose(static _ => Some(unit)),
+            Subscriptions.Inline<EventArgs>(h => field.LostFocus += h, h => field.LostFocus -= h).Signal,
             Subscriptions.Inline<KeyEventArgs>(h => field.KeyDown += h, h => field.KeyDown -= h).Choose(args =>
                 Conversions.Present(args.KeyData == (field is TextArea { AcceptsReturn: true } ? Application.Instance.CommonModifier | Keys.Enter : Keys.Enter), args).Map(static held => {
                     held.Handled = true;

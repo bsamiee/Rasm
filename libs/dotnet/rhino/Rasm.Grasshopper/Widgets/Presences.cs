@@ -44,13 +44,13 @@ internal static class Presences {
 
     public static HostEvent<Unit> Changes(IDocumentObject owner, Document document) =>
         Subscriptions.Merged(
-            Subscriptions.Inline<ObjectEventArgs>(h => owner.SelectedChanged += h, h => owner.SelectedChanged -= h).Choose(static _ => Some(unit)),
-            Subscriptions.Inline<ObjectEventArgs>(h => owner.ActivityChanged += h, h => owner.ActivityChanged -= h).Choose(static _ => Some(unit)),
-            Subscriptions.Inline<ObjectEventArgs>(h => owner.DisplayChanged += h, h => owner.DisplayChanged -= h).Choose(static _ => Some(unit)),
-            Subscriptions.Inline<DocumentStateEventArgs>(h => document.StateChanged += h, h => document.StateChanged -= h).Choose(static _ => Some(unit)),
+            Subscriptions.Inline<ObjectEventArgs>(h => owner.SelectedChanged += h, h => owner.SelectedChanged -= h).Signal,
+            Subscriptions.Inline<ObjectEventArgs>(h => owner.ActivityChanged += h, h => owner.ActivityChanged -= h).Signal,
+            Subscriptions.Inline<ObjectEventArgs>(h => owner.DisplayChanged += h, h => owner.DisplayChanged -= h).Signal,
+            Subscriptions.Inline<DocumentStateEventArgs>(h => document.StateChanged += h, h => document.StateChanged -= h).Signal,
             Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static handler => handler.Invoke)
                 .DistinctUntilChanged(
                     static _ => unit,
                     _ => (document.Display.Enabled, document.Display.OnlySelected, document.Display.DrawWires, document.Display.DrawMeshes, document.Display.Guises, Defaults.UserDefault))
-                .Choose(static _ => Some(unit)));
+                .Signal);
 }

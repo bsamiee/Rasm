@@ -30,7 +30,7 @@ public static class Annotations {
         Preference.Of(
             Native.Call<Guid>(doc.RuntimeSerialNumber, (_, layer) => NativeMethods.rasm_rhino_document_dimension_layer_read(doc.RuntimeSerialNumber, layer)).Map(Conversions.Present),
             layer => Native.Call<Unit>(doc.RuntimeSerialNumber, (_, _) => NativeMethods.rasm_rhino_document_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))),
-            Some(Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit))));
+            Some(Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Signal));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page) =>

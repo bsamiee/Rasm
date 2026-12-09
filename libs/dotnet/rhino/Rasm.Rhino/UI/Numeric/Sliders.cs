@@ -42,6 +42,6 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
 
     private static HostEvent<Unit> Released(Slider track) =>
         Subscriptions.Merged(
-            Subscriptions.Inline<MouseEventArgs>(h => track.MouseUp += h, h => track.MouseUp -= h).Choose(static _ => Some(unit)),
-            Subscriptions.Inline<KeyEventArgs>(h => track.KeyUp += h, h => track.KeyUp -= h).Choose(static _ => Some(unit)));
+            Subscriptions.Inline<MouseEventArgs>(h => track.MouseUp += h, h => track.MouseUp -= h).Signal,
+            Subscriptions.Inline<KeyEventArgs>(h => track.KeyUp += h, h => track.KeyUp -= h).Signal);
 }

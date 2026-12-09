@@ -28,7 +28,7 @@ public sealed class Preference<T> {
     public IO<T> Read { get; }
 
     internal HostEvent<Unit> Signal =>
-        _signal.IfNone(() => Subscriptions.Inline<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Choose(static _ => Some(unit)));
+        _signal.IfNone(() => Subscriptions.Inline<EventHandler, EventArgs>(handler => Written += handler, handler => Written -= handler, static handler => handler.Invoke).Signal);
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) =>
         new(Read.Map(to), value => Write(from(value)), Some(Signal));
@@ -55,7 +55,7 @@ public static class Preference {
     // --- [SIGNALS]
 
     public static readonly HostEvent<Unit> AppSettingsChanged =
-        Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.AppSettingsChanged += h, static h => RhinoApp.AppSettingsChanged -= h, static handler => handler.Invoke).Choose(static _ => Some(unit));
+        Subscriptions.On<EventHandler, EventArgs>(static h => RhinoApp.AppSettingsChanged += h, static h => RhinoApp.AppSettingsChanged -= h, static handler => handler.Invoke).Signal;
 
     // --- [HOSTS]
 
@@ -115,7 +115,7 @@ public static class Preference {
                 UserStrings.Value(doc, key),
                 text => UserStrings.Write(doc, key, text).Map(unit),
                 Some(Subscriptions.On<RhinoDoc.UserStringChangedArgs>(static h => RhinoDoc.UserStringChanged += h, static h => RhinoDoc.UserStringChanged -= h)
-                    .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)))),
+                    .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Signal)),
             key.Text, fallback);
 
     public static Preference<T> Viewport<T>(RhinoDoc doc, ViewportTarget target, string key, T fallback) where T : notnull =>

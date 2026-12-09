@@ -41,7 +41,7 @@ public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
     public Func<RowScope, Seq<HostEvent<Unit>>> Changes { get; init; } = static _ => [];
 
     public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) =>
-        new(scope => store(scope).Read.Map(holds)) { Changes = scope => [new HostEvent<T>(nameof(RowRule), store(scope).Changed).Choose(static _ => Some(unit))] };
+        new(scope => store(scope).Read.Map(holds)) { Changes = scope => [new HostEvent<T>(nameof(RowRule), store(scope).Changed).Signal] };
 
     public static RowRule operator &(RowRule left, RowRule right) =>
         new(scope => left.Holds(scope).Bind(held => held ? right.Holds(scope) : IO.pure(value: false))) { Changes = scope => left.Changes(scope) + right.Changes(scope) };
@@ -68,7 +68,7 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
                     from value in IO.lift(shown.Recalled(owner, @default))
                     select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit)),
             }) {
-                Signals = scope => IO.pure(Seq(new HostEvent<TState>(owner, store(scope).Changed).Choose(static _ => Some(unit)))),
+                Signals = scope => IO.pure(Seq(new HostEvent<TState>(owner, store(scope).Changed).Signal)),
                 Bound = Some(binding),
             },
         };

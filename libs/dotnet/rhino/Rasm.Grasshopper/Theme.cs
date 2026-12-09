@@ -97,7 +97,7 @@ public sealed record GrasshopperTheme(string Name) {
                     >> Apply.Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse))).Catch(error => IO.lift(() => s_applied.Remove(Name)) >> IO.fail<Unit>(error)).As()
                 : IO.lift(() => s_applied.Find(Name)).Bind(held => IO.lift(() => s_applied.Remove(Name)) >> held.IfNone(unitIO))
                     >> IO.lift(() => SkinServer.IsCurrent(Name)).Bind(static current => when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()),
-            Some(Subscriptions.Inline<EventArgs>(static h => Settings.CanvasSkin.Changed += h, static h => Settings.CanvasSkin.Changed -= h).Choose(static _ => Some(unit))));
+            Some(Subscriptions.Inline<EventArgs>(static h => Settings.CanvasSkin.Changed += h, static h => Settings.CanvasSkin.Changed -= h).Signal));
 
     public IO<Unit> Scoped(Canvas canvas) =>
         from definition in IO.lift(() => Definition)

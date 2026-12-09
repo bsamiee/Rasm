@@ -53,7 +53,7 @@ public static class EffectList {
 
     public static IO<Seq<EffectEntry>> Read(EtoPostEffectCollapsibleSection section) => IO.lift(() => Listed(section).Map(EffectEntry.Of).Strict());
 
-    public static HostEvent<Unit> Changed(RhinoDoc doc) => Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
+    public static HostEvent<Unit> Changed(RhinoDoc doc) => Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Signal;
 
     // --- [STATE]
 

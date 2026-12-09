@@ -180,11 +180,11 @@ public static class Values {
 
     private static readonly HostEvent<Unit> s_tables =
         Subscriptions.Merged(
-            Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h).Choose(static _ => Some(unit)),
-            Subscriptions.On<LinetypeTableEventArgs>(static h => RhinoDoc.LinetypeTableEvent += h, static h => RhinoDoc.LinetypeTableEvent -= h).Choose(static _ => Some(unit)),
-            Subscriptions.On<RhinoDoc.RenderContentTableEventArgs>(static h => RhinoDoc.RenderMaterialsTableEvent += h, static h => RhinoDoc.RenderMaterialsTableEvent -= h).Choose(static _ => Some(unit)),
-            Subscriptions.On<DimStyleTableEventArgs>(static h => RhinoDoc.DimensionStyleTableEvent += h, static h => RhinoDoc.DimensionStyleTableEvent -= h).Choose(static _ => Some(unit)),
-            Subscriptions.On<GroupTableEventArgs>(static h => RhinoDoc.GroupTableEvent += h, static h => RhinoDoc.GroupTableEvent -= h).Choose(static _ => Some(unit)));
+            Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h).Signal,
+            Subscriptions.On<LinetypeTableEventArgs>(static h => RhinoDoc.LinetypeTableEvent += h, static h => RhinoDoc.LinetypeTableEvent -= h).Signal,
+            Subscriptions.On<RhinoDoc.RenderContentTableEventArgs>(static h => RhinoDoc.RenderMaterialsTableEvent += h, static h => RhinoDoc.RenderMaterialsTableEvent -= h).Signal,
+            Subscriptions.On<DimStyleTableEventArgs>(static h => RhinoDoc.DimensionStyleTableEvent += h, static h => RhinoDoc.DimensionStyleTableEvent -= h).Signal,
+            Subscriptions.On<GroupTableEventArgs>(static h => RhinoDoc.GroupTableEvent += h, static h => RhinoDoc.GroupTableEvent -= h).Signal);
 
     // --- [MOMENTS]
 
@@ -208,7 +208,7 @@ public static class Values {
         picker.ValueBinding.Convert(static held => Some(new Color4f(held.R, held.G, held.B, held.A)), held => held.Map(static color => color.ToEto()).IfNone(picker.Value));
 
     internal static HostEvent<Unit> Closed(Eto.Forms.ColorPicker picker) =>
-        Subscriptions.Inline<Eto.Forms.MouseEventArgs>(h => picker.MouseUp += h, h => picker.MouseUp -= h).Choose(static _ => Some(unit));
+        Subscriptions.Inline<Eto.Forms.MouseEventArgs>(h => picker.MouseUp += h, h => picker.MouseUp -= h).Signal;
 
     public static ValueRow<DisplayAndPrintColorPicker, ColorPair> DisplayAndPrint(
         Option<ColorPair> value, LanguageExt.HashSet<DisplayAndPrintColorSourceMode> offered, Option<ColorPair> resolved, Func<Edit<ColorPair>, IO<Unit>> edited) =>
@@ -272,7 +272,7 @@ public static class Values {
                 (field.MinValue, field.MaxValue) = (Quantities.As(low, space.Read(doc).LengthUnit), Quantities.As(high, space.Read(doc).LengthUnit));
             })),
             Attached = Digits,
-            Changes = [Documents.PropertiesChanged.Choose(static _ => Some(unit))],
+            Changes = [Documents.PropertiesChanged.Signal],
         };
 
     public static ValueRow<NumericUpDownWithUnitParsing, Angle> Turn(Option<Angle> value, Func<Edit<Angle>, IO<Unit>> edited) =>

@@ -134,15 +134,15 @@ public static class Appearance {
 
     private static readonly HostEvent<Unit> s_tabIconSizeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => add_TabIconSizeChanged(owner: null, h), static h => remove_TabIconSizeChanged(owner: null, h), static handler => handler.Invoke)
-            .Choose(static _ => Some(unit));
+            .Signal;
 
     private static readonly HostEvent<Unit> s_toolBarImageSizeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => add_ToolBarImageSizeChanged(owner: null, h), static h => remove_ToolBarImageSizeChanged(owner: null, h), static handler => handler.Invoke)
-            .Choose(static _ => Some(unit));
+            .Signal;
 
     private static readonly HostEvent<Unit> s_buttonsChanged =
         Subscriptions.On<string>(static h => add_SettingChanged(ToolbarButtons, h), static h => remove_SettingChanged(ToolbarButtons, h))
-            .Choose(static _ => Some(unit));
+            .Signal;
 
     // --- [MODES]
 

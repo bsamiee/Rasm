@@ -177,7 +177,7 @@ internal sealed class WidgetInstances<TState>(
         from widget in Hosts.Show(
             new WidgetBinding<TState>(IO.lift(() => cell.Value.State), edit => Edited(cell, edit)) {
                 Follows = true,
-                Changed = Some(Subscriptions.Changed(cell).Choose(static _ => Some(unit))),
+                Changed = Some(Subscriptions.Changed(cell).Signal),
                 Presence = IO.lift(() => cell.Value.Presence),
             },
             definition,

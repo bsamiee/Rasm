@@ -21,7 +21,7 @@ public static class GrasshopperPreferences {
         Preference.Of(
             IO.lift(() => setting.Value),
             value => IO.lift(() => { setting.Value = value; }),
-            Some(Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Choose(static _ => Some(unit))));
+            Some(Subscriptions.Inline<EventArgs>(h => setting.Changed += h, h => setting.Changed -= h).Signal));
 
     // --- [OBJECTS]
 

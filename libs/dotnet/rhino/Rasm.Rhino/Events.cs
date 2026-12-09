@@ -21,6 +21,8 @@ public record HostEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit>>, IO<Unit
     public HostEvent<TValue> Choose<TValue>(Func<TArgs, Option<TValue>> choose) =>
         new(Label, deliver => Attach(args => IO.lift(() => choose(args)).Bind(chosen => chosen.Match(deliver, static () => IO.pure(unit)))));
 
+    public HostEvent<Unit> Signal => Choose(static _ => Some(unit));
+
     public HostEvent<TArgs> DistinctUntilChanged<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull =>
         new(Label, deliver =>
             from marks in IO.lift(static () => Ref(HashMap<TKey, TMark>()))

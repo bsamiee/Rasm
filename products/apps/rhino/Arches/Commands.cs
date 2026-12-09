@@ -102,7 +102,7 @@ internal static class ArchCommand {
 
     private static IO<T> Previewed<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> preview, Func<Seq<PointHandler>, IO<T>> prompt) =>
         (from cursor in atomIO(seed)
-         from shown in Hosts.Lower(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Choose(static _ => Some(unit))) }, state => preview(state.Value), doc)
+         from shown in Hosts.Lower(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Signal) }, state => preview(state.Value), doc)
          from step in prompt(Seq(
              PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
              PointHandler.DynamicDraw(args => shown.Draw(args.Display))))
