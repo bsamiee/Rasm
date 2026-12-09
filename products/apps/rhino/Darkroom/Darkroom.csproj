@@ -11,10 +11,6 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
-    <PropertyGroup Label="Metal">
-        <EmbedMetalLibrary>true</EmbedMetalLibrary>
-    </PropertyGroup>
-
     <PropertyGroup Label="Rhino Plug-In">
         <PlugInId>b5bac151-510d-4dc3-9f2d-14526e39d793</PlugInId>
     </PropertyGroup>
@@ -25,6 +21,11 @@
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Host">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+    </ItemGroup>
 
     <ItemGroup Label="Test Visibility">
         <InternalsVisibleTo Include="Darkroom.Tests" />
@@ -84,11 +85,6 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Metal">
-        <MetalSource Include="@(MetalHeader->'%(RootDir)%(Directory)%(Filename).metal')" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">
