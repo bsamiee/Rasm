@@ -210,12 +210,16 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                 ? new PixelPass.Measured(
                     new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))
                 : measured,
-            quantized: static quantized => quantized.Scheme switch {
-                QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Resolved(quantized.Input),
-                QuantizationScheme.Jpeg { Generations: > 0, Encoding: not Transfer.Linear } jpeg =>
-                    new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
-                _ => quantized,
-            },
+            quantized: static quantized => quantized.Scheme.Switch(quantized,
+                uniform: static (owner, _) => owner,
+                posterized: static (owner, _) => owner,
+                palette: static (owner, _) => owner,
+                jpeg: static (owner, jpeg) => jpeg switch {
+                    { Generations: <= 0, Coded.IsNone: true } => Resolved(owner.Input),
+                    { Generations: > 0, Encoding: not Transfer.Linear } =>
+                        new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
+                    _ => owner,
+                }),
             sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
             denoised: static denoised => denoised,
             upscaled: static upscaled => upscaled,
