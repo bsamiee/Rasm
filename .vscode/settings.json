@@ -120,9 +120,10 @@
     // --- [DOTNET] ----------------------------------------------------------------------
 
     "dotnet.codeLens.enableReferencesCodeLens": false,
-    "dotnet.defaultSolution": "Workspace.slnx",
+    "dotnet.defaultSolution": "disable",
     "dotnet.diagnostics.reportInformationAsHint": false,
     "dotnet.projects.enableAutomaticRestore": false,
+    "dotnet.projects.loadOnDemand": true,
     "dotnet.server.useServerGC": false,
 
     // --- [JAVA] ------------------------------------------------------------------------
