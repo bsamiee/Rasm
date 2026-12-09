@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
-import { Accessibility } from '@rasm/testing/axe';
+import { Accessibility } from '@rasm/testing/web/accessibility';
 import { portfolio } from '#/fixtures';
 import { Rendering } from '#/rendering';
 import { Published } from '#/served';
@@ -36,7 +36,7 @@ const offered = async (shown: Page) => [await shown.getByRole('link', { name: 'O
 
 const blank = portfolio.extend<{ readonly blank: void }>({ blank: [({ site: { reset } }, use) => reset().then(use), { auto: true }] });
 
-blank('offers a visitor the owner sign-in, a signed-in guest sign-out alone, and the owner the editor', async ({ page, owner, browser, baseURL }) => {
+blank('offers a visitor the owner sign-in, a signed-in guest only sign-out, and the owner the editor', async ({ page, owner, browser, baseURL }) => {
     await using signed = await browser.newContext({ extraHTTPHeaders: Published.GUEST, ...(baseURL !== undefined && { baseURL }) });
     const guest = await signed.newPage();
     await page.goto('/');
@@ -51,7 +51,7 @@ blank('opens the editor for the owner who follows the sign-in link a visitor is 
     await expect(editing(owner)).toBeVisible();
 });
 
-blank('answers the draft to the owner alone, and refuses the owner a write another site sends', async ({ request }) => {
+blank('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
     const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...Published.OWNER, ...UNREVISED, ...fetchSite }, data: {} }).then((response) => response.status());
     expect({ visitor: await read({}), guest: await read(Published.GUEST), owner: await read(Published.OWNER), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(Published.SAME_ORIGIN) }).toStrictEqual({

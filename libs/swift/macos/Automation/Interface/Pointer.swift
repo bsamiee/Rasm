@@ -20,14 +20,13 @@ struct Pointer: Encodable, Equatable, Sendable {
 
         func encode(to encoder: any Encoder) throws {
             switch self {
-                case .system(let name):
-                    var fields = try encoder.encodeTag("system", keyedBy: CodingKeys.self)
-                    try fields.encode(name, forKey: .name)
+                case .system(let name): try encoder.encodeTagged("system", key: CodingKeys.name, value: name)
                 case .custom(let digest, let hotSpot, let size):
-                    var fields = try encoder.encodeTag("custom", keyedBy: CodingKeys.self)
-                    try fields.encode(digest, forKey: .digest)
-                    try fields.encode(hotSpot, forKey: .hotSpot)
-                    try fields.encode(size, forKey: .size)
+                    try encoder.encodeTagged("custom", keyedBy: CodingKeys.self) { fields in
+                        try fields.encode(digest, forKey: .digest)
+                        try fields.encode(hotSpot, forKey: .hotSpot)
+                        try fields.encode(size, forKey: .size)
+                    }
             }
         }
     }

@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { events } from '@rasm/mediaencoder/events';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Deferred, Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -29,7 +29,7 @@ it.effect('fails with a refusal and adds no listener where subscribeToEvent answ
     return host.run(
         Effect.gen(function* () {
             const failed = yield* events.pipe(Stream.runHead, Effect.flip);
-            assert.instanceOf(failed, HostError);
+            assert.instanceOf(failed, ObjectModelError);
             assert.strictEqual(failed.reason._tag, 'Refused');
             assert.deepStrictEqual(host.added.mock.calls, []);
         }),

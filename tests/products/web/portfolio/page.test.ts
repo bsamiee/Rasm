@@ -3,7 +3,7 @@ import { Portfolio } from '@rasm/portfolio/model/portfolio';
 import { Site } from '@rasm/portfolio/site/page';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
 import { SiteState } from '@rasm/portfolio/site/state';
-import { assertValidHtml } from '@rasm/testing/html-validate';
+import { assertValidHtml } from '@rasm/testing/web/html';
 import { Effect, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';

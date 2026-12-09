@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import { layer as listening } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
+import { Served } from '@rasm/testing/web/served';
 import { Context, Effect, Layer, Schedule } from 'effect';
 import { HttpClient, HttpClientRequest, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Builder, type WebDriver } from 'selenium-webdriver';
@@ -22,7 +23,7 @@ class Site extends Context.Service<Site, Readonly<Record<Rendering['viewer'], st
             HttpServer.serveEffect(),
         );
         return { visitor: origin, owner: HttpServer.formatAddress(server.address) };
-    }).pipe(Layer.effect(Site), Layer.provide(listening(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide(Published.platform));
+    }).pipe(Layer.effect(Site), Layer.provide(listening(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide(Served.platform));
 }
 
 class Session extends Context.Service<Session, { readonly driver: WebDriver; readonly viewed: Awaited<ReturnType<typeof BrowsingContext>> }>()('@rasm/e2e-portfolio/rendering.test/Session') {
@@ -37,7 +38,7 @@ class Session extends Context.Service<Session, { readonly driver: WebDriver; rea
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.mergeAll(Site.layer, Session.layer), { excludeTestServices: true })('the portfolio in Firefox', (it) => {
+layer(Layer.mergeAll(Site.layer, Session.layer), { excludeTestServices: true })('portfolio in Firefox', (it) => {
     it.effect.each(Rendering.cases.filter(({ gecko }) => gecko))(
         '$viewer at $width: $shows',
         Effect.fnUntraced(function* ({ viewer, path, width, read, expected }: Rendering) {

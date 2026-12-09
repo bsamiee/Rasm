@@ -1,13 +1,16 @@
 import chrome from '@rasm/nx-chrome';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/path');
+    const { windows } = await import('@rasm/testing/nx/windows-path');
     return windows(await actual());
 });
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

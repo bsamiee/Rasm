@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/portfolio/site/theme.css';
 import { describe, expect, it } from '@effect/vitest';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
-import { Accessibility } from '@rasm/testing/axe';
+import { Accessibility } from '@rasm/testing/web/accessibility';
 import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';

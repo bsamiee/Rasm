@@ -5,9 +5,11 @@
         "module": "preserve",
         "types": ["node"]
     },
-    "include": ["**/*"],
     "exclude": ["*.workers.test.ts", "*.worker.ts"],
     "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
         {
             "path": "../../../../../libs/typescript/data/database"
         }

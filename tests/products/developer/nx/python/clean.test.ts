@@ -1,6 +1,6 @@
 import python from '@rasm/nx-python';
-import { clean } from '@rasm/nx/executors/clean';
-import { runCommands } from '@rasm/nx/executors/run';
+import { clean } from '@rasm/nx/executors/clean/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';

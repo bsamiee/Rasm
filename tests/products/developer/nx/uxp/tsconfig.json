@@ -6,9 +6,6 @@
     },
     "references": [
         {
-            "path": "../../../../../libs/typescript/developer/nx"
-        },
-        {
             "path": "../../../../../products/developer/nx/uxp"
         },
         {

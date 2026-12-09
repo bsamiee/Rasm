@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { SshKey } from '@rasm/ssh/key';
 import { DateTime, Duration, Effect, FileSystem, Option, Path, Redacted, Result, Schema } from 'effect';
 import { Sshd } from '#/sshd';

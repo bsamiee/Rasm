@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import python from '@rasm/nx-python';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
@@ -15,14 +15,14 @@ const Commanded = Schema.Struct({ command: Schema.String });
 
 describe('pytest and benchmark targets', () => {
     test.for([
-        { case: 'the test group installs the workspace package alone', dev: [], testing: ['helper'], source: uv.tested['proj/library/tests/test_library.py'] },
+        { case: 'test group installs workspace package only', dev: [], testing: ['helper'], source: uv.tested['proj/library/tests/test_library.py'] },
         {
-            case: 'an earlier group installs the workspace package and the test group declares pytest directly',
+            case: 'earlier group installs workspace package and test group declares pytest directly',
             dev: ['helper'],
             testing: ['pytest>=8', 'typing-extensions'],
             source: 'from typing_extensions import TypeAliasType\n\ndef test_type_alias() -> None:\n    assert TypeAliasType("Item", int).__value__ is int\n',
         },
-    ])('runs pytest with the selected group when $case', async ({ dev, testing, source }, { workspace }) => {
+    ])('runs pytest with selected group when $case', async ({ dev, testing, source }, { workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(dev, ['helper'], testing),
             'proj/library/tests/test_library.py': source,
@@ -105,10 +105,10 @@ describe('pytest and benchmark targets', () => {
     });
 
     test.for([
-        { case: 'an empty pytest.toml', beside: { 'proj/library/pytest.toml': '' }, tested: true },
-        { case: 'an empty .pytest.toml', beside: { 'proj/library/.pytest.toml': '' }, tested: true },
+        { case: 'empty pytest.toml', beside: { 'proj/library/pytest.toml': '' }, tested: true },
+        { case: 'empty .pytest.toml', beside: { 'proj/library/.pytest.toml': '' }, tested: true },
         { case: 'no pytest file', beside: {}, tested: false },
-    ])('infers test ($tested) for a member whose tests match only the pytest default patterns, below a uv root whose python_files match none, with $case in the member root', async ({ beside, tested }, { workspace }) => {
+    ])('infers test ($tested) for member whose tests match only pytest default patterns, below uv root whose python_files match none, with $case in member root', async ({ beside, tested }, { workspace }) => {
         const files = uv.workspace(['pytest>=8']);
         uv.lock(workspace, { ...files, ...uv.tested, ...beside, 'pyproject.toml': `${files['pyproject.toml']}\n[tool.pytest.ini_options]\npython_files = ["check_*.py"]\n` });
 

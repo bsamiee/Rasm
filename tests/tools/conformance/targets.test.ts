@@ -5,6 +5,8 @@ import { reported } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
+
 const run = (target: Omit<TargetConfiguration, 'executor' | 'options'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 
 const aggregate = (name: string, inputs?: TargetConfiguration['inputs']): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }], ...(inputs === undefined ? {} : { inputs }) });
@@ -37,22 +39,29 @@ describe('targets', () => {
             },
         };
 
-        await expect(checked({ projects: { app, lib } }, [])).resolves.toStrictEqual([]);
+        await expect(checked({ projects: { app, lib } })).resolves.toStrictEqual([]);
     });
 
     it('reports a project outside the project schema beside a valid project, and options outside their executor schema under each configuration', async () => {
-        const rows = ['lib | project/targets/build/dependsOn', 'lib | lib:build:broken ', 'lib | lib:missing '];
+        const expected = [
+            { sourceProject: 'lib', message: matching(/^project\/targets\/build\/dependsOn/u) },
+            { sourceProject: 'lib', message: matching(/^lib:build:broken /u) },
+            { sourceProject: 'lib', message: matching(/^lib:missing /u) },
+        ];
 
-        await expect(checked({ projects: { lib: { targets: { build: run({ dependsOn: [{ target: 'build', projects: ['app'], dependencies: true }], configurations: { broken: { parallel: 'yes' } } }), missing: { executor: '@rasm/absent:run' } } }, app } }, rows)).resolves.toStrictEqual(rows);
+        const violations = await checked({ projects: { lib: { targets: { build: run({ dependsOn: [{ target: 'build', projects: ['app'], dependencies: true }], configurations: { broken: { parallel: 'yes' } } }), missing: { executor: '@rasm/absent:run' } } }, app } });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
     });
 
     it('reports dependsOn entries naming a target their own project, their named projects, or the projects a pattern selects lack, a pattern no target of its named projects matches, and a pattern no target matches', async () => {
-        const rows = [
-            'lib | lib:test dependsOn "install" names no target',
-            'lib | lib:test dependsOn "missing--*" names no target',
-            'lib | lib:test dependsOn {"projects":["app"],"target":"pack"} names no target',
-            'lib | lib:test dependsOn {"projects":["app"],"target":"build--*"} names no target',
-            'lib | lib:test dependsOn {"projects":"*","target":"install"} names no target',
+        const expected = [
+            { sourceProject: 'lib', message: 'lib:test dependsOn "install" names no target, name an existing one or drop it' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn "missing--*" names no target, name an existing one or drop it' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"pack"} names no target, name an existing one or drop it' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"build--*"} names no target, name an existing one or drop it' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":"*","target":"install"} names no target, name an existing one or drop it' },
         ];
         const lib = {
             targets: {
@@ -64,12 +73,13 @@ describe('targets', () => {
             },
         };
 
-        await expect(checked({ projects: { app, lib } }, rows)).resolves.toStrictEqual(rows);
+        const violations = await checked({ projects: { app, lib } });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
     });
 
     it('reports cached nx-release-publish targets', async () => {
-        const rows = ['lib | lib:nx-release-publish is cached, drop cache on a release publish target'];
-
-        await expect(checked({ projects: { app, valid: { targets: { 'nx-release-publish': run() } }, lib: { targets: { 'nx-release-publish': run({ cache: true }) } } } }, rows)).resolves.toStrictEqual(rows);
+        await expect(checked({ projects: { app, valid: { targets: { 'nx-release-publish': run() } }, lib: { targets: { 'nx-release-publish': run({ cache: true }) } } } })).resolves.toStrictEqual([{ sourceProject: 'lib', message: 'lib:nx-release-publish is cached, drop cache on a release publish target' }]);
     });
 });

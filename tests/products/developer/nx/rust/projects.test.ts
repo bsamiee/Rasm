@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import rust from '@rasm/nx-rust';
-import { refused } from '@rasm/testing/errors';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
@@ -118,9 +118,9 @@ describe('inferred projects', () => {
 
 describe('task hashes', () => {
     test.for([
-        { case: 'the source of a crate it depends on', edited: { 'crates/core-kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' }, changes: true },
-        { case: 'a note in its folder rustc never reads', edited: { 'crates/cli/notes/plan.md': '# plan, revised\n' }, changes: false },
-    ])('changes the build hash of a crate ($changes) after an edit to $case', async ({ edited, changes }, { workspace }) => {
+        { case: 'source of crate it depends on', edited: { 'crates/core-kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' }, changes: true },
+        { case: 'note in its folder rustc never reads', edited: { 'crates/cli/notes/plan.md': '# plan, revised\n' }, changes: false },
+    ])('changes build hash of crate ($changes) after edit to $case', async ({ edited, changes }, { workspace }) => {
         const before = await workspace.hashed({ graph: await workspace.write(crates).graph(rust), project: 'cli', target: 'build' });
 
         const after = await workspace.hashed({ graph: await workspace.write(edited).graph(rust), project: 'cli', target: 'build' });
@@ -131,7 +131,7 @@ describe('task hashes', () => {
     test.for([
         { case: 'workspace unification under its unstable gate', written: { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n' }, unification: undefined, unified: true },
         { case: 'workspace unification from the environment over a selected row', written: { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "selected"\n' }, unification: 'workspace', unified: true },
-        { case: 'a workspace row cargo ignores without its unstable gate', written: { '.cargo/config.toml': '[resolver]\nfeature-unification = "workspace"\n' }, unification: undefined, unified: false },
+        { case: 'workspace row cargo ignores without unstable gate', written: { '.cargo/config.toml': '[resolver]\nfeature-unification = "workspace"\n' }, unification: undefined, unified: false },
     ])('changes the hash of a crate ($unified) when a member it never reaches drops a feature of their shared dependency, under $case', async ({ written, unification, unified }, { workspace, shared }) => {
         vi.stubEnv('CARGO_RESOLVER_FEATURE_UNIFICATION', unification);
         const compiles = () => spawnSync(...workspace.spawned('cargo', ['check', '--package', 'a', '--quiet'])).status === 0;
@@ -147,10 +147,10 @@ describe('task hashes', () => {
     });
 
     test.for([
-        { case: 'an [env] row alone', row: '{ value = ".config", relative = true }', clippy: undefined, read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
-        { case: 'a process variable over an [env] row', row: '{ value = ".config", relative = true }', clippy: 'other', read: 'other/clippy.toml', skipped: '.config/clippy.toml' },
-        { case: 'a forced [env] row over a process variable', row: '{ value = ".config", relative = true, force = true }', clippy: 'other', read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
-    ])('changes the check hash of a crate after an edit to the clippy.toml clippy reads alone, under $case', async ({ row, clippy, read, skipped }, { workspace }) => {
+        { case: '[env] row only', row: '{ value = ".config", relative = true }', clippy: undefined, read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
+        { case: 'process variable over [env] row', row: '{ value = ".config", relative = true }', clippy: 'other', read: 'other/clippy.toml', skipped: '.config/clippy.toml' },
+        { case: 'forced [env] row over process variable', row: '{ value = ".config", relative = true, force = true }', clippy: 'other', read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
+    ])('changes check hash of crate after edit to clippy.toml clippy reads only, under $case', async ({ row, clippy, read, skipped }, { workspace }) => {
         vi.stubEnv('CLIPPY_CONF_DIR', clippy);
         const before = await workspace.hashed({ graph: await workspace.write({ ...crates, '.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`, '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust), project: 'cli', target: 'check' });
         const unread = await workspace.hashed({ graph: await workspace.write({ [skipped]: 'too-many-arguments-threshold = 1\n' }).graph(rust), project: 'cli', target: 'check' });
@@ -188,10 +188,10 @@ describe('task hashes', () => {
     });
 
     test.for([
-        { case: 'the lock cargo deny reads', edited: { 'Cargo.lock': '# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 3\n' }, changes: true },
-        { case: 'a Cargo configuration patching the graph cargo metadata reports', edited: { '.cargo/config.toml': '[patch.crates-io]\ncore-kit = { path = "crates/core-kit" }\n' }, changes: true },
-        { case: 'the source of a crate', edited: { 'crates/core-kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' }, changes: false },
-    ])('caches the advisories check and changes its hash ($changes) after an edit to $case', async ({ edited, changes }, { workspace }) => {
+        { case: 'lock cargo deny reads', edited: { 'Cargo.lock': '# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 3\n' }, changes: true },
+        { case: 'Cargo configuration patching graph cargo metadata reports', edited: { '.cargo/config.toml': '[patch.crates-io]\ncore-kit = { path = "crates/core-kit" }\n' }, changes: true },
+        { case: 'source of crate', edited: { 'crates/core-kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' }, changes: false },
+    ])('caches advisories check and changes its hash ($changes) after edit to $case', async ({ edited, changes }, { workspace }) => {
         const audited = { ...crates, 'deny.toml': '[bans]\nmultiple-versions = "deny"\n', '.cargo/config.toml': '[build]\nfingerprint = "content"\n', 'Cargo.lock': '# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n' };
         const graph = await workspace.write(audited).graph(rust);
         const before = await workspace.hashed({ graph, project: 'root_app', target: 'check--rust', configuration: 'advisories' });
@@ -213,9 +213,9 @@ describe('stored readings', () => {
     });
 
     test.for([
-        { case: 'a binary source joins its layout', edited: { 'crates/core-kit/src/bin/report.rs': 'fn main() {\n    println!("{}", core_kit::one());\n}\n' }, target: 'install', held: [false, true] },
+        { case: 'binary source joins layout', edited: { 'crates/core-kit/src/bin/report.rs': 'fn main() {\n    println!("{}", core_kit::one());\n}\n' }, target: 'install', held: [false, true] },
         { case: 'its manifest changes', edited: { 'crates/core-kit/Cargo.toml': '[package]\nname = "core-kit"\nversion = "0.1.0"\nedition = "2024"\npublish = false\n' }, target: 'nx-release-publish', held: [true, false] },
-    ])('reads the crate again once $case', async ({ edited, target, held }, { workspace }) => {
+    ])('reads crate again once $case', async ({ edited, target, held }, { workspace }) => {
         const before = await workspace.write(crates).graph(rust);
         workspace.write(edited);
 

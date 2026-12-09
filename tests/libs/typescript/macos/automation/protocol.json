@@ -1,0 +1,557 @@
+{
+    "requests": [
+        { "jsonrpc": "2.0", "id": "req-01", "method": "subscribe" },
+        { "jsonrpc": "2.0", "id": "req-02", "method": "subscribe", "params": null },
+        { "jsonrpc": "2.0", "id": "req-03", "method": "installations", "params": { "name": "Finder" } },
+        { "jsonrpc": "2.0", "id": "req-04", "method": "installation", "params": { "url": "file:///System/Applications/TextEdit.app" } },
+        { "jsonrpc": "2.0", "id": "req-05", "method": "pasteboard", "params": { "content": true } },
+        { "jsonrpc": "2.0", "id": "req-06", "method": "watch", "params": { "instance": "42@1700000000", "mode": "active" } },
+        { "jsonrpc": "2.0", "id": "req-07", "method": "release", "params": { "instance": "42@1700000000" } },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-08",
+            "method": "interface",
+            "params": {
+                "instance": "42@1700000000",
+                "scope": { "_tag": "rows", "ref": 3, "from": 0, "count": 25 },
+                "known": { "build": "2026.1", "containers": ["win:0/toolbar:0"], "labels": ["Save"] }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-09",
+            "method": "intern",
+            "params": {
+                "instance": "42@1700000000",
+                "locators": ["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]", "[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]
+            }
+        },
+        { "jsonrpc": "2.0", "id": "req-10", "method": "installationsOpening", "params": { "document": "file:///tmp/notes.txt" } },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-11",
+            "method": "launch",
+            "params": {
+                "url": "file:///System/Applications/TextEdit.app",
+                "documents": ["file:///tmp/notes.txt"],
+                "arguments": ["--clean"],
+                "environment": { "LANG": "en_US.UTF-8" },
+                "new": true,
+                "opening": { "mode": "readOnly" }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-12",
+            "method": "act",
+            "params": {
+                "instance": "42@1700000000",
+                "steps": [
+                    { "_tag": "key", "key": "k", "modifiers": ["command"], "hold": 120, "count": 1, "from": "accessibility" },
+                    { "_tag": "pointer", "pointer": [12.5, 48.0, 0.75, 0.1, -0.2], "path": [[20.0, 50.0, 0.5, 0.0, 0.0]], "button": "left", "modifiers": [], "windows": [101], "from": "window" },
+                    { "_tag": "press", "at": 7, "action": "AXPress", "to": "Updated", "range": { "location": 0, "length": 4 }, "from": "accessibility" },
+                    { "_tag": "hold", "modifiers": ["shift"], "hold": 250 }
+                ],
+                "record": { "source": { "_tag": "windows", "numbers": [101] }, "longestSide": 1280, "keyFrameLimit": 4 }
+            }
+        },
+        { "jsonrpc": "2.0", "id": "req-13", "method": "activate", "params": { "instance": "42@1700000000" } },
+        { "jsonrpc": "2.0", "id": "req-14", "method": "quit", "params": { "instance": "42@1700000000", "mode": "discarding" } },
+        { "jsonrpc": "2.0", "id": "req-15", "method": "dictionary", "params": { "url": "file:///System/Applications/Finder.app" } },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-16",
+            "method": "execute",
+            "params": {
+                "instance": "42@1700000000",
+                "arguments": {
+                    "direct": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" },
+                    "flag": true,
+                    "target": { "_tag": "file", "url": "file:///tmp/notes.txt" }
+                }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-17",
+            "method": "capture",
+            "params": {
+                "instance": "42@1700000000",
+                "source": {
+                    "_tag": "region",
+                    "frame": [
+                        [0, 0],
+                        [1920, 1080]
+                    ]
+                },
+                "longestSide": 1440,
+                "mode": {
+                    "_tag": "still",
+                    "annotations": [
+                        {
+                            "frame": [
+                                [10, 20],
+                                [100, 40]
+                            ],
+                            "label": "Submit"
+                        }
+                    ],
+                    "text": true
+                }
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-18",
+            "method": "capture",
+            "params": {
+                "instance": "42@1700000000",
+                "source": { "_tag": "element", "ref": 9 },
+                "mode": { "_tag": "recording", "keyFrameLimit": 6, "duration": 1500, "movie": "file:///tmp/capture.mov" }
+            }
+        },
+        { "jsonrpc": "2.0", "id": "req-19", "method": "screen", "params": { "longestSide": 1024 } },
+        { "jsonrpc": "2.0", "id": "req-20", "method": "scale", "params": { "image": "AQIDBA==", "longestSide": 512 } },
+        {
+            "jsonrpc": "2.0",
+            "id": "req-21",
+            "method": "diagnostics",
+            "params": {
+                "application": { "url": "file:///System/Applications/TextEdit.app", "instance": "42@1700000000" },
+                "folders": [{ "url": "file:///var/log/app", "glob": "*.log" }],
+                "since": 5000,
+                "limit": 25,
+                "find": "timeout"
+            }
+        }
+    ],
+    "responses": {
+        "installations": {
+            "installations": [
+                {
+                    "url": "file:///System/Applications/TextEdit.app",
+                    "executable": "file:///System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+                    "identifier": "com.apple.TextEdit",
+                    "name": "TextEdit",
+                    "bundleName": "TextEdit",
+                    "version": "1.20",
+                    "build": "410",
+                    "scriptable": true,
+                    "activationPolicy": "regular",
+                    "documentTypes": [{ "role": "Editor", "extensions": ["txt", "rtf"] }],
+                    "urlSchemes": ["textedit"],
+                    "multipleInstancesProhibited": false,
+                    "quarantine": { "type": "LSQuarantineTypeWebDownload", "agentName": "Safari", "timeStamp": "2026-04-01T12:00:00.000Z" },
+                    "claim": { "prefixes": ["com.apple."], "server": "AutomationServer", "scope": "all" },
+                    "appIntents": [{ "identifier": "OpenDocument", "title": "Open Document", "openAppWhenRun": true, "parameters": [{ "name": "file", "isOptional": false }] }],
+                    "unread": [
+                        { "_tag": "ApplicationsFailure", "subject": "/Applications/Ghost.app", "reason": "absent", "values": [], "message": "/Applications/Ghost.app absent" },
+                        { "_tag": "ApplicationsFailure", "subject": "TextEdit", "reason": "alreadyRunning", "values": [], "message": "TextEdit already running" }
+                    ]
+                }
+            ],
+            "unreadable": [
+                { "_tag": "ApplicationsFailure", "subject": "/Applications/Missing.app", "reason": "absent", "values": [], "message": "/Applications/Missing.app absent" },
+                { "_tag": "ApplicationsFailure", "subject": "Mail", "reason": "alreadyRunning", "values": [], "message": "Mail already running" },
+                { "_tag": "ApplicationsFailure", "subject": "Notes", "reason": "notRunning", "values": [], "message": "Notes not running" },
+                { "_tag": "ApplicationsFailure", "subject": "Finder", "reason": "outsideScope", "values": [], "message": "Finder outside scope" },
+                { "_tag": "ApplicationsFailure", "subject": "Preview", "reason": "refused", "values": [], "message": "Preview refused" },
+                { "_tag": "ApplicationsFailure", "subject": "TextEdit", "reason": "unmatched", "values": ["No app"], "message": "TextEdit unmatched No app" },
+                { "_tag": "ApplicationsFailure", "subject": "App.app", "reason": "codeSigning", "values": ["App.app absent"], "message": "App.app code signing App.app absent" },
+                { "_tag": "ApplicationsFailure", "subject": "Info.plist", "reason": "file", "values": ["Info.plist watch failed"], "message": "Info.plist file Info.plist watch failed" },
+                { "_tag": "ApplicationsFailure", "subject": "/tmp/app", "reason": "system", "values": ["ENOENT"], "message": "/tmp/app system ENOENT" },
+                { "_tag": "ApplicationsFailure", "subject": "/tmp/app", "reason": "foundation", "values": ["NSCocoaErrorDomain"], "message": "/tmp/app foundation NSCocoaErrorDomain" }
+            ]
+        },
+        "pasteboard": [
+            { "locator": "general", "types": ["public.utf8-plain-text"], "accessBehavior": "ask", "detectedPatterns": ["url"], "contentType": "public.utf8-plain-text", "content": { "_tag": "text", "value": "copied" } },
+            { "locator": "general", "types": ["public.data"], "accessBehavior": 2, "content": { "_tag": "withheld" } },
+            { "locator": "general", "types": ["org.nspasteboard.ConcealedType"], "accessBehavior": "alwaysDeny", "content": { "_tag": "concealed" } }
+        ],
+        "watch": {
+            "instance": "42@1700000000",
+            "identifier": "com.apple.TextEdit",
+            "name": "TextEdit",
+            "url": "file:///System/Applications/TextEdit.app",
+            "language": "en",
+            "launchDate": "2026-04-01T12:34:56.789Z",
+            "usage": { "$error": { "_tag": "AutomationError", "subject": "usage", "reason": "system", "values": ["Operation not permitted"], "message": "usage system Operation not permitted" } },
+            "powerAssertions": { "$error": ["PreventUserIdleSystemSleep"], "DisplaySleep": ["WindowServer"] },
+            "state": {
+                "_tag": "running",
+                "active": true,
+                "status": { "_tag": "unresponsive", "thread": "sleeping" },
+                "windows": [
+                    {
+                        "number": 101,
+                        "title": "Untitled.txt",
+                        "frame": [
+                            [100, 120],
+                            [800, 600]
+                        ],
+                        "onScreen": true,
+                        "minimized": false,
+                        "spaces": [{ "id": 1, "type": 0, "shown": true, "display": "550E8400-E29B-41D4-A716-446655440000" }],
+                        "container": 1,
+                        "kind": "window",
+                        "document": "file:///tmp/Untitled.txt",
+                        "prompting": false,
+                        "presented": true
+                    }
+                ],
+                "statusItems": 2
+            },
+            "listeningPorts": [8080]
+        },
+        "interface": {
+            "sequence": 7,
+            "elements": [
+                {
+                    "_tag": "container",
+                    "ref": 1,
+                    "locator": "win:0",
+                    "kind": "window",
+                    "title": "Document",
+                    "window": 101,
+                    "frame": [
+                        [0, 0],
+                        [800, 600]
+                    ],
+                    "children": [
+                        {
+                            "_tag": "control",
+                            "ref": 2,
+                            "locator": "win:0/btn:ok",
+                            "kind": "action",
+                            "label": { "text": "Save", "source": "value" },
+                            "shortcut": { "key": "s", "modifiers": ["command"] },
+                            "enabled": true,
+                            "actions": ["AXPress"],
+                            "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }]
+                        }
+                    ]
+                }
+            ],
+            "pointer": {
+                "tool": "pen",
+                "shortcut": { "key": "f1", "modifiers": ["option"] },
+                "help": "Draw path",
+                "holding": ["shift"],
+                "operations": ["stroke"],
+                "cursor": { "_tag": "custom", "digest": "abc123", "hotSpot": [4, 4], "size": [16, 16] },
+                "draggingFrame": [
+                    [10, 10],
+                    [50, 50]
+                ]
+            }
+        },
+        "intern": [1, 2, 7],
+        "launch": [
+            { "_tag": "launched", "instance": "42@1700000000", "identifier": "com.apple.TextEdit", "created": true, "replacedOnDisk": false },
+            { "_tag": "state", "state": { "_tag": "running", "active": true, "status": { "_tag": "responding" }, "windows": [] } },
+            { "_tag": "opened", "reply": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" } },
+            { "_tag": "failed", "failure": { "_tag": "AutomationError", "subject": "open", "reason": "notOpen", "values": ["Preview"], "message": "open not open Preview" } }
+        ],
+        "act": {
+            "outcomes": [
+                {
+                    "proof": "change",
+                    "route": { "_tag": "window", "number": 101 },
+                    "tried": [{ "route": "process", "failure": { "_tag": "AutomationError", "subject": "value", "reason": "readBack", "values": [], "message": "value read back" } }],
+                    "activation": { "_tag": "restored", "back": true },
+                    "popUps": [{ "window": 202, "closed": true }],
+                    "scrolled": { "horizontal": 0.0, "vertical": 0.5, "rows": 25, "showing": [{ "index": 0, "label": "Row 0" }] },
+                    "resolved": { "ref": 2, "effect": "pressed" },
+                    "evidence": { "ref": 2, "change": "value" },
+                    "openedContainer": 10
+                },
+                { "$error": { "_tag": "AutomationError", "subject": "step 2", "reason": "noChangeSeen", "values": [], "message": "step 2 no change seen" } }
+            ],
+            "state": { "_tag": "running", "active": true, "status": { "_tag": "launching" }, "windows": [] },
+            "written": ["file:///tmp/saved.txt"],
+            "pasteboard": { "$error": { "_tag": "AutomationError", "subject": "pasteboard", "reason": "refused", "values": [], "message": "pasteboard refused" } },
+            "frames": [],
+            "released": []
+        },
+        "activate": [{ "_tag": "background" }, { "_tag": "foreground" }, { "_tag": "restored", "back": false }],
+        "quit": {
+            "state": { "_tag": "exited", "termination": { "_tag": "status", "status": 0, "detail": ["memory"], "reportPending": false } },
+            "released": { "_tag": "AutomationError", "subject": "session", "reason": "absent", "values": [], "message": "session absent" }
+        },
+        "dictionary": {
+            "suite": [{ "name": "Standard Suite", "code": "core" }],
+            "class": [{ "name": "document", "code": "docu", "respondsTo": ["save"] }],
+            "record-type": [],
+            "value-type": [],
+            "enumeration": [],
+            "command": [
+                {
+                    "name": "open",
+                    "code": "aevtodoc",
+                    "parameters": [{ "name": "direct", "code": "----", "types": ["file"], "list": true, "enumerators": [] }],
+                    "result": { "types": ["document"], "list": false }
+                }
+            ],
+            "open": {
+                "name": "open",
+                "code": "aevtodoc",
+                "parameters": [{ "name": "direct", "code": "----", "types": ["file"], "list": true, "enumerators": [] }]
+            }
+        },
+        "execute": {
+            "reply": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" },
+            "written": { "$error": { "_tag": "AutomationError", "subject": "save", "reason": "cancelled", "values": [], "message": "save cancelled" } },
+            "released": { "_tag": "AutomationError", "subject": "session", "reason": "notOpen", "values": [], "message": "session not open" }
+        },
+        "capture": {
+            "frames": [
+                {
+                    "png": "AQIDBA==",
+                    "width": 64,
+                    "height": 48,
+                    "frame": [
+                        [0, 0],
+                        [64, 48]
+                    ],
+                    "windows": [101],
+                    "backingStore": true,
+                    "document": "Untitled.txt",
+                    "activation": { "_tag": "foreground" },
+                    "text": [
+                        {
+                            "text": "Save",
+                            "frame": [
+                                [4, 4],
+                                [24, 12]
+                            ],
+                            "imageFrame": [
+                                [8, 8],
+                                [48, 24]
+                            ],
+                            "enabled": true
+                        }
+                    ],
+                    "barcodes": [
+                        {
+                            "payload": "https://example.com",
+                            "symbology": "VNBarcodeSymbologyQR",
+                            "frame": [
+                                [0, 0],
+                                [32, 32]
+                            ]
+                        }
+                    ],
+                    "tables": [
+                        {
+                            "rows": [
+                                [
+                                    {
+                                        "text": "Cell",
+                                        "frame": [
+                                            [0, 0],
+                                            [20, 10]
+                                        ]
+                                    }
+                                ]
+                            ],
+                            "frame": [
+                                [0, 0],
+                                [64, 48]
+                            ]
+                        }
+                    ],
+                    "at": "2026-04-01T12:34:56.789Z",
+                    "changed": [
+                        [0, 0],
+                        [16, 16]
+                    ],
+                    "markers": [
+                        { "_tag": "step", "index": 0, "at": "2026-04-01T12:34:56.789Z" },
+                        { "_tag": "event", "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.800Z", "change": { "_tag": "announced", "text": "Saved", "priority": "high" } }
+                    ]
+                },
+                { "$error": { "_tag": "AutomationError", "subject": "window 102", "reason": "closedToCapture", "values": [], "message": "window 102 closed to capture" } }
+            ],
+            "restored": { "_tag": "AutomationError", "subject": "focus", "reason": "frontElsewhere", "values": ["Finder"], "message": "focus front elsewhere Finder" }
+        },
+        "scale": { "png": "AQIDBA==", "width": 64, "height": 48 },
+        "diagnostics": {
+            "reports": [
+                {
+                    "url": "file:///Library/Logs/DiagnosticReports/TextEdit-2026.ips",
+                    "kind": "crash",
+                    "date": "2026-04-01T12:34:56.789Z",
+                    "pid": 42,
+                    "launched": "2026-04-01T12:00:00.000Z",
+                    "name": "TextEdit",
+                    "executable": "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+                    "bundleIdentifier": "com.apple.TextEdit",
+                    "exception": { "type": "EXC_BAD_ACCESS", "signal": "SIGSEGV", "rawCodes": [1, 0] },
+                    "termination": { "namespace": "SIGNAL", "code": 11, "indicator": "Segmentation fault: 11", "reasons": ["invalid address"] },
+                    "faultingThread": [{ "image": "TextEdit", "imageOffset": 128, "symbol": "main", "symbolLocation": 16 }]
+                }
+            ],
+            "samples": ["file:///tmp/sample.txt"],
+            "logs": [{ "file": "file:///tmp/app.log", "text": "{\"timestamp\":\"2026-04-01T12:34:56.789Z\",\"msg\":\"ok\"}" }],
+            "unified": [
+                {
+                    "date": "2026-04-01T12:34:56.789Z",
+                    "level": "error",
+                    "processIdentifier": 42,
+                    "process": "TextEdit",
+                    "sender": "AppKit",
+                    "subsystem": "com.apple.TextEdit",
+                    "category": "ui",
+                    "composedMessage": "failed"
+                }
+            ],
+            "unreadable": [{ "_tag": "FileFailure", "subject": "/var/log/missing.log", "reason": "watchFailed", "values": [], "message": "/var/log/missing.log watch failed" }]
+        }
+    },
+    "pushes": [
+        { "_tag": "installations", "installations": [], "unreadable": [] },
+        { "_tag": "instances", "read": [] },
+        { "_tag": "instances", "read": { "$error": { "_tag": "AutomationError", "subject": "instances", "reason": "notOnConsole", "values": [], "message": "instances not on console" } } },
+        {
+            "_tag": "observed",
+            "instance": "42@1700000000",
+            "identifier": "com.apple.TextEdit",
+            "language": "en",
+            "observation": {
+                "container": "win:0",
+                "kind": "window",
+                "modal": false,
+                "truncated": false,
+                "opened": "2026-04-01T12:00:00.000Z",
+                "at": "2026-04-01T12:34:56.789Z",
+                "documents": ["file:///tmp/notes.txt"],
+                "conditions": [
+                    { "_tag": "documents", "held": true },
+                    { "_tag": "modal", "at": "win:0/dialog:0" },
+                    { "_tag": "value", "at": "win:0/chk:1", "value": true }
+                ],
+                "controls": { "win:0/btn:ok": { "kind": "action", "positional": false, "role": "AXButton" } },
+                "layout": {
+                    "win:0/btn:ok": [
+                        [10, 20],
+                        [80, 28]
+                    ]
+                },
+                "values": { "win:0/chk:1": true }
+            }
+        },
+        { "_tag": "session", "read": { "onConsole": true, "locked": false, "asleep": false, "secureInput": true } },
+        { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "subject": "session", "reason": "screenLocked", "values": [], "message": "session screen locked" } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "started", "identifier": "com.apple.TextEdit", "name": "TextEdit", "url": "file:///System/Applications/TextEdit.app" } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 2, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "opened", "container": 1, "kind": "dialog", "title": "Save", "text": ["Save changes?"], "buttons": [{ "ref": 2, "label": "Save" }] } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 3, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "closed", "container": 1, "kind": "dialog", "title": "Save", "front": "win:0" } } },
+        {
+            "_tag": "changed",
+            "read": {
+                "instance": "42@1700000000",
+                "sequence": 4,
+                "at": "2026-04-01T12:34:56.789Z",
+                "change": { "_tag": "prompting", "container": 1, "kind": "prompt", "title": "Password", "text": ["Enter password"], "answers": [{ "ref": 2, "label": "Unlock" }], "default": 2, "cancel": 3, "close": 4, "secure": { "ref": 5, "label": "Password" }, "activation": { "_tag": "foreground" } }
+            }
+        },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 5, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "consenting", "granted": true } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 6, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "focused", "control": 2, "kind": "text" } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 7, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "value", "control": 2, "kind": "text", "value": { "_tag": "text", "value": "hello" } } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 8, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "selection", "control": 3, "kind": "choice", "evidence": "marked" } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 9, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "hidden", "hidden": true } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 10, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "status", "status": { "_tag": "responding" } } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 11, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "announced", "text": "Saved", "priority": "high" } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 12, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "reported", "report": { "url": "file:///Library/Logs/DiagnosticReports/TextEdit.ips", "kind": "spin", "date": "2026-04-01T12:34:56.789Z", "pid": 42 } } } },
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 13, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "sampled", "report": "file:///tmp/sample.txt" } } },
+        {
+            "_tag": "changed",
+            "read": { "instance": "42@1700000000", "sequence": 14, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "exited", "termination": { "_tag": "unread", "failure": { "_tag": "AutomationError", "subject": "exit", "reason": "absent", "values": [], "message": "exit absent" }, "reportPending": false } } }
+        },
+        { "_tag": "changed", "read": { "$error": { "_tag": "AutomationError", "subject": "events", "reason": "disabled", "values": [], "message": "events disabled" } } }
+    ],
+    "chunks": {
+        "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":\"sub-1\",\"chunk\":true,\"result\":[{\"_tag\":\"session\",\"read\":{\"onConsole\":true,\"locked\":false,\"asleep\":false,\"secureInput\":false}},{\"_tag\":\"instances\",\"read\":[]}]}\n"
+    },
+    "truncatedCause": {
+        "total": 65,
+        "retained": 64,
+        "envelope": {
+            "jsonrpc": "2.0",
+            "id": "cause-65",
+            "error": {
+                "_tag": "Cause",
+                "code": 0,
+                "message": "batch failed",
+                "causesTruncated": true,
+                "data": [
+                    { "_tag": "Fail", "error": { "_tag": "AutomationError", "subject": "batch", "reason": "absent", "values": [], "message": "batch absent" } },
+                    { "_tag": "Fail", "error": { "_tag": "AutomationError", "subject": "item 1", "reason": "refused", "values": [], "message": "item 1 refused" } }
+                ]
+            }
+        }
+    },
+    "errors": {
+        "actionable": [
+            { "_tag": "AutomationError", "subject": "app", "reason": "alreadyRunning", "values": [], "message": "app already running" },
+            { "_tag": "AutomationError", "subject": "step", "reason": "unansweredMayHaveRun", "values": [], "message": "step unanswered may have run" },
+            { "_tag": "AutomationError", "subject": "doc", "reason": "notOpen", "values": ["Notes"], "message": "doc not open Notes" },
+            { "_tag": "AutomationError", "subject": "step", "reason": "noChangeSeen", "values": [], "message": "step no change seen" },
+            { "_tag": "AutomationError", "subject": "step", "reason": "undelivered", "values": ["accessibility"], "message": "step undelivered accessibility" },
+            { "_tag": "AutomationError", "subject": "win", "reason": "frontElsewhere", "values": ["Finder"], "message": "win front elsewhere Finder" },
+            { "_tag": "AutomationError", "subject": "app", "reason": "absent", "values": [], "message": "app absent" },
+            { "_tag": "AutomationError", "subject": "win", "reason": "noBackingStore", "values": [], "message": "win no backing store" },
+            { "_tag": "AutomationError", "subject": "capture", "reason": "cancelled", "values": [], "message": "capture cancelled" }
+        ],
+        "reported": [
+            { "_tag": "AutomationError", "subject": "access", "reason": "privacy", "values": ["access denied"], "message": "access privacy access denied" },
+            { "_tag": "AutomationError", "subject": "app", "reason": "outsideClaim", "values": [], "message": "app outside claim" },
+            { "_tag": "AutomationError", "subject": "ax", "reason": "unanswered", "values": [], "message": "ax unanswered" },
+            { "_tag": "AutomationError", "subject": "btn", "reason": "disabled", "values": [], "message": "btn disabled" },
+            { "_tag": "AutomationError", "subject": "field", "reason": "secureField", "values": [], "message": "field secure field" },
+            { "_tag": "AutomationError", "subject": "field", "reason": "readBack", "values": ["actual"], "message": "field read back actual" },
+            { "_tag": "AutomationError", "subject": "op", "reason": "refused", "values": [], "message": "op refused" },
+            { "_tag": "AutomationError", "subject": "key", "reason": "systemShortcut", "values": [], "message": "key system shortcut" },
+            { "_tag": "AutomationError", "subject": "key", "reason": "keyFocusElsewhere", "values": ["Finder"], "message": "key key focus elsewhere Finder" },
+            { "_tag": "AutomationError", "subject": "win", "reason": "covered", "values": ["Modal"], "message": "win covered Modal" },
+            { "_tag": "AutomationError", "subject": "win", "reason": "closedToCapture", "values": [], "message": "win closed to capture" },
+            { "_tag": "AutomationError", "subject": "attr", "reason": "invalidValue", "values": ["bad"], "message": "attr invalid value bad" },
+            { "_tag": "AutomationError", "subject": "event", "reason": "pastReplyDeadline", "values": ["5s"], "message": "event past reply deadline 5s" },
+            { "_tag": "AutomationError", "subject": "app", "reason": "frontListHeld", "values": ["3"], "message": "app front list held 3" },
+            { "_tag": "AutomationError", "subject": "pt", "reason": "outsideWindow", "values": [], "message": "pt outside window" },
+            { "_tag": "AutomationError", "subject": "rect", "reason": "spansDisplays", "values": [], "message": "rect spans displays" },
+            { "_tag": "AutomationError", "subject": "rect", "reason": "outsideDisplays", "values": [], "message": "rect outside displays" },
+            { "_tag": "AutomationError", "subject": "enc", "reason": "noEncoder", "values": ["mov"], "message": "enc no encoder mov" },
+            { "_tag": "AutomationError", "subject": "session", "reason": "notOnConsole", "values": [], "message": "session not on console" },
+            { "_tag": "AutomationError", "subject": "session", "reason": "screenLocked", "values": [], "message": "session screen locked" },
+            { "_tag": "AutomationError", "subject": "session", "reason": "displayAsleep", "values": [], "message": "session display asleep" },
+            { "_tag": "AutomationError", "subject": "ax", "reason": "accessibility", "values": ["kAXErrorFailure"], "message": "ax accessibility kAXErrorFailure" },
+            { "_tag": "AutomationError", "subject": "ws", "reason": "windowServer", "values": ["CGError(1000)"], "message": "ws window server CGError(1000)" },
+            { "_tag": "AutomationError", "subject": "ae", "reason": "event", "values": ["ae undeclared"], "message": "ae event ae undeclared" },
+            { "_tag": "AutomationError", "subject": "proc", "reason": "process", "values": ["proc cancelled"], "message": "proc process proc cancelled" },
+            { "_tag": "AutomationError", "subject": "act", "reason": "attempts", "values": ["first"], "message": "act attempts first" },
+            { "_tag": "AutomationError", "subject": "io", "reason": "system", "values": ["Operation not permitted"], "message": "io system Operation not permitted" },
+            { "_tag": "AutomationError", "subject": "ns", "reason": "foundation", "values": ["NSCocoaErrorDomain"], "message": "ns foundation NSCocoaErrorDomain" }
+        ],
+        "search": [
+            { "_tag": "SearchError", "reason": { "_tag": "Missing" }, "subject": "window", "query": "Prefs", "candidates": ["Document", "Inspector"], "message": "No window matching Prefs, candidates: Document and Inspector" },
+            { "_tag": "SearchError", "reason": { "_tag": "Ambiguous" }, "subject": "button", "query": "Save", "candidates": ["Save", "Save As"], "message": "Multiple button matching Save, nearest: Save and Save As" }
+        ],
+        "foreign": {
+            "name": "TestDomain",
+            "message": "top failure",
+            "recoverySuggestion": "retry after permission grant",
+            "cause": {
+                "name": "InnerDomain",
+                "message": "inner failure",
+                "cause": { "_tag": "AutomationError", "subject": "inner", "reason": "absent", "values": [], "message": "inner absent" }
+            }
+        }
+    },
+    "scalars": {
+        "appleEventDate": "2026-04-01T12:34:56.789Z",
+        "logLine": {
+            "file": "file:///tmp/app.log",
+            "text": "{\"timestamp\":\"2026-04-01T12:34:56.789Z\",\"msg\":\"ok\"}"
+        }
+    }
+}

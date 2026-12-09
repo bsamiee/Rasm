@@ -65,7 +65,9 @@ const raws = (a: Curve, b: Curve): readonly Raw[] =>
               })),
               Option.toArray,
           )
-        : Array.filterMap(bezierBezierIntersection(a.points, b.points), ({ p, kind, t1, t2, ri1, ri2 }) => Result.map(Schema.decodeResult(Kind)(kind), (tag) => ({ tag, hit: { point: Point.fromTuple(p), first: at(a, t1), second: at(b, t2) }, ri1, ri2 })));
+        : Array.filterMap(bezierBezierIntersection(a.points, b.points), ({ p, kind, t1, t2, ri1, ri2 }) => Result.map(decodeKind(kind), (tag) => ({ tag, hit: { point: Point.fromTuple(p), first: at(a, t1), second: at(b, t2) }, ri1, ri2 })));
+
+const decodeKind = Schema.decodeResult(Kind);
 
 const fold = (found: readonly Raw[], joined: Predicate.Predicate<Raw>): readonly Intersection[] => {
     const overlapping = found.some(({ tag }) => tag === 'Overlap');

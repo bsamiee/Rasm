@@ -34,7 +34,7 @@ const MODERN = [
     { named: 'classes and methods', code: 'class Swatch { constructor(name) { this.name = name; } get label() { return this.name; } }' },
     { named: 'for-of loops and block bindings', code: 'for (const item of items) { let seen = item; }' },
     { named: 'reserved words as member names', code: 'preferences.default.delete(style.class, style.new);' },
-    { named: 'a reserved member name after a comment holding a dot', code: 'var mode = preset./* from a.b */default;' },
+    { named: 'reserved member name after comment holding dot', code: 'var mode = preset./* from a.b */default;' },
     { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 };' },
     { named: 'reserved words ending a grouped operand', code: 'var mode = override || preset && preset.default;' },
     { named: 'exponents', code: 'var area = side ** 2;' },
@@ -99,9 +99,9 @@ describe(ExtendScript.lower, () => {
     );
 
     it.effect.each([
-        { named: 'an && right of ||', code: 'x = a || b && c;', grouped: 'x = a || (b && c);\n' },
-        { named: 'a ternary in the alternate of a ternary', code: 'x = a ? b : c ? d : e;', grouped: 'x = a ? b : (c ? d : e);\n' },
-        { named: 'a ternary in the consequent of a ternary', code: 'x = a ? b ? c : d : e;', grouped: 'x = a ? (b ? c : d) : e;\n' },
+        { named: '&& right of ||', code: 'x = a || b && c;', grouped: 'x = a || (b && c);\n' },
+        { named: 'ternary in alternate of ternary', code: 'x = a ? b : c ? d : e;', grouped: 'x = a ? b : (c ? d : e);\n' },
+        { named: 'ternary in consequent of ternary', code: 'x = a ? b ? c : d : e;', grouped: 'x = a ? (b ? c : d) : e;\n' },
     ])(
         'parenthesizes $named',
         Effect.fnUntraced(function* ({ code, grouped }) {
@@ -117,6 +117,7 @@ describe(ExtendScript.lower, () => {
             const { code } = yield* ExtendScript.lower(source, 'body.js');
             assert.deepStrictEqual(evaluated(code), evaluated(source));
         }),
+        { arbitrary: { seed: 2026 } },
     );
 
     it.effect(
@@ -134,7 +135,7 @@ describe(bundleScript, () => {
     it.effect(
         'builds the host script as a strict ES3 script whose writer answers JSON',
         Effect.fnUntraced(function* () {
-            const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
+            const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
             yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
             assert.strictEqual(runInNewContext(`${script}\nhost.ExtendScriptHost.reply(function () { return { ink: [1, "two"] }; });`), '{"_tag":"Value","value":{"ink":[1,"two"]}}');
         }),
@@ -231,10 +232,10 @@ it.effect(
         );
         const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip);
         const [attach, eject] = yield* Ref.get(requested);
-        assert.instanceOf(failed, Cause.UnknownError);
+        assert.instanceOf(failed, PlatformError.PlatformError);
         assert.deepStrictEqual(
-            [failed.message, attach?.startsWith('diskutil image attach --nobrowse --mountPoint '), eject === `diskutil eject ${attach?.split(' ')[5]}`],
-            ['Assets2/xplat/CommonOMV/javascript.xml hashes to sha256 e601f35a78e2601ef14a428f8185660da1890f5e7cdb5dccb08e0aa2c85f281f in place of fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', true, true],
+            [failed.reason._tag, failed.reason.description, attach?.startsWith('diskutil image attach --nobrowse --mountPoint '), eject === `diskutil eject ${attach?.split(' ')[5]}`],
+            ['InvalidData', 'Assets2/xplat/CommonOMV/javascript.xml hashes to sha256 e601f35a78e2601ef14a428f8185660da1890f5e7cdb5dccb08e0aa2c85f281f in place of fe1dbf4641b8caafe332915cdebf454e165c030d7529692629138a807596cab7', true, true],
         );
     }, Effect.provide(layer)),
 );

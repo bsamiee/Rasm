@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { FsTree } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -27,7 +27,7 @@ const LINKED = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('readDependencies', () => {
-    test('reports the members the manifest of a member names, as uv export lists them, and none a project.json alone declares', async ({ workspace }) => {
+    test('reports members manifest of member names, as uv export lists them, and none project.json only declares', async ({ workspace }) => {
         execFileSync(...workspace.write(LINKED).spawned('uv', ['lock', '--offline', '--quiet']));
         const graph = await workspace.graph(python);
         const tree = new FsTree(workspace.root, false);
@@ -81,7 +81,7 @@ describe('readCurrentVersionFromRegistry', () => {
 
 describe(afterAllProjectsVersioned, () => {
     test.for([
-        { case: 'a stale lock', version: '1.1.0', options: { dryRun: false }, changed: ['uv.lock'] },
+        { case: 'stale lock', version: '1.1.0', options: { dryRun: false }, changed: ['uv.lock'] },
         { case: 'skipLockFileUpdate', version: '1.1.0', options: { dryRun: false, rootVersionActionsOptions: { skipLockFileUpdate: true } }, changed: [] },
         { case: 'dryRun', version: '1.1.0', options: { dryRun: true }, changed: [] },
     ])('relocks every uv.lock without reading a project graph and reports changed locks, given $case', async ({ version, options, changed }, { workspace }) => {

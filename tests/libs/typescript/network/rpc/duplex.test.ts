@@ -2,7 +2,6 @@ import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
-import { Serialization } from '@rasm/rpc/serialization';
 import { Duplex } from '@rasm/rpc/transport/duplex';
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -39,8 +38,6 @@ describe(Duplex.connect, () => {
     it.live.each([
         { label: 'ndjson', serialization: RpcSerialization.layerNdjson },
         { label: 'ndJsonRpc', serialization: RpcSerialization.layerNdJsonRpc({ controlMessages: true }) },
-        { label: 'msgpack', serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()) },
-        { label: 'contentLength', serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.contentLength({ controlMessages: true })) },
         { label: 'schemaBinary', serialization: RpcSerialization.layerSchemaBinary() },
     ])(
         'supports simultaneous bidirectional RPC calls over $label',
@@ -94,7 +91,7 @@ describe(Duplex.listen, () => {
             const server = yield* make({ port: 0, host: '127.0.0.1' });
             assertTrue(server.address._tag !== 'UnixPathAddress', 'the duplex listener must bind to an IP address');
 
-            const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack())));
+            const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, RpcSerialization.layerNdjson));
             yield* Duplex.listen({
                 local: ServerRpcs,
                 remote: ClientRpcs,
@@ -105,7 +102,7 @@ describe(Duplex.listen, () => {
                     ),
             }).pipe(Effect.provide(serverEnv), Effect.provideService(SocketServer.SocketServer, server), Effect.forkScoped({ startImmediately: true }));
 
-            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack())));
+            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, RpcSerialization.layerNdjson));
             const peer = yield* Duplex.dial({ local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide(clientEnv));
             const [greeted, pushed] = yield* Effect.all([peer.client.greet({ name: 'duplex' }), Deferred.await(received)], { concurrency: 2 }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'TCP duplex round-trip timed out')) }));
             assert.deepStrictEqual([greeted, pushed], ['tcp:duplex', 'ack:welcome']);

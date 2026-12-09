@@ -1,6 +1,6 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import type { Engine } from '@rasm/database/dialects/engine';
+import type { Engine } from '@rasm/database/engine';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Effect, Schema, Struct } from 'effect';
@@ -22,10 +22,10 @@ const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String
 const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
 const expiring = Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
 const refusals: readonly { readonly label: string; readonly table: Catalog['tables'][number]; readonly finding: object }[] = [
-    { label: 'a column named as a rowid alias', table: reserved, finding: { table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } } },
-    { label: 'text search over a table whose key is no integer', table: lettered, finding: { table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } } },
-    { label: 'a tenant scope', table: ledgers, finding: { table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
-    { label: 'a case-insensitive index over text that may hold non-ASCII', table: handles, finding: { table: 'handles', columns: ['handle'], reason: { _tag: 'Unsupported', refusal: 'casefold' } } },
+    { label: 'column named as rowid alias', table: reserved, finding: { table: 'reserved', columns: ['rowid'], reason: { _tag: 'Unsupported', refusal: 'reserved' } } },
+    { label: 'text search over table whose key is no integer', table: lettered, finding: { table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } } },
+    { label: 'tenant scope', table: ledgers, finding: { table: 'ledgers', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
+    { label: 'case-insensitive index over text that may hold non-ASCII', table: handles, finding: { table: 'handles', columns: ['handle'], reason: { _tag: 'Unsupported', refusal: 'casefold' } } },
     { label: 'MergeTree options', table: expiring, finding: { table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } } },
 ];
 const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });

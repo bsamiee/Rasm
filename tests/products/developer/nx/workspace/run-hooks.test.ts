@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PostTasksExecutionContext, TaskResult } from '@nx/devkit';
 import plugin from '@rasm/nx-workspace';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,7 +56,7 @@ describe('run hooks', () => {
     it.for([
         { case: 'root clean -c cache succeeds', rows: [['repo:clean:cache', 'success', 0, false, '.']] as const, reset: true },
         { case: 'root clean without cache succeeds', rows: [['repo:clean', 'success', 0, false, '.']] as const, reset: false },
-        { case: 'a member clean -c cache succeeds', rows: [['lib:clean:cache', 'success', 0, false, 'libs/lib']] as const, reset: false },
+        { case: 'member clean -c cache succeeds', rows: [['lib:clean:cache', 'success', 0, false, 'libs/lib']] as const, reset: false },
         { case: 'root clean -c cache fails', rows: [['repo:clean:cache', 'failure', 1, false, '.']] as const, reset: false },
     ])('spawns nx reset ($reset) when $case', async ({ rows, reset }, { workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}' });

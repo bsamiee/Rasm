@@ -2,16 +2,9 @@ import { findPackageJSON } from 'node:module';
 import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { getServerAddress, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker/evaluate';
 import { paths } from '@rasm/nx/workspace/paths';
-import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
 import { Array, Effect, Glob, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ENV_PREFIX_RUNTIME = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,9 +34,11 @@ const plugin = Plugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) => {
+    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, targetName, targetGlob, isProject, input, relativize, resolveOutput, unregistered }) {
+        const [{ getServerAddress, quoteShellArg }, { evaluate }, { readTsconfigEmit }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/worker/evaluate')), Effect.promise(() => import('@rasm/nx/workspace/tsconfig'))], { concurrency: 'unbounded' });
+        const envPrefixRuntime = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
         const tsconfigCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
-        return (file) => {
+        return (file: string) => {
             const root = posix.dirname(file);
             return isProject(root)
                 ? Effect.gen(function* () {
@@ -65,7 +60,7 @@ const plugin = Plugin({
                           ...Option.fromUndefinedOr(resolved.env.directory)
                               .pipe(Option.flatMap(contained), Option.toArray)
                               .map((at) => ({ fileset: paths.fileset(at, '.env*'), includeIgnored: true })),
-                          ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${ENV_PREFIX_RUNTIME} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
+                          ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${envPrefixRuntime} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
                           { env: 'NODE_ENV' },
                       ];
                       const targets = resolved.buildable
@@ -125,7 +120,7 @@ const plugin = Plugin({
                   })
                 : unregistered(root);
         };
-    },
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { runCommands } from '@rasm/nx/executors/run';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 

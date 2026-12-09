@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
-import { run } from '@rasm/process/run';
+import { run } from '@rasm/process/child/run';
 import { Array, Cause, Duration, Effect, Fiber, Option, Predicate, Redacted, Ref, Sink, Stream, Tracer } from 'effect';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -38,9 +38,9 @@ describe(run, () => {
             const binarySpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle({ stdout: binary, stderr: encode('note'), exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }) })));
             const textResult = yield* run(['curl', '-H', Redacted.make('secret-token'), 'two words']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, textSpawner));
             const bytesResult = yield* run(['render', '-']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, binarySpawner));
-            assert.deepStrictEqual(textResult, { command: "curl -H <redacted> 'two words'", stdout: 'hello', bytes: encode('hello'), stderr: 'warn' });
+            assert.deepStrictEqual(textResult, { subject: "curl -H <redacted> 'two words'", stdout: 'hello', bytes: encode('hello'), stderr: 'warn' });
             assert.isFalse('code' in textResult);
-            assert.strictEqual(bytesResult.command, 'render -');
+            assert.strictEqual(bytesResult.subject, 'render -');
             assert.deepStrictEqual(bytesResult.bytes, binary);
             assert.strictEqual(bytesResult.stderr, 'note');
             assert.isFalse('code' in bytesResult);
@@ -55,10 +55,10 @@ describe(run, () => {
             const exited = yield* Effect.flip(run(['tool', '--token', Redacted.make('top-secret')]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, exitedSpawner)));
             const signaled = yield* Effect.flip(run(['worker']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, signaledSpawner)));
             assertTrue(exited._tag === 'ExitError');
-            assert.deepStrictEqual({ command: exited.command, reason: exited.reason, stdout: exited.stdout, stderr: exited.stderr }, { command: 'tool --token <redacted>', reason: { _tag: 'Exited', code: 3 }, stdout: 'partial', stderr: 'boom' });
+            assert.deepStrictEqual({ subject: exited.subject, reason: exited.reason, stdout: exited.stdout, stderr: exited.stderr }, { subject: 'tool --token <redacted>', reason: { _tag: 'Exited', code: 3 }, stdout: 'partial', stderr: 'boom' });
             assert.notInclude(exited.message, 'top-secret');
             assertTrue(signaled._tag === 'ExitError');
-            assert.deepStrictEqual({ command: signaled.command, reason: signaled.reason, stdout: signaled.stdout, stderr: signaled.stderr }, { command: 'worker', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stdout: 'before kill', stderr: 'killed' });
+            assert.deepStrictEqual({ subject: signaled.subject, reason: signaled.reason, stdout: signaled.stdout, stderr: signaled.stderr }, { subject: 'worker', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stdout: 'before kill', stderr: 'killed' });
         }),
     );
 
@@ -75,8 +75,8 @@ describe(run, () => {
             yield* run(['custom-unbounded'], { stdin: 'pipe', detached: true, extendEnv: false }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
             yield* run(['custom-bounded'], { within: Duration.seconds(2), forceKillAfter: Duration.seconds(5) }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
             yield* run(fdPipe).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-            assert.strictEqual(unbounded.command, 'producer | consumer');
-            assert.strictEqual(bounded.command, 'work');
+            assert.strictEqual(unbounded.subject, 'producer | consumer');
+            assert.strictEqual(bounded.subject, 'work');
 
             const [first, second, third, fourth, fifth] = yield* Ref.get(captured);
             assertDefined(first);

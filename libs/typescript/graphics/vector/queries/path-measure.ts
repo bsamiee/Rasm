@@ -44,8 +44,8 @@ class ContourMeasure {
             return [to, { points, segment, start: from, end: to }];
         });
         const boxes = Array.map(spans, ({ points }) => {
-            const [low = Point.zero, high = low] = getBoundingBox(points).map(Point.fromTuple);
-            return Box.fromBounds({ minX: low.x, minY: low.y, maxX: high.x, maxY: high.y });
+            const [[minX = 0, minY = 0] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(points);
+            return Box.fromBounds({ minX, minY, maxX, maxY });
         });
         this.index = index;
         this.closed = closed;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
-import type { Workspace } from '@rasm/testing/workspace';
+import type { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';

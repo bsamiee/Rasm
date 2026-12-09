@@ -2,11 +2,12 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { it } from '@rasm/testing/nx';
-import type { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,13 +38,13 @@ it.beforeEach(({ workspace }) => {
 
 describe('what test hashes', () => {
     it.for([
-        { case: 'a test file in a testDir outside the project', edit: { 'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
-        { case: 'the global setup script outside the project', edit: { 'tools/pw/setup.js': 'module.exports = async () => {\n    await Promise.resolve();\n};\n' }, changes: true },
-        { case: 'a workspace file the config requires from outside the project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
-        { case: 'the source of a workspace package the config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
-        { case: 'a file of that workspace package the config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
-        { case: 'a docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
-    ])('hashes again after an edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
+        { case: 'test file in testDir outside project', edit: { 'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
+        { case: 'global setup script outside project', edit: { 'tools/pw/setup.js': 'module.exports = async () => {\n    await Promise.resolve();\n};\n' }, changes: true },
+        { case: 'workspace file config requires from outside project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
+        { case: 'source of workspace package config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
+        { case: 'file of workspace package config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
+        { case: 'docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
+    ])('hashes again after edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
         const before = await hashed(workspace, await workspace.graph(plugin));
 
         const after = await hashed(workspace, await workspace.write(edit).graph(plugin));

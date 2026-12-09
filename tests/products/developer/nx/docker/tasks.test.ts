@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
-import { clean } from '@rasm/nx/executors/clean';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { clean } from '@rasm/nx/executors/clean/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Function, Option, Record, String } from 'effect';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -84,7 +85,7 @@ describe('engine project', () => {
         expect({ success, steps: readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n') }).toStrictEqual({ success: true, steps });
     });
 
-    it('forwards the arguments a run states to colima start alone, on a stopped VM', async ({ workspace }) => {
+    it('forwards run arguments to colima start only, on stopped VM', async ({ workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
         Workspace.prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi`, docker: 'true' });
@@ -99,7 +100,7 @@ describe('engine project', () => {
     });
 
     it.for([
-        { case: 'the default configuration', configuration: undefined, leased: true, steps: ['colima status', 'colima start', 'colima ssh', 'docker version', 'docker image', 'docker builder', 'docker ps', 'docker ps', 'docker network', 'colima stop'] },
+        { case: 'default configuration', configuration: undefined, leased: true, steps: ['colima status', 'colima start', 'colima ssh', 'docker version', 'docker image', 'docker builder', 'docker ps', 'docker ps', 'docker network', 'colima stop'] },
         { case: 'configuration cache', configuration: 'cache', leased: false, steps: ['colima delete', 'colima prune'] },
     ])('runs $steps for clean under $case on a stopped VM', async ({ configuration, leased, steps }, { workspace }) => {
         const recorded = join(workspace.root, 'commands');
@@ -167,7 +168,7 @@ describe('engine clients', () => {
 describe('engine edges', () => {
     it.for([
         { engine: 'Colima', at: (root: string) => join(root, '.cache/colima'), edges: 'continuousDependencies' as const, edge: { id: 'docker:serve', waitFor: 'ready', inputs: false } },
-        { engine: 'the service manager', at: () => undefined, edges: 'dependencies' as const, edge: { id: 'docker:serve' } },
+        { engine: 'service manager', at: () => undefined, edges: 'dependencies' as const, edge: { id: 'docker:serve' } },
     ])('serves the engine $engine holds before the test and install targets of each tagged package with no warning, adding no target', async ({ at, edges, edge }, { workspace }) => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write({

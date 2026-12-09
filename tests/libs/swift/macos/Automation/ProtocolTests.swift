@@ -1,0 +1,570 @@
+import AppKit
+import ApplicationServices
+import AsyncAlgorithms
+import CasePathsCore
+import CoreGraphics
+import CustomDump
+import Encoding
+import Foundation
+import Host
+import Processes
+import System
+import Testing
+import UniformTypeIdentifiers
+
+@testable import AppleEvents
+@testable import Applications
+@testable import Automation
+@testable import AutomationServer
+@testable import Diagnostics
+@testable import RPC
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+private struct ChainedFailure: CustomNSError, LocalizedError {
+    static let errorDomain = "ProtocolTests.Chained"
+    let label: String
+    let underlying: (any Error)?
+
+    var errorCode: Int { 1 }
+    var errorDescription: String? { label }
+    var errorUserInfo: [String: Any] { underlying.map { cause in [NSUnderlyingErrorKey: cause] } ?? [:] }
+}
+
+private struct MultipleUnderlyingFailure: CustomNSError {
+    static let errorDomain = "ProtocolTests.MultipleUnderlying"
+    let errorCode = 1
+    let errors: [any Error]
+
+    var errorUserInfo: [String: Any] { [NSMultipleUnderlyingErrorsKey: errors] }
+}
+
+private struct NonFiniteSample: Encodable {
+    let nanDouble: Double
+    let posInf: Double
+    let negInf: Double
+    let nanFloat: Float
+    let zero: Double
+}
+
+private struct WireFixture {
+    let root: [String: JSONValue]
+
+    static func load() throws -> Self {
+        let url = URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "typescript/macos/automation/protocol.json")
+        let data = try Data(contentsOf: url)
+        guard case .object(let root) = try JSONDecoder().decode(JSONValue.self, from: data) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return Self(root: root)
+    }
+
+    func array(_ path: String...) throws -> [JSONValue] {
+        var current: JSONValue = .object(root)
+        for segment in path {
+            guard case .object(let map) = current, let next = map[segment] else {
+                throw CocoaError(.keyValueValidation)
+            }
+            current = next
+        }
+        guard case .array(let items) = current else {
+            throw CocoaError(.keyValueValidation)
+        }
+        return items
+    }
+
+    func scalar(_ key: String) throws -> JSONValue {
+        guard case .object(let scalars)? = root["scalars"], let value = scalars[key] else {
+            throw CocoaError(.keyValueValidation)
+        }
+        return value
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func written(_ value: some Encodable) throws -> String? {
+    let encoder = JSONLines.encoder(sortedKeys: true)
+    return String(data: try encoder.encode(value), encoding: .utf8)
+}
+
+private func read<Value: Decodable>(_: Value.Type, _ text: String) throws -> Value {
+    try JSONDecoder().decode(Value.self, from: Data(text.utf8))
+}
+
+private func assertDecodedRequest(_ method: String, _ request: AutomationRequest) {
+    switch (method, request) {
+        case ("subscribe", .subscribe): break
+        case ("installations", .installations(name: "Finder")): break
+        case ("installation", .installation): break
+        case ("pasteboard", .pasteboard(content: true)): break
+        case ("watch", .watch(_, mode: .active)): break
+        case ("release", .release): break
+        case ("interface", .interface(_, scope: .rows(ref: 3, from: 0, count: 25), known: .some)): break
+        case ("intern", .intern(_, locators: let locators)): expectNoDifference(locators.count, 2)
+        case ("installationsOpening", .installationsOpening): break
+        case ("launch", .launch(_, documents: let documents, _, _, new: true, _)): expectNoDifference(documents.count, 1)
+        case ("act", .act(_, steps: let steps, record: .some)): expectNoDifference(steps.count, 4)
+        case ("activate", .activate): break
+        case ("quit", .quit(_, mode: .discarding)): break
+        case ("dictionary", .dictionary): break
+        case ("execute", .execute(_, arguments: let arguments)): expectNoDifference(arguments["flag"] != nil, true)
+        case ("capture", .capture(_, _, longestSide: .some, mode: .still)): break
+        case ("capture", .capture(_, _, longestSide: nil, mode: .recording)): break
+        case ("screen", .screen(longestSide: .some)): break
+        case ("scale", .scale(image: let bytes, longestSide: let side)):
+            expectNoDifference(bytes, Data([1, 2, 3, 4]))
+            expectNoDifference(side.rawValue, 512)
+        case ("diagnostics", .diagnostics(application: .some, folders: let folders, since: .some, limit: 25, find: "timeout")):
+            expectNoDifference(folders.count, 1)
+        default: Issue.record("Unexpected decoded request \(method) -> \(request)")
+    }
+}
+
+private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: DiagnosticReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
+    let lifecycle: [InstanceEvent.Change] = [
+        .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: sampleURL),
+        .opened(container: 1, kind: .dialog, title: "Save", text: ["Save?"], buttons: [.init(ref: 2, label: "Save")]),
+        .closed(container: 1, kind: .dialog, title: "Save", front: "win:0"),
+        .prompting(
+            container: 1,
+            kind: .prompt,
+            title: "Unlock",
+            text: ["Password"],
+            answers: [.init(ref: 2, label: "OK")],
+            default: 2,
+            cancel: 3,
+            close: 4,
+            secure: .init(ref: 5, label: "Password"),
+            activation: .foreground,
+        ),
+        .consenting(granted: true),
+    ]
+    let controls: [InstanceEvent.Change] = [
+        .focused(control: 2, kind: .text),
+        .value(control: 2, kind: .text, value: .text(value: "hello")),
+        .selection(control: 3, kind: .choice, evidence: .marked),
+        .title(control: 4),
+        .expanded(control: 5),
+        .moved(container: 1, kind: .window, frame: CGRect(x: 0, y: 0, width: 200, height: 100)),
+        .window(change: .moved, window: window),
+        .frontmost(active: true),
+        .hidden(hidden: true),
+        .status(status: .responding),
+    ]
+    let feedback: [InstanceEvent.Change] = [
+        .announced(text: "Saved", priority: .low),
+        .announced(text: "Saved", priority: .medium),
+        .announced(text: "Saved", priority: .high),
+        .reported(report: report),
+        .sampled(report: sampleURL),
+        .exited(termination: termination),
+    ]
+    return lifecycle + controls + feedback
+}
+
+private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError.Reason] {
+    let core: [AutomationError.Reason] = [
+        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun,
+        .notOpen(nearest: ["Notes"]), .disabled, .secureField, .readBack(.text("actual")),
+        .noChangeSeen, .refused, .undelivered(routes: [.system: .refused]), .systemShortcut,
+    ]
+    let interaction: [AutomationError.Reason] = [
+        .frontElsewhere("Finder"), .keyFocusElsewhere("Finder"), .covered(by: "Modal"),
+        .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)),
+        .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore,
+    ]
+    let display: [AutomationError.Reason] = [
+        .spansDisplays, .outsideDisplays, .noEncoder(extensions: ["mov"]), .notOnConsole,
+        .screenLocked, .displayAsleep, .accessibility(.failure),
+        .windowServer(CGError(rawValue: 1000) ?? .failure),
+    ]
+    let nested: [AutomationError.Reason] = [
+        .event(AppleEventFailure(subject: "ae", reason: .undeclared)),
+        .process(ProcessFailure(subject: "proc", reason: .cancelled)),
+        .attempts([AutomationError(subject: "first", reason: .absent)]),
+        .system(.permissionDenied),
+        .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)),
+        .cancelled, .unmatched(searchMissing),
+    ]
+    return core + interaction + display + nested
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+@Suite
+struct ProtocolTests {
+    // --- [WIRE]
+
+    @Test
+    func writesEachAccessibilityValueWithItsTypeAsTag() throws {
+        let values: [AttributeValue] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]
+        expectNoDifference(
+            try written(values),
+            #"[{"_tag":"bool","value":false},{"_tag":"range","length":5,"location":2},{"_tag":"list","values":[{"_tag":"element","id":9},{"_tag":"text","value":"Untitled"}]},{"_tag":"refused","error":-25204}]"#,
+        )
+    }
+
+    @Test
+    func readsEachValueTypeScriptWritesAsJSONType() throws {
+        expectNoDifference(try read([AttributeValue.Scalar].self, #"[true,1,1.5,"1.5"]"#), [.bool(true), .number(1), .number(1.5), .text("1.5")])
+    }
+
+    @Test(arguments: ["null", "[true]", #"{"value":true}"#])
+    func refusesValueThatIsNotBooleanNumberOrString(text: String) {
+        #expect(throws: DecodingError.self) { try read(AttributeValue.Scalar.self, text) }
+    }
+
+    @Test
+    func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
+        expectNoDifference(try written([InputRoute.window(number: 41), .system]), #"[{"_tag":"window","number":41},{"_tag":"system"}]"#)
+        expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
+        expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
+    }
+
+    @Test
+    func writesEachInstanceChangeWithLabelsBesideTag() throws {
+        let changes: [InstanceEvent.Change] = [
+            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping)), .status(status: .launching),
+            .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
+            .announced(text: "Exported", priority: .high),
+        ]
+        expectNoDifference(
+            try written(changes),
+            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#,
+        )
+    }
+
+    @Test
+    func writesWindowChangeByCaseName() throws {
+        let listed = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":43,"kCGWindowLayer":0,"kCGWindowBounds":{"X":10,"Y":30,"Width":800,"Height":600},"kCGWindowIsOnscreen":true}"#
+        let host: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(listed.utf8)) as? [String: Any])
+        let row: InstanceState.Window = try #require(InstanceState.Window(row: host))
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))) as? [String: Any]
+        expectNoDifference(encoded?["change"] as? String, "moved")
+    }
+
+    @Test
+    func readsEachScopeTypeScriptWritesByTag() throws {
+        let scopes: [InterfaceTree.ReadScope] = try read(
+            [InterfaceTree.ReadScope].self,
+            #"[{"_tag":"application"},{"_tag":"container","ref":4},{"_tag":"menu","ref":6},{"_tag":"rows","ref":8,"from":20,"count":10},{"_tag":"text","ref":5},{"_tag":"menus"}]"#,
+        )
+        expectNoDifference(
+            scopes.map(String.init(describing:)),
+            ["application", "container(ref: 4)", "menu(ref: 6)", "rows(ref: 8, from: 20, count: 10)", "text(ref: 5)", "menus"],
+        )
+    }
+
+    @Test
+    func readsEachCaptureSourceTypeScriptWritesByTag() throws {
+        expectNoDifference(
+            try read([Capture.Source].self, #"[{"_tag":"windows","numbers":[12,13]},{"_tag":"element","ref":5},{"_tag":"region","frame":[[10,20],[300,200]]}]"#),
+            [.windows(numbers: [12, 13]), .element(ref: 5), .region(frame: CGRect(x: 10, y: 20, width: 300, height: 200))],
+        )
+    }
+
+    @Test
+    func writesEachStoredLocatorBackAsInterfaceMapText() throws {
+        let stored: [String] = [
+            #"[{"key":{"identifier":{"value":"toolbar"}},"role":"AXWindow"},{"key":{"document":{"type":"public.plain-text"}},"role":"AXTextArea"}]"#,
+            #"[{"key":{"label":{"value":"saveas"}},"role":"AXMenuItem"},{"key":{"sole":{}},"role":"AXMenu"},{"key":{"members":{}},"role":"AXRadioButton"}]"#,
+            #"[{"key":{"offset":{"by":2}},"role":"AXButton"},{"key":{"offset":{"by":1,"from":{"key":{"sole":{}},"role":"AXGroup"}}},"role":"AXRow"}]"#,
+        ]
+        let locators: [Locator] = try read([Locator].self, String(decoding: try JSONEncoder().encode(stored), as: UTF8.self))
+        expectNoDifference(try read([String].self, written(locators) ?? ""), stored)
+    }
+
+    @Test
+    func keysEachSiblingByFirstUniqueKey() {
+        let steps: [Locator.Step] = Locator.Step.distinguish([
+            (role: .button, keys: [.identifier(value: "save"), .label(value: "save"), .sole]), (role: .button, keys: [.label(value: "save"), .sole]), (role: .button, keys: [.sole]),
+        ])
+        expectNoDifference(steps.map(\.key), [.identifier(value: "save"), .label(value: "save"), .sole])
+    }
+
+    @Test
+    func printsTwoDocumentsOfOneTypeWhileTheirStepsStayApart() throws {
+        let urls: [URL] = ["A", "B"].map { name in URL(filePath: "/Users/Shared").appending(component: name).appendingPathExtension(for: .plainText) }
+        let locators: [Locator] = Locator.Step.distinguish(urls.map { url in (role: NSAccessibility.Role.window, keys: [.document(at: url), .sole]) }).map { step in Locator(steps: [step]) }
+        #expect(locators[0] != locators[1])
+        expectNoDifference(try locators.map { locator in try locator.text() }, Array(repeating: #"[{"key":{"document":{"type":"public.plain-text"}},"role":"AXWindow"}]"#, count: 2))
+    }
+
+    @Test(arguments: [#"{"_tag":"window","ref":4}"#, #"{"container":{"ref":4}}"#])
+    func refusesScopeWithNoTagNamingCase(text: String) {
+        #expect(throws: DecodingError.self) { try read(InterfaceTree.ReadScope.self, text) }
+    }
+
+    @Test
+    func decodesActionStepPressWithObjectTextRangeAndCaptureModeDefaults() throws {
+        let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#)
+        guard case .replace(ref: 4, range: .characters(2..<7), text: "hi") = step.action else {
+            Issue.record("Unexpected action \(step.action)")
+            return
+        }
+        let still = try read(Capture.Mode.self, #"{"_tag":"still","annotations":[]}"#)
+        guard case .still(let annotations, text: false) = still else {
+            Issue.record("Unexpected capture mode \(still)")
+            return
+        }
+        #expect(annotations.isEmpty)
+        let recording = try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
+        guard case .recording(let limit, let duration, nil) = recording else {
+            Issue.record("Unexpected capture mode \(recording)")
+            return
+        }
+        expectNoDifference(limit.rawValue, 4)
+        expectNoDifference(duration, .milliseconds(1500))
+    }
+
+    @Test
+    func formatsUndeliveredRouteFailuresWithoutInvalidUnderlyingErrors() throws {
+        let error = AutomationError(subject: "click", reason: .undelivered(routes: [.window: .covered(by: "Dock"), .system: .frontElsewhere("Finder")]))
+        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AnyHashable], nil)
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: error)))
+        expectNoDifference(
+            encoded,
+            .object([
+                "_tag": .string("AutomationError"),
+                "subject": .string("click"),
+                "reason": .string("undelivered"),
+                "values": .array([.string("system front elsewhere Finder, window covered Dock")]),
+                "message": .string("click undelivered system front elsewhere Finder, window covered Dock"),
+            ]),
+        )
+    }
+
+    // --- [PROTOCOL]
+
+    @Test
+    func decodesAllNineteenRpcRequestsIncludingSubscribeOmittedAndNullParams() throws {
+        let fixture = try WireFixture.load()
+        let rawRequests = try fixture.array("requests")
+        var decodedMethods: [String] = []
+        let encoder = JSONLines.encoder(sortedKeys: true)
+        let decoder = JSONDecoder()
+
+        for raw in rawRequests {
+            let line = try encoder.encode(raw)
+            let incoming = try JSONLines.decode(Incoming<AutomationRequest>.self, from: line, using: decoder)
+            guard case .call(_, let method, _, .success(let request)) = incoming else {
+                Issue.record("Expected valid Incoming.call for \(raw)")
+                return
+            }
+            decodedMethods.append(method)
+            assertDecodedRequest(method, request)
+        }
+        let uniqueMethodCount: Int = Set(decodedMethods).count
+        let subscribeCount: Int = decodedMethods.count(where: { method in method == "subscribe" })
+        expectNoDifference(uniqueMethodCount, 19)
+        expectNoDifference(subscribeCount, 2)
+    }
+
+    @Test
+    func emitsMultiElementChunkArrayThroughRPCServer() async throws {
+        let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
+        let (written, writer) = AsyncStream<JSONValue>.makeStream()
+        let serving: Task<Void, any Error> = Task {
+            defer { writer.finish() }
+            try await RPCServer.serve(
+                reading: lines,
+                writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
+                onDrop: { failure in Issue.record(failure) },
+                { (_: AutomationRequest) async throws -> RPCServer.Response in
+                    let chunkItems: [any Encodable & Sendable] = [LoginSession.current(), LoginSession.current()]
+                    return .chunks([chunkItems].async)
+                },
+            )
+        }
+        let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "method": .string("subscribe")])
+        input.yield(try JSONLines.encode(call, using: JSONEncoder()))
+        var output = written.makeAsyncIterator()
+        let chunkFrame = try #require(await output.next(isolation: nil))
+        input.finish()
+        guard case .object(let fields) = chunkFrame else {
+            Issue.record("Expected JSON object frame")
+            return
+        }
+        expectNoDifference(fields["chunk"], .bool(true))
+        expectNoDifference(fields["id"], .string("sub-1"))
+        guard case .array(let elements)? = fields["result"] else {
+            Issue.record("Expected array result on chunk frame")
+            return
+        }
+        let elementCount: Int = elements.count
+        expectNoDifference(elementCount, 2)
+        try await serving.value
+    }
+
+    @Test
+    func encodesAllInstanceEventChangesIncludingPriorities() throws {
+        let process = try ProcessInstance(of: ProcessInfo.processInfo.processIdentifier)
+        let date = Date(timeIntervalSince1970: 1_775_046_896.789)
+        let sampleURL = URL(filePath: "/tmp/sample.txt")
+        let windowPayload = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":43,"kCGWindowLayer":0,"kCGWindowBounds":{"X":0,"Y":0,"Width":100,"Height":100},"kCGWindowIsOnscreen":true}"#
+        let windowHost = try #require(try JSONSerialization.jsonObject(with: Data(windowPayload.utf8)) as? [String: Any])
+        let window = try #require(InstanceState.Window(row: windowHost))
+        let report = DiagnosticReport(
+            url: sampleURL,
+            kind: .spin,
+            date: date,
+            pid: process.pid,
+            launched: nil,
+            name: nil,
+            executable: nil,
+            coalition: nil,
+            bundleIdentifier: nil,
+            event: nil,
+            exception: nil,
+            termination: nil,
+            applicationSpecificInformation: nil,
+            virtualMemoryRegionInfo: nil,
+            faultingThread: nil,
+        )
+        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
+        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
+        let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
+        expectNoDifference(pushedCount, 16)
+        let encoder = JSONLines.encoder(sortedKeys: true)
+        let decoder = JSONDecoder()
+        let encoded: [JSONValue] = try changes.map { change in
+            try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change)))
+        }
+        let encodedCount: Int = encoded.count
+        expectNoDifference(encodedCount, 21)
+        let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
+            guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
+            return change["priority"]
+        }
+        expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
+    }
+
+    @Test
+    func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {
+        let fixture = try WireFixture.load()
+        let encoder = JSONLines.encoder(sortedKeys: true)
+        let decoder = JSONDecoder()
+        let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
+        let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
+        let reasons: [AutomationError.Reason] = buildAutomationReasons(searchMissing: searchMissing)
+        let reasonCount: Int = reasons.count
+        expectNoDifference(reasonCount, 37)
+
+        let encodedErrors: [JSONValue] = try reasons.map { reason in
+            try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: AutomationError(subject: "s", reason: reason))))
+        }
+        for (reason, encoded) in zip(reasons, encodedErrors) {
+            guard case .object(let fields) = encoded else {
+                Issue.record("Expected encoded object")
+                return
+            }
+            if case .unmatched = reason {
+                expectNoDifference(fields["_tag"], .string("SearchError"))
+            } else {
+                expectNoDifference(fields["_tag"], .string("AutomationError"))
+            }
+        }
+        let actionableCount: Int = try fixture.array("errors", "actionable").count
+        let reportedCount: Int = try fixture.array("errors", "reported").count
+        expectNoDifference(actionableCount + reportedCount + 1, 38)
+
+        let bareSearch = try decoder.decode(JSONValue.self, from: encoder.encode(searchAmbiguous))
+        expectNoDifference(bareSearch, try fixture.array("errors", "search")[1])
+
+        let appFailures: [ApplicationsFailure] = [
+            ApplicationsFailure(subject: "a", reason: .absent),
+            ApplicationsFailure(subject: "b", reason: .alreadyRunning),
+            ApplicationsFailure(subject: "c", reason: .notRunning),
+            ApplicationsFailure(subject: "d", reason: .outsideScope),
+            ApplicationsFailure(subject: "e", reason: .refused),
+            ApplicationsFailure(subject: "f", reason: .unmatched(searchMissing)),
+            ApplicationsFailure(subject: "g", reason: .system(.noSuchFileOrDirectory)),
+            ApplicationsFailure(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1))),
+        ]
+        for failure in appFailures {
+            let encoded = try decoder.decode(JSONValue.self, from: encoder.encode(failure))
+            guard case .object(let fields) = encoded else {
+                Issue.record("Expected object for ApplicationsFailure")
+                return
+            }
+            expectNoDifference(fields["_tag"], .string("ApplicationsFailure"))
+        }
+        let fixtureUnreadable = try fixture.array("responses", "installations", "unreadable")
+        expectNoDifference(fixtureUnreadable.count, 10)
+    }
+
+    @Test
+    func capsCauseChainAtDepthTwoTruncatesAtSixtyFourAndPreservesScalars() throws {
+        let fixture = try WireFixture.load()
+        let encoder = JSONLines.encoder(sortedKeys: true)
+        let decoder = JSONDecoder()
+
+        let deep = ChainedFailure(label: "d0", underlying: ChainedFailure(label: "d1", underlying: ChainedFailure(label: "d2", underlying: ChainedFailure(label: "d3", underlying: nil))))
+        let decodedChain = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: deep)))
+        guard case .object(let d0) = decodedChain, case .object(let d1)? = d0["cause"], case .object(let d2)? = d1["cause"] else {
+            Issue.record("Expected depth-2 cause chain")
+            return
+        }
+        let hasDepthThreeCause: Bool = d2["cause"] != nil
+        expectNoDifference(hasDepthThreeCause, false)
+
+        let multiple = MultipleUnderlyingFailure(errors: [
+            AutomationError(subject: "first", reason: .absent),
+            AutomationError(subject: "second", reason: .refused),
+        ])
+        let encodedMultiple = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: multiple)))
+        guard case .object(let multFields) = encodedMultiple, case .object(let firstChild)? = multFields["cause"] else {
+            Issue.record("Expected first underlying child")
+            return
+        }
+        expectNoDifference(firstChild["subject"], .string("first"))
+
+        let children: [AutomationError] = (0..<65).map { index in AutomationError(subject: "item \(index)", reason: .refused) }
+        let groupedError = NSError(domain: "ProtocolTests", code: 2, userInfo: [NSMultipleUnderlyingErrorsKey: children])
+        let causeJSON = try decoder.decode(JSONValue.self, from: encoder.encode(Cause(error: groupedError)))
+        guard case .object(let causeFields) = causeJSON, case .array(let reasons)? = causeFields["data"] else {
+            Issue.record("Expected Cause envelope")
+            return
+        }
+        expectNoDifference(causeFields["_tag"], .string("Cause"))
+        expectNoDifference(causeFields["causesTruncated"], .bool(true))
+        expectNoDifference(reasons.count, 64)
+
+        let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
+        expectNoDifference(resultOk, .integer(7))
+        let resultErr = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(AutomationError(subject: "s", reason: .absent)))))
+        guard case .object(let errBox) = resultErr else {
+            Issue.record("Expected $error envelope")
+            return
+        }
+        let isSingleErrorBox: Bool = errBox.keys.count == 1 && errBox["$error"] != nil
+        expectNoDifference(isSingleErrorBox, true)
+
+        guard case .string(let rawDate) = try fixture.scalar("appleEventDate") else {
+            Issue.record("Expected appleEventDate string")
+            return
+        }
+        let parsedDate = try Date(iso8601: rawDate)
+        let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(parsedDate)))
+        let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(rawDate)])
+        expectNoDifference(encodedAE, expectedAE)
+
+        guard case .object(let logScalar) = try fixture.scalar("logLine"), case .string(let logFile)? = logScalar["file"], case .string(let logText)? = logScalar["text"] else {
+            Issue.record("Expected logLine fixture")
+            return
+        }
+        let logLine = LogLine(file: URL(string: logFile) ?? URL(filePath: "/tmp/app.log"), bytes: Data(logText.utf8))
+        expectNoDifference(logLine.timestamp, parsedDate)
+
+        let nonFinite = NonFiniteSample(nanDouble: .nan, posInf: .infinity, negInf: -.infinity, nanFloat: .nan, zero: 0.0)
+        let sanitized = try decoder.decode(JSONValue.self, from: encoder.encode(FiniteFloatEncoder(nonFinite)))
+        let expectedSanitized: JSONValue = .object(["nanDouble": .integer(0), "nanFloat": .integer(0), "negInf": .integer(0), "posInf": .integer(0), "zero": .integer(0)])
+        expectNoDifference(sanitized, expectedSanitized)
+    }
+}

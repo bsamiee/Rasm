@@ -1,20 +1,24 @@
 import fs from 'node:fs';
 import chrome from '@rasm/nx-chrome';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
 import { describe, expect, vi } from 'vitest';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-chrome discovery', () => {
     it.for([
-        { case: 'a web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
-        { case: 'a Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
-        { case: 'an Adobe UXP manifest', file: 'panel/manifest.json', text: '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }' },
+        { case: 'web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
+        { case: 'Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
+        { case: 'Adobe UXP manifest', file: 'panel/manifest.json', text: '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }' },
     ])('infers no project from $case', async ({ file, text }, { workspace }) => {
         const graph = await workspace.write({ [file]: text }).graph(chrome);
 
@@ -68,7 +72,7 @@ describe('@rasm/nx-chrome discovery', () => {
     it('refuses a malformed manifest.json or a store.json with excess properties', async ({ workspace }) => {
         const brokenManifest = workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3' }).graph(chrome);
 
-        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json undecodable/u));
+        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json: undecodable/u));
 
         const badStore = workspace
             .write({
@@ -77,7 +81,7 @@ describe('@rasm/nx-chrome discovery', () => {
             })
             .graph(chrome);
 
-        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json undecodable/u));
+        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json: undecodable/u));
     });
 
     it('supports custom target names, credential, and publisher options', async ({ workspace }) => {

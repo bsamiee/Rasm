@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { runSwift } from '@rasm/nx-swift/executors/run';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { run } from '@rasm/nx-swift/executors/run/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,7 +22,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
     test('writes each declared output of build where swift build puts the product, omitting any no-op check target on a pure Swift package', async ({ graph, fileWorkspace }) => {
         const before = fileWorkspace.files('tmp', 'packages/signer/.build');
 
-        const { success } = await fileWorkspace.execute(runSwift, { graph, project: 'Signer', target: 'build' });
+        const { success } = await fileWorkspace.execute(run, { graph, project: 'Signer', target: 'build' });
 
         const declared = Workspace.outputs({ graph, project: 'Signer', target: 'build' });
 
@@ -38,7 +39,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
         vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
         vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
 
-        const { success } = await fileWorkspace.execute(runSwift, { graph, project: 'Fixture-Package', target: 'test' });
+        const { success } = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
 
         expect(success).toBe(true);
     });

@@ -119,7 +119,7 @@ mount(on, {
 - Failed rows log `message="component render failed"` with `component` and `request` annotations and draw `next()`; rows past their budget are skipped, and a row whose dispatch the engine supersedes is interrupted
 
 [ELEMENTS]:
-- `Element<R>` from `@rasm/claude-harness/host/element` is one case per engine element, discriminated by `_tag`, with each surface's props and `children` as one child or a list
+- `Element<R>` from `@rasm/claude-harness/session/element` is one case per engine element, discriminated by `_tag`, with each surface's props and `children` as one child or a list
 - Handlers (`onPress`, `onSubmit`, `onInput`, `onSelect`, `onLinkPress`) are Effects over `R` failing with any `Error` or tagged error: `Element<Ui>`
 - Handlers run inside the engine's press, input, or select, a failure logging `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
 - `Button` takes a `label`, or children of strings and `Text` alone, and its type requires an `onPress`

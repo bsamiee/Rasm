@@ -8,7 +8,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `Intl` formats numbers and lists, CSS counters number list items, and Navigation API holds page location
 - Components build on `effect/ui`, `effect/ui/html`, `effect/ui/kit`, `@rasm/web-ui`, and `@rasm/web-media` in pure `.ts` modules
 - Editor, viewers, upload inspection, and PDF code load as lazy chunks at first need
-- `site/site.cases.ts` registers `Case.make` scenes served at `/__workbench/` via `DevToolsVite.plugin` and verified via `effect/ui/testing`
+- `site/page.cases.ts` registers `Case.make` scenes served at `/__workbench/` via `DevToolsVite.plugin` and verified via `effect/ui/testing`
 
 ## [02]-[MODEL]
 
@@ -29,9 +29,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Api` member `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
-- `CurrentUser.RequireAllowed` (`@rasm/web-hosting/auth/current-user`) is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
-- `Identity.provide` composes over `access` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin`
-- Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage.serve`
+- `CurrentUser.RequireAllowed` (`@rasm/web-hosting/auth/current-user`) is an `HttpApiMiddleware.Service` gating endpoints except asset `read`
+- `Identity.provide` wraps `app` in `server/main.ts` and refuses cross-origin unsafe requests via `OriginPolicy`
+- Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage` `serve`
 - Rendered page is the only `HttpRouter` route
 - Asset `begin` records an attempt and keys, `sign` presigns open keys, and `complete` verifies objects and publishes
 
@@ -44,20 +44,20 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS enforce storage invariants as conditions of writing SQL statements
 - Placement references derive through one query over stored documents and incoming drafts
 - Draft and published documents each store one JSON body and a revision encoded as a strong ETag through `Revision`
-- Stale `If-Match` answers with stored revision, succeeding when stored draft matches submitted body, else failing with `PreconditionFailed`
+- Stale `If-Match` answers with stored revision, succeeding when stored draft matches submitted body, else failing with `PreconditionFailedError`
 - Draft saves, publishes, and stored revision reads share one `atomic` batch, as do each release sweep and its object list
-- Drafts placing missing, mistyped, or out-of-range files fail with `PlacementConflict` naming each placement path
-- `ObjectStorage.serve` evaluates preconditions and ranges for media reads inline under the asset name, and `ResponsePolicy` adds `nosniff`
-- Browsers upload media bytes straight to the bucket via `ObjectStorage.sign`, enforcing content type, size, and `If-None-Match`
+- Drafts placing missing, mistyped, or out-of-range files fail with `PlacementConflictError` naming each placement path
+- `ObjectStorage` `serve` evaluates preconditions and ranges for media reads inline under the asset name, and `ResponsePolicy` adds `nosniff`
+- Browsers upload media bytes straight to the bucket via `ObjectStorage` `sign`, enforcing content type, size, and `If-None-Match`
 - Uploads are idempotent per asset id; matching metadata repeats succeed while differing metadata conflicts
 - Asset JSON records upload attempts and object keys so interrupted uploads and removals remain available for owner cleanup
-- Asset reads serve published assets to visitors with one-day browser caching, and serve other assets to owners alone (`NotFound` to visitors)
+- Asset reads serve published assets to visitors with one-day browser caching, and serve other assets only to owners (`NotFound` to visitors)
 
 ## [04]-[PAGE]
 
 [RENDER]: Worker and Node entries render `Site` via `Renderer.render` (`@rasm/web-hosting/html/renderer`) with `includeProps: true`, and browsers hydrate via `hydrate` (`@rasm/web-hosting/html/hydrate`):
 - `index.html` owns `<html lang="en">` and `<div id="app"><!--app-html--></div>`; `Site` omits `HtmlHead.lang('en')`
-- Served markup holds published document and session alone; `SiteState.Bootstrap` passes as root `Site` `props` (`HtmlHydrate.decodeProps`)
+- Served markup holds only published document and session; `SiteState.Bootstrap` passes as root `Site` `props` (`HtmlHydrate.decodeProps`)
 - Root page state lives in `Site` `Model` and `shares` because `UiAtom` does not dehydrate during SSR
 - `Site` renders `<title>` and description `<meta>` through `HtmlHead`, leaving `index.html` free of duplicate document metadata
 - `site/navigation.ts` tracks fragment, selection, and scroll over Navigation API, intercepting page writes so writes avoid scrolling or focus jumps
@@ -65,12 +65,12 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - In-page project links and the phone select move focus to the chapter heading; typed fragments and traversals restore selection and scroll position
 - At page end where the tracking line cannot reach last sections, scrolling keeps current fragment while its section stays in view
 - `Work index` is one navigation holding the side index and the phone select, and `site/theme.css` shows one per viewport width
-- `site/chapter.ts` draws compositions in `@rasm/web-ui` `Carousel` (native scroll snap settling on `scrollend`), its previous and next parts on `kit.Toolbar` and `kit.Button`
+- `site/chapter.ts` draws compositions in `@rasm/web-ui/interaction/carousel` `Carousel` (`scrollend` snap) with `Toolbar` and `Button` controls
 - `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 
-[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css`, which the web-ui theme plugin serves from `theme.config.ts`, and `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,form,collection,interaction,display,navigation,overlay}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
+[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css` (served from `theme.config.ts`), `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,form,collection,interaction,display,navigation,overlay}.css` and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/panel.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
-- `virtual:@rasm/web-ui/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens, and `siteAssets` reads the same `ColorScheme` for favicons and `theme-color`
+- `virtual:@rasm/web-ui/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens; `siteAssets` reads `ColorScheme` for icons
 - Styles use features Chrome, Safari, and Firefox support; partial features sit in `@supports` where pages read cleanly without them
 - Figures pass continuous values (ratio, focus) as registered `style` properties and closed sets (alignment, scale, framing) as `data-*`
 - Editor control rules sit inside `@scope (.editor) to (.media-figure)`, keeping site controls and hosted figures isolated
@@ -81,15 +81,15 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/asset/rendition`), and asset URLs from each asset's `href`
+- Labels derive in `model/labels.ts`, source sets via `Rendition.srcset` (`@rasm/web-media/rendition`), and asset URLs from each asset's `href`
 - Presentation, priority, and the `active` prop decide media loading, fetch priority, and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed
-- `media/media-figure.ts` pairs `@rasm/web-ui` `overlay/dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
+- `media/figure.ts` pairs `@rasm/web-ui/overlay/dialog` `Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
 - Expanded views display the cached thumbnail while `Viewport` or `Reader` upgrades
-- `@rasm/web-ui/interaction/viewport` (`Viewport`) owns image pan and zoom: its `frame` part takes `@use-gesture/vanilla` gestures and keys, its `surface` part the transform, and `Panzoom` passes step, wheel rate, and bounds
-- `@rasm/pdf/viewer/reader` (`Reader`) opens each sheet's document over `Pdf.mount`, previewing through range requests (`disableStream`, `disableAutoFetch`)
-- Sheets render `Reader` in `Preview` mode and, expanded, in `Full` mode with web-ui `Viewport.gestures` (pinch and Ctrl+wheel zoom, pan drags), find, page labels, annotation tools, and download, leaving arrow keys to the PDF.js scroller
+- `@rasm/web-ui/interaction/viewport` (`Viewport`) owns image pan/zoom (`frame` for gestures/keys, `surface` for transform) via `Panzoom`
+- `@rasm/pdf/viewer/reader` (`Reader`) opens each sheet via `Pdfjs.mount` using range requests (`disableStream`, `disableAutoFetch`)
+- Sheets render `Reader` in `Preview` mode or `Full` mode (`gestures`, find, page labels, annotations, download), keeping arrow keys on PDF.js
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts
 
 ## [06]-[EDITOR]
@@ -107,9 +107,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
-[UPLOADS]: `uploadObject` (`@rasm/object-storage/upload`) owns direct uploads to presigned bucket URLs over Effect `HttpClient` and `effect/encoding` `Xml`, streaming `ByteSize` progress beside the multipart upload id:
-- Preprocessing probes media in a worker via `IngestWorker` (`@rasm/web-media/ingest/worker`), PDF sheets via `Pdf.pages`, decoding an `Asset` first
-- `MetadataEngine` (`@rasm/web-media/ingest/metadata`) strips originals of location and serials, and PDFs and types ExifTool cannot write upload as is
+[UPLOADS]: `uploadObject` (`@rasm/object-storage/upload-object`) streams `ByteSize` progress and upload id to presigned URLs over `HttpClient` and `Xml`:
+- Preprocessing probes media in a worker via `IngestWorker` (`@rasm/web-media/ingest/worker`), PDF sheets via `Pdfjs.pages`, decoding an `Asset` first
+- `MetadataEngine` (`@rasm/web-media/ingest/file-metadata`) strips originals of location and serials; PDFs and unsupported types upload as is
 - Files up to one `Presigned.multipart` part run `PutObject`, larger ones multipart uploads aborting on failure unless `abortOnError` is false
 - `HttpClient.retryTransient` retries each request through transient failures and `Retry-After` delays
 - `resume` continues a multipart upload by its id from the parts `ListParts` returns, uploading the parts it lacks
@@ -120,26 +120,27 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [07]-[HOSTING]
 
-[DECLARATION]: `hosting.config.ts` declares the app once as a `WebApp`, read by every runtime, projection, and deployment:
+[DECLARATION]: `hosting.config.ts` declares the app once via `App.make` (`@rasm/web-hosting/app`), read by every runtime, projection, and deployment:
 - `DB` is a `Sqlite` store and `BUCKET` is a `Bucket` with lifecycle rules and direct-upload CORS rules
 - `access.allowedEmails` holds accepted sign-in addresses; deployment targets and container limits live in `@rasm/infra`
-- `cloudflare.config.ts` projects `WebApp` via `cloudflareConfig` (`compatibilityDate: '2026-11-27'`) with assets binding and `APP_ENVIRONMENT`
+- `cloudflare.config.ts` projects `hosting` via `cloudflareConfig` (`compatibilityDate: '2026-11-27'`) with assets binding and `APP_ENVIRONMENT`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, replaced on deploy with an issued R2 token
 - Worker and Node load one `server/main.ts` importing `hosting.config.ts`; `tsconfig.json` references app, node, and worker programs
 - `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy--pulumi` deploys previews or `-c release` production
 - `dry-run--pulumi` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
 - Stack `<app>.cloudflare` creates D1 databases, R2 buckets with lifecycle rules, and Cloudflare Access on sign-in
 
-[SERVERS]: `server/main.ts` passes `WebApp` and routes to `serve` of `@rasm/web-hosting/server` (`workerd` serves Worker, default serves Node):
+[SERVERS]: `server/main.ts` passes `hosting` and layer factory `(DB, BUCKET) => ...` to `serve` of `@rasm/web-hosting/server` (`workerd` or Node):
 - Routes receive `DB` (D1 or Node `node:sqlite`) and `BUCKET` (R2 or S3) by binding name
-- `ObjectStorage.sign` presigns with `AWS_*` variables, resolving endpoints against served requests and `S3_PUBLIC_ENDPOINT_URL`
+- `ObjectStorage` `sign` presigns with `AWS_*` variables, resolving endpoints against served requests and `S3_PUBLIC_ENDPOINT_URL`
 - Workers emit JSON logs and export spans at invocation end; Node uses `NodeTelemetry.layerFromConfig` (`<NAME>_LOG_{LEVEL,FILTER,TARGET,...}`)
 - `vite.config.ts` wires `DevToolsVite.plugin` with `dispatch`, `overlay.webMcp.dispatch`, and `workbench` (`cases: '/site/**/*.cases.ts'`)
-- `siteAssets` (`@rasm/web-hosting/vite/site-assets`) reads `icons/mark.svg` and `site/theme.css` to emit ICO, touch icon, SVG, and theme meta
+- `siteAssets` (`@rasm/web-hosting/vite/site-assets.node`) reads `icons/mark.svg` and `theme.config.ts` to emit ICO, touch icon, SVG, and theme meta
 - `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `ResponsePolicy.mergeContentSecurity`
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
-- Suites verify SSR (`assertValidHtml`) and WCAG 2.2 AA accessibility (`Accessibility`)
+- Unit and browser suites run via Vitest (`tests/products/web/portfolio`) verifying SSR (`assertValidHtml`) and WCAG 2.2 AA (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
+- `tests/e2e/portfolio` (`@rasm/e2e-portfolio`) runs `test--vitest` and `test--playwright` against `@rasm/portfolio:build--vite`
 
 [IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read the visitor-safe `Session` (`@rasm/web-hosting/auth/session`):
 - `ACCESS` holds JSON config for `ForwardAuth` headers or `CloudflareAccess` (`CF_Authorization` cookie or header)
@@ -147,7 +148,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Pages stay public, access guards `Session.paths.signIn`, and owner endpoints refuse every other session
 - `Identity.session` returns `signedOut`, `signedIn`, or `allowed` when verified email matches `access.allowedEmails` (`ALLOWED` overrides locally)
 
-[STORAGE]: `server/catalog.ts` declares `documents` and `assets` tables as `Table` values:
-- Queries sit beside handlers in `server/<aggregate>.ts`; `Catalog.layer` reconciles snake-case tables once at startup
+[STORAGE]: `server/tables.ts` declares `documents` and `assets` tables as `Table` values in `Tables.catalog`:
+- Queries sit beside handlers in `server/{documents,assets}.ts`; `Catalog.layer` reconciles tables once at startup
 - Multi-word columns reference `sql('objectKey')` or `Table` statics; queries name every column and new required columns carry defaults
 - Asset availability is VIRTUAL column `available` over `objectKey` and `removing`

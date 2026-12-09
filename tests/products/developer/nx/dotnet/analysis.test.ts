@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { refused } from '@rasm/testing/errors';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
@@ -48,8 +48,8 @@ describe('analysis cache', () => {
     });
 
     test.for([
-        { kind: 'a Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
-        { kind: 'an .editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
+        { kind: 'Directory.Build.props MSBuild probes for', added: 'apps/Directory.Build.props', text: '<Project />\n' },
+        { kind: '.editorconfig no evaluation probes for', added: 'apps/.editorconfig', text: 'root = false\n' },
     ])('analyzes again once $kind lands in a folder above the project, and hashes it in build', async ({ added, text }, { workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {

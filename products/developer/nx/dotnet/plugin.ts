@@ -1,4 +1,3 @@
-import { hash } from 'node:crypto';
 import { basename, dirname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +6,6 @@ import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
-import { CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -76,7 +74,9 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot } = context;
-        const [fs, { default: which }, { run }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run'))]);
+        const [fs, { default: which }, { run }, { hash }, { CommandLine }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('node:crypto')), Effect.promise(() => import('effect/process'))], {
+            concurrency: 'unbounded',
+        });
         const publish = `${CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
         const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
             [
@@ -169,7 +169,7 @@ const plugin = Plugin({
                     const replay = paths.isContained(analyzer) ? [{ fileset: paths.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, paths.fileset(posix.dirname(analyzer), '**/*.cs')] : [];
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
-                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at))]),
+                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(paths.isContained(folder) ? [] : Option.getOrElse(sources, Array.empty).map((at) => join(sourceDir, at)))]),
                         executables: ['dotnet'],
                         environment: Array.dedupe(['DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
@@ -177,7 +177,7 @@ const plugin = Plugin({
                         ...stamps,
                         sources: Array.dedupe([
                             ...paths.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
-                            ...[...files, ...absent].map(escapeGlob),
+                            ...[...files, ...absent.filter((at) => atRoot === '.' || at === atRoot || at.startsWith(`${atRoot}/`) || paths.ancestors(posix.join(atRoot, 'project.json')).includes(posix.dirname(at)))].map(escapeGlob),
                             ...(editable && paths.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : []),
                         ]),
                     });

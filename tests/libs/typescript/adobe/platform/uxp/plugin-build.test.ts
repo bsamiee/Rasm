@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { uxpConfig } from '@rasm/uxp/vite';
+import { uxpConfig } from '@rasm/uxp/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
@@ -65,21 +65,26 @@ describe(UxpManifest, () => {
         assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ width, height: width, path: 'icons/plugin.png', species: ['generic'] }] })));
     });
 
-    it.prop('accepts an icon exactly when it is square and every species it lists takes its side', { width: Side, height: Side, species: Schema.NonEmptyArray(Schema.Literals(['generic', 'toolbar', 'pluginList'])) }, ({ width, height, species }) => {
-        const decoded = Schema.decodeResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ width, height, path: 'icons/plugin.png', species }] });
-        assert.strictEqual(Result.isSuccess(decoded), width === height && species.every((kind) => kind === 'generic' || width === ADOBE[kind]));
-    });
+    it.prop(
+        'accepts icon exactly when square and every species it lists takes its side',
+        { width: Side, height: Side, species: Schema.NonEmptyArray(Schema.Literals(['generic', 'toolbar', 'pluginList'])) },
+        ({ width, height, species }) => {
+            const decoded = Schema.decodeResult(UxpManifest)({ ...STATED, entrypoints: [], icons: [{ width, height, path: 'icons/plugin.png', species }] });
+            assert.strictEqual(Result.isSuccess(decoded), width === height && species.every((kind) => kind === 'generic' || width === ADOBE[kind]));
+        },
+        { arbitrary: { seed: 2026 } },
+    );
 
-    it('refuses a host naming no minVersion', () => {
+    it('refuses host naming no minVersion', () => {
         assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, host: { app: STATED.host.app }, entrypoints: [] })));
     });
 
     it.each([
         { named: 'no addon under manifest version 5', manifestVersion: 5, requiredPermissions: {}, addon: {}, accepted: true },
-        { named: 'an addon under manifest version 5 with enableAddon', manifestVersion: 5, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: false },
-        { named: 'an addon under manifest version 6 stating no enableAddon', manifestVersion: 6, requiredPermissions: {}, addon: ADDON, accepted: false },
-        { named: 'an addon under manifest version 6 with enableAddon false', manifestVersion: 6, requiredPermissions: { enableAddon: false }, addon: ADDON, accepted: false },
-        { named: 'an addon under manifest version 6 with enableAddon', manifestVersion: 6, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: true },
+        { named: 'addon under manifest version 5 with enableAddon', manifestVersion: 5, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: false },
+        { named: 'addon under manifest version 6 stating no enableAddon', manifestVersion: 6, requiredPermissions: {}, addon: ADDON, accepted: false },
+        { named: 'addon under manifest version 6 with enableAddon false', manifestVersion: 6, requiredPermissions: { enableAddon: false }, addon: ADDON, accepted: false },
+        { named: 'addon under manifest version 6 with enableAddon', manifestVersion: 6, requiredPermissions: { enableAddon: true }, addon: ADDON, accepted: true },
     ] as const)('decides $named as accepted $accepted', ({ manifestVersion, requiredPermissions, addon, accepted }) => {
         const decoded = Schema.decodeResult(UxpManifest)({ ...STATED, manifestVersion, entrypoints: [], requiredPermissions, ...addon });
         assert.strictEqual(Result.isSuccess(decoded), accepted);

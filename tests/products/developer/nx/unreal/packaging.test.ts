@@ -2,11 +2,12 @@ import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
-import { unreal } from '@rasm/nx-unreal/executors/unreal';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';

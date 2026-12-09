@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { it } from '@rasm/testing/nx';
+import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -23,7 +23,7 @@ const PREVIEW_COMMAND = String.raw`printf '%s|%s|%s\n' preview {args.file} {args
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it
+const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('baseGraph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(registry).graph({}))
     .extend('released', ({ workspace, baseGraph }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object) => {
@@ -37,7 +37,7 @@ describe('release-publish executor', () => {
     test.for([
         { case: 'HEAD holds no project tag', tags: [], options: { credentials: ['LIB_SECRET'] }, published: [] },
         { case: 'credentials are set and HEAD holds a stable tag', tags: ['lib@1.0.0'], options: { credentials: ['LIB_SECRET'] }, published: ['push|.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'] },
-        { case: 'a dry run runs preview without needing a tag or credentials', tags: [], options: { credentials: ['UNSET_TOKEN'], preview: [PREVIEW_COMMAND], dryRun: true }, published: ['preview|.artifacts/lib/lib-1.0.0.tgz|latest'] },
+        { case: 'dry run runs preview without needing a tag or credentials', tags: [], options: { credentials: ['UNSET_TOKEN'], preview: [PREVIEW_COMMAND], dryRun: true }, published: ['preview|.artifacts/lib/lib-1.0.0.tgz|latest'] },
     ])('handles $case', async ({ tags, options, published }, { workspace, released }) => {
         const { graph, recorded } = released(registry, tags);
 

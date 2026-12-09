@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,16 +52,16 @@ it.beforeEach(({ workspace }) => {
 
 describe('what build hashes', () => {
     it.for([
-        { case: 'a project source file', edit: { 'apps/web/main.ts': 'export const changed = 1;\n' }, changes: true },
-        { case: 'a project spec file the production input leaves out', edit: { 'apps/web/main.spec.ts': 'export const changed = 1;\n' }, changes: false },
-        { case: 'a workspace file the config imports from outside the project', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" }, changes: true },
-        { case: 'a workspace file the config imports from a two-dot folder outside the project', edit: { '..tools/vite/served.ts': "export const base = '/';\nexport const unused = 1;\n" }, changes: true },
-        { case: 'the source of a workspace package the config imports', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" }, changes: true },
-        { case: 'the compilerOptions of a tsconfig outside the project its extends chain reaches', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"preserve"}}' }, changes: true },
-        { case: 'the include list of that tsconfig, which vite build never reads', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"},"include":["src"]}' }, changes: false },
-        { case: 'a docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
-        { case: 'a gitignored dotenv file of the envDir', edit: { 'apps/web/.env.production.local': 'VITE_API=https://two.test\n' }, changes: true },
-    ])('hashes again after an edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
+        { case: 'project source file', edit: { 'apps/web/main.ts': 'export const changed = 1;\n' }, changes: true },
+        { case: 'project spec file production input leaves out', edit: { 'apps/web/main.spec.ts': 'export const changed = 1;\n' }, changes: false },
+        { case: 'workspace file config imports from outside project', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" }, changes: true },
+        { case: 'workspace file config imports from two-dot folder outside project', edit: { '..tools/vite/served.ts': "export const base = '/';\nexport const unused = 1;\n" }, changes: true },
+        { case: 'source of workspace package config imports', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" }, changes: true },
+        { case: 'compilerOptions of tsconfig outside project extends chain reaches', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"preserve"}}' }, changes: true },
+        { case: 'include list of tsconfig, which vite build never reads', edit: { 'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"},"include":["src"]}' }, changes: false },
+        { case: 'docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
+        { case: 'gitignored dotenv file of envDir', edit: { 'apps/web/.env.production.local': 'VITE_API=https://two.test\n' }, changes: true },
+    ])('hashes again after edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
         const before = await hashed(workspace, await workspace.graph(plugin));
 
         const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
@@ -69,10 +70,10 @@ describe('what build hashes', () => {
     });
 
     it.for([
-        { case: 'a module it imports from inside the folder of another project', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" } },
-        { case: 'the compilerOptions of a tsconfig inside the folder of another project the root tsconfig extends', edit: { 'libs/plugin/tsconfig.json': '{"compilerOptions":{"jsx":"preserve"}}' } },
-        { case: 'a module it imports from a folder the root project holds', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
-    ])('hashes a config of the root project again after an edit to $case', async ({ edit }, { workspace }) => {
+        { case: 'module it imports from inside folder of another project', edit: { 'libs/plugin/index.js': "export const named = 'plugin';\nexport const unused = 1;\n" } },
+        { case: 'compilerOptions of tsconfig inside folder of another project root tsconfig extends', edit: { 'libs/plugin/tsconfig.json': '{"compilerOptions":{"jsx":"preserve"}}' } },
+        { case: 'module it imports from folder root project holds', edit: { 'tools/vite/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
+    ])('hashes config of root project again after edit to $case', async ({ edit }, { workspace }) => {
         workspace.write({
             'package.json': '{"name":"web","type":"module","workspaces":["apps/*","libs/*"],"nx":{}}',
             '.gitignore': '.env*\ntmp\n',
@@ -90,10 +91,10 @@ describe('what build hashes', () => {
     });
 
     it.for([
-        { case: 'a module it imports from inside the folder of a project nested in its own', edit: { 'apps/web/sub/index.js': "export const named = 'sub';\nexport const unused = 1;\n" } },
-        { case: 'the compilerOptions of a tsconfig inside the folder of a project nested in its own that its tsconfig extends', edit: { 'apps/web/sub/tsconfig.json': '{"extends":"../../../tsconfig.shared.json","compilerOptions":{"jsx":"preserve"}}' } },
-        { case: 'a module it imports from its own folder outside the nested project', edit: { 'apps/web/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
-    ])('hashes a config of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
+        { case: 'module it imports from inside folder of project nested in its own', edit: { 'apps/web/sub/index.js': "export const named = 'sub';\nexport const unused = 1;\n" } },
+        { case: 'compilerOptions of tsconfig inside folder of project nested in its own that its tsconfig extends', edit: { 'apps/web/sub/tsconfig.json': '{"extends":"../../../tsconfig.shared.json","compilerOptions":{"jsx":"preserve"}}' } },
+        { case: 'module it imports from its own folder outside nested project', edit: { 'apps/web/base.ts': "export const outDir = 'dist';\nexport const unused = 1;\n" } },
+    ])('hashes config of project holding another project again after edit to $case', async ({ edit }, { workspace }) => {
         workspace.write({
             'apps/web/sub/project.json': '{"name":"sub"}',
             'apps/web/sub/index.js': "export const named = 'sub';\n",
@@ -123,10 +124,10 @@ describe('what build hashes', () => {
     });
 
     it.for([
-        { case: 'a variable under the envPrefix', variable: 'VITE_API', changes: true },
-        { case: 'a variable under a custom envPrefix', variable: 'PUBLIC_API', config: "export default { envPrefix: 'PUBLIC_' };\n", changes: true },
-        { case: 'a variable outside the envPrefix', variable: 'API', changes: false },
-    ])('hashes again after a change to $case: $changes', async ({ variable, config, changes }, { workspace }) => {
+        { case: 'variable under envPrefix', variable: 'VITE_API', changes: true },
+        { case: 'variable under custom envPrefix', variable: 'PUBLIC_API', config: "export default { envPrefix: 'PUBLIC_' };\n", changes: true },
+        { case: 'variable outside envPrefix', variable: 'API', changes: false },
+    ])('hashes again after change to $case: $changes', async ({ variable, config, changes }, { workspace }) => {
         const graph = await (config === undefined ? workspace : workspace.write({ 'apps/web/vite.config.ts': config })).graph(plugin);
 
         const [before, after] = await Promise.all([hashed(workspace, graph, { variables: { [variable]: 'https://one.test' } }), hashed(workspace, graph, { variables: { [variable]: 'https://two.test' } })]);
@@ -152,7 +153,13 @@ describe('what build hashes', () => {
 
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['build'] });
 
-        expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
+        expect({
+            aggregate: dependencies['web:build']?.map(({ id }) => id),
+            vite: dependencies['web:build--vite']?.map(({ id }) => id).toSorted(),
+        }).toStrictEqual({
+            aggregate: ['web:build--vite'],
+            vite: ['shared:build'],
+        });
     });
 });
 
@@ -189,6 +196,6 @@ describe('resolving the config across graph passes', () => {
         const reused = loads();
         const graph = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin);
 
-        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
+        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build--vite']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
     });
 });

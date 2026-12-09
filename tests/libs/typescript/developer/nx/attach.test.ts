@@ -2,9 +2,8 @@ import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { attach } from '@rasm/nx/executors/attach';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { attach } from '@rasm/nx/executors/attach/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -30,7 +29,7 @@ const noReleaseJson = Formatter.formatJson({ data: { repository: { release: null
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it
+const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('baseGraph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(rhino).graph({}))
     .extend(
@@ -47,20 +46,20 @@ describe('attach executor', () => {
     test.for([
         { case: 'its own tag', tags: ['other@2.0.0', 'marker@1.2.4'], release: undefined, uploaded: ['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'] },
         { case: 'only the tag of another project', tags: ['other@2.0.0'], release: undefined, uploaded: [] },
-        { case: 'the tag a fixed releaseTag.pattern makes', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        { case: 'tag created by fixed releaseTag.pattern', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'] },
         {
-            case: 'the tag a group pattern naming its group makes',
+            case: 'tag created by group pattern naming its group',
             tags: ['tools/marker@1.2.4'],
             release: { groups: { tools: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } },
             uploaded: ['release', 'upload', 'tools/marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'],
         },
         {
-            case: 'a prerelease alone under a release tag stating strictPreid false',
+            case: 'prerelease only under release tag stating strictPreid false',
             tags: ['marker@1.2.4-beta.1'],
             release: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } },
             uploaded: ['release', 'upload', 'marker@1.2.4-beta.1', 'rhino/marker-1.2.4-rh8-any.yak'],
         },
-        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', tags: ['marker@1.2.4-beta.1'], release: undefined, uploaded: [] },
+        { case: 'prerelease only under default strict preid reading stable tags only', tags: ['marker@1.2.4-beta.1'], release: undefined, uploaded: [] },
     ])('uploads absent packed files without --clobber where HEAD holds $case: $uploaded', async ({ tags, release, uploaded }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, tags, { release, lookup: `printf '%s\\n' '${releaseJson(tags.at(-1) ?? '')}'` });
 
@@ -72,8 +71,8 @@ describe('attach executor', () => {
     test.for([
         { case: 'two releases tagged oldest first', tags: ['marker@1.2.3', 'marker@1.2.4'] },
         { case: 'two releases tagged newest first', tags: ['marker@1.2.4', 'marker@1.2.3'] },
-        { case: 'a prerelease tagged before its release', tags: ['marker@1.2.4-beta.1', 'marker@1.2.4'] },
-        { case: 'a release tagged before its prerelease', tags: ['marker@1.2.4', 'marker@1.2.4-beta.1'] },
+        { case: 'prerelease tagged before its release', tags: ['marker@1.2.4-beta.1', 'marker@1.2.4'] },
+        { case: 'release tagged before its prerelease', tags: ['marker@1.2.4', 'marker@1.2.4-beta.1'] },
     ])('uploads to the tag of the highest version where HEAD holds $case', async ({ tags }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, tags);
 
@@ -101,7 +100,7 @@ describe('attach executor', () => {
     });
 
     test.for([
-        { case: 'a differing digest', digest: 'sha256:0000' },
+        { case: 'differing digest', digest: 'sha256:0000' },
         { case: 'no digest (null)', digest: null },
     ])('fails without uploading when an existing release asset holds $case', async ({ digest }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest }])}'` });

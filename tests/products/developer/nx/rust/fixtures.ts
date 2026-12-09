@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -16,5 +16,10 @@
         "sharp": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
     }
 }

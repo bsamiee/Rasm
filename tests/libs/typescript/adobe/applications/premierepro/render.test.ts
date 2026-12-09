@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { render } from '@rasm/premierepro/render';
-import { Unmatched } from '@rasm/search/errors';
+import { SearchError } from '@rasm/search/errors';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -25,8 +25,8 @@ it.effect('refuses a project target', () =>
     Fixture.hosted(true).run(
         Effect.gen(function* () {
             const failed = yield* Effect.flip(render(yield* Fixture.requested('/project'), Fixture.WRITTEN));
-            assert.instanceOf(failed, Unmatched);
-            assert.strictEqual(failed.subject, 'sequence');
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'sequence']);
         }),
     ),
 );
@@ -35,7 +35,7 @@ it.effect('fails a render whose export answers false', () =>
     Fixture.hosted(false).run(
         Effect.gen(function* () {
             const failed = yield* Effect.flip(render(yield* Fixture.requested('/project/sequence[0]'), Fixture.WRITTEN));
-            assert.instanceOf(failed, HostError);
+            assert.instanceOf(failed, ObjectModelError);
             assert.strictEqual(failed.reason._tag, 'Refused');
         }),
     ),

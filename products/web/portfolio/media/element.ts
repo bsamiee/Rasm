@@ -4,7 +4,7 @@ import { Array, Effect, Match, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaStatus } from '#/media/status';
-import type { Asset } from '#/model/asset';
+import type { ImageAsset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 
@@ -38,7 +38,7 @@ const MediaElementMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sources = ({ renditions }: typeof Asset.cases.image.Type) => Array.map(renditions ?? [], ({ width, mime, href }) => ({ width, mime, src: href }));
+const sources = ({ renditions }: ImageAsset) => Array.map(renditions ?? [], ({ width, mime, href }) => ({ width, mime, src: href }));
 
 const LazyPdfSheet = Component.lazy('PdfSheet', () => import('#/media/pdf-sheet').then((module) => module.PdfSheet));
 

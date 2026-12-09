@@ -90,7 +90,7 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
 - `mise install` installs every tool and project dependency and sets rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` when `.rustc_info.json` matches a different compiler commit
-- `.config/mise/config.toml` `[tools]` rows stay at `latest` where a backend lists releases, and `version_regex` excludes builds missing a locked platform
+- `.config/mise/config.toml` `[tools]` rows use `latest` where backends list releases, and `version_regex` excludes builds missing a locked platform
 - LLVM rows and `http:clangsharp` take the major `vars.llvm` states, as libClangSharp builds against `conda:clangdev` and reads `clang++` headers
 - Platform rows sit in `.config/mise/config.<os>.toml`, and CI jobs load lean self-contained `.config/mise/config.ci-*.toml` allowlists
 - `nx run rasm:check--mise` runs `mise lock --check` across every locked environment, and `nx upgrade` updates mise pins and lockfiles
@@ -114,12 +114,12 @@ Ecosystem details where a host or tool decides:
 - LLVM comes from release archives on Linux and Windows and conda-forge on macOS
 - Each uv root resolves one Python range, Blender roots pin Blender's minor, Pixi supplies sdist native libs, and nested roots take `[deps.<root>]`
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
-- Projects compiling Metal sources build on macOS alone; platform-limited projects record supported OSes in `metadata.platforms`
+- Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
 - `pack` places each `NativeLibrary` row's file under `runtimes/<rid>/native/` and refuses foreign runtime identifiers
 - Rhino projects target `net10.0` while standalone tools target `net11.0`, defaulting to Release with embedded PDBs unless `-c debug` is requested
 - ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
 - Swift modules live in root `Package.swift` and build via `.config/xcode/Rasm.xcworkspace` (`Rasm-Package`, `-c performance`, `-c asan`, `-c tsan`)
-- `.config/xcode/xcode.xcconfig` enables Xcode compilation caching capped by `CompilationCachingDiskSizeLimit` (`4G`); apps include `.config/xcode/app.xcconfig`
+- `.config/xcode/xcode.xcconfig` enables Xcode compilation caching (`CompilationCachingDiskSizeLimit` `4G`); apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `http:rhino-sdk-cpp` installs the exact build the lower bound of `RhinoSdkLine` names, a build RhinoCommon and the C++ SDK both publish
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
@@ -129,7 +129,7 @@ Ecosystem details where a host or tool decides:
 - Edits to `.config/patches/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
-- Use `docs/Python.md` for Python rules, `docs/TypeScript.md` for workspace rules, and `docs/typescript/` for TS 7, Effect, Node 27, and quality
+- Use `docs/Python.md` for Python, `docs/TypeScript.md` for workspace rules, and `docs/typescript/` for compiler, Effect, Node, and quality guides
 
 ## [05]-[COMMANDS]
 
@@ -142,7 +142,7 @@ hk checks changed files and Nx runs project targets:
 
 Collapsed target names across every ecosystem:
 - `check` reports and `fix` applies project checker diagnostics
-- Root `rasm` exposes `check--typescript`, `check--jscpd`, `check--python`, `check--rust`, `check--dotnet`, `check--cpp`, and `check--mise`
+- Root `rasm` exposes `check--{typescript,jscpd,python,rust,dotnet,cpp,mise,conformance}`
 - `build` compiles or bundles outputs; `pack` writes release archives (`.tgz`, `.whl`, `.nupkg`, `.yak`, `.zip`, `.dmg`, `.ccx`)
 - `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
 - `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
@@ -153,7 +153,7 @@ Collapsed target names across every ecosystem:
 
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
-- `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
+- `nx conformance:check` / `nx run rasm:check--conformance` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> updates every ecosystem lockfile, mise pins, and `jactionlint`
 - `nx clean` / `nx clean -c cache` -> removes outputs, caches, and workspace data
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
@@ -223,7 +223,7 @@ Products deliver locally through `install` and publicly through `nx release`, `a
 
 `infra/` Pulumi programs manage repository settings, remote hosts, and local container services:
 - Stacks declare and build every machine container image (`nx install @rasm/infra` runs `Apps` locally under `rasm.localhost`)
-- Project `docker` runs on every host; `docker:serve` holds Colima (`COLIMA_HOME` / `COLIMA_PROFILE`) on macOS while dependent tasks run and stops it once the last ends with no other container running, or checks systemd Docker on Linux
+- Project `docker` runs on every host; `docker:serve` leases Colima (`COLIMA_HOME`, `COLIMA_PROFILE`) on macOS or checks Docker Engine on Linux
 - `docker:clean` prunes images and cache, and `nx clean -c cache` deletes the Colima VM
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures

@@ -1,9 +1,11 @@
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Filter, Option, Order, pipe, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
+
+const { it } = Workspace;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

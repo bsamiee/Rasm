@@ -1,9 +1,11 @@
 import { posix } from 'node:path';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
-import { presets } from '#/presets';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph, presets } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

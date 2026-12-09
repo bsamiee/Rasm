@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 

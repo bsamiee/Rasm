@@ -40,7 +40,7 @@ describe('checker targets', () => {
 
     test.for([
         { case: 'environments kept under environmentPath', options: { environmentPath: 'tmp/environments/{projectName}' } },
-        { case: 'a temporary environment per run', options: {} },
+        { case: 'temporary environment per run', options: {} },
     ])('fails the check of a member importing a package only another member declares, after that member passed its own, in $case', async ({ options }, { workspace, check }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy']), ...DECLARING, ...IMPORTING });
         const graph = await workspace.graph(python, options);
@@ -60,7 +60,7 @@ describe('checker targets', () => {
         expect([passed, workspace.files('.venv').has('tmp/environments/library/dev/pyvenv.cfg')]).toStrictEqual([true, true]);
     });
 
-    test('runs the check of a member whose optional dependencies alone hold mypy, as uv run --all-extras installs every extra of the member', async ({ workspace, check }) => {
+    test('runs check of member whose optional dependencies only hold mypy, as uv run --all-extras installs every extra of member', async ({ workspace, check }) => {
         uv.lock(workspace, { ...uv.workspace([]), 'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[project.optional-dependencies]\nlint = ["mypy"]\n` });
         const graph = await workspace.graph(python);
 

@@ -1,6 +1,6 @@
 ---
 name: ask
-description: "Use before asking the owner anything: a choice, permission for an action, review of content, a diff or commits, file changes in a git tree, or memory approval, covering specs, host layouts, previews, answers, and the commands approving answers run"
+description: "Use before asking the owner anything: a choice, permission for an action, review of content, a diff or commits, or file changes in a git tree, covering specs, host layouts, previews, answers, and the commands approving answers run"
 allowed-tools: Bash(uv run --locked --script ${CLAUDE_SKILL_DIR}/scripts/ask.py *)
 ---
 
@@ -76,7 +76,7 @@ Fields:
 - `recommended`: required on `decide` and `consent`, `null` on a `decide` of the owner's taste, which keeps option order and marks none
 - `review` marks its first action recommended unless `recommended` names another
 - `action` and `safe`: one-entry mappings of label to `does`, `safe` defaulting to `Not yet: Leaves everything as it is`
-- `actions`: label to `does`, by default `Apply edit` and `Leave as is` for `diff`, `Keep` and `Revert` for `git`, `Save` and `Skip` for `file`, else `Accept` and `Reject`
+- `actions`: label to `does`, defaults: `Apply edit`/`Leave as is` (`diff`), `Keep`/`Revert` (`git`), `Save`/`Skip` (`file`), else `Accept`/`Reject`
 - `when`: `{<header>: <label>}`, the ask sent only after that question returns that label
 - YAML: scalars read as their source text, so numbers and dates need no quotes, and values holding `, ` go in block mappings
 
@@ -117,7 +117,7 @@ HTML, images, Mermaid, and emoji refuse, and content over 2000 units goes on an 
 Previews put deciding lines first, then content, and every row of one call takes one style per key:
 - Order: the option's heading, its own `show`, its `facts`, then the content every option shares (consent facts, review content, file body)
 - Rows: a key whose every value in the call the host's `ini` highlighter leaves plain draws in an `ini` fence, cyan key and plain value
-- Code rows: a key the `ini` grammar refuses, or a value holding `'`, `"`, `;`, `#`, or `on`, `off`, `yes`, `no`, `true`, `false` inside a word, draws as a code span key
+- Code rows: keys `ini` refuses, or values holding `'`, `"`, `;`, `#`, or `on`/`off`/`yes`/`no`/`true`/`false` inside a word, draw as code span keys
 - Facts kept short and plain stay in the `ini` fence, and the `code rows` stderr row names the value and token that moved a key
 - Cuts: a preview over 2000 units keeps its first pieces (blocks, lines, rows, records, hunks) and states `✂ k of n <unit> cut · full: <source>`
 - Height: the script never cuts for height, the host cut bar hides the rest, and the question then names the hidden line count and the route
@@ -129,12 +129,12 @@ Previews put deciding lines first, then content, and every row of one call takes
 ## [05]-[CHANGES]
 
 `changes` asks one question per changed file, the diff for an edit and the body for a new or deleted file, with `keys` front matter rows above:
-- `paths`: pathspecs, `":!MEMORY.md"` excluding one
+- `paths`: pathspecs, `":!generated.md"` excluding one
 - `range`: commits, else the working tree against its upstream or `HEAD`
 - `into`: folder approved files copy into, refused beside `range`
 - `noun`: word naming each file in questions and headers
 - `keys`: front matter keys shown in their order, a mapping key showing every leaf under it, a key no file holds stated on stderr
-- `group`: new files joined by `[[name]]` or Markdown links share one question, and a group whose preview needs a cut or hides lines splits with a stated row
+- `group`: new files joined by `[[name]]` or Markdown links share one question; groups needing a cut or hiding lines split with a stated row
 
 Placement decides labels and which answer runs a command:
 
@@ -145,14 +145,6 @@ Placement decides labels and which answer runs a command:
 |  [03]   | Commit range | `range` | `Keep` against `Revert`                           | Decline: reverse diff staged for a commit       |
 
 Linked groups offer `<approve> all`, `Let me pick`, and `<decline> all`, and `Let me pick` opens one checkbox per file, each picked file running its own row.
-
-Memory approval comes before any write to the memory folder:
-1. Clone: `git clone -q <memory-dir> <scratch>/memory`, then each new or edited memory file written there
-2. Ask: `- {changes: <scratch>/memory, into: <memory-dir>, noun: memory, keys: [description, metadata.type, triggers], group: true, paths: ["*.md", ":!MEMORY.md"]}`
-3. Write: the `runs` row of each approving answer and each picked file, general memories first
-4. Check: `scripts/index.py <memory-dir> <project-root>` of `dreamweave:memory`, each refusal it reports fixed in the clone and asked again
-5. Refusal: a refused `git apply` means the memory folder moved past the clone, so the clone takes `git -C <scratch>/memory pull --rebase` and the ask reruns
-6. Close: the clone deleted
 
 ## [06]-[RUN]
 
@@ -167,7 +159,7 @@ Stderr rows:
 - `<header> "<label>": runs <command>` -> the command that answer runs, once per approving answer or picked file
 - `<header>: cut ...` -> the preview states its cut and its source, and the owner reads the rest there
 - `<header>: hidden <n> of <m> lines` -> the question names the route, and a pick still counts
-- `<header>: wide <n> cells` -> the named mockup is wider than the box in terminal columns and takes shorter lines before the next run, other previews wrap
+- `<header>: wide <n> cells` -> named mockup exceeds box width in terminal columns and takes shorter lines before next run, other previews wrap
 - `code rows "<key>": ...` -> a shorter or plainer fact value keeps that key in the `ini` fence
 - `"<hub>": group split, <reason>` -> each member of that group asks alone
 - `skipped`, `no changes`, `keys: ... names no front matter leaf` -> that file, tree, or key gets nothing

@@ -6,9 +6,6 @@
     },
     "references": [
         {
-            "path": "../../../../support/typescript"
-        },
-        {
             "path": "../../../../../libs/typescript/network/ssh"
         },
         {

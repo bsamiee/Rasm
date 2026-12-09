@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { env, execPath } from 'node:process';
-import { upgrade } from '@rasm/nx/executors/upgrade';
-import { it } from '@rasm/testing/nx';
+import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 const repository = { 'package.json': '{ "name": "repo", "nx": {} }' };
 

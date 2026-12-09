@@ -1,16 +1,21 @@
 {
     "name": "@rasm/dreamweave",
     "private": true,
-    "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
+    "description": "Claude Code auto-memory: silent capture, consolidation (/dream), generated MEMORY.md with git undo, and post-compaction skill restoration",
     "files": [
         "skills/**"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
+        "@orama/stopwords": "catalog:",
         "@rasm/claude-harness": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "porter2": "catalog:",
         "vite": "catalog:"
     }
 }

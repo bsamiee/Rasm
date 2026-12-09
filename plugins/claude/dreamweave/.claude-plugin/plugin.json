@@ -1,8 +1,80 @@
 {
     "name": "dreamweave",
     "version": "0.1.0",
-    "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
+    "description": "Claude Code auto-memory: silent capture, consolidation (/dream), generated MEMORY.md with git undo, and post-compaction skill restoration",
     "author": {
         "name": "Bardia Samiee"
+    },
+    "engines": {
+        "claude-code": ">=2.1.340"
+    },
+    "userConfig": {
+        "fork_enabled": {
+            "type": "boolean",
+            "title": "Auto-capture memories",
+            "description": "Extract durable project memories after turns via background fork",
+            "default": true
+        },
+        "fork_model": {
+            "type": "string",
+            "title": "Capture writer model",
+            "description": "Model used for Stage 2 structured memory writing ('session' inherits the active /model, or set any model alias or full ID)",
+            "default": "session"
+        },
+        "fork_effort": {
+            "type": "string",
+            "title": "Judge fork effort",
+            "description": "Effort for Stage 1 fork judge (session preserves prompt cache)",
+            "options": ["session", "low", "medium", "high", "xhigh", "max"],
+            "default": "session"
+        },
+        "fork_writer_effort": {
+            "type": "string",
+            "title": "Capture writer effort",
+            "description": "Reasoning effort for Stage 2 memory writer",
+            "options": ["session", "low", "medium", "high", "xhigh", "max"],
+            "default": "medium"
+        },
+        "fork_sync_headless": {
+            "type": "boolean",
+            "title": "Run capture in headless mode",
+            "description": "Run memory capture inline before -p exits instead of skipping",
+            "default": false
+        },
+        "dream_enabled": {
+            "type": "boolean",
+            "title": "Auto-dream consolidation",
+            "description": "Consolidate and audit memories automatically in interactive sessions",
+            "default": true
+        },
+        "dream_interval_hours": {
+            "type": "number",
+            "title": "Dream interval (hours)",
+            "description": "Minimum hours between automatic consolidation passes",
+            "default": 24,
+            "min": 1,
+            "max": 720
+        },
+        "dream_min_sessions": {
+            "type": "number",
+            "title": "Minimum sessions before dream",
+            "description": "Minimum distinct sessions before automatic consolidation runs",
+            "default": 5,
+            "min": 1,
+            "max": 100
+        },
+        "dream_model": {
+            "type": "string",
+            "title": "Dream model",
+            "description": "Model used for consolidation passes ('session' inherits the active /model, or set any model alias or full ID)",
+            "default": "session"
+        },
+        "dream_effort": {
+            "type": "string",
+            "title": "Dream effort",
+            "description": "Reasoning effort for consolidation passes",
+            "options": ["session", "low", "medium", "high", "xhigh", "max"],
+            "default": "high"
+        }
     }
 }

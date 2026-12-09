@@ -306,7 +306,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             1,
             0,
         );
-        const scheme = ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] })) });
+        const scheme = ColorScheme.make({ seeds: given, variant, contrast, distinction, gamut: gamut.space, viewing: viewed, ...Record.map(solved, ({ roles }, mode) => Roles.make({ ...roles, chart: chart[mode] }, { disableChecks: true })) }, { disableChecks: true });
         return Array.match(scheme.verify(), {
             onEmpty: () => Result.succeed(scheme),
             onNonEmpty: (findings) => {
@@ -414,47 +414,53 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     }
 
     verify(): readonly Finding[] {
-        const { promote } = levels(this.contrast);
-        return Record.collect(modes(this), (mode, roles) => {
-            const ground = backdrops(roles);
-            const { distance, view } = sight(this.viewing[mode]);
-            return [
-                ...Record.collect(KINDS, (role, kind) => ({
-                    role,
-                    level: promote(kind),
-                    behind: Option.match(Record.get<string, (typeof ROLES.labels)[keyof typeof ROLES.labels]>(ROLES.labels, role), {
-                        onNone: () => ground,
-                        onSome: (fills) => fills.map((fill): Backdrop => ({ layers: [fill], color: roles[fill] })),
-                    }),
-                })).flatMap(({ role, level, behind }) =>
-                    Array.cartesianWith(
-                        Array.map(Array.ensure<Color>(roles[role]), (color, index) => ({ color, index })),
-                        behind,
-                        ({ color, index }, backdrop) => Struct.keys(level).map((algorithm) => Finding.Contrast({ mode, role, index, backdrop: backdrop.layers, algorithm, contrast: Math.abs(color.contrast(backdrop.color, algorithm, view)), minimum: level[algorithm] })),
-                    ).flat(),
-                ),
-                ...Array.cartesian([...GROUNDS, ...Struct.keys(ROLES.washes)], GROUNDS).flatMap(([role, base]) =>
-                    this.separation(role, base).pipe(
-                        Option.map(({ method, minimum }) => Finding.Distinction({ mode, role, backdrop: [base], distance: distance(roles[base], roles[role].compositeOver(roles[base]), method), minimum })),
-                        Option.toArray,
-                    ),
-                ),
-            ];
-        })
-            .flat()
-            .filter(
-                Finding.$match({
-                    Contrast: ({ contrast, minimum }) => short(contrast, minimum),
-                    Distinction: ({ distance, minimum }) => short(distance, minimum),
-                }),
-            );
+        return verifyScheme(this);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const verifyScheme = Function.memoize((scheme: ColorScheme): readonly Finding[] => {
+    const { promote } = levels(scheme.contrast);
+    const modeContexts = Record.collect(modes(scheme), (mode, roles) => ({ mode, roles, ground: backdrops(roles), ...sight(scheme.viewing[mode]) }));
+    return [
+        ...Array.cartesian(modeContexts, Record.toEntries(KINDS)).flatMap(([{ mode, roles, ground, view }, [role, kind]]) => {
+            const level = promote(kind);
+            const behind = Option.match(Record.get<string, (typeof ROLES.labels)[keyof typeof ROLES.labels]>(ROLES.labels, role), {
+                onNone: () => ground,
+                onSome: (fills) => fills.map((fill): Backdrop => ({ layers: [fill], color: roles[fill] })),
+            });
+            const algorithms = Struct.keys(level);
+            return Array.cartesian(
+                Array.map(Array.ensure<Color>(roles[role]), (color, index) => ({ color, index })),
+                behind,
+            ).flatMap(([{ color, index }, backdrop]) =>
+                Array.filterMap(algorithms, (algorithm) => {
+                    const measured = Math.abs(color.contrast(backdrop.color, algorithm, view));
+                    const minimum = level[algorithm];
+                    return short(measured, minimum) ? Result.succeed(Finding.Contrast({ mode, role, index, backdrop: backdrop.layers, algorithm, contrast: measured, minimum })) : Result.failVoid;
+                }),
+            );
+        }),
+        ...Array.cartesian(modeContexts, Array.cartesian([...GROUNDS, ...Struct.keys(ROLES.washes)], GROUNDS)).flatMap(([{ mode, roles, distance }, [role, base]]) =>
+            Option.flatMap(scheme.separation(role, base), ({ method, minimum }) => {
+                const measured = distance(roles[base], roles[role].compositeOver(roles[base]), method);
+                return short(measured, minimum) ? Option.some(Finding.Distinction({ mode, role, backdrop: [base], distance: measured, minimum })) : Option.none();
+            }).pipe(Option.toArray),
+        ),
+    ];
+});
+
 const sight = ({ white, glare }: Pick<ViewingConditions, 'white' | 'glare'>) => {
-    const veil = (ratio: number) => (color: Color) => color.mix(white, { ratio, space: spaces.XYZ_D65 });
+    const [wx, wy, wz] = white.to(spaces.XYZ_D65).coords;
+    const veil = (ratio: number) => (color: Color) => {
+        if ((color.alpha ?? 1) < 1 || (white.alpha ?? 1) < 1) {
+            return color.mix(white, { ratio, space: spaces.XYZ_D65 });
+        }
+        const [x, y, z] = (color.space === spaces.XYZ_D65 ? color : color.to(spaces.XYZ_D65)).coords;
+        const keep = 1 - ratio;
+        return Color.fromPlain({ space: spaces.XYZ_D65, coords: [(x ?? 0) * keep + (wx ?? 1) * ratio, (y ?? 0) * keep + (wy ?? 1) * ratio, (z ?? 0) * keep + (wz ?? 1) * ratio], alpha: 1 });
+    };
     const seen = veil(glare / (1 + glare));
     const unseen = veil(-glare);
     const distance = (from: Color, to: Color, method: Methods = 'OK') => seen(from).deltaE(seen(to), method);
@@ -463,15 +469,17 @@ const sight = ({ white, glare }: Pick<ViewingConditions, 'white' | 'glare'>) => 
         unseen,
         distance,
         toward: (from: Color, to: Color, step: number) => unseen(seen(from).mix(seen(to), { ratio: Color.clampUnit(step / distance(from, to)) })),
-        wash: (ink: Color, minimum: number, grounds: readonly Color[]) =>
-            Option.getOrElse(
+        wash: (ink: Color, minimum: number, grounds: readonly Color[]) => {
+            const seenGrounds = grounds.map((ground) => ({ ground, seen: seen(ground) }));
+            return Option.getOrElse(
                 Color.solve(
                     (alpha) => ink.withAlpha(alpha),
-                    (washed) => grounds.every((ground) => distance(ground, washed.compositeOver(ground)) >= minimum),
+                    (washed) => seenGrounds.every(({ ground, seen: seenGround }) => seenGround.deltaE(seen(washed.compositeOver(ground)), 'OK') >= minimum),
                     { start: 0, end: 1 },
                 ),
                 () => ink.withAlpha(1),
-            ),
+            );
+        },
         view: Function.memoize((color: Color): Color => REFERENCE.unseen(seen(color))),
     };
 };
@@ -500,7 +508,7 @@ const settle = ({ seeds, variant = { _tag: 'Fidelity' }, contrast = { _tag: 'Sta
                 }),
             Monochrome: () => Seeds.make(Record.map(given, (seed) => seed.withOklch({ chroma: Function.constant(0) }, gamut.space))),
         }),
-        (seed) => seed.toGamut({ space: gamut.space }),
+        (seed) => (seed.inGamut(gamut.space) ? seed : seed.toGamut({ space: gamut.space })),
     );
     const { white, adapting, background, surround, glare } = ViewingConditions.srgb;
     const luminance = adapting / background;
@@ -538,7 +546,7 @@ const modes = (scheme: Pick<ColorScheme, Mode>) => Struct.pick(scheme, MODES);
 const tokens = (roles: { readonly [Role in keyof Roles]: Color | readonly Color[] }) =>
     Struct.keys(roles).flatMap((role) => {
         const value = roles[role];
-        return Schema.is(Color)(value) ? [{ role, name: String.kebabCase(role), color: value }] : value.map((color, index) => ({ role, name: `${String.kebabCase(role)}-${index + 1}`, color }));
+        return 'coords' in value ? [{ role, name: String.kebabCase(role), color: value }] : value.map((color, index) => ({ role, name: `${String.kebabCase(role)}-${index + 1}`, color }));
     });
 
 const SEEDS = Seeds.make({});

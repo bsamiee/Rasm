@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { type BrowserContext, expect, type Page } from '@playwright/test';
-import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
-import type { Extension } from '@rasm/testing/extension';
+import type { Extension } from '@rasm/testing/playwright/extension';
+import { Schema } from 'effect';
 import { it } from '#/fixtures';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,6 +37,16 @@ const DRAWN = {
     reach: ({ tab, context }: Reached) => context.route('https://image.test/mark.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><circle cx="48" cy="48" r="40"/></svg>' })).then(() => tab.goto('https://image.test/mark.svg')),
 } as const;
 const FAILURES = [HIDDEN, REFUSING, DRAWN] as const;
+const messages = Schema.decodeSync(
+    Schema.fromJsonString(
+        Schema.Struct({
+            action: Schema.Struct({ message: Schema.String }),
+            unreadable: Schema.Struct({ message: Schema.String }),
+            uncopied: Schema.Struct({ message: Schema.String }),
+            unconfirmed: Schema.Struct({ message: Schema.String }),
+        }),
+    ),
+)(readFileSync(join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/_locales/en/messages.json'), 'utf-8'));
 const CLEARED = { badge: '', title: messages.action.message } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

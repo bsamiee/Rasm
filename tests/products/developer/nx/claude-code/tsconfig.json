@@ -10,9 +10,6 @@
         },
         {
             "path": "../../../../../products/developer/nx/claude-code"
-        },
-        {
-            "path": "../../../../../libs/typescript/developer/nx"
         }
     ]
 }

@@ -114,21 +114,11 @@ private enum Pushed: Encodable, Sendable {
 
     func encode(to encoder: any Encoder) throws {
         switch self {
-            case .installations(let listing):
-                try encoder.encodeTag("installations")
-                try listing.encode(to: encoder)
-            case .instances(let read):
-                var fields = try encoder.encodeTag("instances", keyedBy: CodingKeys.self)
-                try fields.encode(read, forKey: .read)
-            case .changed(let read):
-                var fields = try encoder.encodeTag("changed", keyedBy: CodingKeys.self)
-                try fields.encode(read, forKey: .read)
-            case .observed(let snapshot):
-                try encoder.encodeTag("observed")
-                try snapshot.encode(to: encoder)
-            case .session(let read):
-                var fields = try encoder.encodeTag("session", keyedBy: CodingKeys.self)
-                try fields.encode(read, forKey: .read)
+            case .installations(let listing): try encoder.encodeTagged("installations", listing)
+            case .instances(let read): try encoder.encodeTagged("instances", key: CodingKeys.read, value: read)
+            case .changed(let read): try encoder.encodeTagged("changed", key: CodingKeys.read, value: read)
+            case .observed(let snapshot): try encoder.encodeTagged("observed", snapshot)
+            case .session(let read): try encoder.encodeTagged("session", key: CodingKeys.read, value: read)
         }
     }
 }

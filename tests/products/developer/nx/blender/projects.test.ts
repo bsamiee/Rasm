@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 vi.mock(import('node:process'), async (actual) => ({
     ...(await actual()),
@@ -102,7 +104,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(darkroom?.targets?.['pack']).toMatchObject({
             executor: '@rasm/nx-blender:pack',
             cache: true,
-            dependsOn: ['^build'],
+            dependsOn: ['^build{,--*}'],
             options: { workspace: 'libs/python/blender' },
         });
     });

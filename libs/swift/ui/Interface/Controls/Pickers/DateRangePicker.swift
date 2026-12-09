@@ -351,16 +351,19 @@ private struct CalendarGrid<Detail: View>: View {
         let active = available[day] != nil
         let today = bounds.calendar.isDateInToday(day)
         let selected = committed?.contains(day) == true
-        let fill = band?.contains(day) == true ? Color.accentColor.opacity(preview ? 0.11 : 0.21) : .clear
+        let fill: Color = band?.contains(day) == true ? Color.accentColor.opacity(preview ? 0.11 : 0.21) : .clear
+        let border: Color = focused ? .accentColor : .clear
         let spoken = day.formatted(format.weekday(.wide).month(.wide).day().year())
-        return Button {
+        let spokenLabel: Text = today ? Text("Today, \(spoken)", bundle: .module) : Text(verbatim: spoken)
+        let traits: AccessibilityTraits = selected ? .isSelected : []
+        let button = Button {
             _ = activate(day)
         } label: {
             VStack(spacing: 1) {
                 Text(day, format: format.day())
                     .font(.body.monospacedDigit())
                     .fontWeight(today ? .bold : .regular)
-                    .accessibilityLabel(today ? Text("Today, \(spoken)", bundle: .module) : Text(verbatim: spoken))
+                    .accessibilityLabel(spokenLabel)
                 detail(day)
             }
             .frame(minWidth: 32, minHeight: 28)
@@ -369,21 +372,23 @@ private struct CalendarGrid<Detail: View>: View {
         .buttonStyle(.plain)
         .focusable(false)
         .background(fill)
-        .overlay {
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .disabled(!active)
-        .onHover { inside in
-            if inside, active {
-                hover = day
-            } else if hover == day {
-                hover = nil
+        return
+            button
+            .overlay {
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(border, lineWidth: 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-        }
+            .accessibilityAddTraits(traits)
+            .disabled(!active)
+            .onHover { (inside: Bool) in
+                if inside, active {
+                    hover = day
+                } else if hover == day {
+                    hover = nil
+                }
+            }
     }
 
     // --- [NAVIGATION]

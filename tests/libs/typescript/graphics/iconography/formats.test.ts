@@ -3,7 +3,8 @@ import { Icns } from '@rasm/iconography/containers/icns';
 import { Ico } from '@rasm/iconography/containers/ico';
 import { Icon } from '@rasm/iconography/icon';
 import { Frame } from '@rasm/iconography/rendition/frame';
-import { Renderer } from '@rasm/iconography/rendition/renderer.node';
+import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
@@ -13,7 +14,7 @@ import { decode } from 'fast-png';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
+layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
@@ -76,7 +77,7 @@ layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.la
             const flippedIdat = new Uint8Array(icns);
             flippedIdat[flippedIdat.byteLength - 14] = (flippedIdat[flippedIdat.byteLength - 14] ?? 0) ^ 0x01;
             const [tocErr, idatErr, badFrame] = yield* Effect.all([Effect.flip(Icns.decode(badToc)), Effect.flip(Icns.decode(flippedIdat)), Effect.flip(renderer.icns(square, { types: ['icp4'], frame: () => Frame.cases.Contain.make({ width: 32, height: 32 }) }))]);
-            assert.deepStrictEqual([tocErr.reason._tag, idatErr.reason._tag, badFrame._tag === 'IconographyError' ? badFrame.reason._tag : badFrame._tag], ['Malformed', 'Malformed', 'Bounds']);
+            assert.deepStrictEqual([tocErr.reason._tag, idatErr.reason._tag, badFrame.reason._tag], ['Malformed', 'Malformed', 'Bounds']);
         }),
     );
 });

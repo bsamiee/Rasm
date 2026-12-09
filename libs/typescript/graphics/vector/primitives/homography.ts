@@ -45,7 +45,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
         const { x, y, w } = Record.map(BASIS, (_, axis) => Record.map(matrix, Struct.get(axis)));
         const adjugate = { x: cross(y, w), y: cross(w, x), w: cross(x, y) };
         const determinant = Number.sumAll(Record.values(Record.map(x, (value, axis) => value * adjugate.x[axis])));
-        return Schema.decodeOption(Homography)(fromColumns(Record.map(adjugate, (column) => Record.map(column, (value) => value / determinant))));
+        return decodeHomography(fromColumns(Record.map(adjugate, (column) => Record.map(column, (value) => value / determinant))));
     }
     compose(next: Homography): Homography {
         return Homography.make(fromColumns(Record.map(columns(this), (column) => lift(next, column))));
@@ -98,7 +98,11 @@ const fromColumns = ({ x, y, w }: Matrix) => ({ a: x.x, b: x.y, c: y.x, d: y.y, 
 
 const cross = (p: Homogeneous, q: Homogeneous): Homogeneous => ({ x: p.y * q.w - p.w * q.y, y: p.w * q.x - p.x * q.w, w: p.x * q.y - p.y * q.x });
 
-const project = ({ x, y, w }: Homogeneous): Option.Option<Point> => Schema.decodeOption(Point)({ x: x / w, y: y / w });
+const decodePoint = Schema.decodeOption(Point);
+
+const decodeHomography = Schema.decodeOption(Homography);
+
+const project = ({ x, y, w }: Homogeneous): Option.Option<Point> => decodePoint({ x: x / w, y: y / w });
 
 const oneSide = (values: readonly number[]): boolean => Math.abs(Number.sumAll(values.map(Math.sign))) === values.length;
 
@@ -134,7 +138,7 @@ const square = (quad: Quad): Option.Option<Homography> =>
             const [g, h] = [Point.cross(sum, d2) / Point.cross(d1, d2), Point.cross(d1, sum) / Point.cross(d1, d2)];
             const across = Point.add(Point.subtract(p1, p0), Point.scale(p1, g));
             const down = Point.add(Point.subtract(p3, p0), Point.scale(p3, h));
-            return Schema.decodeOption(Homography)({ a: across.x, b: across.y, c: down.x, d: down.y, e: p0.x, f: p0.y, g, h, i: 1 });
+            return decodeHomography({ a: across.x, b: across.y, c: down.x, d: down.y, e: p0.x, f: p0.y, g, h, i: 1 });
         }),
     );
 

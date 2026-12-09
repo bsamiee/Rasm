@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, HashSet, Option, Record, Struct } from 'effect';
 

@@ -16,11 +16,11 @@ const PAGE = {
 
 (
     [
-        { tab: 'an http tab where canShare is true', path: 'http://page.test/plain', stub: 'offered', buttons: 1 },
-        { tab: 'an https tab where canShare is true only for the tab URL and title', path: PAGE.path, stub: 'matched', buttons: 1 },
-        { tab: 'an https tab where canShare is false', path: PAGE.path, stub: 'refused', buttons: 0 },
-        { tab: 'an https tab where navigator.share and canShare are missing, as on Linux', path: PAGE.path, stub: 'missing', buttons: 0 },
-        { tab: 'an https tab where navigator.share alone is missing', path: PAGE.path, stub: 'unshareable', buttons: 0 },
+        { tab: 'http tab where canShare is true', path: 'http://page.test/plain', stub: 'offered', buttons: 1 },
+        { tab: 'https tab where canShare is true only for the tab URL and title', path: PAGE.path, stub: 'matched', buttons: 1 },
+        { tab: 'https tab where canShare is false', path: PAGE.path, stub: 'refused', buttons: 0 },
+        { tab: 'https tab where navigator.share and canShare are missing, as on Linux', path: PAGE.path, stub: 'missing', buttons: 0 },
+        { tab: 'https tab where only navigator.share is missing', path: PAGE.path, stub: 'unshareable', buttons: 0 },
     ] as const
 ).forEach(({ tab, path, stub, buttons }) =>
     it(`shows ${buttons} share buttons on ${tab}`, async ({ page, open, armed, extension, toast, button }) => {
@@ -60,7 +60,7 @@ it('shares the tab URL and title once on a click on the Share link button', asyn
     await expect.poll(shares).toEqual([{ url: PAGE.url, title: PAGE.title }]);
 });
 
-it('shares the link alone from a page that sets no title', async ({ page, context, armed, extension, toast, shares }) => {
+it('shares only the link from a page that sets no title', async ({ page, context, armed, extension, toast, shares }) => {
     await context.route('https://page.test/untitled', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><input aria-label="Draft">' }));
     await page.goto('https://page.test/untitled');
     await armed('offered');

@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { Premiere } from '@rasm/premierepro/scripting/application';
+import { PremierePro } from '@rasm/premierepro/scripting/application';
 import { Effect, Layer, Path, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -63,7 +63,7 @@ const hosted = (answer: boolean) => {
     return {
         sequences,
         exportSequenceFrame,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'premierepro' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'premierepro' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(PremierePro.layer, Path.layer))), Effect.scoped),
     };
 };
 const requested = Schema.decodeEffect(Specifier.FromString);

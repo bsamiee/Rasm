@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

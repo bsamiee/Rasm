@@ -1,6 +1,6 @@
 import { assert, layer, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import type { Engine } from '@rasm/database/dialects/engine';
+import type { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
@@ -144,18 +144,18 @@ const transitions: readonly { readonly label: string; readonly steps: Array.NonE
     },
 ];
 const refusals: readonly { readonly label: string; readonly declared: Catalog['tables']; readonly findings: readonly object[] }[] = [
-    { label: 'a required column without a default on a table holding rows', declared: [owned, pets], findings: [{ table: 'people', columns: ['owner'], reason: { _tag: 'Required' } }] },
-    { label: 'a changed column definition not declared for retype', declared: [relabeled, pets], findings: [{ table: 'people', columns: ['label'], reason: { _tag: 'Retype' } }] },
+    { label: 'required column without default on table holding rows', declared: [owned, pets], findings: [{ table: 'people', columns: ['owner'], reason: { _tag: 'Required' } }] },
+    { label: 'changed column definition not declared for retype', declared: [relabeled, pets], findings: [{ table: 'people', columns: ['label'], reason: { _tag: 'Retype' } }] },
     {
-        label: 'a column whose union stores text and numbers',
+        label: 'column whose union stores text and numbers',
         declared: [either, pets],
         findings: [{ table: 'people', columns: ['either'], reason: { _tag: 'Unsupported', refusal: 'mixed' } }],
     },
-    { label: 'a default its column schema refuses', declared: [preset, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
-    { label: 'a non-finite default value', declared: [invalid, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
-    { label: 'a numeric union containing an unbounded number', declared: [unbounded, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'unbounded' } }] },
+    { label: 'default refused by column schema', declared: [preset, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
+    { label: 'non-finite default value', declared: [invalid, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
+    { label: 'numeric union containing unbounded number', declared: [unbounded, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'unbounded' } }] },
     {
-        label: 'a key column computed from another column',
+        label: 'key column computed from another column',
         declared: [people, slugs],
         findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'generatedKey' } }],
     },
@@ -214,7 +214,6 @@ const bounds: readonly { readonly field: keyof typeof valid; readonly accepted: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sampled = ({ isolated }: Store, runs: number) => ({ arbitrary: { runs, concurrency: isolated } });
 const declared = (tables: Catalog['tables'], retired: readonly string[] = []) => Catalog.make({ tables, retired, timeouts: { lock: '5 seconds', transaction: '2 minutes' } });
 const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
 const applied = ({ command }: Store, { declared: tables, retired, written = {} }: Step) =>
@@ -312,7 +311,7 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: quiet });
         }),
-        sampled(store, 12),
+        { arbitrary: { runs: 12, concurrency: store.isolated, seed: 2026 } },
     );
 };
 const Store = {
@@ -324,7 +323,6 @@ const Store = {
     pending,
     reconciling,
     refusal,
-    sampled,
     stored,
 };
 

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
-import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { Workspace } from '@rasm/testing/workspace';
+import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
@@ -21,11 +21,11 @@ const crates = {
 
 describe('check', () => {
     test.for([
-        { case: 'a crate holding only a binary', project: 'app', files: {}, passed: true },
-        { case: 'a library beside an example target that cannot compile', project: 'kit', files: { 'crates/kit/examples/fixture.rs': 'compile_error!("a lint fixture");\n' }, passed: true },
-        { case: 'an unwind-only library, no abort profile', project: 'kit', files: { 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' }, passed: true },
+        { case: 'crate holding only binary', project: 'app', files: {}, passed: true },
+        { case: 'library beside example target that cannot compile', project: 'kit', files: { 'crates/kit/examples/fixture.rs': 'compile_error!("a lint fixture");\n' }, passed: true },
+        { case: 'unwind-only library, no abort profile', project: 'kit', files: { 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' }, passed: true },
         {
-            case: 'an unwind-only library in a binary closure, an abort profile',
+            case: 'unwind-only library in binary closure, abort profile',
             project: 'kit',
             files: { 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[profile.release-abort]\ninherits = "release"\npanic = "abort"\n', 'crates/kit/src/lib.rs': '#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\npub fn one() -> u32 {\n    1\n}\n' },
             passed: false,
@@ -34,12 +34,12 @@ describe('check', () => {
         const graph = await workspace.write({ ...crates, ...files }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await workspace.execute(cargo, { graph, project, target: 'check' });
+        const { success } = await workspace.execute(runCargo, { graph, project, target: 'check' });
 
         expect(success).toBe(passed);
     });
 
-    test('runs clippy alone under -c clippy and omits rustdoc for crates with no lib or bin', async ({ workspace }) => {
+    test('runs clippy only under -c clippy and omits rustdoc for crates with no lib or bin', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...crates,
@@ -48,9 +48,9 @@ describe('check', () => {
             })
             .graph(rust);
 
-        const kitDefault = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check' });
-        const kitClippy = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
-        const suiteDefault = await Workspace.targetOptions(cargo.options, { graph, project: 'suite', target: 'check' });
+        const kitDefault = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
+        const kitClippy = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
+        const suiteDefault = await Workspace.targetOptions(runCargo.options, { graph, project: 'suite', target: 'check' });
 
         expect(kitDefault.commands.map(({ args }) => args[0])).toStrictEqual(['clippy', 'doc']);
         expect(kitClippy.commands.map(({ args }) => args[0])).toStrictEqual(['clippy']);
@@ -74,8 +74,8 @@ describe('check', () => {
             })
             .graph(rust);
 
-        const checkOptions = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'check' });
-        const fixOptions = await Workspace.targetOptions(cargo.options, { graph, project: 'kit', target: 'fix' });
+        const checkOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
+        const fixOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
         const hasRuntime = (graph.nodes['kit']?.data.targets?.['check']?.inputs ?? []).some((input) => Predicate.hasProperty(input, 'runtime') && input.runtime === 'cargo dylint --version');
 
         expect([checkOptions.commands.map(({ args }) => args[0]), fixOptions.commands.map(({ args }) => args[0]), hasRuntime]).toStrictEqual([check, fix, hasDylintInput]);

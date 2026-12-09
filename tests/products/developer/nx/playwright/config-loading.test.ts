@@ -1,11 +1,13 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
+
+const { it } = Workspace;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/errors';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
@@ -31,11 +31,11 @@ const DIALOGS = Record.fromIterableWith(['alert', 'confirm', 'prompt'], (name) =
 
 const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
 const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
-const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
+const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, ObjectModelError, Scope.Scope>, ended: Stream.Stream<never, ObjectModelError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
     const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
-    assertTrue(NetAddress.isInetAddress(address), 'the UXP peer listener must bind to an IP address');
+    assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     const links = yield* Deferred.await(ready);
     const observed = Effect.sync(() => {
         MutableRef.update(seen, Array.append(host.level));
@@ -51,12 +51,12 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
         dialogs: dialogs(host),
     });
     yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
-    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
+    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
     return {
         links,
         host,
         seen: Effect.sync(() => MutableRef.get(seen)),
-        subscribed: Deferred.await(subscribed).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription reached no host events of the suite plugin within 20 seconds') })),
+        subscribed: Deferred.await(subscribed).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('events subscription reached no host events of suite plugin within 20 seconds') })),
     };
 });
 
@@ -68,7 +68,7 @@ vi.mock(import('adobe:fs'), () => ({}));
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
     Effect.gen(function* () {
         const failed = yield* Effect.flip(UxpHost.execute(new Containment({}, {}), "(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})"));
-        assert.instanceOf(failed, HostError);
+        assert.instanceOf(failed, ObjectModelError);
         assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
     }),
 );
@@ -80,7 +80,7 @@ it.effect(
             vi.stubGlobal('require', (module: string) => Record.get(Record.fromEntries([['indesign', { app: { version: '21.2' } }]]), module).pipe(Option.getOrThrowWith(Function.constant(new Error(`Cannot find module '${module}'`)))));
         });
         const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.Never))]);
-        assert.instanceOf(refused, HostError);
+        assert.instanceOf(refused, ObjectModelError);
         assert.deepStrictEqual([loaded, refused.reason, refused.subject], [{ app: { version: '21.2' } }, { _tag: 'Refused' }, "require('photoshop')"]);
     }),
 );
@@ -135,24 +135,24 @@ it.live(
 );
 
 it.live(
-    'fails evaluate and describe with the HostError of a refused dialog suppression, decoded by the listening side, and runs no handler',
+    'fails evaluate and describe with ObjectModelError of refused dialog suppression, decoded by listening side, and runs no handler',
     Effect.fnUntraced(function* () {
-        const refusal = HostError.refused('preferences level')();
+        const refusal = ObjectModelError.refused('preferences level')();
         const { links, seen } = yield* dialed(() => refusal, Stream.never);
         const client = yield* firstClient(links);
         const [evaluated, described] = yield* Effect.all([Effect.flip(client.evaluate({ code: 'unused', label: 'Run probe' })), Effect.flip(client.describe({}))]);
-        assert.instanceOf(evaluated, HostError);
+        assert.instanceOf(evaluated, ObjectModelError);
         assert.deepStrictEqual([evaluated.message, described.message, yield* seen], [refusal.message, refusal.message, []]);
     }),
 );
 
 it.live(
-    'fails the events subscription with the failure of the host event stream, the listening side reading its message',
+    'fails events subscription with failure of host event stream, listening side reading its message',
     Effect.fnUntraced(function* () {
-        const refusal = HostError.refused('theme updates')();
+        const refusal = ObjectModelError.refused('theme updates')();
         const { links } = yield* dialed(() => Effect.void, Stream.fail(refusal));
         const client = yield* firstClient(links);
-        const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('the events subscription ended with no failure within 20 seconds') }));
+        const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('events subscription ended with no failure within 20 seconds') }));
         assert.strictEqual(failed.message, refusal.message);
     }),
 );

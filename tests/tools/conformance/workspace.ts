@@ -2,24 +2,21 @@ import type { ConformanceRule } from '@nx/conformance';
 import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, ProjectGraphExternalNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Effect, Formatter, Order, Predicate, pipe, Record } from 'effect';
+import { Effect, Formatter, Predicate, Record } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const reported =
     <Options>(rule: ConformanceRule<Options>, ruleOptions: Options) =>
-    (
-        {
-            projects,
-            files = {},
-            externalNodes = {},
-        }: {
-            readonly projects: Record.ReadonlyRecord<string, Omit<ProjectConfiguration, 'root'> & { readonly root?: string; readonly projectFiles?: readonly string[]; readonly depsItCreates?: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] }>;
-            readonly files?: Record.ReadonlyRecord<string, unknown>;
-            readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>;
-        },
-        rows: readonly string[],
-    ) =>
+    ({
+        projects,
+        files = {},
+        externalNodes = {},
+    }: {
+        readonly projects: Record.ReadonlyRecord<string, Omit<ProjectConfiguration, 'root'> & { readonly root?: string; readonly projectFiles?: readonly string[]; readonly depsItCreates?: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] }>;
+        readonly files?: Record.ReadonlyRecord<string, unknown>;
+        readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>;
+    }) =>
         Effect.gen(function* () {
             const { tree } = yield* Effect.acquireRelease(
                 Effect.promise(() => createReadOnlyTree()),
@@ -44,12 +41,11 @@ const reported =
             );
             flushChanges(writable.root, writable.listChanges());
             const { details } = yield* Effect.promise(() => rule.implementation({ tree: convertToReadOnly(writable), projectGraph: { ...projectGraph, externalNodes }, fileMapCache, ruleOptions }));
-            return pipe(
-                details.violations,
-                Array.map(({ sourceProject, file, message }) => [sourceProject, file, message].filter(Predicate.isNotUndefined).join(' | ')),
-                Array.map((text) => rows.find((row) => text.startsWith(row)) ?? text),
-                Array.sortWith((text) => rows.indexOf(text), Order.Number),
-            );
+            return details.violations.map(({ sourceProject, file, message }) => ({
+                ...(sourceProject !== undefined && { sourceProject }),
+                ...(file !== undefined && { file }),
+                message,
+            }));
         }).pipe(Effect.scoped, Effect.runPromise);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

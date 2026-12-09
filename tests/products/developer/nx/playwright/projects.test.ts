@@ -1,9 +1,10 @@
 import plugin from '@rasm/nx-playwright';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { installPlaywright } from '#/fixtures';
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -115,12 +116,49 @@ describe('projects test joins', () => {
             names: Record.keys(targets)
                 .filter((name) => name !== 'nx-release-publish')
                 .toSorted(),
-            testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile'),
-            packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile'),
+            testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile{,--*}'),
+            packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile{,--*}'),
         }).toStrictEqual({
             names: ['capture', 'e2e', 'purge'],
             testDependsOnCompile: true,
             packDependsOnCompile: true,
+        });
+    });
+
+    it('emits test--playwright when sibling vitest.config.* exists or package.json declares vitest', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'apps/with-config/package.json': '{"name":"with-config"}',
+                'apps/with-config/playwright.config.ts': 'export default {};\n',
+                'apps/with-config/vitest.config.ts': 'export default {};\n',
+                'apps/with-dep/package.json': '{"name":"with-dep","devDependencies":{"vitest":"*"}}',
+                'apps/with-dep/playwright.config.ts': 'export default {};\n',
+                'apps/solo/package.json': '{"name":"solo"}',
+                'apps/solo/playwright.config.ts': 'export default {};\n',
+            })
+            .graph(plugin);
+
+        const names = (project: string) =>
+            Record.keys(graph.nodes[project]?.data.targets ?? {})
+                .filter((name) => name !== 'nx-release-publish')
+                .toSorted();
+
+        expect({
+            withConfig: names('with-config'),
+            withConfigTest: graph.nodes['with-config']?.data.targets?.['test']?.executor,
+            withConfigPlaywright: graph.nodes['with-config']?.data.targets?.['test--playwright']?.executor,
+            withDep: names('with-dep'),
+            withDepTest: graph.nodes['with-dep']?.data.targets?.['test']?.executor,
+            solo: names('solo'),
+            soloTest: graph.nodes['solo']?.data.targets?.['test']?.executor,
+        }).toStrictEqual({
+            withConfig: ['clean', 'test', 'test--playwright'],
+            withConfigTest: 'nx:noop',
+            withConfigPlaywright: 'nx:run-commands',
+            withDep: ['clean', 'test', 'test--playwright'],
+            withDepTest: 'nx:noop',
+            solo: ['clean', 'test'],
+            soloTest: 'nx:run-commands',
         });
     });
 });

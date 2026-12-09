@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Engine } from '@rasm/database/dialects/engine';
 import { D1 } from '@rasm/database/dialects/sqlite/d1';
+import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';

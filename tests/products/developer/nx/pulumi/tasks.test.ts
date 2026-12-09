@@ -4,10 +4,11 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, type ProjectGraph } from '@nx/devkit';
 import pulumi from '@rasm/nx-pulumi';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -108,10 +109,10 @@ describe('what the program targets hash', () => {
     });
 
     test.for([
-        { case: 'a package the program it runs imports', project: 'site', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package the program imports', project: 'infra', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package another project declares', project: 'infra', target: 'dry-run', moved: 'react', changes: false },
-    ])('hashes $project:$target again after a new release of $case: $changes', async ({ project, target, moved, changes }, { stacks: { workspace, graph } }) => {
+        { case: 'package the program it runs imports', project: 'site', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'package the program imports', project: 'infra', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'package another project declares', project: 'infra', target: 'dry-run', moved: 'react', changes: false },
+    ])('hashes $project:$target again after new release of $case: $changes', async ({ project, target, moved, changes }, { stacks: { workspace, graph } }) => {
         const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
 
         const [before, after] = await Promise.all([hashed({ workspace, graph, project, target, versions: installed }), hashed({ workspace, graph, project, target, versions: { ...installed, [moved]: '7.0.0' } })]);

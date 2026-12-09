@@ -11,7 +11,6 @@ import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Sch
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST_GLOB = '**/package.json';
 const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
 const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { args: '--expect-no-changes' } };
 const RUNS = {
@@ -49,7 +48,7 @@ const ClosureReply = Schema.Struct({ needsSelfBuild: Schema.Boolean, needsDepBui
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: MANIFEST_GLOB,
+    glob: '**/package.json',
     technology: 'pulumi',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
@@ -275,7 +274,7 @@ const plugin = Plugin({
         const configNames = Array.dedupe(hosting.map(({ hosts }) => hosts.config));
         return (file: string) => {
             const root = posix.dirname(file);
-            return definitions[file] ?? (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programCandidates.map(Struct.get('file'))].map(escapeGlob)), listings: [MANIFEST_GLOB] } : context.unregistered(root));
+            return definitions[file] ?? (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programCandidates.map(Struct.get('file'))].map(escapeGlob)), listings: ['**/package.json'] } : context.unregistered(root));
         };
     }),
 });

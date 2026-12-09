@@ -1,6 +1,8 @@
 import plugin from '@rasm/nx-unreal';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';

@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
-import { ExtendScriptHost } from '@rasm/extendscript/host';
-import { HostError } from '@rasm/object-model/errors';
-import { Unmatched } from '@rasm/search/errors';
+import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { SearchError } from '@rasm/search/errors';
 import { Arbitrary, Cause, Effect, flow, Formatter, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,11 +31,16 @@ const raising = (error: unknown) => (): never => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(ExtendScriptHost.reply, () => {
-    it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) }, ({ value }) => {
-        const text = ExtendScriptHost.reply(() => value);
-        assert.match(text, /^[ -~]*$/u);
-        assert.deepStrictEqual(Schema.decodeSync(Json)(text), Schema.decodeSync(Json)(Formatter.formatJson({ _tag: 'Value', value })));
-    });
+    it.prop(
+        'answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it',
+        { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) },
+        ({ value }) => {
+            const text = ExtendScriptHost.reply(() => value);
+            assert.match(text, /^[ -~]*$/u);
+            assert.deepStrictEqual(Schema.decodeSync(Json)(text), Schema.decodeSync(Json)(Formatter.formatJson({ _tag: 'Value', value })));
+        },
+        { arbitrary: { seed: 2026 } },
+    );
 
     it('answers a record holding a constructor key as that record', () => {
         assert.strictEqual(
@@ -54,35 +59,36 @@ describe(ExtendScriptHost.reply, () => {
 
     it.effect.each([
         {
-            named: 'a line it threw on as Thrown at that line, its error number typed',
+            named: 'line it threw on as Thrown at that line, its error number typed',
             error: { message: 'No such element', number: 1302, line: 3 },
             expected: { reason: { _tag: 'Thrown', line: Option.some(3) }, subject: `${SUBJECT}: No such element`, number: Option.some(1302) },
-            message: `line 3: ${SUBJECT}: No such element (error 1302)`,
+            message: `${SUBJECT}: No such element: thrown (3) (error 1302)`,
         },
-        { named: 'a throw holding no line as Refused', error: { message: 'Target is locked' }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() }, message: `${SUBJECT} refused: Target is locked` },
+        { named: 'throw holding no line as Refused', error: { message: 'Target is locked' }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() }, message: `${SUBJECT}: refused` },
     ] as const)('answers $named', ({ error, expected, message }) =>
         Effect.gen(function* () {
             const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising(error))));
-            assert.instanceOf(failed, HostError);
+            assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([Struct.pick(failed, ['reason', 'subject', 'number']), failed.message], [expected, message]);
         }),
     );
 
     it.effect(
-        'answers an argument the host refused as IllegalArgumentError with its message',
+        'answers argument host refused as ObjectModelError Invalid with its subject and message',
         Effect.fnUntraced(function* () {
             const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'IllegalArgument', message: 'Expected Unit, got String' }))));
-            assert.instanceOf(failed, Cause.IllegalArgumentError);
-            assert.strictEqual(failed.message, 'Expected Unit, got String');
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.reason, failed.subject, failed.message], [{ _tag: 'Invalid' }, 'Expected Unit, got String', 'Expected Unit, got String: invalid']);
         }),
     );
 
     it.effect(
-        'answers a failed lookup as Unmatched with its subject, query, and candidates',
+        'answers failed lookup as SearchError with its reason, subject, query, and candidates',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'Unmatched', subject: 'layer', query: '/layer[@name="Ink"]', candidates: ['Art', 'Guides'] }))));
-            assert.instanceOf(failed, Unmatched);
-            assert.deepStrictEqual(Struct.pick(failed, ['subject', 'query', 'candidates']), { subject: 'layer', query: Option.some('/layer[@name="Ink"]'), candidates: ['Art', 'Guides'] });
+            const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'layer', query: '/layer[@name="Ink"]', candidates: ['Art', 'Guides'] }))));
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual(Struct.pick(failed, ['reason', 'subject', 'query', 'candidates']), { reason: { _tag: 'Ambiguous' }, subject: 'layer', query: Option.some('/layer[@name="Ink"]'), candidates: ['Art', 'Guides'] });
+            assert.strictEqual(failed.message, 'Multiple layer matching /layer[@name="Ink"], candidates: Art and Guides');
         }),
     );
 });
@@ -101,7 +107,7 @@ describe(ExtendScriptHost.preserve, () => {
     );
 
     it.prop(
-        'holds any subset of preferences, the empty one included, while the body runs, then restores each to the value it held, after a throwing body too',
+        'holds any subset of preferences, empty one included, while body runs, then restores each to value it held, after throwing body too',
         { held: Schema.Struct(Struct.Record(PREFERENCES, Scalar)), values: Schema.Struct(Struct.Record(PREFERENCES, Schema.optionalKey(Scalar))) },
         ({ held, values }) => {
             const target = { ...held };
@@ -109,8 +115,11 @@ describe(ExtendScriptHost.preserve, () => {
                 ExtendScriptHost.preserve(target, values, () => ({ ...target })),
                 { ...held, ...values },
             );
-            assert.throws(() => ExtendScriptHost.preserve(target, values, raising(new Error('Body failed'))), 'Body failed');
+            assert.throws(() => {
+                ExtendScriptHost.preserve(target, values, raising(new Error('Body failed')));
+            }, 'Body failed');
             assert.deepStrictEqual(target, held);
         },
+        { arbitrary: { seed: 2026 } },
     );
 });

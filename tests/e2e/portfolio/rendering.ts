@@ -206,7 +206,7 @@ const drawn = {
                 gecko: true,
             },
             {
-                shows: 'shows the first of ten compositions alone in its carousel, under the pointer at its middle, the rest clipped inside the page width',
+                shows: 'shows only the first of ten compositions in its carousel, under the pointer at its middle, the rest clipped inside the page width',
                 width: DESKTOP,
                 read: () => {
                     const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');
@@ -226,7 +226,7 @@ const drawn = {
                 gecko: true,
             },
             {
-                shows: 'shows the second composition alone once Next slide is pressed, the rest clipped inside the page width',
+                shows: 'shows only the second composition once Next slide is pressed, the rest clipped inside the page width',
                 width: DESKTOP,
                 read: () => {
                     const carousel = document.querySelector('[aria-label="Harbour Library compositions"]');

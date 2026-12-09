@@ -1,16 +1,11 @@
-import { BoundSocket } from 'node:net';
 import { join } from 'node:path';
-import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
-import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { layer } from '@effect/platform-node/NodeServices';
 import { Presigned } from '@rasm/object-storage/presigned';
-import { outputPath } from '@rasm/testing/output-path';
+import { Served } from '@rasm/testing/web/served';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
+import { Effect, FileSystem, Function, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { ChildProcess } from 'effect/process';
 import { CorePaths, Miniflare } from 'miniflare';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,8 +49,7 @@ const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Effect.gen(function* () {
-    const product = '@rasm/portfolio';
-    const [fs, client, bundle] = yield* Effect.all([FileSystem.FileSystem, HttpClient.HttpClient, Effect.fromOption(outputPath('@rasm/nx-vite', product), () => new Cause.UnknownError(product, `nx.json states no Vite outputPath to run ${product} from`))]);
+    const fs = yield* FileSystem.FileSystem;
     const state = yield* fs.makeTempDirectoryScoped({ prefix: 'portfolio-' });
     const emulated: ConstructorParameters<typeof Miniflare>[0] = {
         host: '127.0.0.1',
@@ -79,19 +73,13 @@ const serve = Effect.gen(function* () {
         Effect.sync(() => new Miniflare(emulated)),
         (held) => Effect.promise(() => held.dispose()),
     );
-    const [stored, port, identityEnv] = yield* Effect.all([
-        Effect.promise(() => storage.ready),
-        Effect.sync(() => {
-            using socket = new BoundSocket({ host: '127.0.0.1' });
-            return socket.address().port;
-        }),
-        Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]]),
-    ]);
-    const origin = `http://127.0.0.1:${port}`;
+    const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
-    const server = yield* ChildProcess.make(process.execPath, [join(bundle, App.bundle.environment, `${App.bundle.entry}.js`)], {
+    const { origin } = yield* Served.start({
+        product: '@rasm/portfolio',
+        entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
+        readiness: App.probes.readiness,
         env: {
-            PORT: `${port}`,
             DB: database,
             BUCKET: STORAGE.bucket,
             AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href,
@@ -100,14 +88,8 @@ const serve = Effect.gen(function* () {
             AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey,
             ...identityEnv,
         },
-        extendEnv: true,
-        stdout: 'ignore',
-        stderr: 'ignore',
+        timeout: '20 seconds',
     });
-    const probe = Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(App.probes.readiness, origin)), '1 second').pipe(Effect.retry({ schedule: Schedule.spaced('100 millis') }));
-    yield* Effect.raceFirst(probe, server.exitCode.pipe(Effect.flatMap((code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${App.probes.readiness}`)))).pipe(
-        Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${App.probes.readiness} at ${origin} within 20 seconds`) }),
-    );
     const reset = Effect.gen(function* () {
         const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
         const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
@@ -120,9 +102,7 @@ const serve = Effect.gen(function* () {
     return { origin, reset };
 });
 
-const platform = Layer.merge(layerNodeHttpOptions({ keepAlive: true }), layer);
-
-const Published = { GUEST, OWNER, SAME_ORIGIN, platform, publish, serve } as const;
+const Published = { GUEST, OWNER, SAME_ORIGIN, publish, serve } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

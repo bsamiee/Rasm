@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
-import { spawn } from '@rasm/process/spawn';
+import { spawn } from '@rasm/process/child/spawn';
 import { Array, Context, Effect, Layer, Option, Predicate, Ref, References, Sink, Stream, Tracer } from 'effect';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';

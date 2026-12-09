@@ -4,7 +4,6 @@
     "description": "@rasm/hooks suites over its built Node bundle against a Postgres container, covering accepted, refused, and repeated deliveries and the queue rows they leave",
     "type": "module",
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@effect/sql-pg": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/testing": "workspace:*",

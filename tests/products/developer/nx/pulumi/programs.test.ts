@@ -1,11 +1,12 @@
 import pulumi from '@rasm/nx-pulumi';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,13 +17,13 @@ const PROGRAM = { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/p
 
 describe('Pulumi programs and the packages running them', () => {
     it.for([
-        { case: 'a string bin and @pulumi/pulumi in dependencies', stated: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } }, program: true },
-        { case: 'a one-command bin record and @pulumi/pulumi in devDependencies', stated: { bin: { stacks: './stacks.mjs' }, devDependencies: { '@pulumi/pulumi': '*' } }, program: true },
-        { case: 'a string bin and no @pulumi/pulumi', stated: { bin: './stacks.mjs' }, program: false },
+        { case: 'string bin and @pulumi/pulumi in dependencies', stated: { bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } }, program: true },
+        { case: 'one-command bin record and @pulumi/pulumi in devDependencies', stated: { bin: { stacks: './stacks.mjs' }, devDependencies: { '@pulumi/pulumi': '*' } }, program: true },
+        { case: 'string bin and no @pulumi/pulumi', stated: { bin: './stacks.mjs' }, program: false },
         { case: '@pulumi/pulumi and no bin', stated: { dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-        { case: '@pulumi/pulumi and an empty bin record', stated: { bin: {}, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-        { case: '@pulumi/pulumi and a two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' }, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
-    ])('runs a package as a program ($program) where its manifest states $case', async ({ stated, program }, { workspace }) => {
+        { case: '@pulumi/pulumi and empty bin record', stated: { bin: {}, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
+        { case: '@pulumi/pulumi and two-command bin record', stated: { bin: { up: './stacks.mjs', down: './stacks.mjs' }, dependencies: { '@pulumi/pulumi': '*' } }, program: false },
+    ])('runs package as program ($program) where manifest states $case', async ({ stated, program }, { workspace }) => {
         const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': Formatter.formatJson({ name: 'program', ...stated }) }).graph(pulumi);
 
         expect('deploy' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
@@ -58,9 +59,9 @@ describe('Pulumi programs and the packages running them', () => {
     });
 
     it.for([
-        { case: 'the build target its hosts name', hosts: { config: 'hosting.config.ts', buildTargetName: 'build--vite' }, builds: ['site:build--vite'], storyChange: [] },
-        { case: 'the default build target where its hosts name none', hosts: { config: 'hosting.config.ts' }, builds: ['site:build'], storyChange: [] },
-    ])('deploys a hosted package after the codegen target of the program and $case, and selects its deployment when such a build needs new output', async ({ hosts, builds, storyChange: selected }, { workspace }) => {
+        { case: 'build target its hosts name', hosts: { config: 'hosting.config.ts', buildTargetName: 'build--vite' }, builds: ['site:build--vite'], storyChange: [] },
+        { case: 'default build target where its hosts name none', hosts: { config: 'hosting.config.ts' }, builds: ['site:build'], storyChange: [] },
+    ])('deploys hosted package after codegen target of program and $case, and selects deployment when such build needs new output', async ({ hosts, builds, storyChange: selected }, { workspace }) => {
         const runtime = 'shared/runtime.json';
         const stories = 'shared/storybook.json';
         const graph = await workspace
@@ -177,5 +178,29 @@ describe('Pulumi programs and the packages running them', () => {
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] });
 
         expect(dependencies['site:deploy']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:deploy', 'site:build']);
+    });
+
+    it('wires a hybrid hosted project with both emitting tsconfig.json and vite.config.* to build--vite', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                ...WORKSPACES,
+                'packages/infra/package.json': Formatter.formatJson({ ...PROGRAM, nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+                'packages/infra/stacks.mjs': 'export {};\n',
+                'packages/site/package.json': Formatter.formatJson({
+                    name: 'site',
+                    nx: { targets: { 'build--typescript': { command: 'true' }, 'build--vite': { command: 'true' } } },
+                }),
+                'packages/site/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}',
+                'packages/site/vite.config.ts': 'export default {};\n',
+                'packages/site/hosting.config.ts': 'export default {};\n',
+            })
+            .graph(pulumi);
+
+        expect(graph.nodes['site']?.data.targets?.['deploy']?.dependsOn).toContain('build--vite');
+        expect(
+            Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] })
+                .dependencies['site:deploy']?.map(({ id }) => id)
+                .toSorted(),
+        ).toStrictEqual(['infra:deploy', 'site:build--vite']);
     });
 });

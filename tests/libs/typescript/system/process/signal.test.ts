@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Signal } from '@rasm/process/signal';
+import { Signal } from '@rasm/process/posix/signal';
 import { Option } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,11 +1,12 @@
 import plugin from '@rasm/nx-unreal';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+const { it } = Workspace;
+
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/path');
+    const { windows } = await import('@rasm/testing/nx/windows-path');
     return windows(await actual());
 });
 vi.mock(import('node:process'), async (actual) => {

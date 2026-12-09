@@ -4,11 +4,12 @@ import { delimiter, dirname, join } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

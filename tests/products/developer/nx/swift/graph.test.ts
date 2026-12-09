@@ -3,13 +3,14 @@ import { dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-swift';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
+
+const { it } = Workspace;
 
 vi.mock(import('node:url'), async (actual) => {
     const real = await actual();
@@ -27,7 +28,7 @@ vi.mock(import('node:url'), async (actual) => {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const placed = vi.hoisted((): { folder?: string } => ({}));
-const BINARY = 'dist/out/Products/Release/nx-swift-analyzer';
+const BINARY = '.build/out/Products/Release/nx-swift-analyzer';
 const PACKAGE = `${Fixture.TOOLS}let package = Package(name: "Proj", products: [.library(name: "Lib", targets: ["Lib"])], targets: [.target(name: "Lib")])\n`;
 const PROJECT = (name: string) =>
     `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/${name}.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "${name}", "id": "A10000000000000000000002", "product": "Products/${name}.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`;
@@ -96,7 +97,7 @@ const test = it
     });
 
 describe('graph cache', () => {
-    test('describes each package once until its manifest or the swift toolchain changes, holding the last state alone', async ({ workspace, swift }) => {
+    test('describes each package once until manifest or swift toolchain changes, holding last state only', async ({ workspace, swift }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
 
         const cold = await workspace.graph(plugin);
@@ -222,8 +223,8 @@ describe('graph cache', () => {
 
 describe('Xcode containers the analyzer cannot read', () => {
     test.for([
-        { case: 'an undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj undecodable /u },
-        { case: 'a project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
+        { case: 'undecodable project.xcproj', files: { 'Viewer.xcodeproj/project.xcproj': 'not json at all' }, refusal: /^Viewer\.xcodeproj undecodable /u },
+        { case: 'project.pbxproj with no project.xcproj beside it', files: { 'Legacy.xcodeproj/project.pbxproj': '// !$*UTF8*$!\n{}\n' }, refusal: /^Legacy\.xcodeproj\/project\.pbxproj: no project\.xcproj beside it$/u },
     ])('refuses $case, naming the container', async ({ files, refusal }, { workspace }) => {
         workspace.write(files);
 
@@ -253,8 +254,8 @@ describe('an analyzer built inside the workspace', () => {
     });
 
     test.for([
-        { case: 'a source it was built from changes', files: { 'Sources/analyzer/main.swift': 'print("edited")\n' }, removed: [], named: 'core/Sources/analyzer/main.swift' },
-        { case: 'a source joins its sources', files: { 'Sources/analyzer/Added.swift': 'let added = 1\n' }, removed: [], named: 'core/Sources/analyzer/Added.swift' },
+        { case: 'source it was built from changes', files: { 'Sources/analyzer/main.swift': 'print("edited")\n' }, removed: [], named: 'core/Sources/analyzer/main.swift' },
+        { case: 'source joins its sources', files: { 'Sources/analyzer/Added.swift': 'let added = 1\n' }, removed: [], named: 'core/Sources/analyzer/Added.swift' },
         { case: 'its stamp is absent', files: {}, removed: [`${BINARY}.hash`], named: `core/${BINARY}.hash` },
     ])('refuses the graph, naming the file and the command that rebuilds the analyzer, where $case', async ({ files, removed, named }, { workspace, core }) => {
         workspace.write(APPS);

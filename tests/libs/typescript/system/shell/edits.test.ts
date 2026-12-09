@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import type { Editor } from '@rasm/shell/edit';
-import type { Script } from '@rasm/shell/script';
 import { Shell } from '@rasm/shell/shell';
+import type { Editor } from '@rasm/shell/syntax/editor';
+import type { Script } from '@rasm/shell/syntax/script';
 import { Array, Effect, Option } from 'effect';
 import type { Node } from 'sh-syntax';
 import { Dialects } from '#/dialects';
@@ -32,7 +32,7 @@ const rows = [
         ],
     },
     {
-        name: 'a value inside double quotes and inside an unquoted heredoc body',
+        name: 'value inside double quotes and inside unquoted heredoc body',
         source: 'rec "pre $x post" <<EOF\nline $x end\nEOF\nrec after',
         edits: (at: Found) => (editor: Editor) => [editor.replace(at('ParamExp', '$x'), ['a"$b`c\\']), editor.replace(finder(editor.script)('Lit', 'line '), ['$y `z` \\ '])],
         promised: [
@@ -41,7 +41,7 @@ const rows = [
         ],
     },
     {
-        name: 'an assignment, a flag with its value, an assignment, a redirect, and a wrapper word removed',
+        name: 'assignment, flag with value, assignment, redirect, and wrapper word removed',
         source: 'ssh h \'rec "$V"\'; X=1 rec a -o out b <<<in; wrap rec y',
         edits: (at: Found) => (editor: Editor) => [editor.assign(at('Stmt', 'ssh h \'rec "$V"\';'), 'V', "x 'y'"), editor.remove([at('Word', '-o'), at('Word', 'out')]), editor.remove(at('Assign', 'X=1')), editor.remove(at('Redirect', '<<<in')), editor.remove(at('Word', 'wrap'))],
         promised: [
@@ -62,7 +62,7 @@ const rows = [
         ],
     },
     {
-        name: 'a command replaced and scripts joined before and after commands, grouped where an operator binds them',
+        name: 'command replaced and scripts joined before and after commands, grouped where operator binds them',
         source: 'true && rec b\nfalse && rec c\nfalse && rec e\nfalse\nrec d',
         edits: (at: Found, scripts: Scripts) => (editor: Editor) => [editor.command(at('Stmt', 'rec b'), scripts.pair), editor.precede(scripts.one, ';', at('Stmt', 'rec c')), editor.precede(scripts.one, '||', at('Stmt', 'rec e')), editor.follow(at('Stmt', 'false'), '&&', scripts.pair)],
         promised: [
@@ -72,7 +72,7 @@ const rows = [
         ],
     },
     {
-        name: 'an edit inside a single-quoted and a double-quoted nested script, quoted again for its quote',
+        name: 'edit inside single-quoted and double-quoted nested script, quoted again for its quote',
         source: 'ssh h \'rec b c\'; ssh h "rec d"',
         edits: (at: Found, scripts: Scripts) => (editor: Editor, within: Parameters<Parameters<Shell['Service']['edit']>[1]>[1]) => [
             editor.nested(at('Word', "'rec b c'"), within(scripts.single).replace(finder(scripts.single)('Word', 'c'), ['it\'s "$q"'])),

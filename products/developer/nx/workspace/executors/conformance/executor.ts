@@ -29,10 +29,10 @@ const checkConformance = executor(Schema.Struct({}).annotate({ description: 'Run
         catch: NxError.from({ _tag: 'Refused', detail: 'conformance rules runner failed' }, 'conformance'),
     });
     const failing = ruleResults.filter(({ details }) => Array.isReadonlyArrayNonEmpty(details.violations));
-    failing.forEach((result) => {
+    yield* Effect.forEach(failing, (result) => {
         const bodyLines = result.details.violations.map(({ file, sourceProject, message }) => [sourceProject, file, message].filter(Predicate.isNotUndefined).join(': '));
         const title = `${result.ruleData.name} (${result.severity}, ${result.resolvedStatus})`;
-        (result.resolvedStatus === 'enforced' ? output.error : output.warn)({ title, bodyLines });
+        return Effect.sync(() => (result.resolvedStatus === 'enforced' ? output.error({ title, bodyLines }) : output.warn({ title, bodyLines })));
     });
     yield* Effect.when(
         Effect.sync(() => output.success({ title: 'Conformance checks passed', bodyLines: [`Checked ${loadedRules.length} conformance rule(s) with no violations.`] })),

@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
-import { installUxp } from '@rasm/nx-uxp/executors/install';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { install } from '@rasm/nx-uxp/executors/install/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 const host = vi.hoisted((): { platform: NodeJS.Platform; home: string } => ({ platform: 'darwin', home: '' }));
 
@@ -100,7 +101,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
 
         const graph = await workspace.write(MULTI_HOST_FILES).graph(uxp);
 
-        await installUxp({}, workspace.context({ graph, project: 'com.example.suite', target: 'install' }));
+        await install({}, workspace.context({ graph, project: 'com.example.suite', target: 'install' }));
 
         const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_2.0.0');
         const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');

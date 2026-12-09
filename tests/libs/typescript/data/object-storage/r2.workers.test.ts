@@ -1,5 +1,5 @@
 import { assert, layer } from '@effect/vitest';
-import { R2 } from '@rasm/object-storage/r2';
+import { R2 } from '@rasm/object-storage/providers/r2';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
 import { Array, ByteSize, Effect, Option, Record } from 'effect';

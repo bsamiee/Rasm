@@ -306,7 +306,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
     );
 
     it.effect(
-        'shows a tenant its own rows alone and refuses a row written for another tenant',
+        'shows a tenant only its own rows and refuses a row written for another tenant',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const runtime = yield* Postgres.role('runtime');

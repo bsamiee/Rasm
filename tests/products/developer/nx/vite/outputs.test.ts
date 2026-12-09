@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vite';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,9 +45,9 @@ describe('declared outputs of build', () => {
     it.for([
         { case: 'in the default outDir', options: {}, files: {}, config: `export default { build: { ${lib} } };\n` },
         { case: 'in the outDir a plugin sets for the environment', options: {}, files: {}, config: `export default { build: { ${lib} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
-        { case: 'under an outputPath outside the project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
-        { case: 'under a workspaceRoot-prefixed outputPath', options: { outputPath: '{workspaceRoot}/.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
-        { case: 'for a config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${lib}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
+        { case: 'under outputPath outside project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
+        { case: 'under workspaceRoot-prefixed outputPath', options: { outputPath: '{workspaceRoot}/.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
+        { case: 'for config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${lib}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
         {
             case: 'in the Build Output root a loaded plugin reads from @cloudflare/build-output-utils',
             options: {},

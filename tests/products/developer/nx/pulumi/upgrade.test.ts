@@ -1,13 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
-import { upgradeDocker } from '@rasm/nx-docker/executors/upgrade';
 import pulumi from '@rasm/nx-pulumi';
-import { upgradePulumi } from '@rasm/nx-pulumi/executors/upgrade';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
-import { Formatter, Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
+import type { Runtime } from '@rasm/nx/runtime';
+import { Workspace } from '@rasm/testing/nx/workspace';
+import { Effect, Formatter, Record } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
+import { describe, expect, onTestFinished, vi } from 'vitest';
+
+const { it } = Workspace;
+const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
+
+vi.mock(import('@rasm/nx/runtime'), async (actual) => {
+    const { Runtime: actualRuntime } = await actual();
+    const provide = <A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? run : Effect.provideService(run, HttpClient.HttpClient, transport.client));
+    return {
+        Runtime: Object.assign(<A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => provide(run).pipe(Effect.runPromise), {
+            layer: actualRuntime.layer,
+            provide,
+            normalizeError: actualRuntime.normalizeError,
+        }),
+    };
+});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,27 +65,33 @@ const test = it
         const documents = serializeServed(served);
         const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(metadata), 'packages/infra/stacks.mjs': 'export {};\n' }).graph(pulumi);
         Workspace.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
-        vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
-        const [ended] = await Promise.allSettled([workspace.execute(upgradePulumi, { graph, project: 'infra', target: 'upgrade--pulumi' }, options)]);
+        transport.client = HttpClient.make((request) => {
+            const { host, pathname } = new URL(request.url);
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
+        });
+        onTestFinished(() => {
+            transport.client = undefined;
+        });
+        const [ended] = await Promise.allSettled([workspace.execute(upgrade, { graph, project: 'infra', target: 'upgrade--pulumi' }, options)]);
         return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
 
 describe('pulumi upgrade', () => {
     test.for([
         {
-            case: 'a Pulumi plugin past a draft and a prerelease published before the pinned release, to a release of a later page',
+            case: 'Pulumi plugin past draft and prerelease published before pinned release, to release of later page',
             pinned: '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }',
             served: RANDOM,
             moved: '{ "packages": { "random": { "source": "random", "version": "4.18.0" } } }',
         },
         {
-            case: 'a Terraform provider whose address names no host, from registry.opentofu.org',
+            case: 'Terraform provider whose address names no host, from registry.opentofu.org',
             pinned: '{ "packages": { "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }',
             served: HOSTINGER,
             moved: '{ "packages": { "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }',
         },
         {
-            case: 'a Terraform provider from the registry host its address names, whose versions carry no date',
+            case: 'Terraform provider from registry host its address names, whose versions carry no date',
             pinned: '{ "packages": { "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.48.0"] } } }',
             served: {
                 'repos/pulumi/pulumi-terraform-provider/releases': HOSTINGER['repos/pulumi/pulumi-terraform-provider/releases'],
@@ -80,7 +101,7 @@ describe('pulumi upgrade', () => {
             moved: '{ "packages": { "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.49.1"] } } }',
         },
         {
-            case: 'a release asset past newer releases lacking the renamed asset or its digest',
+            case: 'release asset past newer releases lacking renamed asset or its digest',
             pinned: '{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64", "digest": "sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97" } } }',
             served: {
                 'repos/nxcite/nx-cache-server/releases': [
@@ -176,8 +197,9 @@ describe('pulumi upgrade', () => {
         });
 
         const { dependencies } = Workspace.taskGraph({ graph, projects: ['infra'], targets: ['upgrade'] });
-        const first = await workspace.execute(upgradePulumi, { graph, project: 'infra', target: 'upgrade--pulumi' });
-        const second = await workspace.execute(upgradeDocker, { graph, project: 'infra', target: 'upgrade--docker' });
+        const first = await workspace.execute(upgrade, { graph, project: 'infra', target: 'upgrade--pulumi' });
+        const dockerUpgrade = await import('@rasm/nx-docker/executors/upgrade/executor');
+        const second = await workspace.execute(dockerUpgrade.upgrade, { graph, project: 'infra', target: 'upgrade--docker' });
         const updated = readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8');
 
         expect({

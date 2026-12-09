@@ -4,16 +4,12 @@ import { dirname, extname, isAbsolute, join, posix, relative, resolve } from 'no
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
-import { detectPackageManager, escapeGlob, getPackageManagerCommand, normalizePath, readJsonFile, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
+import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration, type TargetDependencyConfig } from '@nx/devkit';
+import { hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker/evaluate';
-import { Dependencies } from '@rasm/nx/workspace/dependencies';
 import { paths } from '@rasm/nx/workspace/paths';
-import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
 import type { API, ParsedCommandLine } from '@typescript/native/async';
 import { Array, Cause, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
-import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,8 +85,6 @@ const isPublishable = (manifest: PackageManifest): boolean => manifest.version !
 
 const isForeign = ({ os = [] }: PackageManifest): boolean => os.includes(`!${platform}`) || (!os.includes(platform) && os.some((system) => !system.startsWith('!')));
 
-const hasViteConfig = (workspaceRoot: string, root: string): boolean => VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
-
 const walkEffect = <E, R>(pending: readonly string[], next: (at: string) => Effect.Effect<readonly string[], E, R>, seen: ReadonlySet<string>): Effect.Effect<ReadonlySet<string>, E, R> =>
     Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), {
         onEmpty: () => Effect.succeed(seen),
@@ -150,12 +144,19 @@ const plugin = Plugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, targetGlob, readProjectName, readDeclaredTargets, resolveOutput, joinInputs } = context;
+        const [{ detectPackageManager }, { findProjectForPath, getCatalogManager, getLockFileName }, { Dependencies }, { Inputs }, { readTsconfigEmit }] = yield* Effect.all(
+            [Effect.promise(() => import('@nx/devkit')), Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/workspace/dependencies')), Effect.promise(() => import('@rasm/nx/workspace/inputs')), Effect.promise(() => import('@rasm/nx/workspace/tsconfig'))],
+            { concurrency: 'unbounded' },
+        );
         const manager = detectPackageManager(workspaceRoot);
         const base = join(workspaceRoot, MANIFEST);
         const roots = new Set([...new Set(context.configFiles.map(posix.dirname))].filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root))));
         const tsRoots = new Set(context.configFiles.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))).map(posix.dirname));
         const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && roots.has(posix.dirname(file)));
         const rootMissed = missed.includes(MANIFEST);
+        const rootTsconfig = ['tsconfig.base.json', 'tsconfig.json'].find((at) => existsSync(join(workspaceRoot, at)));
+        const viteConfigCache = new Map<string, boolean>();
+        const hasViteConfig = (root: string): boolean => viteConfigCache.getOrInsertComputed(root, (at) => VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, at, name))));
         const manifests = new Map<string, PackageManifest>();
         const manifestOf = (root: string): PackageManifest => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
         const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
@@ -248,6 +249,7 @@ const plugin = Plugin({
                                 return depRoot !== undefined && depRoot !== owner && entry.parsedCommandLine.options.noEmit !== true && entry.parsedCommandLine.fileNames.length > 0 ? Result.succeed(depRoot) : Result.failVoid;
                             }),
                         );
+                        const specifiers = raws.flatMap((tsconfig) => Array.ensure(tsconfig.extends ?? [])).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec));
                         return {
                             externalRoots,
                             sources: [
@@ -266,16 +268,8 @@ const plugin = Plugin({
                             outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
                             informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
                             cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
-                            inputs: [...Array.difference(owned, Array.fromNullishOr(getRootTsConfigFileName())).map((at) => (ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))), upstreamManifest, { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true }],
-                            installed: [
-                                ...evaluate.findPackages({
-                                    workspaceRoot,
-                                    file: reached.config,
-                                    specifiers: raws.flatMap((tsconfig) => Array.ensure(tsconfig.extends ?? [])).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec)),
-                                    loaded: [],
-                                }).installed,
-                                ...ignored.map((at) => join(workspaceRoot, at)),
-                            ],
+                            inputs: [...Array.difference(owned, Array.fromNullishOr(rootTsconfig)).map((at) => (ignored.includes(at) ? { fileset: paths.fileset(at), includeIgnored: true } : paths.fileset(at))), upstreamManifest, { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true }],
+                            installed: [...(specifiers.length > 0 ? Inputs.packages({ workspaceRoot, file: reached.config, specifiers, loaded: [] }).installed : []), ...ignored.map((at) => join(workspaceRoot, at))],
                         };
                     }),
                 );
@@ -326,7 +320,7 @@ const plugin = Plugin({
                         return isRelativePath(specifier) ? Result.succeed(posix.join(folder, specifier)) : Result.fail(specifier);
                     },
                 );
-                const { packages, installed } = evaluate.findPackages({ workspaceRoot, file: config, specifiers: named, loaded: [] });
+                const { packages, installed } = named.length > 0 ? Inputs.packages({ workspaceRoot, file: config, specifiers: named, loaded: [] }) : { packages: [], installed: [] };
                 const below = yield* Effect.forEach(
                     bases.toReversed().filter((extended) => !Predicate.isString(extended) || !seen.has(posix.join(folder, extended))),
                     (extended) => (Predicate.isString(extended) ? chain(posix.join(folder, extended), undefined, seen.union(new Set([posix.join(folder, extended)]))) : chain(config, extended, seen)),
@@ -348,6 +342,7 @@ const plugin = Plugin({
         const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: paths.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : paths.fileset(file)));
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
+        const ancestorsByMember = members.map((at) => [at, new Set(paths.ancestors(at))] as const);
         const linter = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => paths.findManifest(name, base) !== undefined);
             const help = { command: `${context.exec()} oxlint --help`, example: { args: ['--type-check'] } };
@@ -371,7 +366,7 @@ const plugin = Plugin({
                                       },
                                   )
                                 : held[0];
-                        const nestedProjectRoots = root === '.' ? [] : members.filter((at) => paths.ancestors(at).includes(root));
+                        const nestedProjectRoots = root === '.' ? [] : ancestorsByMember.filter(([, ancestors]) => ancestors.has(root)).map(([at]) => at);
                         const configFiles = Array.dedupe(held.flatMap(Struct.get('files')));
                         return {
                             options: {
@@ -398,12 +393,26 @@ const plugin = Plugin({
                 return Option.fromUndefinedOr(manifestOf(root).name).pipe(Option.match({ onNone: () => Result.failVoid, onSome: (name) => Result.succeed([name, root] as const) }));
             }),
         );
+        const checkedDepCache = new Map<string, { readonly depRoot: string; readonly project: string; readonly ts: ReturnType<typeof readTsconfigEmit>; readonly vite: boolean }>();
         const dependencyEdges = (root: string, externalRoots: readonly string[], generated: string | TargetDependencyConfig = `^${targetGlob('codegen')}`) => {
             const declaredRoots = manifestRoots.has(root)
                 ? Array.filterMap(Schema.decodeOption(Dependencies)(manifestOf(root)).pipe(Option.map(Dependencies.names), Option.getOrElse(Array.empty)), (pkg) => Option.match(Option.fromUndefinedOr(byPackageName.get(pkg)), { onNone: () => Result.failVoid, onSome: Result.succeed }))
                 : [];
             const depRoots = Array.dedupe([...externalRoots, ...declaredRoots]).filter((depRoot) => depRoot !== root);
-            const checkedDeps = depRoots.map((depRoot) => ({ depRoot, project: readProjectName(depRoot), ts: readTsconfigEmit(workspaceRoot, depRoot, jsonCache), vite: hasViteConfig(workspaceRoot, depRoot) }));
+            const checkedDeps = depRoots.map((depRoot) =>
+                checkedDepCache.getOrInsertComputed(depRoot, (at) => ({
+                    depRoot: at,
+                    project: readProjectName(at),
+                    ts: Option.match(Option.fromUndefinedOr(programs[posix.join(at, TSCONFIG)]), {
+                        onNone: () => readTsconfigEmit(workspaceRoot, at, jsonCache),
+                        onSome: Result.match({
+                            onFailure: () => readTsconfigEmit(workspaceRoot, at, jsonCache),
+                            onSuccess: (program) => ({ emitting: program.outputs.length > 0, sources: program.sources, installed: program.installed }),
+                        }),
+                    }),
+                    vite: hasViteConfig(at),
+                })),
+            );
             const hybridNames = Array.dedupe(checkedDeps.filter(({ depRoot, ts, vite }) => tsRoots.has(depRoot) && ts.emitting && vite).map(Struct.get('project')));
             const emittingNonHybridNames = Array.dedupe(
                 checkedDeps.filter(({ depRoot, ts, vite }) => !(tsRoots.has(depRoot) && ts.emitting && vite) && (ts.emitting || vite || Record.keys(readDeclaredTargets(depRoot)).some((name) => name === targetName('build') || name.startsWith(`${targetName('build')}--`)))).map(Struct.get('project')),
@@ -428,13 +437,14 @@ const plugin = Plugin({
                     Effect.fnUntraced(function* () {
                         const program = yield* Effect.fromNullishOr(programs[file]).pipe(Effect.flatMap(Effect.fromResult));
                         const active = program.commands.length > 0;
+                        const activeSub = root !== '.' && active;
                         const emitting = program.outputs.length > 0;
-                        const hybrid = emitting && hasViteConfig(workspaceRoot, root);
+                        const hybrid = emitting && hasViteConfig(root);
                         const publint = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root)) ? paths.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
-                        const linted = Option.filter(linter, () => root !== '.' && active).pipe(Option.flatMap((forProject) => forProject(root)));
+                        const linted = Option.filter(linter, () => activeSub).pipe(Option.flatMap((forProject) => forProject(root)));
                         const dep = dependencyEdges(root, program.externalRoots);
                         const splitCheck = publint !== undefined && (!emitting || Option.isSome(linted));
-                        const checkEnabled = root !== '.' && active && (!emitting || Option.isSome(linted) || publint !== undefined);
+                        const checkEnabled = activeSub && (!emitting || Option.isSome(linted) || publint !== undefined);
                         const includePublint = checkEnabled && !splitCheck && publint !== undefined;
                         const staticCheck = emitting
                             ? { options: {}, inputs: [], target: {} }
@@ -659,7 +669,12 @@ const plugin = Plugin({
                                 technology: manager,
                                 target: {
                                     executor: executor('upgrade'),
-                                    options: { supported: context.options.supported, lock: row.lock.map(Array.prepend(manager)), unscripted: Array.fromNullishOr(getPackageManagerCommand(manager, workspaceRoot).ignoreScriptsFlag ?? row.unscripted), pending: row.pending.map(Array.prepend(manager)) },
+                                    options: {
+                                        supported: context.options.supported,
+                                        lock: row.lock.map(Array.prepend(manager)),
+                                        unscripted: Array.fromNullishOr((manager === 'yarn' && (existsSync(join(workspaceRoot, '.yarnrc.yml')) || existsSync(join(workspaceRoot, '.yarn'))) ? undefined : '--ignore-scripts') ?? row.unscripted),
+                                        pending: row.pending.map(Array.prepend(manager)),
+                                    },
                                     metadata: { description: `Upgrades exact dependency pins and updates the ${manager} lockfile`, help: { command: `${context.exec()} nx run --help`, example: { options: { dryRun: true } } } },
                                 } satisfies TargetConfiguration,
                             },

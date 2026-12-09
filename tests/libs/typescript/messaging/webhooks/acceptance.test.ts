@@ -103,7 +103,7 @@ it.effect(
 );
 
 it.effect(
-    'builds and verifies a Tailscale webhook with Mac and Digest services alone',
+    'builds and verifies Tailscale webhooks using only Mac and Digest services',
     Effect.fnUntraced(
         function* () {
             const { secret, at, bytes, signed } = Fixture.vectors.tailscale;
@@ -122,7 +122,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const Item = Schema.Struct({ kind: Schema.Literals(['created', 'deleted']), count: Schema.Int });
         const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Item, eventType: ({ kind }) => kind, idPrefix: 'evt_' });
-        const doc = endpoint.jsonSchema();
+        const doc = endpoint.toJsonSchema();
         const bytes = yield* endpoint.encode({ kind: 'created', count: 3 });
         const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(bytes);
         const id = yield* endpoint.generateId();

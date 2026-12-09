@@ -107,7 +107,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
     );
 
     methods.effect(
-        'logs in with a certificate to a host its authority signed, and with that key alone reaches no login',
+        'logs in with a certificate to a host its authority signed, and with only that key reaches no login',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh }, certified, bare] = yield* Effect.all([

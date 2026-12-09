@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
-import type { Extension } from '@rasm/testing/extension';
-import { media } from '@rasm/testing/media';
+import type { Extension } from '@rasm/testing/playwright/extension';
+import { media } from '@rasm/testing/playwright/media';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

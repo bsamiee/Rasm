@@ -5,14 +5,16 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
-import { paths } from '@rasm/nx/paths';
-import { createPlugin } from '@rasm/nx/plugin';
-import { it } from '@rasm/testing/nx';
+import { Plugin } from '@rasm/nx/plugin';
+import { paths } from '@rasm/nx/workspace/paths';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema, String } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 const AGGREGATES = ['test', 'bench'];
 const SCOPES = ['first', 'host', 'second'];
@@ -39,7 +41,7 @@ const provider = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
-    createPlugin({
+    Plugin({
         name: 'fixture',
         module: import.meta.url,
         glob: 'app/package.json',
@@ -58,7 +60,7 @@ const executing = (executor: string) =>
     });
 
 const reading = (sources: readonly string[], module = import.meta.url, environment: readonly string[] = []) =>
-    createPlugin({
+    Plugin({
         name: 'test-nx',
         module,
         glob: 'tool.lock',
@@ -79,7 +81,7 @@ const inferred = async ({ createNodes }: ReturnType<typeof stating>, workspaceRo
     return projects?.['app']?.targets ?? {};
 };
 
-const refusing = createPlugin({
+const refusing = Plugin({
     name: 'refuser',
     module: import.meta.url,
     glob: '**/project.json',
@@ -90,9 +92,9 @@ const refusing = createPlugin({
 const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
 
 const pluginSource = (pluginName: string, app: object) =>
-    `import { createPlugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
+    `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
-export const { name, createNodes } = createPlugin({
+export const { name, createNodes } = Plugin({
     name: ${Formatter.formatJson(pluginName)},
     module: import.meta.url,
     glob: 'app/package.json',
@@ -125,7 +127,7 @@ describe('executor inputs', () => {
         expect(files.filter((file) => file.startsWith('tools/')).toSorted()).toStrictEqual(['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts']);
     });
 
-    it('a target of another executor hashes none of them', async ({ workspace }) => {
+    it('target of another executor hashes none of them', async ({ workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(pathToFileURL(join(workspace.root, 'tools/runner/package.json')).href)
@@ -201,7 +203,7 @@ describe('cache passes', () => {
 
     it('keeps warm cache hits when a listings-matched file content changes, and invalidates when a matching file is added or removed', async ({ workspace }) => {
         const calls = MutableRef.make(0);
-        const listed = createPlugin({
+        const listed = Plugin({
             name: 'test-listings',
             module: import.meta.url,
             glob: 'tool.lock',
@@ -252,8 +254,8 @@ describe('cache passes', () => {
 
 describe('inferred projects', () => {
     it('omits createDependencies, preTasksExecution, and postTasksExecution unless declared', () => {
-        const minimal = createPlugin({ name: 'minimal', glob: '**/package.json', options: Schema.Struct({}), nodes: () => () => undefined });
-        const hooked = createPlugin({
+        const minimal = Plugin({ name: 'minimal', glob: '**/package.json', options: Schema.Struct({}), nodes: () => () => undefined });
+        const hooked = Plugin({
             name: 'hooked',
             glob: '**/package.json',
             dependencies: true,
@@ -267,7 +269,7 @@ describe('inferred projects', () => {
     });
 
     it('emits only the bare release tag when project.release is configured, never technology:* tags, and auto-infers bare attach and merged clean', async ({ workspace }) => {
-        const plugin = createPlugin({
+        const plugin = Plugin({
             name: 'packaged',
             module: import.meta.url,
             glob: 'app/package.json',
@@ -376,7 +378,7 @@ describe('inferred projects', () => {
         { sourceFile: 'app/index.ts', type: DependencyType.implicit },
     ])('links a project by its edge from $sourceFile as Nx accepts it: $type', async ({ sourceFile, type }, { workspace }) => {
         const graph = await workspace.write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' }).graph(
-            createPlugin({
+            Plugin({
                 name: 'linker',
                 module: import.meta.url,
                 glob: '**/project.json',
@@ -392,7 +394,7 @@ describe('inferred projects', () => {
         expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
     });
 
-    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", async ({ workspace }) => {
+    it('gives each verb one target running its tool targets, forwarding parameters on interactive verbs while omitting forwarding on build/codegen/typegen, and hashing what Nx hashes for each', async ({ workspace }) => {
         const targets = await inferred(
             stating({
                 'check--tsc': { command: 'tsc', inputs: ['production', { externalDependencies: ['typescript'] }] },
@@ -404,7 +406,7 @@ describe('inferred projects', () => {
 
         expect([targets['check'], targets['build']]).toStrictEqual([
             { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', { externalDependencies: ['typescript'] }, 'default', '^default'] },
-            { executor: 'nx:noop', dependsOn: [{ target: 'build--*', params: 'forward' }], inputs: ['...', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }, { externalDependencies: [] }] },
+            { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['...', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }, { externalDependencies: [] }] },
         ]);
     });
 
@@ -459,7 +461,7 @@ describe('inferred projects', () => {
     });
 
     it('derives plugin name and versionActions from module metadata and exposes workspace path, manifest, output, and unregistered helpers on PluginContext', async ({ workspace }) => {
-        const plugin = createPlugin({
+        const plugin = Plugin({
             module: import.meta.url,
             glob: '**/marker.txt',
             versionActions: true,
@@ -531,7 +533,7 @@ describe('inferred projects', () => {
     });
 
     it('re-evaluates workspace matchers when root workspaces change, normalizes roots in readProjectName/resolveOutput/ancestors, and tolerates empty or null sibling name fields', async ({ workspace }) => {
-        const plugin = createPlugin({
+        const plugin = Plugin({
             name: 'test-unregistered-refresh',
             module: import.meta.url,
             glob: '**/marker.txt',

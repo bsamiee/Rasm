@@ -2,12 +2,28 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
-import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { Workspace } from '@rasm/testing/workspace';
-import { Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
+import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import type { Runtime } from '@rasm/nx/runtime';
+import { Workspace } from '@rasm/testing/nx/workspace';
+import { Effect, Record, Struct } from 'effect';
+import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '#/fixtures';
+
+const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
+
+vi.mock(import('@rasm/nx/runtime'), async (actual) => {
+    const { Runtime: actualRuntime } = await actual();
+    const provide = <A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? run : Effect.provideService(run, HttpClient.HttpClient, transport.client));
+    return {
+        Runtime: Object.assign(<A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => provide(run).pipe(Effect.runPromise), {
+            layer: actualRuntime.layer,
+            provide,
+            normalizeError: actualRuntime.normalizeError,
+        }),
+    };
+});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,6 +50,22 @@ const CLOSURES = [
 ] as const;
 const PUBLISHED = 'publish --package app --locked';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const mockHttp = (client: HttpClient.HttpClient, cleanup: typeof onTestFinished) => {
+    transport.client = client;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+        Effect.gen(function* () {
+            const response = yield* client.execute(HttpClientRequest.fromWeb(input instanceof Request ? input : new Request(input, init)));
+            return new Response(yield* response.arrayBuffer, { status: response.status, headers: Struct.keys(response.headers).map((header): [string, string] => [header, response.headers[header] ?? '']) });
+        }).pipe(Effect.runPromise),
+    );
+    cleanup(() => {
+        transport.client = undefined;
+        spy.mockRestore();
+    });
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('tagged', ({ workspace }) =>
@@ -44,7 +76,10 @@ const it = test.extend('tagged', ({ workspace }) =>
             .committed(...tags);
         const graph = await workspace.graph(rust);
         Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
-        vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
+        mockHttp(
+            HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, request.url === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })))),
+            onTestFinished,
+        );
         vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
         return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').trim().split('\n') : [];
@@ -55,7 +90,7 @@ describe('pack', () => {
         const graph = await workspace.write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(cargo, { graph, project: 'app', target: 'pack' });
+        const { success } = await workspace.execute(runCargo, { graph, project: 'app', target: 'pack' });
 
         const [archive = ''] = Workspace.outputs({ graph, project: 'app', target: 'pack' });
 
@@ -95,7 +130,7 @@ describe('nx-release-publish', () => {
         await expect(tagged(tags, status)).resolves.toStrictEqual(ran);
     });
 
-    it('publishes a crate naming crates-io alone in its publish list under the CARGO_REGISTRY_TOKEN Cargo reads for crates.io', async ({ tagged }) => {
+    it('publishes crate naming crates-io only in publish list under CARGO_REGISTRY_TOKEN Cargo reads for crates.io', async ({ tagged }) => {
         const named = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["crates-io"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
 
         const ran = await tagged(['app@0.2.0'], 404, { 'rust/crates/app/Cargo.toml': named });
@@ -117,10 +152,13 @@ describe('nx-release-publish', () => {
             })
             .committed('app@0.2.0');
         const graph = await workspace.graph(rust);
-        vi.stubGlobal('fetch', (url: string | URL) => {
-            urls.push(String(url));
-            return Promise.resolve(new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }));
-        });
+        mockHttp(
+            HttpClient.make((request) => {
+                urls.push(request.url);
+                return Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 })));
+            }),
+            onTestFinished,
+        );
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
 
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });

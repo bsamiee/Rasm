@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import type { Script } from '@rasm/shell/script';
 import { Shell } from '@rasm/shell/shell';
+import type { Script } from '@rasm/shell/syntax/script';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
 import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
@@ -328,6 +328,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
             const { expansion, records } = yield* observed({ shell, word, environment: { x, y, HOME: '/home/u' }, operands });
             assert.isTrue(related(expansion, records), Formatter.format({ shell, word, x, y, operands, expansion, records: records.map(({ args }) => args) }));
         }),
-        { arbitrary: { runs: 60 } },
+        { arbitrary: { runs: 60, seed: 2026 } },
     );
 });

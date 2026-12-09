@@ -90,8 +90,8 @@ describe('locked packages', () => {
 
 describe('central package versions', () => {
     test.for([
-        { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'a direct reference' },
-        { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'a solution-conditioned reference and lock path' },
+        { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'direct reference' },
+        { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'solution-conditioned reference and lock path' },
     ])('hashes each solution restore only with its members and references, including $scope', async ({ reference, lock }, { workspace }) => {
         const lockPath = `libs/Shared/${lock}`;
         const graph = await workspace
@@ -184,7 +184,7 @@ describe('central package versions', () => {
             restore: true,
         },
         { edited: { 'apps/App/packages.lock.json': locked('4.3.1', 'bmV4dA==') }, build: true, restore: true },
-    ])('reaches a version change through the lock file alone and the central file through the locked restore check, so editing $edited reruns the build ($build) and the check ($restore)', async ({ edited, build, restore }, { workspace }) => {
+    ])('reaches version change through lock file only and central file through locked restore check, so editing $edited reruns build ($build) and check ($restore)', async ({ edited, build, restore }, { workspace }) => {
         const before = await workspace
             .write({
                 'Directory.Build.props': '<Project>\n  <PropertyGroup>\n    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\n  </PropertyGroup>\n</Project>\n',

@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
+import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Option, Schema } from 'effect';
 import { paths } from '#/workspace/paths';
 
@@ -26,6 +27,7 @@ const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsc
     if (!existsSync(entryAbs)) {
         return { emitting: false, sources: [escapeGlob(entry)], installed: [] };
     }
+    const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
     const seen = new Set<string>();
     const sources: string[] = [];
     const installed: string[] = [];
@@ -44,7 +46,7 @@ const readTsconfigEmit = (workspaceRoot: string, root: string, jsonCache: RawTsc
         seen.add(configAbs);
         record(configAbs);
         const chain: TsconfigJson[] = [];
-        walkTsconfigExtendsChain(
+        load('@nx/js/internal').walkTsconfigExtendsChain(
             configAbs,
             (at, rawJson) => {
                 record(at);

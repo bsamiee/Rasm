@@ -3,8 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import plugin from '@rasm/nx-dotnet';
-import { refused } from '@rasm/testing/errors';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, type MockInstance, vi } from 'vitest';
 import { test } from '#/analyzer';
@@ -80,7 +80,7 @@ describe('analyzer build', () => {
     });
 
     it.for([
-        { kind: 'a source it was published with is gone', edited: {}, removed: ['analyzer/Catalog.cs'] },
+        { kind: 'source it was published with is gone', edited: {}, removed: ['analyzer/Catalog.cs'] },
         { kind: 'both sources changed after it was published', edited: { 'analyzer/Catalog.cs': 'namespace Edited;\n', 'analyzer/MsbuildAnalyzer.csproj': '<Project />\n' }, removed: [] },
     ])('refuses the graph naming exactly the sources shasum -c refuses and the command that rebuilds it, as $kind', async ({ edited, removed }, { workspace, analyzer, report }) => {
         reporting(analyzer);

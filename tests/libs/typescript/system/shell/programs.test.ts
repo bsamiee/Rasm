@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import type { Invocation } from '@rasm/shell/invocation';
+import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Match, Option, Order, Path, Result, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -27,22 +27,22 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             ]),
             calls: [],
         },
-        { case: 'a carapace at the carried release reads the carried rows', stand: Option.some('exec "$CARAPACE" "$@"'), source: 'rm -W x', answer: Result.succeed([[['-W']], ['x']]), calls: ['--version', '--list'] },
+        { case: 'carapace at carried release reads carried rows', stand: Option.some('exec "$CARAPACE" "$@"'), source: 'rm -W x', answer: Result.succeed([[['-W']], ['x']]), calls: ['--version', '--list'] },
         {
-            case: 'a carapace at another release reads its export',
+            case: 'carapace at another release reads export',
             stand: Option.some(exported('carapace-bin 0.0.0', `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'`)),
             source: 'rm -Z -r x',
             answer: Result.succeed([[['-Z'], ['--recursive', '-R', '-r']], ['x']]),
             calls: ['--version', '--list', 'rm export'],
         },
         {
-            case: 'an export flag of a type outside pflag’s value-less ones takes a value',
+            case: 'export flag of type outside pflag’s value-less ones takes value',
             stand: Option.some(exported('carapace-bin 0.0.0', `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Y","Type":"boolfunc","NoOptDefVal":"true"},{"Shorthand":"Z","Type":"ipNet"}]}'`)),
             source: 'rm -Y -Z v x',
             answer: Result.succeed([[['-Y'], ['-Z']], ['x']]),
             calls: ['--version', '--list', 'rm export'],
         },
-        { case: 'a failing export fails the walk naming it', stand: Option.some(exported('carapace-bin 0.0.0', 'echo refused >&2; exit 3')), source: 'rm x', answer: Result.fail('Host carapace rm export'), calls: ['--version', '--list', 'rm export'] },
+        { case: 'failing export fails walk naming it', stand: Option.some(exported('carapace-bin 0.0.0', 'echo refused >&2; exit 3')), source: 'rm x', answer: Result.fail('Host carapace rm export'), calls: ['--version', '--list', 'rm export'] },
     ])(
         'binds a program by its live carapace export when the installed carapace differs from the carried rows, else by the carried rows, under the signature rows: $case',
         Effect.fnUntraced(function* ({ stand, source, answer, calls }) {

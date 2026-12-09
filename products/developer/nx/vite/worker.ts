@@ -1,8 +1,10 @@
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import process from 'node:process';
+import { existsSync, realpathSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import process, { env } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { readySignal } from '@rasm/nx/ready-signal';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -12,7 +14,7 @@ const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }))
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry: string; readonly outDir?: string }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
+const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { readonly entry: string; readonly outDir?: string; readonly workspaceRoot?: string }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
     const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
     const vite = yield* Effect.try({
         try: () => require('vite'),
@@ -34,6 +36,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
         Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) })),
         () => Effect.sync(() => Object.assign(process, { cwd: priorCwd })),
     );
+    const root = workspaceRoot === undefined ? undefined : realpathSync(workspaceRoot);
     const resolveFor = (command: 'build' | 'serve') => {
         const mode = command === 'build' ? 'production' : undefined;
         const inline = {
@@ -43,13 +46,42 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry:
             ...(command === 'serve' && { logLevel: 'silent' }),
             ...(outDir !== undefined && { build: { outDir } }),
         } satisfies InlineConfig;
-        return Effect.tryPromise({
-            try: () =>
-                vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
-                    plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+        return Effect.acquireUseRelease(
+            Effect.sync(() => ({
+                previous: Reflect.has(env, 'NODE_ENV') ? env['NODE_ENV'] : undefined,
+                hook: registerHooks({
+                    resolve: (specifier, context, nextResolve) => {
+                        const resolved = nextResolve(specifier, context);
+                        return Option.fromUndefinedOr(resolved.format === 'builtin' ? undefined : resolved.url).pipe(
+                            Option.filter((raw) => raw.startsWith('file:')),
+                            Option.flatMap(Option.liftThrowable(fileURLToPath)),
+                            Option.filter((at) => root !== undefined && paths.isContained(relative(root, at)) && !at.split(sep).includes('.pnpm')),
+                            Option.match({
+                                onNone: () => resolved,
+                                onSome: () => {
+                                    const url = new URL(resolved.url);
+                                    url.searchParams.set('vite-env', `${command}:${env['NODE_ENV'] ?? ''}`);
+                                    return { ...resolved, url: url.href };
+                                },
+                            }),
+                        );
+                    },
                 }),
-            catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
-        });
+            })),
+            () =>
+                Effect.tryPromise({
+                    try: () =>
+                        vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
+                            plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
+                        }),
+                    catch: (cause) => new Cause.UnknownError(cause, `vite.resolveConfig(${command}) failed`),
+                }),
+            ({ previous, hook }) =>
+                Effect.sync(() => {
+                    hook.deregister();
+                    Option.match(Option.fromUndefinedOr(previous), { onNone: () => Reflect.deleteProperty(env, 'NODE_ENV'), onSome: (value) => Reflect.set(env, 'NODE_ENV', value) });
+                }),
+        );
     };
     const config = yield* resolveFor('build');
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);

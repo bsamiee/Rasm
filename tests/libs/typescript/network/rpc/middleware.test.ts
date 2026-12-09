@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
+import { withCircuitBreaker } from '@rasm/rpc/circuit-breaker';
 import { RpcError } from '@rasm/rpc/errors';
-import { makeAuth } from '@rasm/rpc/middleware/auth';
-import { withCircuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
+import { Auth } from '@rasm/rpc/middleware/auth';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
 import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
 import { Telemetry } from '@rasm/rpc/middleware/telemetry';
@@ -18,7 +18,7 @@ class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UserAuth = makeAuth(CurrentUser, '@rasm/test-rpc/middleware.test/UserAuth');
+const UserAuth = Auth(CurrentUser, '@rasm/test-rpc/middleware.test/UserAuth');
 
 const SlowRpcs = RpcGroup.make(
     Rpc.make('echo', { payload: { value: Schema.String }, success: Schema.String, error: RpcError }),

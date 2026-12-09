@@ -115,15 +115,15 @@ const listed = Table.make('listed', { id: Schema.String, tags: Schema.String.pip
 const aged = Table.make('aged', { id: Schema.String, at: Schema.String }, { mergeTree: { expires: { column: 'at', after: '1 day' } } });
 const revised = Table.make('revised', { id: Schema.String, version: Schema.String }, { mergeTree: { version: 'version' } });
 const refusals: readonly { readonly label: string; readonly table: Catalog['tables'][number]; readonly finding: object }[] = [
-    { label: 'a reference', table: linked, finding: { table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } } },
-    { label: 'a unique index', table: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
-    { label: 'a partial index', table: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
-    { label: 'a search tree index', table: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
+    { label: 'reference', table: linked, finding: { table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } } },
+    { label: 'unique index', table: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
+    { label: 'partial index', table: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
+    { label: 'search tree index', table: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
     { label: 'declared text search', table: worded, finding: { table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } } },
-    { label: 'a tenant scope', table: rented, finding: { table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
-    { label: 'a nullable collection', table: listed, finding: { table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } } },
-    { label: 'an expiry over a column that is no instant', table: aged, finding: { table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
-    { label: 'a version column that is neither integer nor instant', table: revised, finding: { table: 'revised', columns: ['version'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
+    { label: 'tenant scope', table: rented, finding: { table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
+    { label: 'nullable collection', table: listed, finding: { table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } } },
+    { label: 'expiry over non-instant column', table: aged, finding: { table: 'aged', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
+    { label: 'version column that is neither integer nor instant', table: revised, finding: { table: 'revised', columns: ['version'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeColumn' } } },
 ];
 const limits = Array.dedupe(integers.flatMap(({ minimum, maximum }) => [minimum - 1n, minimum, minimum + 1n, maximum - 1n, maximum, maximum + 1n])).filter((limit) => limit >= integers[11].minimum && limit <= integers[5].maximum);
 const narrowest = (minimum: bigint, maximum: bigint) => Array.findFirst(integers, (range) => range.minimum <= minimum && range.maximum >= maximum && (minimum >= 0n || range.minimum < 0n));
@@ -226,7 +226,7 @@ Store.layer(Server.layer, Server.database)('clickhouse', (it) => {
                 { stored: [{ type: range.type, low: minimum.toString(), high: maximum.toString(), rows: 2 }], refused: past.map(() => store.check) },
             );
         }),
-        Store.sampled(store, 24),
+        { arbitrary: { runs: 24, concurrency: store.isolated, seed: 2026 } },
     );
 
     it.effect(
@@ -304,7 +304,7 @@ Store.layer(Server.layer, Server.database)('clickhouse', (it) => {
     );
 
     it.effect(
-        'keeps a table and its rows when a rebuild fails, and holds the declared table alone after the next reconcile',
+        'keeps a table and its rows when a rebuild fails, and holds only the declared table after the next reconcile',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const row = { id: 'p', label: 'Parent', rank: 1 };

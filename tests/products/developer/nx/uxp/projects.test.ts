@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import uxp from '@rasm/nx-uxp';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate, Record, String } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -10,15 +10,17 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { it } = Workspace;
+
 const SINGLE_HOST = '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-uxp discovery and hashing', () => {
     it.for([
-        { case: 'a web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
-        { case: 'a Chrome Manifest V3 extension', file: 'clipper/manifest.json', text: '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' },
-        { case: 'a Chrome Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
+        { case: 'web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
+        { case: 'Chrome Manifest V3 extension', file: 'clipper/manifest.json', text: '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' },
+        { case: 'Chrome Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
     ])('infers no project from $case', async ({ file, text }, { workspace }) => {
         const graph = await workspace.write({ [file]: text }).graph(uxp);
 
@@ -82,7 +84,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
     it('refuses a malformed UXP manifest naming the file', async ({ workspace }) => {
         const broken = workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp);
 
-        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json undecodable/u));
+        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json: undecodable/u));
     });
 
     it('supports custom target name overrides and omits pre/post execution hooks', async ({ workspace }) => {

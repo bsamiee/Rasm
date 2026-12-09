@@ -1,10 +1,12 @@
 import { arch } from 'node:os';
 import { join } from 'node:path';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,8 +37,8 @@ const UpgradeOptions = Schema.Struct({ commands: Schema.Array(Schema.Struct({ ap
 
 describe('vcpkg overlay ports', () => {
     it.for([
-        { case: 'the manifest states', cacheVariables: {}, configuration: { configuration: { 'overlay-ports': ['ports'] } }, environment: false },
-        { case: 'the manifest states under vcpkg-configuration', cacheVariables: {}, configuration: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
+        { case: 'manifest states', cacheVariables: {}, configuration: { configuration: { 'overlay-ports': ['ports'] } }, environment: false },
+        { case: 'manifest states under vcpkg-configuration', cacheVariables: {}, configuration: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
         { case: 'VCPKG_OVERLAY_PORTS states as a cache variable', cacheVariables: { VCPKG_OVERLAY_PORTS: '${sourceDir}/ports' }, configuration: {}, environment: false },
         { case: 'VCPKG_OVERLAY_PORTS states in the environment', cacheVariables: {}, configuration: {}, environment: true },
     ])('infer a project rooted at each port the configure installs from overlays $case, whose build outputs the files vcpkg lists for it', async ({ cacheVariables, configuration, environment }, { workspace }) => {

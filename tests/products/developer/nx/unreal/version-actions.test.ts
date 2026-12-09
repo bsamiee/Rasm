@@ -3,8 +3,7 @@ import { type ProjectGraph, readJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-unreal';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -17,6 +16,7 @@ vi.mock(import('node:process'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { it } = Workspace;
 const FILE = 'Plugins/Marker/Marker.uplugin';
 const GRAPH: ProjectGraph = { nodes: { Marker: { name: 'Marker', type: 'lib', data: { root: 'Plugins/Marker' } } }, dependencies: {} };
 const manifestText = (version: string, build = 1) => `{\n    "FileVersion": 3,\n    "Version": ${build},\n    "VersionName": "${version}",\n    "FriendlyName": "Marker"\n}\n`;
@@ -40,19 +40,23 @@ const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, te
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-unreal version actions', () => {
+    const propTree = createTreeWithEmptyWorkspace();
+    propTree.write(FILE, manifestText('1.0.0'));
+    const initialized = Workspace.versionActions(UnrealVersionActions, { tree: propTree, graph: GRAPH, project: 'Marker' });
+
     effect.prop(
-        'rewrites VersionName and increments Version cleanly, reading back the version it wrote',
+        'rewrites VersionName and increments Version cleanly, reading back version it wrote',
         { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
         Effect.fnUntraced(function* ({ parts }) {
             const version = parts.join('.');
-            const tree = createTreeWithEmptyWorkspace();
-            tree.write(FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => Workspace.versionActions(UnrealVersionActions, { tree, graph: GRAPH, project: 'Marker' }));
+            propTree.write(FILE, manifestText('1.0.0'));
+            const actions = yield* Effect.promise(() => initialized);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
 
-            assert.deepStrictEqual([tree.read(FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [manifestText(version, 2), { currentVersion: version, manifestPath: FILE }]);
+            assert.deepStrictEqual([propTree.read(FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [manifestText(version, 2), { currentVersion: version, manifestPath: FILE }]);
         }),
+        { arbitrary: { seed: 42_005 } },
     );
 
     it('inserts Version as 1 when omitted from the manifest without corrupting VersionName', async ({ workspace }) => {
@@ -69,7 +73,7 @@ describe('@rasm/nx-unreal version actions', () => {
         const shadowed = '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "VersionName": "5.5.5" }';
         const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, shadowed));
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch\nfield: VersionName\nwritten: 1.1.0\nread: 5.5.5`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field VersionName, expected 1.1.0, actual 5.5.5)`);
         expect(tree.read(FILE, 'utf-8')).toBe(shadowed);
         await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
     });
@@ -85,6 +89,6 @@ describe('@rasm/nx-unreal version actions', () => {
         const shadowedBuild = '{ "FileVersion": 3, "Version": 1, "Version": 9, "VersionName": "1.0.0" }';
         const second = await Effect.runPromise(openVersionActions(workspace, shadowedBuild));
 
-        await expect(second.actions.updateProjectVersion(second.tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch\nfield: Version\nwritten: 10\nread: 9`);
+        await expect(second.actions.updateProjectVersion(second.tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field Version, expected 10, actual 9)`);
     });
 });

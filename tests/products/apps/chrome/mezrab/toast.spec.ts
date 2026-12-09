@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import messages from '@rasm/mezrab/_locales/en/messages.json' with { type: 'json' };
-import { Array, Effect, Function, Order } from 'effect';
+import { Array, Effect, Function, Order, Schema } from 'effect';
 import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,6 +11,7 @@ const REFUSED = { 'permissions-policy': 'web-share=()' } as const;
 const SCHEMES = ['light', 'dark'] as const;
 const FILL = { pseudo: null, properties: ['background-color', 'color'] } as const;
 const RING = { pseudo: '::before', properties: ['outline-color'] } as const;
+const messages = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ copied: Schema.Struct({ message: Schema.String }) })))(readFileSync(join(import.meta.dirname, '../../../../../products/apps/chrome/mezrab/_locales/en/messages.json'), 'utf-8'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

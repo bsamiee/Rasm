@@ -290,15 +290,15 @@ export default defineConfig({
 
         // --- [STAGED]
 
-        'unicorn/filename-case': ['off', { case: 'kebabCase' }],
-        'rasm/no-forbidden-layout': 'off',
-        'rasm/no-reexport-barrel': 'off',
-        'rasm/no-disable-directive': 'off',
-        'rasm/error-naming': 'off',
-        'rasm/no-error-reporter-field': 'off',
-        'rasm/schema-issue-expected': 'off',
-        'rasm/no-forbidden-encoding-prose': 'off',
-        'rasm/seeded-property': 'off',
+        'unicorn/filename-case': ['error', { case: 'kebabCase' }],
+        'rasm/no-forbidden-layout': 'error',
+        'rasm/no-reexport-barrel': 'error',
+        'rasm/no-disable-directive': 'error',
+        'rasm/error-naming': 'error',
+        'rasm/no-error-reporter-field': 'error',
+        'rasm/schema-issue-expected': 'error',
+        'rasm/no-forbidden-encoding-prose': 'error',
+        'rasm/seeded-property': 'error',
     },
 
     // --- [OVERRIDES]
@@ -336,7 +336,7 @@ export default defineConfig({
         { files: ['**/documents/pdf/worker/runner.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off' } },
         {
-            files: ['**/plugins/claude/*/hooks/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'],
+            files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'],
             rules: {
                 'func-style': 'off',
                 'node/callback-return': 'off',
@@ -356,21 +356,8 @@ export default defineConfig({
             rules: { 'effecttsgo/async-function': 'off' },
         },
         {
-            files: [
-                '**/libs/typescript/data/format/**/*.ts',
-                '**/libs/typescript/data/search/**/*.ts',
-                '**/libs/typescript/documents/pdf/**/*.ts',
-                '**/libs/typescript/graphics/color/**/*.ts',
-                '**/libs/typescript/graphics/vector/**/*.ts',
-                '**/libs/typescript/messaging/**/*.ts',
-                '**/libs/typescript/network/http/**/*.ts',
-                '**/libs/typescript/network/rpc/**/*.ts',
-                '**/libs/typescript/observability/telemetry/**/*.ts',
-                '**/libs/typescript/web/hosting/**/*.ts',
-                '**/libs/typescript/web/media/**/*.ts',
-                '**/libs/typescript/web/ui/**/*.ts',
-            ],
-            excludeFiles: ['**/node/**', '**/vite/**', '**/node.ts', '**/vite.ts', '**/testing/**', '**/*.node.ts', '**/*.test.ts'],
+            files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
+            excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/codegen.ts', '**/codegen/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
             rules: { 'import/no-nodejs-modules': 'error' },
         },
         {

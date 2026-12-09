@@ -1,13 +1,15 @@
 import { posix } from 'node:path';
 import type { NxJsonConfiguration, ProjectGraph, TargetConfiguration } from '@nx/devkit';
-import { it } from '@rasm/testing/nx';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Predicate, Record, Struct } from 'effect';
 import { expect } from 'vitest';
 import { Probe } from '#/probe';
 
+const { it } = Workspace;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NX_JSON: NxJsonConfiguration = { namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/README.md'], production: ['default', '!{projectRoot}/**/*.test.ts'] } };
+const NX_JSON: NxJsonConfiguration = { namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/README.md'], production: ['default', '!{projectRoot}/**/*.{test,bench}.ts'] } };
 
 const POLYGLOT = {
     'ts-core': { root: 'libs/ts-core', technology: 'typescript', files: ['src/core.ts', 'README.md'], targets: { build: { inputs: ['production', '^production'] }, check: { inputs: ['default', '^production'] } } },
@@ -22,7 +24,7 @@ const POLYGLOT = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fixture = (projects: Record.ReadonlyRecord<string, { readonly root: string; readonly technology: string; readonly files: readonly string[]; readonly targets: Record.ReadonlyRecord<string, Pick<TargetConfiguration, 'inputs' | 'dependsOn'>>; readonly uses?: readonly string[] }>) => {
+const fixture = (projects: Record.ReadonlyRecord<string, { readonly root: string; readonly technology: string; readonly files: readonly string[]; readonly targets: Record.ReadonlyRecord<string, Pick<TargetConfiguration, 'inputs' | 'dependsOn' | 'outputs'>>; readonly uses?: readonly string[] }>) => {
     const held = Record.map(projects, ({ root, files }) => files.map((file) => ({ file: posix.join(root, file), hash: file })));
     const graph: ProjectGraph = {
         nodes: Record.map(projects, ({ root, technology, targets }, name) => ({ name, type: 'lib', data: { root, metadata: { technologies: [technology] }, targets: Record.map(targets, (target) => ({ executor: 'nx:noop', cache: true, ...target })) } })),
@@ -33,25 +35,42 @@ const fixture = (projects: Record.ReadonlyRecord<string, { readonly root: string
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('selects leaf, test-file, shared-lib, and readme probes per ecosystem with exact reverse-dependency closures', () => {
-    const { graph, files } = fixture(POLYGLOT);
+it('selects leaf, test-file, shared-lib, TS suite/color, and readme probes per ecosystem with exact reverse-dependency closures', () => {
+    const { graph, files } = fixture({
+        ...POLYGLOT,
+        'ts-leaf-bench': { root: 'tests/ts-bench', technology: 'vitest', files: ['leaf.bench.ts'], uses: ['ts-leaf'], targets: { bench: { inputs: ['default'] } } },
+        '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { build: { inputs: ['production'] } } },
+        '@rasm/theme': { root: 'libs/theme', technology: 'typescript', files: ['theme.ts'], uses: ['@rasm/color'], targets: { check: { inputs: ['default', '^production'] } } },
+    });
 
     expect(Probe.select(graph, files)).toMatchObject([
+        { _tag: 'LeafSource', ecosystem: 'typescript', project: '@rasm/theme' },
         { _tag: 'TestFile', ecosystem: 'typescript', project: 'ts-leaf-test', allowedProjects: ['ts-leaf-test'] },
-        { _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-core', allowedProjects: ['ts-core', 'ts-leaf', 'ts-leaf-test'] },
+        { _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-core', allowedProjects: ['ts-core', 'ts-leaf', 'ts-leaf-bench', 'ts-leaf-test'] },
         { _tag: 'LeafSource', ecosystem: 'python', project: 'py-leaf' },
         { _tag: 'LeafSource', ecosystem: 'rust', project: 'rs-leaf' },
         { _tag: 'LeafSource', ecosystem: 'dotnet', project: 'cs-leaf' },
         { _tag: 'LeafSource', ecosystem: 'cpp', project: 'cpp-leaf' },
         { _tag: 'LeafSource', ecosystem: 'swift', project: 'swift-leaf' },
+        { _tag: 'BenchOnlyEdit', ecosystem: 'typescript', project: 'ts-leaf-bench', file: 'tests/ts-bench/leaf.bench.ts', allowedProjects: ['ts-leaf-bench'] },
+        { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'ts-leaf-test', file: 'tests/ts-leaf/leaf.test.ts', allowedProjects: ['ts-leaf-test'] },
+        { _tag: 'SharedColorProbe', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/theme'] },
         { _tag: 'Readme', project: 'ts-core', file: 'libs/ts-core/README.md' },
     ]);
 });
 
-it('classifies a TypeScript project holding Python fixtures as TypeScript and reads only its root README.md', () => {
-    const { graph, files } = fixture({ 'ts-plugin': { root: 'libs/ts-plugin', technology: 'typescript', files: ['src/index.ts', 'fixtures/sample.py', 'docs/README.md'], targets: { check: {} } } });
+it('classifies a TypeScript project holding Python fixtures as TypeScript, ignores excluded leaf paths, and excludes tests from SharedLib', () => {
+    const { graph, files } = fixture({
+        'ts-plugin': { root: 'libs/ts-plugin', technology: 'typescript', files: ['src/index.ts', 'fixtures/sample.py', 'src/index.fuzz.ts', 'vite.config.ts', 'docs/README.md'], targets: { check: {} } },
+        'tests-support': { root: 'tests/support/shared', technology: 'typescript', files: ['helper.ts'], targets: { check: {} } },
+        'tests-consumer': { root: 'tests/app', technology: 'vitest', files: ['app.test.ts'], uses: ['tests-support'], targets: { test: {} } },
+    });
 
-    expect(Probe.select(graph, files)).toStrictEqual([{ _tag: 'LeafSource', ecosystem: 'typescript', project: 'ts-plugin', file: 'libs/ts-plugin/src/index.ts', allowedProjects: ['ts-plugin'] }]);
+    expect(Probe.select(graph, files)).toStrictEqual([
+        { _tag: 'LeafSource', ecosystem: 'typescript', project: 'ts-plugin', file: 'libs/ts-plugin/src/index.ts', allowedProjects: ['ts-plugin'] },
+        { _tag: 'TestFile', ecosystem: 'typescript', project: 'tests-consumer', file: 'tests/app/app.test.ts', allowedProjects: ['tests-consumer'] },
+        { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'tests-consumer', file: 'tests/app/app.test.ts', allowedProjects: ['tests-consumer'] },
+    ]);
 });
 
 it('reports no false invalidation and no readme impact on a clean polyglot workspace', async ({ workspace }) => {
@@ -92,6 +111,73 @@ it('accounts for explicit target project inputs and their dependency closure whi
     expect(summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')))).toStrictEqual([['py-leaky:check'], []]);
 });
 
+it('accounts for exact glob-free filesets and recursive upstream producers while flagging wildcard filesets', async ({ workspace }) => {
+    const { graph, written } = fixture({
+        'ts-shared': { root: 'libs/ts-shared', technology: 'typescript', files: ['shared.ts'], targets: { build: { inputs: ['production'] } } },
+        'swift-app': {
+            root: 'apps/swift-app',
+            technology: 'swift',
+            files: ['App.swift'],
+            targets: {
+                codegen: { inputs: ['default', '{workspaceRoot}/libs/ts-shared/shared.ts'], outputs: ['{projectRoot}/Generated.swift'] },
+                build: { inputs: ['default', { dependentTasksOutputFiles: '**/*' }], dependsOn: ['codegen'] },
+                'build--wildcard': { inputs: ['default', '{workspaceRoot}/libs/ts-shared/**/*.ts'], outputs: ['{projectRoot}/Wildcard.swift'] },
+                'check--downstream-wildcard': { inputs: ['default', { dependentTasksOutputFiles: '**/*' }], dependsOn: ['build--wildcard'] },
+            },
+        },
+    });
+    workspace.write(written);
+
+    const summary = await Effect.runPromise(Probe.evaluate(graph, NX_JSON, [{ _tag: 'SharedLib', ecosystem: 'typescript', project: 'ts-shared', file: 'libs/ts-shared/shared.ts', allowedProjects: ['ts-shared'] }]));
+
+    expect(summary.results[0]?.falseInvalidations.map(Struct.get('taskId')).toSorted()).toStrictEqual(['swift-app:build--wildcard', 'swift-app:check--downstream-wildcard']);
+});
+
+it('evaluates split targets dynamically and exempts root check--* only for non-Readme probes', async ({ workspace }) => {
+    const { graph, written } = fixture({
+        rasm: { root: '.', technology: 'typescript', files: ['package.json', 'README.md'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts', '{workspaceRoot}/**/*.md'] } } },
+        'ts-lib': { root: 'libs/ts-lib', technology: 'typescript', files: ['index.ts', 'README.md'], targets: { 'build--typescript': { inputs: ['production'] }, 'check--typescript': { inputs: ['default'] } } },
+        'ts-unrelated': { root: 'libs/ts-unrelated', technology: 'typescript', files: ['other.ts'], targets: { 'check--publint': { inputs: ['default', '{workspaceRoot}/libs/ts-lib/**/*.ts'] } } },
+    });
+    workspace.write(written);
+
+    const summary = await Effect.runPromise(
+        Probe.evaluate(graph, NX_JSON, [
+            { _tag: 'LeafSource', ecosystem: 'typescript', project: 'ts-lib', file: 'libs/ts-lib/index.ts', allowedProjects: ['ts-lib'] },
+            { _tag: 'Readme', project: 'ts-lib', file: 'libs/ts-lib/README.md' },
+        ]),
+    );
+
+    expect([summary.results[0]?.falseInvalidations.map(Struct.get('taskId')), summary.readmeAffectedTasks, summary.results[1]?.falseInvalidations.map(Struct.get('taskId'))]).toStrictEqual([['ts-unrelated:check--publint'], 1, ['rasm:check--typescript']]);
+});
+
+it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedColorProbe invalidation rules', async ({ workspace }) => {
+    const { graph, written } = fixture({
+        rasm: { root: '.', technology: 'typescript', files: ['package.json'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts'] } } },
+        '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { 'build--typescript': { inputs: ['production'] } } },
+        '@rasm/consumer': { root: 'libs/consumer', technology: 'typescript', files: ['index.ts'], uses: ['@rasm/color'], targets: { 'check--typescript': { inputs: ['default', '^production'] } } },
+        '@rasm/unrelated': { root: 'libs/unrelated', technology: 'typescript', files: ['other.ts'], targets: { 'build--typescript': { inputs: ['default', '{workspaceRoot}/libs/typescript/graphics/color/**/*'] } } },
+        'tests-suite': {
+            root: 'tests/suite',
+            technology: 'vitest',
+            files: ['suite.bench.ts', 'suite.test.ts'],
+            targets: { build: { inputs: ['default'] }, test: { inputs: ['default'] }, check: { inputs: ['default'] }, bench: { inputs: ['default'] } },
+        },
+        'tests-leaker': { root: 'tests/leaker', technology: 'vitest', files: ['leaker.test.ts'], targets: { 'test--vitest': { inputs: ['{workspaceRoot}/tests/suite/**/*'] } } },
+    });
+    workspace.write(written);
+
+    const summary = await Effect.runPromise(
+        Probe.evaluate(graph, NX_JSON, [
+            { _tag: 'BenchOnlyEdit', ecosystem: 'typescript', project: 'tests-suite', file: 'tests/suite/suite.bench.ts', allowedProjects: ['tests-suite'] },
+            { _tag: 'TestOnlyEdit', ecosystem: 'typescript', project: 'tests-suite', file: 'tests/suite/suite.test.ts', allowedProjects: ['tests-suite'] },
+            { _tag: 'SharedColorProbe', ecosystem: 'typescript', project: '@rasm/color', file: 'libs/typescript/graphics/color/color.ts', allowedProjects: ['@rasm/color', '@rasm/consumer'] },
+        ]),
+    );
+
+    expect(summary.results.map(({ falseInvalidations }) => falseInvalidations.map(Struct.get('taskId')).toSorted())).toStrictEqual([['tests-leaker:test--vitest', 'tests-suite:build', 'tests-suite:test'], ['tests-leaker:test--vitest', 'tests-suite:build'], ['@rasm/unrelated:build--typescript']]);
+});
+
 it.for([
     { title: 'a raw workspace glob reaching another ecosystem', project: 'rs-leaf', projects: { ...POLYGLOT, 'py-leaf': { ...POLYGLOT['py-leaf'], targets: { check: { inputs: ['default', '{workspaceRoot}/libs/rs-leaf/**/*'] } } } }, want: [['LeafSource', ['py-leaf:check']]] },
     { title: 'a catch-all project selector', project: 'rs-leaf', projects: { ...POLYGLOT, 'py-leaf': { ...POLYGLOT['py-leaf'], targets: { check: { inputs: ['default', { input: 'production', projects: ['*'] }] } } } }, want: [['LeafSource', ['py-leaf:check']]] },
@@ -99,7 +185,10 @@ it.for([
         title: 'a test file leaking into another project build',
         project: 'ts-leaf-test',
         projects: { ...POLYGLOT, 'ts-leaf': { ...POLYGLOT['ts-leaf'], targets: { build: { inputs: ['production', '{workspaceRoot}/tests/ts-leaf/**/*'] }, check: { inputs: ['default', '^production'] } } } },
-        want: [['TestFile', ['ts-leaf:build']]],
+        want: [
+            ['TestFile', ['ts-leaf:build']],
+            ['TestOnlyEdit', ['ts-leaf:build']],
+        ],
     },
     {
         title: 'a colocated test file its production input excludes',

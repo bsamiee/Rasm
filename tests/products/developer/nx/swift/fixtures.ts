@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { machine } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { Workspace } from '@rasm/testing/workspace';
+import type { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Function, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

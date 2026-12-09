@@ -1,22 +1,23 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath, env } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { FsTree } from '@nx/devkit/internal';
+import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
-import { packageArchive } from '@rasm/nx/executors/package';
-import { runCommands } from '@rasm/nx/executors/run';
-import { install } from '@rasm/nx/install';
-import { newest } from '@rasm/nx/newest';
-import { paths } from '@rasm/nx/paths';
-import { runtime } from '@rasm/nx/runtime';
-import { versionActions } from '@rasm/nx/version-actions';
-import { evaluate } from '@rasm/nx/worker';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { runCommands } from '@rasm/nx/executors/run/executor';
+import { selectNewest } from '@rasm/nx/release/select-newest';
+import { versionActions } from '@rasm/nx/release/version-actions';
+import { Runtime } from '@rasm/nx/runtime';
+import { evaluate } from '@rasm/nx/worker/evaluate';
+import { paths } from '@rasm/nx/workspace/paths';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { DateTime, Effect, Formatter, Option, Schema, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -82,32 +83,6 @@ describe('run executor', () => {
     });
 });
 
-describe('package executor', () => {
-    it('writes a deterministic zip preserving Unix executable mode, excluding .map and earlier archives', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'app/project.json': Formatter.formatJson({ name: 'app' }),
-                'app/dist/bin.sh': '#!/bin/sh\necho hi\n',
-                'app/dist/index.js': 'export const a = 1;\n',
-                'app/dist/index.js.map': '{}',
-                'out/stale.zip': 'old',
-            })
-            .graph({});
-        chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o755);
-
-        await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context({ graph, project: 'app', target: 'package' }));
-
-        const listing = execFileSync('unzip', ['-Z', '-1', join(workspace.root, 'out/app.zip')], { encoding: 'utf-8' })
-            .trim()
-            .split('\n');
-        const modes = execFileSync('unzip', ['-Z', join(workspace.root, 'out/app.zip')], { encoding: 'utf-8' });
-
-        expect([existsSync(join(workspace.root, 'out/stale.zip')), existsSync(join(workspace.root, 'out/app.zip'))]).toStrictEqual([false, true]);
-        expect(listing).toStrictEqual(['bin.sh', 'index.js']);
-        expect(modes).toMatch(/rwxr-xr-x.*bin\.sh/u);
-    });
-});
-
 describe('install helper', () => {
     it('stages new files and atomically swaps existing destinations while preserving permissions', async ({ workspace }) => {
         workspace.write({
@@ -117,7 +92,7 @@ describe('install helper', () => {
         });
         chmodSync(join(workspace.root, 'src/tool.sh'), 0o755);
 
-        await runtime(
+        await Runtime(
             install([
                 [join(workspace.root, 'src/new.txt'), join(workspace.root, 'dest/new.txt')],
                 [join(workspace.root, 'src/tool.sh'), join(workspace.root, 'dest/tool.sh')],
@@ -252,10 +227,10 @@ describe(versionActions.updateLocks, () => {
     });
 });
 
-describe(newest, () => {
+describe(selectNewest, () => {
     it('picks the highest release including valid newer prereleases while ignoring commit-hash and stale prereleases', () => {
         const current = parseVersion('1.0.0');
-        const picked = newest(current, [
+        const picked = selectNewest(current, [
             { version: parseVersion('1.0.0'), published: utc('2026-06-01T00:00:00Z') },
             { version: parseVersion('1.1.0-g1a2b3c4'), published: utc('2026-07-01T00:00:00Z') },
             { version: parseVersion('1.2.0-alpha.1'), published: utc('2026-05-01T00:00:00Z') },

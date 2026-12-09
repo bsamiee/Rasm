@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cmake } from '@rasm/nx-cpp/executors/cmake';
-import { it } from '@rasm/testing/nx';
+import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Predicate } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
-import { presets } from '#/presets';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph, presets } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,9 +33,9 @@ describe('clang-tidy targets', () => {
     });
 
     it.for([
-        { case: 'the file its --config-file names via ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', files: ['{workspaceRoot}/tools/tidy.yaml'] },
-        { case: 'a relative --config-file path resolved against the build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', files: ['{workspaceRoot}/tools/tidy.yaml'] },
-        { case: 'each .clang-tidy above or inside the project folder', launcher: 'clang-tidy', files: ['{workspaceRoot}/.clang-tidy', '{workspaceRoot}/libs/.clang-tidy', '{workspaceRoot}/libs/core/**/.clang-tidy'] },
+        { case: 'file its --config-file names via ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', files: ['{workspaceRoot}/tools/tidy.yaml'] },
+        { case: 'relative --config-file path resolved against build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', files: ['{workspaceRoot}/tools/tidy.yaml'] },
+        { case: 'each .clang-tidy above or inside project folder', launcher: 'clang-tidy', files: ['{workspaceRoot}/.clang-tidy', '{workspaceRoot}/libs/.clang-tidy', '{workspaceRoot}/libs/core/**/.clang-tidy'] },
     ])('hashes in check $case', async ({ launcher, files }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher } }) }));
 
@@ -58,7 +60,7 @@ describe('clang-tidy targets', () => {
             }),
         );
 
-        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_core', target: 'fix' });
+        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
         const fixesDir = join(workspace.root, 'build/fix/fixes');
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/lint/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR'), existsSync(fixesDir) && readdirSync(fixesDir, { recursive: true }).length > 0]).toStrictEqual([
@@ -90,7 +92,7 @@ describe('clang-tidy targets', () => {
             }),
         });
 
-        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_core', target: 'fix' });
+        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
     });

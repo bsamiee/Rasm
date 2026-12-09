@@ -2,12 +2,13 @@ import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 import { installVitest } from '#/installed';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,13 +37,13 @@ it.beforeEach(({ workspace }) => {
 describe('test inference reused across graph runs', () => {
     it.for([
         {
-            case: 'a module the config imports starts naming a setup file',
+            case: 'module config imports starts naming setup file',
             before: { 'tools/setup.mts': '', 'shared/settings.ts': 'export const setupFiles: string[] = [];\n', 'libs/lib/vitest.config.ts': "import { setupFiles } from '../../shared/settings.ts';\n\nexport default { test: { setupFiles } };\n" },
             files: { 'shared/settings.ts': "export const setupFiles = ['../../tools/setup.mts'];\n" },
             options: {},
         },
         {
-            case: 'a manifest joins the workspace a root config lists projects from',
+            case: 'manifest joins workspace root config lists projects from',
             before: {
                 'vitest.config.ts':
                     "import { globSync, readFileSync } from 'node:fs';\nimport { dirname } from 'node:path';\n\nexport default { test: { projects: globSync('packages/*/package.json', { cwd: import.meta.dirname }).map((file) => ({ test: { name: JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf-8')).name, root: dirname(file) } })) } };\n",
@@ -51,9 +52,9 @@ describe('test inference reused across graph runs', () => {
             files: { 'packages/b/package.json': '{"name":"b"}' },
             options: {},
         },
-        { case: 'the plugin options change', before: { 'libs/lib/vitest.config.ts': 'export default {};\n' }, files: {}, options: { outputPath: '.artifacts/second' } },
-        { case: 'a project.json joins the folder of a config that held no project', before: { 'tools/a/vitest.config.ts': 'export default {};\n' }, files: { 'tools/a/project.json': '{"name":"a"}' }, options: {} },
-    ])('infers from a warm cache what a cold read infers after $case', async ({ before, files, options }, { workspace }) => {
+        { case: 'plugin options change', before: { 'libs/lib/vitest.config.ts': 'export default {};\n' }, files: {}, options: { outputPath: '.artifacts/second' } },
+        { case: 'project.json joins folder of config that held no project', before: { 'tools/a/vitest.config.ts': 'export default {};\n' }, files: { 'tools/a/project.json': '{"name":"a"}' }, options: {} },
+    ])('infers from warm cache what cold read infers after $case', async ({ before, files, options }, { workspace }) => {
         workspace.write({ ...LIB, ...before });
         const initial = targets(await workspace.graph(plugin, { outputPath: '.artifacts/first' }));
 
@@ -134,13 +135,13 @@ describe('test inference reused across graph runs', () => {
 
 describe('test hashes the files a run loads outside its project', () => {
     it.for([
-        { case: 'a setup file', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
-        { case: 'a globalSetup string', config: "export default { test: { globalSetup: '../../tools/vitest/global.mts' } };\n", loaded: 'tools/vitest/global.mts' },
-        { case: 'a setup file under an authored root above the project', config: "export default { root: '..', test: { setupFiles: ['../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
-        { case: 'a file forceRerunTriggers names beyond the Vitest defaults', config: "export default { test: { forceRerunTriggers: ['**/shared/schema.json'] } };\n", loaded: 'shared/schema.json' },
-        { case: 'a file of its own folder forceRerunTriggers names and the default named input leaves out', config: 'export default { test: { forceRerunTriggers: [`${import.meta.dirname}/schema.json`] } };\n', loaded: 'libs/lib/schema.json' },
-        { case: 'the tsconfig the setup file compiles under', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/tsconfig.json' },
-        { case: 'a test under an authored root outside the project', config: "export default { root: '../../suite' };\n", loaded: 'suite/a.test.ts' },
+        { case: 'setup file', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
+        { case: 'globalSetup string', config: "export default { test: { globalSetup: '../../tools/vitest/global.mts' } };\n", loaded: 'tools/vitest/global.mts' },
+        { case: 'setup file under authored root above project', config: "export default { root: '..', test: { setupFiles: ['../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
+        { case: 'file forceRerunTriggers names beyond Vitest defaults', config: "export default { test: { forceRerunTriggers: ['**/shared/schema.json'] } };\n", loaded: 'shared/schema.json' },
+        { case: 'file of own folder forceRerunTriggers names and default named input leaves out', config: 'export default { test: { forceRerunTriggers: [`${import.meta.dirname}/schema.json`] } };\n', loaded: 'libs/lib/schema.json' },
+        { case: 'tsconfig setup file compiles under', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/tsconfig.json' },
+        { case: 'test under authored root outside project', config: "export default { root: '../../suite' };\n", loaded: 'suite/a.test.ts' },
     ])('hashes $case', async ({ config, loaded }, { workspace }) => {
         const graph = await workspace
             .write({
@@ -162,10 +163,10 @@ describe('test hashes the files a run loads outside its project', () => {
     });
 
     it.for([
-        { case: 'a setup file inside the folder of another project', loaded: 'libs/lib/setup.mts' },
-        { case: 'a module it imports from inside the folder of another project', loaded: 'libs/lib/settings.ts' },
-        { case: 'a setup file in a folder the root project holds', loaded: 'tools/setup.mts' },
-    ])('hashes for a configuration of the root project $case', async ({ loaded }, { workspace }) => {
+        { case: 'setup file inside folder of another project', loaded: 'libs/lib/setup.mts' },
+        { case: 'module it imports from inside folder of another project', loaded: 'libs/lib/settings.ts' },
+        { case: 'setup file in folder root project holds', loaded: 'tools/setup.mts' },
+    ])('hashes for configuration of root project $case', async ({ loaded }, { workspace }) => {
         const graph = await workspace
             .write({
                 ...LIB,
@@ -183,10 +184,10 @@ describe('test hashes the files a run loads outside its project', () => {
     });
 
     it.for([
-        { case: 'a setup file inside the folder of a project nested in its own', loaded: 'libs/lib/sub/setup.mts' },
-        { case: 'a module it imports from inside the folder of a project nested in its own', loaded: 'libs/lib/sub/settings.ts' },
-        { case: 'a setup file in its own folder outside the nested project', loaded: 'libs/lib/own.mts' },
-    ])('hashes for a configuration of a project holding another project $case', async ({ loaded }, { workspace }) => {
+        { case: 'setup file inside folder of project nested in its own', loaded: 'libs/lib/sub/setup.mts' },
+        { case: 'module it imports from inside folder of project nested in its own', loaded: 'libs/lib/sub/settings.ts' },
+        { case: 'setup file in own folder outside nested project', loaded: 'libs/lib/own.mts' },
+    ])('hashes for configuration of project holding another project $case', async ({ loaded }, { workspace }) => {
         const graph = await workspace
             .write({
                 ...LIB,
@@ -284,9 +285,9 @@ describe('test hashes the files a run loads outside its project', () => {
 
 describe('test hashes the output files of the codegen tasks it depends on', () => {
     it.for([
-        { case: 'the JSON a codegen target writes', edited: 'libs/lib/generated/data.json', changes: true },
-        { case: 'an ignored file no target writes', edited: 'libs/lib/scratch/data.json', changes: false },
-    ])('changes the hash ($changes) after editing $case', async ({ edited, changes }, { workspace }) => {
+        { case: 'JSON codegen target writes', edited: 'libs/lib/generated/data.json', changes: true },
+        { case: 'ignored file no target writes', edited: 'libs/lib/scratch/data.json', changes: false },
+    ])('changes hash ($changes) after editing $case', async ({ edited, changes }, { workspace }) => {
         const before = await workspace
             .write({
                 ...ROOT,

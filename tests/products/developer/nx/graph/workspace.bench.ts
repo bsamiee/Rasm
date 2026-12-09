@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { env, execPath, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Option, pipe, Record, Schema } from 'effect';
 import { it } from 'vitest';
 

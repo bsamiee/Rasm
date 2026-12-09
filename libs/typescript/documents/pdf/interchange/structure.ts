@@ -827,7 +827,7 @@ const Structure = {
     autotag,
     elements: Optic.makeOptional<Array.NonEmptyReadonlyArray<Element>, readonly Own[]>(
         (roots) => Result.succeed(flatten(roots).map((node) => Struct.omit(node, ['kids']))),
-        (replaced, roots) => (replaced.length === flatten(roots).length ? Result.succeed(Array.mapAccum(roots, replaced, rebuilt)[1]) : Result.fail(new SchemaIssue.InvalidValue({ message: `expected ${flatten(roots).length} elements, got ${replaced.length}` }, replaced))),
+        (replaced, roots) => (replaced.length === flatten(roots).length ? Result.succeed(Array.mapAccum(roots, replaced, rebuilt)[1]) : Result.fail(new SchemaIssue.InvalidValue({ message: `${flatten(roots).length} elements, got ${replaced.length}` }, replaced))),
     ) satisfies Optic.Traversal<Array.NonEmptyReadonlyArray<Element>, Own>,
 } as const;
 

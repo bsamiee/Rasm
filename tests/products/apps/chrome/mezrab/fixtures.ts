@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { Extension } from '@rasm/testing/extension';
+import { Extension } from '@rasm/testing/playwright/extension';
 import { Effect, Exit, Formatter, Scope } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

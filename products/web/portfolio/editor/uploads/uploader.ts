@@ -8,7 +8,7 @@ import { HttpApiClient } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { Command } from 'effect/ui';
 import { EditorState } from '#/editor/state';
-import { Api } from '#/model/api';
+import { Api, type UploadRefusedError } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
@@ -59,7 +59,7 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
                             })[reason._tag],
                         PdfError: ({ reason }) => (PdfError.fields.reason.isAnyOf(['PasswordRequired', 'PasswordRejected'])(reason) ? 'PDF is password protected. Remove it and add unlocked export' : unreadableMessage(file.type)),
                         SchemaError: ({ message }) => `${message}. Remove it and add new export`,
-                        UploadRefusedError: ({ message }) => message,
+                        UploadRefusedError: ({ message }: UploadRefusedError) => message,
                         HttpClientError: () => 'Upload could not reach storage. Retry',
                         ObjectStorageError: () => 'Storage did not confirm upload. Retry',
                         Conflict: () => 'File already uploaded with other details. Remove it and add it again',

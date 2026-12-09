@@ -16,6 +16,8 @@
         "./session/element": "./session/element.ts",
         "./session/engine": "./session/engine.ts",
         "./session/ledger": "./session/ledger.ts",
+        "./session/model": "./session/model.ts",
+        "./session/store": "./session/store.ts",
         "./session/ui": "./session/ui.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"

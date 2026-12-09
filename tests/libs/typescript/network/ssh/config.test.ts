@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { Ssh } from '@rasm/ssh/client';
+import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
 import { Array, Cause, Effect, FileSystem, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
@@ -11,7 +11,6 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
-const limit = { arbitrary: { concurrency: 8 } };
 const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
 const baseHost = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, route: { _tag: 'Direct', preferred: [] }, persist: 90_000 } as const;
 
@@ -34,7 +33,7 @@ const resolveConfig = Effect.fnUntraced(function* (words: readonly string[]) {
 const setupHost = Effect.fnUntraced(function* (fields: Readonly<Record<string, unknown>>) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
-    const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, ...fields })]);
+    const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, ...fields })]);
     yield* ssh.configure(host);
     return { folder, host, config: host.configPath(path, folder) };
 });
@@ -97,7 +96,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
     );
 
     methods.effect(
-        'writes its files and the public key its agent identity offers, readable by their owner alone',
+        'writes its files and the public key its agent identity offers, readable only by their owner',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const { folder, config } = yield* setupHost({ identity: { _tag: 'Agent', socket: '/run/agent.sock', key } });
@@ -119,11 +118,11 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
                 user: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, user: text })),
                 file: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Key', file: text } })),
                 socket: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })),
-                folder: Effect.isFailure(Ssh.make(text)),
+                folder: Effect.isFailure(SshClient.make(text)),
             });
             assert.deepStrictEqual(refused, { user: true, file: true, socket: true, folder: true });
         }),
-        limit,
+        { arbitrary: { concurrency: 8, seed: 2026 } },
     );
 
     methods.for(['#remuser', '=remuser', '~remuser', 'rem\uD800user'])('refuses %j, which the OpenSSH client reads as a comment, a separator, or a home folder, or no UTF-8 file can hold', (text) => {
@@ -144,7 +143,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         Effect.fnUntraced(function* ({ user, file, certificate, inside }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = path.join(yield* fs.makeTempDirectoryScoped(), 'in', inside);
-            const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
+            const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
             const control = host.controlPath(path, folder);
             const configResult = yield* Effect.option(ssh.configure(host));
             const read = yield* configResult.pipe(Option.as(resolveConfig(['-F', host.configPath(path, folder), 'somehost'])), Effect.transposeOption);
@@ -154,7 +153,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
                 Option.liftPredicate({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }, () => Buffer.byteLength(control) + 17 < sunPathLimit),
             );
         }),
-        limit,
+        { arbitrary: { concurrency: 8, seed: 2026 } },
     );
 
     methods.prop(
@@ -170,6 +169,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
                 `${millis} ms`,
             );
         },
+        { arbitrary: { seed: 2026 } },
     );
 
     methods.effect.each([
@@ -182,7 +182,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         { flag: '-D', ends: ['127.0.0.1:0'], accepted: false },
         { flag: '-D', ends: ['127.0.0.1:1'], accepted: true },
     ] as const)(
-        'decides the forward %j as the OpenSSH client does, which takes port 0 for a remote bind alone',
+        'decides the forward %j as the OpenSSH client does, which takes port 0 only for a remote bind',
         Effect.fnUntraced(function* ({ flag, ends: [bind, connect], accepted }) {
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
             const taken = yield* spawner.exitCode(ChildProcess.make('ssh', ['-F', 'none', '-G', flag, [bind, connect].filter(Predicate.isNotUndefined).join(':'), 'somehost'], { stdin: 'ignore' }));

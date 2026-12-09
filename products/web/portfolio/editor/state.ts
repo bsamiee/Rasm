@@ -2,7 +2,7 @@ import { Array, Effect, Match, Optic, Option, Schema, SchemaIssue, String, Struc
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
 import { Command, UiSchema } from 'effect/ui';
-import { Api } from '#/model/api';
+import { Api, type PlacementConflictError, type PreconditionFailedError, type UploadRefusedError } from '#/model/api';
 import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
@@ -98,9 +98,9 @@ const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effec
                 failed(
                     Match.value(error).pipe(
                         Match.tag('SchemaError', ({ issue }) => RequestError.cases.SchemaError.make({ issue })),
-                        Match.tag('PlacementConflictError', ({ placements }) => RequestError.cases.PlacementConflictError.make({ placements })),
-                        Match.tag('PreconditionFailedError', ({ revision }) => RequestError.cases.PreconditionFailedError.make({ revision })),
-                        Match.tag('UploadRefusedError', ({ message }) => RequestError.cases.UploadRefusedError.make({ message })),
+                        Match.tag('PlacementConflictError', ({ placements }: PlacementConflictError) => RequestError.cases.PlacementConflictError.make({ placements })),
+                        Match.tag('PreconditionFailedError', ({ revision }: PreconditionFailedError) => RequestError.cases.PreconditionFailedError.make({ revision })),
+                        Match.tag('UploadRefusedError', ({ message }: UploadRefusedError) => RequestError.cases.UploadRefusedError.make({ message })),
                         Match.orElse(({ _tag }) => ({ _tag })),
                     ),
                 ),

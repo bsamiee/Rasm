@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import plugin from '@rasm/nx-unreal';
-import { unreal } from '@rasm/nx-unreal/executors/unreal';
-import { it } from '@rasm/testing/nx';
+import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 vi.mock(import('node:process'), async (actual) => ({
     ...(await actual()),
@@ -43,10 +45,10 @@ describe('@rasm/nx-unreal host platforms', () => {
         });
     });
 
-    it('refuses to build an Unreal project when the associated engine lacks Engine/Build/Build.version', async ({ workspace }) => {
+    it('refuses to build Unreal project when associated engine lacks Engine/Build/Build.version', async ({ workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace.write(FILES).graph(plugin);
 
-        await expect(workspace.execute(unreal, { graph, project: 'Game', target: 'build' })).rejects.toThrow(new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))}: missing\nsearched: ${RegExp.escape(join(workspace.root, 'Engine/Engine/Build/Build.version'))}`, 'u'));
+        await expect(workspace.execute(unreal, { graph, project: 'Game', target: 'build' })).rejects.toThrow(new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))}: missing \\(${RegExp.escape(join(workspace.root, 'Engine/Engine/Build/Build.version'))}\\)`, 'u'));
     });
 });

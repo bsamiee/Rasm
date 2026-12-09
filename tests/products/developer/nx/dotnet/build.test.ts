@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import plugin from '@rasm/nx-dotnet';
-import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
+import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { Array, Result } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/analyzer';
@@ -12,7 +12,7 @@ const project = (stated: string, references: readonly string[] = []) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-test('builds a project in a configuration its reference in a folder holding XML punctuation lacks, writing the build within the declared outputs of both, the intermediate folders alone outside them, and the reference in its own default', async ({ workspace }) => {
+test('builds project in configuration its reference in folder holding XML punctuation lacks, writing build within declared outputs of both, intermediate folders only outside them, and reference in its own default', async ({ workspace }) => {
     const folder = "libs/Core & Kit's";
     const graph = await workspace
         .write({
@@ -25,7 +25,7 @@ test('builds a project in a configuration its reference in a folder holding XML 
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, { graph, project: 'App', target: 'build', configuration: 'interface' });
+    const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'interface' });
 
     const declared = workspace.cached({ graph, project: 'App', target: 'build', configuration: 'interface' }).union(workspace.cached({ graph, project: 'Core', target: 'build' }));
     const written = [...workspace.files().difference(before)];
@@ -50,7 +50,7 @@ test('builds a reference in the configuration it shares with a project whose def
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, { graph, project: 'App', target: 'build', configuration: 'staging' });
+    const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'staging' });
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
 
@@ -65,7 +65,7 @@ test.for([
     execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(buildDotnet, { graph, project: 'Tool', target });
+    const { success } = await workspace.execute(build, { graph, project: 'Tool', target });
 
     const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
 

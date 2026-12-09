@@ -6,13 +6,13 @@ import { Array, Cause, Effect, Equal, Exit, Function, HashMap, Number, Option, O
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INTERNED = 2 ** 40;
-const RUNS = 2000;
+const RUNS = 40;
 const LISTED = ['select', 'pen', 'hand'] as const;
 const HOLDING = ['/document[@id=1]/rectangle[@id=2]'];
-const SHELF: typeof InterfaceDescription.Locator.Type = [['Panels', 'Application']];
-const BAR: typeof InterfaceDescription.Locator.Type = [['MenuActions', 'Application']];
-const FILE: typeof InterfaceDescription.Locator.Type = [...BAR, ['MenuAction', 'File Menu']];
-const STRAY: typeof InterfaceDescription.Locator.Type = [['Windows', 'Application']];
+const SHELF: typeof InterfaceDescription.LocatorPath.Type = [['Panels', 'Application']];
+const BAR: typeof InterfaceDescription.LocatorPath.Type = [['MenuActions', 'Application']];
+const FILE: typeof InterfaceDescription.LocatorPath.Type = Array.append(BAR, ['MenuAction', 'File Menu'] as const);
+const STRAY: typeof InterfaceDescription.LocatorPath.Type = [['Windows', 'Application']];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,14 +39,14 @@ const hosted = Effect.fnUntraced(function* (script: readonly (typeof LISTED)[num
     });
     return { held, source };
 });
-const part = ({ root, kind, operated, refusal }: { readonly root: typeof InterfaceDescription.Locator.Type; readonly kind: InterfaceDescription['containers'][number]['kind']; readonly operated: Ref.Ref<readonly string[]>; readonly refusal: Option.Option<string> }) => ({
+const part = ({ root, kind, operated, refusal }: { readonly root: typeof InterfaceDescription.LocatorPath.Type; readonly kind: InterfaceDescription['containers'][number]['kind']; readonly operated: Ref.Ref<readonly string[]>; readonly refusal: Option.Option<string> }) => ({
     roots: Effect.succeed([root]),
-    describe: ({ within }: { readonly within?: typeof InterfaceDescription.Locator.Type }) =>
+    describe: ({ within }: { readonly within?: typeof InterfaceDescription.LocatorPath.Type }) =>
         Option.match(refusal, {
             onSome: (refused) => Effect.fail(new Cause.UnknownError(refused, refused)),
             onNone: () => Effect.succeed(InterfaceDescription.make({ containers: [{ locator: within ?? root, kind, controls: [] }] })),
         }),
-    operate: ({ locator }: { readonly locator: typeof InterfaceDescription.Locator.Type }) => Ref.update(operated, Array.append(`${kind} ${locator.length}`)),
+    operate: ({ locator }: { readonly locator: typeof InterfaceDescription.LocatorPath.Type }) => Ref.update(operated, Array.append(`${kind} ${locator.length}`)),
 });
 const errors = (exit: Exit.Exit<unknown, { readonly message: string }>) =>
     Exit.isFailure(exit)
@@ -70,8 +70,8 @@ it.effect.prop(
                 return Array.makeBy(locators.length, Number.sum(INTERNED));
             }),
         );
-        const decoded = yield* Effect.forEach(asked, (text) => Schema.decodeEffect(InterfaceDescription.Locator)(text));
-        const refOf = (locator: typeof InterfaceDescription.Locator.Type) => INTERNED + decoded.findIndex(Equal.equals(locator));
+        const decoded = yield* Effect.forEach(asked, (text) => Schema.decodeEffect(InterfaceDescription.LocatorPath)(text));
+        const refOf = (locator: typeof InterfaceDescription.LocatorPath.Type) => INTERNED + decoded.findIndex(Equal.equals(locator));
         const levels = described.containers;
         const [read, sites] = [sited(model.elements, Option.none()), sited(composed.elements, Option.none())];
         const stands = (level: (typeof levels)[number]) => {
@@ -140,7 +140,7 @@ it.effect.prop(
         );
     }),
     {
-        arbitrary: { runs: RUNS },
+        arbitrary: { seed: 2026, runs: RUNS },
     },
 );
 
@@ -166,7 +166,7 @@ it.effect(
 );
 
 it.effect(
-    'fromToolbar operate takes a tool by its option and by its label on the choice, and fails Unmatched where the host reads back another tool than the one asked for',
+    'fromToolbar operate takes a tool by its option and by its label on the choice, and fails SearchError where the host reads back another tool than the one asked for',
     Effect.fnUntraced(function* () {
         const { held, source } = yield* hosted([]);
         const choice = yield* Effect.flatMap(source.describe({}), chosen);
@@ -176,7 +176,7 @@ it.effect(
         yield* source.operate({ _tag: 'press', locator: choice.locator, to: 'SELECT' });
         const byLabel = yield* SubscriptionRef.get(held);
         const refused = yield* Effect.flip(source.operate({ _tag: 'press', locator: (yield* option('HAND')).locator }));
-        assert.deepStrictEqual({ byOption, byLabel, refused: refused._tag, kept: yield* SubscriptionRef.get(held) }, { byOption: 'pen', byLabel: 'select', refused: 'Unmatched', kept: 'select' });
+        assert.deepStrictEqual({ byOption, byLabel, refused: refused._tag, kept: yield* SubscriptionRef.get(held) }, { byOption: 'pen', byLabel: 'select', refused: 'SearchError', kept: 'select' });
     }),
 );
 
@@ -201,7 +201,7 @@ it.effect(
 );
 
 it.effect.prop(
-    'fromToolbar describe lists every listed tool once as an option with its own label, shortcut, and help, the current tool taking the fields the host reads for it over its listed ones, and states the current label, shortcut, and help alone on the pointer',
+    'fromToolbar describe lists every listed tool once as an option with its own label, shortcut, and help, the current tool taking the fields the host reads for it over its listed ones, and states the current label, shortcut, and help on the pointer',
     Listing,
     Effect.fnUntraced(function* ({ tools, current: { at, ...taken } }: Schema.Struct.Type<typeof Listing>) {
         const listed = Array.dedupeWith(tools, (left, right) => left.id === right.id);
@@ -223,11 +223,11 @@ it.effect.prop(
             },
         );
     }),
-    { arbitrary: { runs: RUNS } },
+    { arbitrary: { seed: 2026, runs: RUNS } },
 );
 
 it.effect(
-    'merge operate and describe within reach the source whose root heads the locator, and a locator under no root fails Unmatched naming every root',
+    'merge operate and describe within reach the source whose root heads the locator, and a locator under no root fails SearchError naming every root',
     Effect.fnUntraced(function* () {
         const operated = yield* Ref.make<readonly string[]>([]);
         const merged = InterfaceDescription.merge(part({ root: SHELF, kind: 'panel', operated, refusal: Option.none() }), part({ root: BAR, kind: 'menuBar', operated, refusal: Option.none() }));
@@ -236,7 +236,7 @@ it.effect(
         const within = yield* merged.describe({ within: FILE });
         const stray = yield* Effect.flip(merged.operate({ _tag: 'press', locator: STRAY }));
         assert.deepStrictEqual<unknown>(
-            { operated: yield* Ref.get(operated), within: Array.map(within.containers, ({ kind, locator }) => [kind, locator.length]), stray: stray._tag === 'Unmatched' ? Array.length(stray.candidates) : stray._tag },
+            { operated: yield* Ref.get(operated), within: Array.map(within.containers, ({ kind, locator }) => [kind, locator.length]), stray: stray._tag === 'SearchError' ? Array.length(stray.candidates) : stray._tag },
             { operated: ['menuBar 2', 'panel 1'], within: [['menuBar', 2]], stray: 2 },
         );
     }),

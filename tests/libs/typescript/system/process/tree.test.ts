@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertNone, assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Number, Option, PlatformError, Ref, Sink, Stream } from 'effect';
+import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Match, Number, Option, PlatformError, Ref, Sink, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -123,15 +123,13 @@ describe(ProcessTree, () => {
             const fs = FileSystem.makeNoop({
                 stat: (path) =>
                     Ref.update(stated, Array.append(path)).pipe(
-                        Effect.andThen(() => {
-                            if (path === '/tmp/missing.log') {
-                                return Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }));
-                            }
-                            if (path === '/tmp/denied.log') {
-                                return Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }));
-                            }
-                            return Effect.succeed(makeFileInfo(mtimes[path]));
-                        }),
+                        Effect.andThen(() =>
+                            Match.value(path).pipe(
+                                Match.when('/tmp/missing.log', () => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }))),
+                                Match.when('/tmp/denied.log', () => Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }))),
+                                Match.orElse(() => Effect.succeed(makeFileInfo(mtimes[path]))),
+                            ),
+                        ),
                     ),
             });
             const tree = new ProcessTree({

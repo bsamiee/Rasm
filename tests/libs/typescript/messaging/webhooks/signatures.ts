@@ -79,12 +79,12 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
 
     it.effect.each([
         { label: 'no id header', change: HttpClientRequest.removeHeader('webhook-id'), expected: 'Unsigned' },
-        { label: 'an empty id header', change: HttpClientRequest.setHeader('webhook-id', ''), expected: 'Unsigned' },
+        { label: 'empty id header', change: HttpClientRequest.setHeader('webhook-id', ''), expected: 'Unsigned' },
         { label: 'no timestamp header', change: HttpClientRequest.removeHeader('webhook-timestamp'), expected: 'Unsigned' },
-        { label: 'an empty timestamp header', change: HttpClientRequest.setHeader('webhook-timestamp', ''), expected: 'Unsigned' },
-        { label: 'an out-of-range safe integer timestamp', change: HttpClientRequest.setHeader('webhook-timestamp', '9007199254740991'), expected: 'Unsigned' },
-        { label: 'a timestamp that is no number', change: HttpClientRequest.setHeader('webhook-timestamp', 'hello'), expected: 'Unsigned' },
-        { label: 'a signature entry holding no value', change: HttpClientRequest.setHeader('webhook-signature', 'v1,'), expected: 'Mismatch' },
+        { label: 'empty timestamp header', change: HttpClientRequest.setHeader('webhook-timestamp', ''), expected: 'Unsigned' },
+        { label: 'out-of-range safe integer timestamp', change: HttpClientRequest.setHeader('webhook-timestamp', '9007199254740991'), expected: 'Unsigned' },
+        { label: 'non-numeric timestamp', change: HttpClientRequest.setHeader('webhook-timestamp', 'hello'), expected: 'Unsigned' },
+        { label: 'signature entry holding no value', change: HttpClientRequest.setHeader('webhook-signature', 'v1,'), expected: 'Mismatch' },
         { label: 'malformed signature entries before a valid one', change: HttpClientRequest.setHeader('webhook-signature', `v1 v1,not-base64! ${Fixture.vectors.standard.signed}`), expected: 'verified' },
     ])(
         'standard scheme: a request with $label verifies as $expected',
@@ -97,7 +97,7 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
     );
 
     it.effect(
-        'standard scheme: refuses empty secret, verifies unprefixed secret, and signs subarray bytes alone',
+        'standard scheme: refuses empty secret, verifies unprefixed secret, and signs only subarray bytes',
         Effect.fnUntraced(function* () {
             const { scheme, secret, id, at, bytes } = Fixture.vectors.binary;
             const [empty, { sender }] = yield* Effect.all([Effect.match(Fixture.makeReceiver(scheme, 'whsec_'), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }), Fixture.makePair(scheme, secret)]);

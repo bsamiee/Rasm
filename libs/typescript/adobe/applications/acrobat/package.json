@@ -5,9 +5,6 @@
     "description": "Acrobat JavaScript do script envelope answering or refusing each host dialog",
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
         "./envelope": "./envelope.ts",
         "./suppress-dialogs.es5": "./suppress-dialogs.es5.ts",

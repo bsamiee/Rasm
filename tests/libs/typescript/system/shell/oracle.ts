@@ -1,5 +1,5 @@
 import { layer } from '@effect/platform-node/NodeServices';
-import { Invocation } from '@rasm/shell/invocation';
+import { Invocation } from '@rasm/shell/analysis/invocation';
 import { Array, Cause, Config, Context, Effect, Equal, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 

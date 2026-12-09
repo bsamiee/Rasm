@@ -3,10 +3,10 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { ApplicationFailure } from '@rasm/macos-automation/errors';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Effect, FileSystem, Layer, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
@@ -31,9 +31,9 @@ const WIDTH = '["AXButton","Width"]';
 const START = Temporal.Instant.from('2026-11-25T09:00:00Z').epochMilliseconds;
 const OWNER = { username: 'owner', homedir: '/Users/owner' } as const;
 const BUILDS = ['22.1.0.19', '22.2.0.4'] as const;
-const TOOLBAR: typeof InterfaceDescription.Locator.Type = [['toolbar', 'tool']];
-const RECTANGLE: typeof InterfaceDescription.Locator.Type = [...TOOLBAR, ['tool', 'RECTANGLE_TOOL']];
-const PEN: typeof InterfaceDescription.Locator.Type = [...TOOLBAR, ['tool', 'PEN_TOOL']];
+const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool']];
+const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
+const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
 const DOCUMENT = '[{"key":{"document":{"type":"com.adobe.indesign-document"}},"role":"AXWindow"}]';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -61,6 +61,29 @@ const Truth = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
+const decodeObservation = Schema.decodeSync(Element.Observation);
+const menuTemplate = (hasSubmenu: boolean) =>
+    decodeObservation({
+        build: '22.1.0.19',
+        container: MENU,
+        kind: 'menu',
+        modal: false,
+        layer: 101,
+        size: [0, 0],
+        opened: DateTime.formatIso(DateTime.makeUnsafe(START)),
+        at: DateTime.formatIso(DateTime.makeUnsafe(START)),
+        truncated: false,
+        documents: [],
+        conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
+        controls: {
+            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, ...(hasSubmenu ? {} : { opens: SUBMENU }), positional: false },
+            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, shortcut: { key: 'w', modifiers: ['command'] }, separated: true, positional: false },
+            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, shortcut: { key: 'w', modifiers: ['command', 'option'] }, alternate: CLOSE, positional: false },
+        },
+        layout: {},
+        values: {},
+    });
+const MENU_TEMPLATES = [menuTemplate(false), menuTemplate(true)] as const;
 const identified = (index: number) => `[{"key":{"identifier":{"value":"item${index}"}},"role":"AXButton"}]`;
 const store = Effect.map(
     FileSystem.FileSystem.use((fs) => fs.makeTempFileScoped({ suffix: '.sqlite' })),
@@ -125,7 +148,7 @@ const toolbar = (current: string, [rectangle, pen]: readonly [{ readonly label: 
                 kind: 'toolbar',
                 controls: [
                     {
-                        locator: [...TOOLBAR, ['choice', 'tool']],
+                        locator: Array.append(TOOLBAR, ['choice', 'tool'] as const),
                         kind: 'choice',
                         value: { _tag: 'text', value: current },
                         options: [
@@ -150,10 +173,10 @@ const stored = (locator: string) => Effect.flatMap(SqlClient.SqlClient, (sql) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect.prop(
+it.prop(
     'keeps what each read showed, retires only what the rule names, holds a returning entry persistent, and stores no document name or user name',
     Truth,
-    Effect.fnUntraced(function* ({ conditions, reads, owner, draft }: Truth) {
+    ({ conditions, reads, owner, draft }: Truth) => {
         const [username, stem] = [`owner${owner}`, `brief-${draft}`];
         const [homedir, name] = [`/Users/${username}`, `${stem}.indd`];
         const user = { username, homedir };
@@ -174,29 +197,15 @@ it.effect.prop(
             );
         const generation = (read: number) => Array.countBy(Array.take(Array.drop(reads, 1), read), (entry) => entry.rebuilt === 0);
         const build = (read: number) => `22.1.0.${19 + generation(read)}`;
-        const level = (read: number, at: number): typeof Element.Observation.Encoded => ({
-            build: build(read),
-            container: MENU,
-            kind: 'menu',
-            modal: false,
-            layer: 101,
-            size: [0, 0],
-            opened: instant(opener(read)),
-            at: instant(at),
-            truncated: false,
-            documents: [],
-            conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
-            controls: {
-                [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, ...(bit(read, 0) ? {} : { opens: SUBMENU }), positional: false },
-                [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, shortcut: { key: 'w', modifiers: ['command'] }, separated: true, positional: false },
-                [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, shortcut: { key: 'w', modifiers: ['command', 'option'] }, alternate: CLOSE, positional: false },
-            },
-            layout: {},
-            values: {},
+        const level = (read: number, at: number): typeof Element.Observation.Type => ({
+            ...MENU_TEMPLATES[bit(read, 0) ? 1 : 0],
+            build: Option.some(build(read)),
+            opened: DateTime.makeUnsafe(START + opener(read) * 60_000),
+            at: DateTime.makeUnsafe(START + at * 60_000),
         });
-        const observed = yield* Effect.forEach(readings, (read) => {
+        const observed = readings.map((read) => {
             const { toggle, complete } = reads[read] ?? reads[0];
-            return Schema.decodeEffect(Element.Observation)({
+            return decodeObservation({
                 build: build(read),
                 container: DOCUMENT,
                 kind: 'window',
@@ -235,45 +244,66 @@ it.effect.prop(
         const facts = conditions.map((condition, index) => ({ condition, index, key: identified(index), sightings: readings.filter((read) => present(read, index)) }));
         const misses = facts.map(({ condition, sightings }) => (condition._tag === 'Until' ? Array.last(sightings) : Option.none())).map(Option.map((seen) => ({ seen, after: readings.filter((read) => read > seen && reads[read]?.complete !== 0 && reads[read]?.toggle === reads[seen]?.toggle) })));
         const retirements = misses.map(Option.flatMap(({ seen, after }) => Array.findFirst(after, (read, count) => build(read) !== build(seen) || (count >= 2 && new Set(after.slice(count - 2, count + 1).map(opener)).size >= 2))));
-        Array.zip(facts, retirements).forEach(([{ condition, index, key, sightings }, retirement]) => {
-            const entry = controls[key];
-            const live = entry !== undefined && Option.isNone(entry.retired);
-            if (condition._tag !== 'Sometimes') {
+        const paired = Array.zip(facts, retirements);
+        paired
+            .filter(([{ condition }]) => condition._tag !== 'Sometimes')
+            .forEach(([{ key, sightings }, retirement]) => {
+                const entry = controls[key];
+                const live = entry !== undefined && Option.isNone(entry.retired);
                 assert.strictEqual(counted(allChanges, 'Appeared', key), sightings.length > 0 ? 1 : 0, `${key} appears once when shown`);
                 assert.strictEqual(counted(allChanges, 'Retired', key), Option.isSome(retirement) ? 1 : 0, `${key} retires once when the rule retires it`);
                 Option.match(retirement, {
                     onSome: (retired) => assert.isTrue(entry === undefined ? generation(final) - generation(retired) >= 2 : Option.contains(entry.retired, build(retired)), `${key} is retired under ${build(retired)}`),
                     onNone: () => assert.strictEqual(live, sightings.length > 0, `${key} is held live exactly when it was shown`),
                 });
-            }
-            if (condition._tag === 'Always' && entry !== undefined) {
-                assert.strictEqual(entry.stats.seen, new Set(sightings.map(opener)).size, `${key} is seen once per revision it showed in`);
-            }
-            if (present(final, index)) {
-                assert.isTrue(live, `${key} shown last is held live`);
-            }
-            readings.forEach((read) => {
-                const [before, after] = [held(read, key), held(read + 1, key)];
-                if (before !== undefined && Option.isSome(before.retired) && present(read, index)) {
-                    assert.isTrue(after !== undefined && Option.isNone(after.retired) && after.stats.persistent, `${key} shown after retirement returns persistent`);
-                    assert.isTrue(counted(states[read + 1]?.[0] ?? [], 'Appeared', key) > 0, `${key} appears again on its return`);
-                }
-                if (before?.stats.persistent === true && Option.isNone(before.retired) && after !== undefined && Option.isSome(after.retired)) {
-                    assert.isFalse(Option.contains(before.stats.verified, build(read)), `${key} held persistent retires only on a build it was not seen in`);
-                }
             });
-        });
-        const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(last);
+        paired
+            .filter(([{ condition, key }]) => condition._tag === 'Always' && controls[key] !== undefined)
+            .forEach(([{ key, sightings }]) => {
+                const resolved = controls[key];
+                assert.isDefined(resolved);
+                assert.strictEqual(resolved.stats.seen, new Set(sightings.map(opener)).size, `${key} is seen once per revision it showed in`);
+            });
+        paired
+            .filter(([{ index }]) => present(final, index))
+            .forEach(([{ key }]) => {
+                const entry = controls[key];
+                assert.isTrue(entry !== undefined && Option.isNone(entry.retired), `${key} shown last is held live`);
+            });
+        const readingPairs = facts.flatMap(({ index, key }) => readings.map((read) => ({ index, key, read, before: held(read, key), after: held(read + 1, key) })));
+        readingPairs
+            .filter(({ before, read, index }) => before !== undefined && Option.isSome(before.retired) && present(read, index))
+            .forEach(({ key, read, after }) => {
+                assert.isTrue(after !== undefined && Option.isNone(after.retired) && after.stats.persistent, `${key} shown after retirement returns persistent`);
+                assert.isTrue(counted(states[read + 1]?.[0] ?? [], 'Appeared', key) > 0, `${key} appears again on its return`);
+            });
+        readingPairs
+            .filter(({ before, after }) => before?.stats.persistent === true && Option.isNone(before.retired) && after !== undefined && Option.isSome(after.retired))
+            .forEach(({ key, read, before }) => {
+                assert.isFalse(Option.contains(before?.stats.verified ?? Option.none(), build(read)), `${key} held persistent retires only on a build it was not seen in`);
+            });
+        const written = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(last);
         assert.include(written, '<private>');
         assert.notInclude(written, username);
         assert.notInclude(written, stem);
-        const opening = yield* Schema.decodeEffect(Element.Observation)({
-            ...level(0, 0),
+        const opening = decodeObservation({
+            build: build(0),
             container: SUBMENU,
+            kind: 'menu',
+            modal: false,
+            layer: 101,
+            size: [0, 0],
+            opened: instant(opener(0)),
+            at: instant(0),
+            truncated: false,
+            documents: [],
+            conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
             opener: { container: MENU, control: RECENT },
             controls: { '["AXMenuItem","Clear Menu"]': { kind: 'item', role: 'AXMenuItem', label: { text: 'Clear Menu' }, positional: false } },
+            layout: {},
+            values: {},
         });
-        const menus = yield* Effect.forEach(readings, (read) => Effect.all([Schema.decodeEffect(Element.Observation)(level(read, read)), Schema.decodeEffect(Element.Observation)(level(read, read + 0.5))]));
+        const menus = readings.map((read) => [level(read, read), level(read, read + 0.5)] as const);
         const leveled = menus.reduce((map, [first, again], read) => {
             const [, once] = map.observe(first, user);
             const [changes, twice] = once.observe(again, user);
@@ -288,7 +318,7 @@ it.effect.prop(
         assert.deepStrictEqual(items[CLOSE]?.separated, Option.some(true), 'a separator mark is stored');
         assert.deepStrictEqual(items[CLOSE_ALL]?.alternate, Option.some(CLOSE), 'an alternate names the item it shares a place with');
         assert.strictEqual(leveled.containers[MENU]?.container.stats.seen, new Set(readings.map(opener)).size, 'a menu level is seen once per opening');
-    }),
+    },
     { arbitrary: { seed: 2026, runs: 300 } },
 );
 
@@ -304,7 +334,7 @@ it('learns the label a host source gives its selected option under the newest bu
     );
 });
 
-it('learns the shortcut and help beside the label a host source gives its selected option, and serves all three while the source lists the option with its id alone', () => {
+it('learns shortcut and help beside the label a host source gives its selected option, and serves all three while the source lists the option with only its id', () => {
     const pen = { label: 'Pen Tool', shortcut: { key: 'p', modifiers: [] }, help: 'Click to add an anchor point, drag to pull its direction handles' } as const;
     const learned = new InterfaceMap({ application: { builds: [BUILDS[0]], options: {}, cursors: {} }, containers: {} }).learn(toolbar('Pen Tool', [{ label: 'RECTANGLE_TOOL' }, pen]));
     const served = learned[1].learn(toolbar('RECTANGLE_TOOL', [{ label: 'RECTANGLE_TOOL' }, { label: 'PEN_TOOL' }]));
@@ -380,8 +410,8 @@ it.effect(
         assert.deepStrictEqual(stale, new InterfaceMap({ application: written.application, containers: Record.remove(written.containers, DIALOG) }), 'the store reads as it would without the dialog row');
         assert.deepStrictEqual(
             (yield* TestConsole.logLines).filter((line) => Predicate.isObject(line) && !Error.isError(line)),
-            Array.replicate({ bundle: 'com.adobe.InDesign', language: 'en', table: 'containers', locator: DIALOG }, 2),
-            'both opens before the rewrite log one line naming the dropped row by its table and key, the open after it none',
+            [{ bundle: 'com.adobe.InDesign', language: 'en', table: 'containers', locator: DIALOG }],
+            'first open before the rewrite logs one line naming the dropped row by its table and key and retires it, subsequent opens none',
         );
         assert.deepStrictEqual(rewritten.containers[DIALOG]?.controls[UNITS]?.label, Option.some({ text: 'Units' }), 'the dialog sighted again reads back with its label in the current shape');
     }, Effect.provide(layer)),
@@ -400,8 +430,8 @@ it.effect(
                 proof: 'change',
                 route: { _tag: 'window', number: 7 },
                 tried: [
-                    { route: 'accessibility', failure: ApplicationFailure.of('readBack', 'value') },
-                    { route: 'process', failure: ApplicationFailure.of('readBack', 'value') },
+                    { route: 'accessibility', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
+                    { route: 'process', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
                 ],
                 popUps: [],
             }),
@@ -411,7 +441,7 @@ it.effect(
         const [, rebuilt] = passed.observe({ ...dialog, build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }, OWNER);
         assert.deepStrictEqual({ unread: read.route(at), passed: passed.route(at), failed: failed.route(at), rebuilt: rebuilt.route(at) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
         assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'process'], failed: ['accessibility', 'process', 'window', 'focused', 'system'] });
-        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(new Error('gone')) }), passed, 'a proof for a control the map never read leaves the map as it was');
+        assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(new Error('gone')) }), passed, 'proof for a control the map never read leaves the map as it was');
     }),
 );
 

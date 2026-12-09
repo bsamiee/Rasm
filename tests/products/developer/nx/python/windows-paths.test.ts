@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/path');
+    const { windows } = await import('@rasm/testing/nx/windows-path');
     return windows(await actual());
 });
 

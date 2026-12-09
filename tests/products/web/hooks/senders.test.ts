@@ -1,18 +1,13 @@
 import { createHmac, hash } from 'node:crypto';
-import { BoundSocket } from 'node:net';
 import { join } from 'node:path';
-import process from 'node:process';
-import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
-import { layer } from '@effect/platform-node/NodeServices';
 import { PgClient } from '@effect/sql-pg';
 import { assert, it } from '@effect/vitest';
 import { containers } from '@rasm/testing/containers';
-import { outputPath } from '@rasm/testing/output-path';
-import { WebApp } from '@rasm/web-hosting/app';
+import { Served } from '@rasm/testing/web/served';
+import { App } from '@rasm/web-hosting/app';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Cause, DateTime, Effect, Layer, Redacted, Schedule, Schema } from 'effect';
-import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
-import { ChildProcess } from 'effect/process';
+import { HttpBody, HttpClient } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,30 +35,16 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
 
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
-        const bundle = yield* Effect.fromOption(outputPath('@rasm/nx-vite', '@rasm/hooks'), () => new Cause.UnknownError('@rasm/hooks', 'nx.json states no Vite outputPath to run @rasm/hooks from'));
-        const [database, port] = yield* Effect.all([
-            Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).start())),
-            Effect.sync(() => {
-                using socket = new BoundSocket({ host: '127.0.0.1' });
-                return socket.address().port;
-            }),
-        ]);
-        const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
-            env: { PORT: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
-            extendEnv: true,
-            stdout: 'ignore',
-            stderr: 'ignore',
+        const database = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).start()));
+        const { client } = yield* Served.start({
+            product: '@rasm/hooks',
+            entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
+            readiness: App.probes.readiness,
+            env: { POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
         });
-        const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(`http://127.0.0.1:${port}`));
-        const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.probes.readiness}`));
-        yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.probes.readiness), '1 second').pipe(
-            Effect.retry({ schedule: Schedule.spaced('100 millis') }),
-            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new Cause.TimeoutError(`@rasm/hooks answers no ${WebApp.probes.readiness} on port ${port} within 30 seconds`) }),
-            Effect.raceFirst(exited),
-        );
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(PgClient.layer({ url: Redacted.make(database.getConnectionUri()) })));
     }),
-).pipe(Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layer]));
+).pipe(Layer.provide(Served.platform));
 
 it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) => {
     methods.effect.each([

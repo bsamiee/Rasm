@@ -2,9 +2,7 @@ import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { evaluate } from '@rasm/nx/worker/evaluate';
-import { run } from '@rasm/process/child/run';
 import { Array, Clock, Effect, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
-import { npmRunPathEnv } from 'npm-run-path';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,38 +49,41 @@ const BatchResults = Schema.Struct({
     ),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string) =>
-    run(argv, { cwd, env: npmRunPathEnv({ cwd }) }).pipe(
-        Effect.catchTag('ExitError', Effect.succeed),
-        Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const check = executor.batch(CheckOptions, (tasks, context) =>
     Effect.gen(function* () {
         const linted = tasks.filter(({ options }) => options.oxlint !== undefined);
+        const needsSpawn = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined);
+        const spawnDeps = needsSpawn ? yield* Effect.all([Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('npm-run-path'))], { concurrency: 'unbounded' }) : undefined;
+        const envs = new Map<string, Record.ReadonlyRecord<string, string | undefined>>();
         const [checked, batches] = yield* Effect.all(
             [
-                Effect.forEach(
-                    tasks,
-                    Effect.fnUntraced(function* ({ options, project }) {
-                        const startTime = yield* Clock.currentTimeMillis;
-                        const passthrough = [options.oxlint !== undefined, options.tsc !== undefined, options.publint, options.knip !== undefined].filter(Predicate.isTruthy).length === 1 ? options.__unparsed__ : [];
-                        const [tsc, publint, knip] = yield* Effect.all(
-                            [
-                                Effect.forEach(options.tsc?.commands ?? [], (command) => runCaptured(Array.appendAll(command, passthrough), resolve(context.root, options.tsc?.cwd ?? project.data.root))),
-                                Effect.when(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root)), Effect.succeed(options.publint)),
-                                Effect.when(runCaptured(['knip', ...Array.fromNullishOr(options.knip?.config).flatMap((at) => ['--config', at]), ...(options.knip?.workspaces ?? []).flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root), Effect.succeed(options.knip !== undefined)),
-                            ],
-                            { concurrency: 'unbounded' },
-                        );
-                        return { outcomes: [...tsc, ...Option.toArray(publint), ...Option.toArray(knip)], startTime, endTime: yield* Clock.currentTimeMillis };
-                    }),
-                    { concurrency: availableParallelism() },
-                ),
+                spawnDeps === undefined
+                    ? Clock.currentTimeMillis.pipe(Effect.map((now) => tasks.map(() => ({ outcomes: Array.empty<{ readonly success: boolean; readonly output: string }>(), startTime: now, endTime: now }))))
+                    : Effect.forEach(
+                          tasks,
+                          Effect.fnUntraced(function* ({ options, project }) {
+                              const [{ run }, { npmRunPathEnv }] = spawnDeps;
+                              const startTime = yield* Clock.currentTimeMillis;
+                              const passthrough = [options.oxlint !== undefined, options.tsc !== undefined, options.publint, options.knip !== undefined].filter(Predicate.isTruthy).length === 1 ? options.__unparsed__ : [];
+                              const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string) =>
+                                  run(argv, { cwd, env: envs.getOrInsertComputed(cwd, (at) => npmRunPathEnv({ cwd: at })) }).pipe(
+                                      Effect.catchTag('ExitError', Effect.succeed),
+                                      Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
+                                  );
+                              const [tsc, publint, knip] = yield* Effect.all(
+                                  [
+                                      Effect.forEach(options.tsc?.commands ?? [], (command) => runCaptured(Array.appendAll(command, passthrough), resolve(context.root, options.tsc?.cwd ?? project.data.root))),
+                                      Effect.when(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root)), Effect.succeed(options.publint)),
+                                      Effect.when(runCaptured(['knip', ...Array.fromNullishOr(options.knip?.config).flatMap((at) => ['--config', at]), ...(options.knip?.workspaces ?? []).flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root), Effect.succeed(options.knip !== undefined)),
+                                  ],
+                                  { concurrency: 'unbounded' },
+                              );
+                              return { outcomes: [...tsc, ...Option.toArray(publint), ...Option.toArray(knip)], startTime, endTime: yield* Clock.currentTimeMillis };
+                          }),
+                          { concurrency: availableParallelism() },
+                      ),
                 Effect.when(
                     evaluate({
                         worker: import.meta.resolve('#/executors/check/worker'),
@@ -119,10 +120,10 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
             return {
                 task: id,
                 result: {
-                    success: [...result, ...outcomes].every(Struct.get('success')),
-                    terminalOutput: [...result.map(Struct.get('terminalOutput')), ...outcomes.map(Struct.get('output'))].filter(String.isNonEmpty).join('\n'),
-                    startTime: Math.min(startTime, ...result.map(Struct.get('startTime'))),
-                    endTime: Math.max(endTime, ...result.map(Struct.get('endTime'))),
+                    success: outcomes.every(({ success }) => success) && result.every(({ success }) => success),
+                    terminalOutput: [...outcomes.map(({ output }) => output), ...result.map(({ terminalOutput }) => terminalOutput)].filter(String.isNonEmpty).join('\n'),
+                    startTime: Math.min(startTime, ...result.map((entry) => entry.startTime)),
+                    endTime: Math.max(endTime, ...result.map((entry) => entry.endTime)),
                 },
             };
         });

@@ -1,131 +1,129 @@
 # [QUALITY]
 
-Single-owner quality architecture for TypeScript, CSS, HTML, bundling, package tarballs, Vitest suites, conformance, and Effect UI DevTools.
+Single-owner quality architecture for TypeScript, CSS, HTML, bundling, package tarballs, Vitest suites, and workspace conformance.
 
 ## [01]-[OWNERSHIP_MATRIX]
 
 Each defect category belongs to one tool, reporting every finding as an error with zero disable directives respected:
 
-| [INDEX] | [TOOL]                       | [VERSION]                     | [OWNS]                                                                 |
-| :-----: | :--------------------------- | :---------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `tsc` (`@typescript/native`) | `7.1.1-rc`                    | Type checking, emit, project references, Effect LSP inlays             |
-|  [02]   | `oxlint` + `tsrs` + `tsgo`   | `1.96.0` / `tsrs9` / `0.76.0` | Type-aware TS, Effect, import, Vitest, Premiere, and `rasm/*` lints    |
-|  [03]   | `ast-grep`                   | `sgconfig.yml`                | Structural Effect, UI, Chat, SQL, collection, and syntax patterns      |
-|  [04]   | `oxfmt`                      | `0.81.0`                      | Formatting and import sorting across TS, JS, CSS, JSON, YAML           |
-|  [05]   | `stylelint`                  | `18.2.0`                      | CSS nesting, logical mappings, OKLCH tokens, defensive CSS, layers     |
-|  [06]   | `vite` / `rolldown`          | `8.4.1` / `1.4.0`             | Bundling, PostCSS transform, Lightning CSS minify, `@rasm/vite/checks` |
-|  [07]   | `html-validate` + `axe-core` | `11.27.0` / `4.14.1`          | SSR HTML conformance and browser WCAG 2.2 AA accessibility audits      |
-|  [08]   | `knip`                       | `6.53.0`                      | Unused files, unused exports, missing deps, static and dynamic cycles  |
-|  [09]   | `publint`                    | `0.3.25`                      | Packed `.tgz` manifest exports, imports, bins, and ESM resolution      |
-|  [10]   | `jscpd`                      | `.config/jscpd.json`          | Cross-file AST clone detection (210 nodes, 0.8 similarity)             |
-|  [11]   | `nx conformance`             | `tools/conformance`           | Graph boundaries, target conventions, task invariants, tsconfig rules  |
-|  [12]   | `vitest`                     | `5.2.0-beta.1`                | Unit, Effect, Workers, and Playwright browser test execution           |
-|  [13]   | `hk`                         | `.config/hk.pkl`              | Changed-file format, `tsc`, oxlint, and `commit-msg` scope validation  |
+| [INDEX] | [TOOL]                       | [OWNS]                                                                  |
+| :-----: | :--------------------------- | :---------------------------------------------------------------------- |
+|  [01]   | `tsc` (`@typescript/native`) | Type checking, emit, project references, Effect LSP inlays              |
+|  [02]   | `oxlint` + `tsrs` + `tsgo`   | Type-aware TS, Effect, import, Vitest, Premiere, and `rasm/*` lints     |
+|  [03]   | `ast-grep`                   | Structural Effect, UI, Chat, SQL, InDesign, collection, syntax patterns |
+|  [04]   | `oxfmt`                      | Formatting and import sorting across TS, JS, CSS, JSON, YAML            |
+|  [05]   | `stylelint`                  | CSS nesting, logical mappings, OKLCH tokens, defensive CSS, layers      |
+|  [06]   | `vite` / `rolldown`          | Bundling, PostCSS transform, Lightning CSS minify, `@rasm/vite/checks`  |
+|  [07]   | `html-validate` + `axe-core` | SSR HTML conformance and browser WCAG 2.2 AA accessibility audits       |
+|  [08]   | `knip`                       | Unused files, unused exports, missing deps, static and dynamic cycles   |
+|  [09]   | `publint`                    | Packed `.tgz` manifest exports, imports, bins, and ESM resolution       |
+|  [10]   | `jscpd`                      | Cross-file AST clone detection (`.config/jscpd.json`)                   |
+|  [11]   | `nx conformance`             | Graph boundaries, target conventions, task invariants, tsconfig rules   |
+|  [12]   | `vitest`                     | Unit, Effect, Workers, and Playwright browser test execution            |
+|  [13]   | `hk`                         | Changed-file format, `tsc`, oxlint, ast-grep, and `commit-msg` checks   |
 
 ## [02]-[COMPILER_AND_LINT]
 
 Type checking and linting split responsibilities with zero duplicate runs:
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` handles types and inlays while Oxlint owns Effect lints
-- `.config/oxlintrc.json` sets all 7 categories to `"error"` with `typeAware`, `denyWarnings`, `reportUnusedDisableDirectives`, and no disables
-- Type-aware Oxlint runs on `tsrs` (`7.1.0-beta.tsrs9`) patched by `@effect/tsgo` (`effecttsgo` plugin), with `typescript`, `unicorn`, `oxc`, `import`
-- `react` and `jsx-a11y` stay absent; `no-restricted-imports` bans React, `@effect/platform-*` barrels, `effect/chat/internal/*`, `HtmlServerVite`
-- `import/no-namespace` refuses `import * as` and `import type * as`, `oxc/no-barrel-file` at threshold 0 every `export *` and `export * as`
-- `no-restricted-imports` bans raw chat SDKs (`discord.js`, `@slack/*`, `botbuilder`, `grammy`, `telegraf`, `whatsapp-web.js`) and superseded libs
+- `.config/oxlint.config.ts` sets all 7 categories to `'error'` with `typeAware`, `denyWarnings`, and `respectEslintDisableDirectives: false`
+- Type-aware Oxlint runs on `tsrs` patched by `@effect/tsgo` with `typescript`, `unicorn`, `oxc`, `import`, `promise`, `node`, `effecttsgo`
+- Static glob overrides replace dynamic `fs.globSync` scanning in `.config/oxlint.config.ts`
+- `no-restricted-imports` bans React, `@effect/platform-*` barrels, `effect/chat/internal/*`, `HtmlServerVite`, chat SDKs, and superseded packages
+- `import/no-namespace` refuses namespace imports, `oxc/no-barrel-file` refuses barrels, and `import/no-unassigned-import` uses an allowlist
+- `import/no-unassigned-import` permits CSS, `core-js/modules/*`, `sh-syntax/vendors/wasm_exec`, and `effect/schema/SchemaJITCompiler/enable`
 - `no-restricted-globals` bans `Buffer`, `chrome`, `queueMicrotask`, `setImmediate`, `clearImmediate`, `clearTimeout`, and `clearInterval`
-- `typescript/consistent-type-assertions` enforces `assertionStyle: "never"` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `"off"`
-- `max-depth` caps blocks at 3; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
-- `rasm/max-nested-callbacks` caps callbacks at 3 and reads a generator its call binds or returns as its declaration's body
-- `rasm/max-params` caps owned signatures at 3 with rest tuples, passing overrides, construct signatures, and callbacks a callee types
-- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-extension`, `@rasm/web-ui`, `@rasm/web-media`, `@rasm/pdf/viewer/pdfjs`, and `@rasm/pdf/viewer/reader`
+- `typescript/consistent-type-assertions` enforces `assertionStyle: 'never'` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `'off'`
+- `max-depth` caps blocks at 3; `unicorn/no-instanceof-builtins` enables `useErrorIsError`; `unicorn/filename-case` enforces `kebabCase`
+- `import/no-nodejs-modules` blocks `node:*` in web/data/docs/graphics/messaging/network/observability libs and web/chrome products
+- `import/no-nodejs-modules` excludes `*.node.ts`, `node.ts`, `bun.ts`, configs, codegen, tests, `schema-registry`, and `ssh`
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
-- `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`
-- `prefer-const`, `init-declarations`, and `import/no-mutable-exports` stay off, as `rasm/no-imperative` reports every `let`
-- `guard-for-in`, `no-await-in-loop`, `no-loop-func`, `no-unreachable-loop`, and `typescript/prefer-for-of` stay off under `rasm/no-imperative`
-- `no-else-return`, `no-lonely-if`, and `unicorn/prefer-ternary` stay off, as `rasm/no-imperative` reports every `else`
-- `rasm/no-forwarded-member` passes keys an import or global binds, keys sibling holders share, field maps read whole, and nested chains
-- `rasm/no-aliased-binding` passes a field renamed from a key outside camelCase, or a key its scope declares or reads or `no-shadow` refuses to bind
-- `rasm/no-single-use-declaration` counts a read inside an exported holder as its export, and passes generic functions and `this`-typed interfaces
-- `rasm/no-single-use-declaration` passes a generic alias whose inline copy loses distribution or a constraint at its one read
-- `unicorn/consistent-function-scoping` stays off, as `rasm/no-single-use-declaration` inlines an inner function read once and hoists the rest
+- `rasm/single-export` allows one exported name per module, off in `version-actions.ts` and multi-schema `Schema.{Class,TaggedClass,Opaque}` modules
+- Imperative and redundant ESLint/Unicorn rules stay off where `rasm/no-imperative` or `rasm/no-single-use-declaration` owns them
 
-`tools/oxlint/plugin.ts` holds the `rasm` plugin and imports `@oxlint/plugins`, `effect`, and `@babel/helper-validator-identifier` alone:
+`tools/oxlint/plugin.ts` migrates all `rasm/*` rules to `createOnce`, importing `@oxlint/plugins`, `effect`, and `@babel/helper-validator-identifier`:
 
-| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                                   |
-| :-----: | :-------------------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | `rasm/max-nested-callbacks`             | Blocks a fourth nested callback                                                              |
-|  [02]   | `rasm/max-params`                       | Blocks a fourth positional parameter on a signature the repository owns                      |
-|  [03]   | `rasm/no-aliased-binding`               | Blocks renamed import and export specifiers and renamed destructured fields                  |
-|  [04]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                                  |
-|  [05]   | `rasm/no-forwarded-member`              | Blocks exported members renaming a binding, re-exporting an import, or forwarding a member   |
-|  [06]   | `rasm/no-imperative`                    | Blocks `let`, every loop, and every `else` branch                                            |
-|  [07]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers                     |
-|  [08]   | `rasm/no-single-use-declaration`        | Blocks private functions, types, and module literals read once, and inner functions to hoist |
-|  [09]   | `rasm/no-trivial-const-alias`           | Blocks `const a = b` over a binding no statement reassigns                                   |
-|  [10]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over struct schemas read as `typeof X.Type` or iface                |
-|  [11]   | `rasm/single-export`                    | Limits each module to one exported name across values and types                              |
+| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                                 |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | `rasm/error-naming`                     | Enforces `*Error` on error classes and `errors.ts` exports, bans `error`/`failure(s).ts`   |
+|  [02]   | `rasm/max-nested-callbacks`             | Blocks a fourth nested callback (including bound or returned generators)                   |
+|  [03]   | `rasm/max-params`                       | Blocks a fourth positional parameter on repository-owned signatures                        |
+|  [04]   | `rasm/no-aliased-binding`               | Blocks renamed import/export specifiers and destructured fields outside scope collisions   |
+|  [05]   | `rasm/no-disable-directive`             | Blocks `eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error` |
+|  [06]   | `rasm/no-error-reporter-field`          | Blocks `[ErrorReporter.*]` instance fields, requiring prototype getters                    |
+|  [07]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                                |
+|  [08]   | `rasm/no-forbidden-encoding-prose`      | Blocks `SchemaGetter.forbidden(...)` on `encode`, requiring `forbiddenEncoding`            |
+|  [09]   | `rasm/no-forbidden-layout`              | Blocks `src/`, `internal/`, `index.ts` barrels, `.node.test.ts`, and `.es5.test.ts`        |
+|  [10]   | `rasm/no-forwarded-member`              | Blocks exported members renaming a binding, re-exporting an import, or forwarding          |
+|  [11]   | `rasm/no-imperative`                    | Blocks `let`, every loop, and every `else` branch                                          |
+|  [12]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers                   |
+|  [13]   | `rasm/no-reexport-barrel`               | Blocks `export * from` and `export { ... } from` outside `*.d.ts`                          |
+|  [14]   | `rasm/no-single-use-declaration`        | Blocks private single-use declarations and hoists non-capturing inner functions            |
+|  [15]   | `rasm/no-trivial-const-alias`           | Blocks `const a = b` over an un-reassigned binding                                         |
+|  [16]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over struct schemas read via `typeof X.Type` or interfaces        |
+|  [17]   | `rasm/schema-issue-expected`            | Rejects leading articles/`Expected` in schema filter/issue text and missing `options` arg  |
+|  [18]   | `rasm/seeded-property`                  | Enforces numeric `arbitrary.seed` in `.prop(...)` and `seed` in `fc.assert(...)`           |
+|  [19]   | `rasm/single-export`                    | Limits modules to one exported value/type name except `Schema` class groups                |
+
+- `rasm/no-disable-directive` permits `@ts-expect-error` in `**/*.test-d.ts` type test files
 
 ## [03]-[AST_GREP_AND_FORMATTING]
 
-`tools/ast-grep/rules/typescript/` catches structural patterns type-aware Oxlint misses:
-- `effect/no-run-in-effect-callback.yml` catches `Effect.run*` in `map`/`sync`/`promise`/`tap`/`try`/`Stream.map`/`Ref.update` (beyond `Effect.gen`)
-- `effect/no-native-timer.yml` catches `AbortSignal.timeout`, `process.nextTick`, and qualified `globalThis`/`window`/`self` timers
-- `effect/no-function-scoped-schema.yml` flags function-scoped `Schema.*`, `UiSchema.TaggedEnum`, `Route.make`, and `Route.union` allocations
-- `effect/no-void-effect-arm.yml` flags `Effect.void` as a ternary arm or as an `Option`, `Array`, or `Boolean` `match` handler
-- `chat/no-dynamic-interaction-id.yml` enforces static `ChatInteraction` IDs
-- `ui/` rules ban component/mount creation in render, `Effect.run*` in UI callbacks, DOM globals in pure `effect/ui`, and dynamic `html.raw`
-- `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown/TOML
-- `.config/hk.pkl` runs `oxfmt` directly after `ryl` and `stylelint`, inheriting `ignorePatterns` from `.oxfmtrc.json` without custom excludes
-- `.config/hk.pkl` runs `tsc --build` over the tsconfig programs owning changed files and type-aware oxlint on them, and consumers other programs own still report through `nx affected`
+`tools/ast-grep/rules/typescript/` enforces 31 structural rules owned by `hk` (`ast-grep`) and the CI `Lint` job (never per-project Nx `check--ast-grep`):
+
+| [INDEX] | [GROUP]       | [RULES]                                                                                                               |
+| :-----: | :------------ | :-------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `chat`        | `no-dynamic-interaction-id`                                                                                           |
+|  [02]   | `collections` | `no-dedupe-by-index-of`, `no-extremum-by-sort`, `no-range-by-last-index`                                              |
+|  [03]   | `effect` (1)  | `no-ambient-read`, `no-catch-all-before-union-member`, `no-discarded-option-map`                                      |
+|  [04]   | `effect` (2)  | `no-dropped-tracer-logger`, `no-field-in-log-message`, `no-file-url-by-hand`                                          |
+|  [05]   | `effect` (3)  | `no-fold-over-run-collect`, `no-function-scoped-schema`, `no-native-timer`                                            |
+|  [06]   | `effect` (4)  | `no-new-error`, `no-piped-fork-interruptibility`, `no-promise-settled-by-hand`                                        |
+|  [07]   | `effect` (5)  | `no-run-in-effect-callback`, `no-run-outside-program`, `no-string-joined-path`                                        |
+|  [08]   | `effect` (6)  | `no-untraced-trailing-step`, `no-void-effect-arm`, `require-exit-code-decision`                                       |
+|  [09]   | `indesign`    | `no-script-source-template`                                                                                           |
+|  [10]   | `sql`         | `no-asserted-row-type`, `no-sql-schema-per-call`                                                                      |
+|  [11]   | `syntax`      | `no-unchecked-type-predicate`, `no-undetached-listener-tsx`                                                           |
+|  [12]   | `ui`          | `no-component-or-mount-in-render`, `no-dom-globals-in-pure-ui`, `no-dynamic-html-raw`, `no-effect-run-in-ui-callback` |
+
+Formatting and changed-file hooks:
+- `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown and TOML
+- `.config/hk.pkl` owns `oxfmt` (after `ryl` and `stylelint`), `ast-grep`, `oxlint`, and `tsc --build` over changed files' owning tsconfigs
+- Parallel workers run `hk check --skip-step automation-diagnostics --skip-step tsc` and leave `nx` and `tsc --build` to serialized checks
 
 ## [04]-[CSS_AND_BUNDLING]
 
-Stylelint `18.2.0` (`.config/stylelint.config.ts`) enforces strict CSS standards with `ignoreDisables: true` and `NODE_OPTIONS=--throw-deprecation`:
+Stylelint (`.config/stylelint.config.ts`) enforces strict CSS standards with `ignoreDisables: true` and `NODE_OPTIONS=--throw-deprecation`:
 - `languageOptions.directionality` pairs with `property-layout-mappings`, `value-keyword-layout-mappings`, and `unit-layout-mappings: 'flow-relative'`
-- `defensive-css` checks `no-accidental-hover`, `no-list-style-none`, `no-unsafe-clamp-font-size`, `no-unsafe-will-change`, `require-focus-visible`
-- `defensive-css` enforces `require-forced-colors-focus`, `require-dynamic-viewport-height`, `require-grid-minmax`, and `require-overscroll-behavior`
+- `defensive-css` enforces `no-accidental-hover`, `no-list-style-none`, `no-unsafe-clamp-font-size`, `no-unsafe-will-change`, `require-focus-visible`
+- `defensive-css` enforces `require-forced-colors-focus`, `require-dynamic-viewport-height`, and `require-overscroll-behavior`
 - `@projectwallace/stylelint-plugin` enforces `no-anonymous-layers`, `no-duplicate-data-urls`, and browser-hack bans
-- Grammar derives from `@csstools/css-syntax-patches-for-csstree`: hex/named colors stay banned, `oklch()` alone is allowed, colors/easings use tokens
-- Custom gates ban `px` on font/line-height outside Shadow DOM `:host` sheets and require `@layer` wrapping in layered stylesheets
+- Grammar uses `@csstools/css-syntax-patches-for-csstree`: hex and named colors stay banned, `oklch()` is allowed, and colors/easings use tokens
+- `rasm/grid-minmax` enforces `minmax(0, <n>fr)` on grid tracks, and `rasm/document-*` enforces `px` font bans, `@layer`, and custom media
 - `selector-class-pattern` enforces kebab-case (permitting `.textLayer` for `pdfjs-dist`), and `selector-disallowed-list` bans `.react-aria-*`
 
-Vite `8.4.1` and Rolldown `1.4.0` bundling rules:
-- CSS uses Vite's default PostCSS transformer with Lightning CSS minification; `css.transformer: 'lightningcss'` crashes on `pdfjs-dist` CSS
+Vite and Rolldown bundling rules:
+- CSS uses Vite's PostCSS transformer with Lightning CSS minification; `css.transformer: 'lightningcss'` crashes on `pdfjs-dist` CSS
 - `@rasm/vite/checks` enables `rolldownOptions.checks.circularDependency` and `experimental: { lazyBarrel: true, importAttributes: true }`
-- `@rasm/vite/checks` turns off `checks.bundlerTimings`, a wall-clock share of plugin hooks that varies with machine load and names no defect
-- `@rasm/vite/checks` fails the build on every Rolldown warning and `hidden` maps, dropping cycle, `EVAL`, and directive warnings in `node_modules`
+- `@rasm/vite/checks` disables `checks.bundlerTimings` and fails builds on Rolldown warnings or `hidden` maps, ignoring `node_modules` noise
 - `@rasm/vite/checks` resolves Vite-queried `#/` internal specifiers (`#/style.css?inline`)
+- Hybrid emitting TS and Vite projects emit `build--typescript` (`@rasm/nx-typescript:build`) and `build--vite` (`nx:run-commands`) under `build`
 
 ## [05]-[HTML_AND_ACCESSIBILITY]
 
 SSR markup validation and browser accessibility audits replace JSX lint rules:
-- `assertValidHtml` of `@rasm/testing/html-validate` checks `HtmlServer.renderToHtml` and `HtmlServer.document` output against `html-validate:recommended`
-- `assertValidHtml` flags IE `if` and `endif` comments and ids outside CSS identifier form, as effect/ui markers end in `]` and ids open with `_`
-- `Accessibility.assert` of `@rasm/testing/axe` runs `axe-core` over the WCAG 2.2 AA tags `Accessibility.tags` lists (`wcag2a` through `wcag22aa`)
+- `assertValidHtml` of `@rasm/testing/web/html` checks `HtmlServer.renderToHtml` and `HtmlServer.document` output against `html-validate:recommended`
+- `assertValidHtml` flags IE `if` and `endif` comments and ids outside CSS identifier form
+- `Accessibility.assert` of `@rasm/testing/web/accessibility` runs `axe-core` over WCAG 2.2 AA tags (`wcag2a` through `wcag22aa`)
 - Playwright end-to-end suites run `@axe-core/playwright` over `Accessibility.tags` after awaiting rendered landmarks
 
 ## [06]-[GRAPH_TARBALLS_AND_SUITES]
 
 Workspace integrity, tarball checks, conformance, and test runner configuration:
-- `.config/knip.config.ts` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: "error" }`, and unused-in-file exports
-- `.config/knip.config.ts` takes each Claude Code plugin workspace's entries from its `hooks/hooks.json` modules and `package.json` `files`
-- `.config/knip.config.ts` takes each Chrome extension workspace's entries from `chromeExtension.entries`, the pages and service worker its `manifest.json` names, resolved through Vite
-- `@rasm/nx-typescript` runs `publint --strict` over publishable packages to lint packed tarballs against `package.json`
+- `.config/knip.config.ts` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: 'error' }`, and unused exports
+- `.config/knip.config.ts` derives web entries from `hosting.config.ts`, CSS assets via custom CSS compiler, and `chromeExtension`/`claudeCodePlugin`
+- `.config/knip.config.ts` derives `ignoreDependencies` from `nx.targets.*.inputs[].externalDependencies` and tracks `**/*.{worker,entry}.ts`
+- `@rasm/nx-typescript` splits `check` into `check--typescript` and `check--publint` (`publint --strict`) on publishable packages with oxlint/`noEmit`
 - `jscpd` runs under root `check--jscpd` at `minNodes: 210` and `similarity: 0.8` across TS, JS, Python, Rust, Swift, C#, C++, and Java
-- `tools/conformance/` checks graph `boundaries`, `targets`, `tasks`, and `workspace` (a tsconfig `exclude` restating the default `outDir` exclusion)
-- `vitest.config.ts` sets `allowOnly: false`, `experimental.traceTimeline: true`, `restoreMocks`, `unstubEnvs`, `unstubGlobals`, and worker stacks
-
-## [07]-[UI_DEVTOOLS]
-
-`@effect/ui-devtools@4.2.1` provides time-travel inspection, hot state preservation, MCP and WebMCP tooling, and an interactive component workbench:
-
-| [INDEX] | [ENTRY]                           | [ROLE]                                                                              |
-| :-----: | :-------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | `DevToolsVite.plugin(options)`    | Vite dev plugin (`@effect/ui-devtools/node`): server, overlay, HMR, `/__workbench/` |
-|  [02]   | `DevTools.layer(options)`         | Browser `Layer`: iframe inspector, time travel, optional WebMCP                     |
-|  [03]   | `DevToolsHeadless.layerWebSocket` | Streams `MessageLog` frames from DOM-less hosts (OpenTUI) to server                 |
-|  [04]   | `DevToolsServer.layer(options)`   | Loopback server (`127.0.0.1:4774`) serving viewer, `/mcp`, `/log`, `/control`       |
-
-DevTools configuration rules:
-- `DevToolsVite.plugin` runs in `vite dev` alone, leaving builds, previews, and Vitest untouched; an explicit `DevTools.layer()` takes ownership
-- Workbench renders `Case.make` exports matched by `workbench: { cases, setup }` at `/__workbench/`; `effect/ui/testing` runs them in Vitest
-- Setting `dispatch: true` or `overlay: { webMcp: { dispatch: true } }` enables agent dispatch; sensitive fields stay masked via `Schema.Redacted`
+- `tools/conformance/` enforces `boundaries`, `targets`, `tasks`, and `workspace` rules via `rasm:check--conformance` (`nx conformance:check`)
+- `vitest.config.ts` sets `fsModuleCachePath`, `forceRerunTriggers`, `pool: 'threads', isolate: false`, and `bounded` timeouts on `forks`

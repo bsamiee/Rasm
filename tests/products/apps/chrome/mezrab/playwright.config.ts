@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { config } from '@rasm/testing/playwright';
+import { config } from '@rasm/testing/playwright/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

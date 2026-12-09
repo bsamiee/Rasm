@@ -1,11 +1,12 @@
 import plugin from '@rasm/nx-workspace';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+const { it } = Workspace;
+
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/path');
+    const { windows } = await import('@rasm/testing/nx/windows-path');
     return windows(await actual());
 });
 

@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
-import { upgradeTypescript } from '@rasm/nx-typescript/executors/upgrade';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { upgrade } from '@rasm/nx-typescript/executors/upgrade/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,14 +34,14 @@ const ran = (root: string) => (existsSync(join(root, 'ran.txt')) ? readFileSync(
 describe('upgrade pins', () => {
     it.for([
         {
-            case: 'a stable pin against a prerelease head of a higher release published before it',
+            case: 'stable pin against prerelease head of higher release published before it',
             name: 'embla-carousel',
             pin: '1.22.1',
             tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' },
             time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' },
         },
         {
-            case: 'a prerelease pin against a stable head of a lower release published after it',
+            case: 'prerelease pin against stable head of lower release published after it',
             name: 'vitest',
             pin: '11.0.0-beta.3',
             tags: { latest: '10.6.8', next: '11.0.0-beta.3' },
@@ -51,7 +52,7 @@ describe('upgrade pins', () => {
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph(plugin);
 
-        const { success } = await workspace.execute(upgradeTypescript, { graph, project: 'root', target: 'upgrade--pnpm' });
+        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade--pnpm' });
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
@@ -65,7 +66,7 @@ describe('upgrade lock steps', () => {
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) }).graph(plugin);
 
-        const { success } = await workspace.execute(upgradeTypescript, { graph, project: 'root', target: `upgrade--${manager}` });
+        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: `upgrade--${manager}` });
 
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });

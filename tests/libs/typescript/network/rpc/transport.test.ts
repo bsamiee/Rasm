@@ -8,7 +8,7 @@ import { RpcError } from '@rasm/rpc/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
-import { Headers, HttpRouter, HttpServer } from 'effect/http';
+import { Headers, HttpRouter, HttpServer, ProblemDetails } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -221,6 +221,29 @@ describe(Peer.listen, () => {
             const matched = yield* links.waitFor((peer) => peer.key === 'extension', Duration.seconds(5));
             const hookResult = yield* Deferred.await(greeted);
             assert.deepStrictEqual([matched.identity.instance, hookResult], ['authed', 'authed']);
+        }),
+    );
+
+    it.effect.each([
+        { reason: { _tag: 'Unauthorized', detail: 'bad token' } as const, status: 401, retryAfter: null },
+        { reason: { _tag: 'Forbidden', detail: 'missing scope' } as const, status: 403, retryAfter: null },
+        { reason: { _tag: 'NotFound', resource: 'doc/1' } as const, status: 404, retryAfter: null },
+        { reason: { _tag: 'InvalidArgument', detail: 'negative limit' } as const, status: 400, retryAfter: null },
+        { reason: { _tag: 'DeadlineExceeded', duration: Duration.seconds(5) } as const, status: 504, retryAfter: null },
+        { reason: { _tag: 'RateLimited', retryAfter: Duration.seconds(15) } as const, status: 429, retryAfter: '15' },
+        { reason: { _tag: 'RateLimited', retryAfter: Duration.infinity } as const, status: 429, retryAfter: null },
+        { reason: { _tag: 'Unavailable', detail: 'circuit open', retryAfter: Duration.seconds(4) } as const, status: 503, retryAfter: '4' },
+    ] as const)(
+        'answers RpcError $reason._tag authorize refusal with status $status ProblemDetails and retry-after $retryAfter',
+        Effect.fnUntraced(function* ({ reason, status, retryAfter }) {
+            const routes = Peer.listen(Asked, { path: PATH, authorize: () => RpcError.of(reason, PATH) }).pipe(Effect.asVoid, Layer.effectDiscard, Layer.provide(RpcSerialization.layerJson));
+            const { handler, dispose } = HttpRouter.toWebHandler(routes);
+            const response = yield* Effect.promise(() => handler(new Request(`${ORIGIN}${PATH}`))).pipe(Effect.ensuring(Effect.promise(dispose)));
+            const body = yield* Effect.promise(() => response.json());
+            assert.strictEqual(response.status, status);
+            assert.strictEqual(response.headers.get('content-type')?.startsWith(ProblemDetails.contentType), true);
+            assert.strictEqual(response.headers.get('retry-after'), retryAfter);
+            assert.deepStrictEqual(Schema.is(Schema.Struct({ type: Schema.Literal(ProblemDetails.blankType), status: Schema.Literal(status), title: Schema.String }))(body), true);
         }),
     );
 });

@@ -1,0 +1,10 @@
+{
+    "extends": "../../../tsconfig.base.json",
+    "compilerOptions": {
+        "emitDeclarationOnly": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node", "chrome"]
+    },
+    "include": ["**/*", "package.json"],
+    "exclude": ["dist", "web/accessibility.ts"]
+}

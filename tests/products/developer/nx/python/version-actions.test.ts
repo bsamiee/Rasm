@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { NxJsonConfiguration, ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import PythonVersionActions from '@rasm/nx-python/version-actions';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,17 +42,23 @@ const versioned = async (files: Record.ReadonlyRecord<string, string>, release?:
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('project version', () => {
+    const propTree = createTreeWithEmptyWorkspace();
+    propTree.write(MANIFEST, '');
+    const initialized = Workspace.versionActions(PythonVersionActions, { tree: propTree, graph: GRAPH, project: 'my-lib' });
+
     it.effect.prop(
-        'writes any SemVer release or alpha, beta, or rc prerelease in its PEP 440 spelling into the version field alone and reads the same version back',
+        'writes any SemVer release or alpha, beta, or rc prerelease in PEP 440 spelling into version field only and reads same version back',
         { version: RELEASES, ending: Schema.Literals(['\n', '\r\n']) },
         Effect.fnUntraced(function* ({ version: { semver, pep440 }, ending }) {
             const before = ['# manifest', '[project]', 'name    = "my-lib"', 'version = "1.0.0" # moved by nx release', 'dependencies = ["requests>=2.31"]', ''].join(ending);
-            const { tree, actions } = yield* Effect.promise(() => versioned({ [MANIFEST]: before }));
+            propTree.write(MANIFEST, before);
+            const actions = yield* Effect.promise(() => initialized);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, semver));
+            yield* Effect.promise(() => actions.updateProjectVersion(propTree, semver));
 
-            assert.deepStrictEqual([tree.read(MANIFEST, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [before.replace('"1.0.0"', `"${pep440}"`), { currentVersion: semver, manifestPath: MANIFEST }]);
+            assert.deepStrictEqual([propTree.read(MANIFEST, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [before.replace('"1.0.0"', `"${pep440}"`), { currentVersion: semver, manifestPath: MANIFEST }]);
         }),
+        { arbitrary: { seed: 42_009 } },
     );
 
     it('refuses to read a source version SemVer cannot state, naming it', async () => {

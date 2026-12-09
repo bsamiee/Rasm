@@ -107,21 +107,27 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const lowerBound = <A>(items: readonly A[], [low, high]: readonly [number, number], matches: (item: A) => boolean): number => {
+    const middle = (low + high) >>> 1;
+    const range = matches(Array.getUnsafe(items, middle)) ? ([low, middle] as const) : ([middle + 1, high] as const);
+    return low >= high ? low : lowerBound(items, range, matches);
+};
+
 const around = (hues: GamutBoundary['hues'], hue: number) => {
     const turn = constrain(hue);
-    const index = Option.getOrElse(
-        Array.findLastIndex(hues, (leaf) => leaf.hue <= turn),
-        () => hues.length - 1,
-    );
+    const index = turn < Array.headNonEmpty(hues).hue || turn >= Array.lastNonEmpty(hues).hue ? hues.length - 1 : lowerBound(hues, [0, hues.length - 1], (leaf) => leaf.hue > turn) - 1;
     const below = Array.getUnsafe(hues, index);
     const above = Array.getUnsafe(hues, (index + 1) % hues.length);
     return { below, above, share: Option.getOrElse(Number.divide(constrain(turn - below.hue), constrain(above.hue - below.hue)), () => 0) };
 };
 
 const chromaAt = (boundary: GamutBoundary['hues'][number]['boundary'], lightness: number) =>
-    Option.map(
-        Array.findFirst(Array.window(boundary, 2), ([[low], [high]]) => Number.between({ minimum: low, maximum: high })(lightness)),
-        ([[low, lower], [high, upper]]) => lower + (upper - lower) * Option.getOrElse(Number.divide(lightness - low, high - low), () => 0),
+    Option.liftPredicate(boundary, (items) => items.length >= 2 && lightness >= Array.headNonEmpty(items)[0] && lightness <= Array.lastNonEmpty(items)[0]).pipe(
+        Option.map((items) => {
+            const upperIndex = lowerBound(items, [1, items.length - 1], ([level]) => level >= lightness);
+            const [[low, lower], [high, upper]] = [Array.getUnsafe(items, upperIndex - 1), Array.getUnsafe(items, upperIndex)];
+            return high === low ? lower : lower + ((upper - lower) * (lightness - low)) / (high - low);
+        }),
     );
 
 const chromaOf = (hues: GamutBoundary['hues'], lightness: number, hue: number) => {

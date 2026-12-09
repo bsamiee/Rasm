@@ -26,7 +26,7 @@ const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schem
 
 describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('results speaking $protocolVersion', (protocol) => {
     it.live(
-        'lists an output schema declaring the handle for the structured tool alone, and answers every call with the handle leading its structured content or its blocks',
+        'lists output schema declaring handle only for structured tool, and answers every call with handle leading its structured content or blocks',
         Effect.fnUntraced(function* () {
             const { called, answer } = yield* Fixtures.opened(protocol);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));

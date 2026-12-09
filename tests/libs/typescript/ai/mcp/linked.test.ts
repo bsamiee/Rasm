@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Upstream } from '@rasm/mcp/client/upstream';
-import { PeerTools } from '@rasm/mcp/server/peer-tools';
+import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { Array, Effect, Layer, Schema, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
@@ -15,7 +15,7 @@ const Event = Schema.Struct({
     detail: Schema.OptionFromOptionalKey(Schema.Json),
 });
 const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Event, error: Schema.ErrorInstance(), stream: true }));
-const Plugin = Toolkit.make(Tool.make('unique', { description: 'Tool of the plugin alone', success: Schema.String }));
+const Plugin = Toolkit.make(Tool.make('unique', { description: 'Plugin-only tool', success: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

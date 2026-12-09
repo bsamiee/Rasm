@@ -52,12 +52,28 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static fromPoints(points: Array.NonEmptyReadonlyArray<Point>): Option.Some<Box>;
     static fromPoints(points: Iterable<Point>): Option.Option<Box>;
     static fromPoints(points: Iterable<Point>): Option.Option<Box> {
-        return Box.unionAll(Array.fromIterable(points).map(({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
+        const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        const count = Array.reduce(points, 0, (total, { x, y }) => {
+            bounds.minX = Math.min(bounds.minX, x);
+            bounds.minY = Math.min(bounds.minY, y);
+            bounds.maxX = Math.max(bounds.maxX, x);
+            bounds.maxY = Math.max(bounds.maxY, y);
+            return total + 1;
+        });
+        return count === 0 ? Option.none() : Option.some(Box.fromBounds(bounds));
     }
     static unionAll(extents: Array.NonEmptyReadonlyArray<Extents>): Option.Some<Box>;
     static unionAll(extents: Iterable<Extents>): Option.Option<Box>;
     static unionAll(extents: Iterable<Extents>): Option.Option<Box> {
-        return Option.map(Option.liftPredicate(Array.fromIterable(extents), Array.isReadonlyArrayNonEmpty), (all) => Box.fromBounds(EXTENTS.combineAll(all)));
+        const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        const count = Array.reduce(extents, 0, (total, { minX, minY, maxX, maxY }) => {
+            bounds.minX = Math.min(bounds.minX, minX);
+            bounds.minY = Math.min(bounds.minY, minY);
+            bounds.maxX = Math.max(bounds.maxX, maxX);
+            bounds.maxY = Math.max(bounds.maxY, maxY);
+            return total + 1;
+        });
+        return count === 0 ? Option.none() : Option.some(Box.fromBounds(bounds));
     }
 
     // --- [BOUNDS]
@@ -111,12 +127,16 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
         return Box.centered(this, Math.max(0, this.width + 2 * horizontal), Math.max(0, this.height + 2 * vertical));
     }
     inset(horizontal: number, vertical = horizontal): Option.Option<Box> {
-        return Schema.decodeOption(Box)({ x: this.x + horizontal, y: this.y + vertical, width: this.width - 2 * horizontal, height: this.height - 2 * vertical });
+        return decodeBox({ x: this.x + horizontal, y: this.y + vertical, width: this.width - 2 * horizontal, height: this.height - 2 * vertical });
     }
     toViewBox(): string {
         return viewBoxText(this);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeBox = Schema.decodeOption(Box);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

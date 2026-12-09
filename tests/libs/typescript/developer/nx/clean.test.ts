@@ -1,13 +1,15 @@
 import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { clean } from '@rasm/nx/executors/clean';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
+import { clean } from '@rasm/nx/executors/clean/executor';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 const lib = {
     '.gitignore': 'packed\nbuilt.txt\n.artifacts\ncleaned.txt\n',

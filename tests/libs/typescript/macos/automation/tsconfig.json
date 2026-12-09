@@ -9,6 +9,9 @@
             "path": "../../../../../libs/typescript/data/database"
         },
         {
+            "path": "../../../../../libs/typescript/data/search"
+        },
+        {
             "path": "../../../../../libs/typescript/macos/automation"
         }
     ]

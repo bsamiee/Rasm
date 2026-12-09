@@ -1,5 +1,5 @@
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
-import { Deferred, Effect } from 'effect';
+import { Deferred, Effect, Option } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -51,9 +51,7 @@ const hosted = (accepts: boolean) => {
     const job = new RenderJob('j1', GROUP);
     const completing = Deferred.makeUnsafe<void>();
     const added = vi.fn<(type: string) => void>((type) => {
-        if (type === EVENTS.complete) {
-            Deferred.doneUnsafe(completing, Effect.void);
-        }
+        Option.liftPredicate(type, (event) => event === EVENTS.complete).pipe(Option.map(() => Deferred.doneUnsafe(completing, Effect.void)));
     });
     const [queue, folder] = [new Emitter(accepts, added), new Emitter(accepts, added)];
     const RenderQueue = Object.assign(() => undefined, {

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { basename, join, posix } from 'node:path';
 import python from '@rasm/nx-python';
-import { runCommands } from '@rasm/nx/executors/run';
-import type { Workspace } from '@rasm/testing/workspace';
+import { runCommands } from '@rasm/nx/executors/run/executor';
+import type { Workspace } from '@rasm/testing/nx/workspace';
 import { pipe, Predicate, Record, String, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
@@ -35,10 +35,10 @@ const sourced = (folder: string) => ({ 'pyproject.toml': `[project]\nname = "uv-
 
 describe('uv roots without a project table', () => {
     test.for([
-        { case: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj', checkTarget: 'check' },
-        { case: 'the Nx workspace root, by the project.json beside it', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named', checkTarget: 'check--python' },
-        { case: 'the Nx workspace root, by the package.json beside it', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged', checkTarget: 'check--python' },
-    ])('are a project owning the lock check and upgrade, named in $case', async ({ folder, files, name, checkTarget }, { workspace }) => {
+        { case: 'nested folder, by folder', folder: 'nested/proj', files: {}, name: 'proj', checkTarget: 'check' },
+        { case: 'Nx workspace root, by project.json beside it', folder: '.', files: { 'project.json': '{ "name": "named" }' }, name: 'named', checkTarget: 'check--python' },
+        { case: 'Nx workspace root, by package.json beside it', folder: '.', files: { 'package.json': '{ "name": "packaged" }' }, name: 'packaged', checkTarget: 'check--python' },
+    ])('are project owning lock check and upgrade, named in $case', async ({ folder, files, name, checkTarget }, { workspace }) => {
         locked(workspace.write({ ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }), folder);
 
         const graph = await workspace.graph(python);
@@ -102,8 +102,8 @@ describe('uv workspace members', () => {
 
     test.for([
         { case: 'locked manifests', edit: {}, success: true },
-        { case: 'a dependency added after locking', edit: { 'nested/proj/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["internal"]\n\n[tool.uv.sources]\ninternal = { workspace = true }\n${uv.built}` }, success: false },
-    ])('checks the lock of a nested workspace from its own folder, given $case', async ({ edit, success }, { workspace }) => {
+        { case: 'dependency added after locking', edit: { 'nested/proj/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["internal"]\n\n[tool.uv.sources]\ninternal = { workspace = true }\n${uv.built}` }, success: false },
+    ])('checks lock of nested workspace from its own folder, given $case', async ({ edit, success }, { workspace }) => {
         locked(workspace.write(Record.mapKeys(MEMBERS, (file) => `nested/proj/${file}`)), 'nested/proj');
         const graph = await workspace.write(edit).graph(python);
 
@@ -116,7 +116,7 @@ describe('uv workspace members', () => {
         expect(graph.nodes['library']?.data.release?.version?.versionActionsOptions).toStrictEqual({ lock: 'nested/proj/uv.lock' });
     });
 
-    test('gives a member a dependency on each member its manifest declares and on none its dependency groups alone install', async ({ workspace }) => {
+    test('gives member dependency on each member manifest declares and on none dependency groups only install', async ({ workspace }) => {
         locked(
             workspace.write({
                 ...MEMBERS,

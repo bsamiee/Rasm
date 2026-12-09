@@ -8,20 +8,21 @@ Use `docs/Infrastructure.md` for service account `chrome-web-store` and its acce
 
 Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of the extension or its store item:
 - `manifest.json` — Manifest V3, with name and description read from `_locales/<locale>/messages.json`
-- `vite.config.ts` — `checks()` and `chromeExtension()` of `@rasm/vite`, which build the unpacked extension and its icons from the manifest
+- `vite.config.ts` — `chromeExtension()` of `@rasm/web-extension/vite.node`, bundling extension entries, `#/*?injection` scripts, and manifest icons
 - `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`
 - `store.json` — listing and privacy answers of the store item, and its ID once the item exists
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
 - `README.md` — behavior a user receives
 
 Extension code shares `@rasm/web-extension`:
-- `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself once the page drops it
+- `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself when removed
 - `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
-- The surface carries the page zoom as `--page-zoom` and an incognito window as `data-incognito`, which `ContentUi`'s base sheet reads for `zoom` and `color-scheme`
+- Surface carries `--page-zoom` and incognito `data-incognito`, read by `ContentUi`'s base stylesheet for `zoom` and `color-scheme`
 - `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
+- `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `media(color, scenes)` of `@rasm/testing/media` takes 1 to 5 scenes and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
+- `media(color, scenes)` of `@rasm/testing/playwright/media` takes 1 to 5 scenes and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
 - Scenes with `shows` wait for the extension's transitions to finish, then pause its animations before capture
 
@@ -56,7 +57,7 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 - Missing required fields or unknown fields -> run fails naming each field before changing any field or image
 - Images -> changed pixel groups replace files, absent groups are removed, and screenshots upload under Global screenshots
 - Changed, new, or draft items -> Submit for review
-- `nx dry-run <name>` -> prints planned changes over files on disk without rebuilding, and items with no ID print creation alone
+- `nx dry-run <name>` -> prints planned changes over files on disk without rebuilding, and items with no ID print only creation
 
 ## [05]-[RELEASE]
 

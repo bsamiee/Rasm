@@ -1,14 +1,14 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
-import { cmake } from '@rasm/nx-cpp/executors/cmake';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
-import { presets } from '#/presets';
-import { tree } from '#/tree';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph, presets, tree } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ describe('pack', () => {
     ])('builds the project and writes its archive to $case, the folder it declares', async ({ options, folder }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets: [archive] }) }), options);
 
-        const { success } = await workspace.execute(cmake, { graph, project: 'fixture_tool', target: 'pack' });
+        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_tool', target: 'pack' });
 
         expect([success, Workspace.outputs({ graph, project: 'fixture_tool', target: 'pack' })]).toStrictEqual([true, [folder]]);
         expect(readdirSync(join(workspace.root, folder))).toContainEqual(expect.stringMatching(/^fixture_tool-0\.1\.0-.+\.tar\.gz$/u));

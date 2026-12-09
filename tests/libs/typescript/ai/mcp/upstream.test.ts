@@ -27,7 +27,7 @@ const heard = (client: McpTest.Client) =>
         Stream.scan(Function.constant(HashSet.empty<string>()), (seen, method) => HashSet.add(seen, method)),
         Stream.takeUntil(heardAll),
         Stream.runLast,
-        Effect.timeoutOrElse({ duration: Fixtures.SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(CHANGED, `the client heard no list_changed of each kind after ${Duration.format(Fixtures.SETTLED)}`)) }),
+        Effect.timeoutOrElse({ duration: Fixtures.SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(CHANGED, `client heard no list_changed of each kind after ${Duration.format(Fixtures.SETTLED)}`)) }),
         Effect.map(Option.exists(heardAll)),
     );
 const listed = (client: McpTest.Client) =>
@@ -78,9 +78,9 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream spea
 describe('upstream session', () => {
     it.live.each([
         { label: 'no filter', filter: {}, listed: ['echo', 'secret'], secret: Option.some('secret') },
-        { label: 'a denied name', filter: { deny: ['secret'] }, listed: ['echo'], secret: -32_602 },
-        { label: 'an allowed pattern', filter: { allow: [/^ec/u] }, listed: ['echo'], secret: -32_602 },
-        { label: 'a denied pattern over an allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/u] }, listed: ['echo'], secret: -32_602 },
+        { label: 'denied name', filter: { deny: ['secret'] }, listed: ['echo'], secret: -32_602 },
+        { label: 'allowed pattern', filter: { allow: [/^ec/u] }, listed: ['echo'], secret: -32_602 },
+        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/u] }, listed: ['echo'], secret: -32_602 },
     ] as const)(
         'lists the upstream tools its filter admits under $label, and answers a call to the tool secret with what its filter allows',
 
@@ -142,7 +142,7 @@ describe('upstream session', () => {
         Effect.fnUntraced(
             function* () {
                 const first = yield* Stream.runHead(Upstream.fromHttp({ peer: Fixtures.PEER, key: Fixtures.PEER_LABEL, label: Fixtures.PEER_LABEL, endpoint: Effect.never, refresh: Duration.infinity })).pipe(
-                    Effect.timeoutOrElse({ duration: Fixtures.SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(Fixtures.PEER, `the upstream source listed nothing after ${Duration.format(Fixtures.SETTLED)}`)) }),
+                    Effect.timeoutOrElse({ duration: Fixtures.SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(Fixtures.PEER, `upstream source listed nothing after ${Duration.format(Fixtures.SETTLED)}`)) }),
                 );
                 assert.deepStrictEqual(first, Option.some([]));
             },

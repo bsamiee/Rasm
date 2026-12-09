@@ -2,13 +2,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { env } from 'node:process';
 import plugin from '@rasm/nx-vitest';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { listen } from '@rasm/testing/server';
+import { listen } from '@rasm/testing/node/server';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
 import { installVitest } from '#/installed';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,23 +25,23 @@ it.beforeEach(({ workspace }) => {
 
 describe('projects a Vitest configuration infers', () => {
     it.for([
-        { case: 'a workspace package', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vitest.config.ts': 'export default {};\n' }, config: 'libs/a/vitest.config.ts' },
-        { case: 'a project.json', files: { 'tools/a/project.json': '{"name":"a"}', 'tools/a/vitest.config.ts': 'export default {};\n' }, config: 'tools/a/vitest.config.ts' },
-        { case: 'a Vite config stating test', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, config: 'libs/a/vite.config.ts' },
+        { case: 'workspace package', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vitest.config.ts': 'export default {};\n' }, config: 'libs/a/vitest.config.ts' },
+        { case: 'project.json', files: { 'tools/a/project.json': '{"name":"a"}', 'tools/a/vitest.config.ts': 'export default {};\n' }, config: 'tools/a/vitest.config.ts' },
+        { case: 'Vite config stating test', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, config: 'libs/a/vite.config.ts' },
         {
-            case: 'a Vitest config beside a Vite config it takes priority over',
+            case: 'Vitest config beside Vite config it takes priority over',
             files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': "import 'absent-vite-plugin';\n\nexport default { test: {} };\n", 'libs/a/vitest.config.ts': 'export default {};\n' },
             config: 'libs/a/vitest.config.ts',
         },
-    ])('runs vitest over the config of $case', async ({ files, config }, { workspace }) => {
+    ])('runs vitest over config of $case', async ({ files, config }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph(plugin);
 
         expect(graph.nodes['a']?.data.targets?.['test']?.options).toStrictEqual({ config, projects: [''] });
     });
 
     it.for([
-        { case: 'a package.json the workspaces leave out', files: { 'outside/a/package.json': '{"name":"a"}', 'outside/a/vitest.config.ts': 'export default {};\n' } },
-        { case: 'a Vite config stating no test', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': 'export default {};\n' } },
+        { case: 'package.json workspaces leave out', files: { 'outside/a/package.json': '{"name":"a"}', 'outside/a/vitest.config.ts': 'export default {};\n' } },
+        { case: 'Vite config stating no test', files: { 'libs/a/package.json': '{"name":"a"}', 'libs/a/vite.config.ts': 'export default {};\n' } },
     ])('infers no test target beside $case', async ({ files }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph(plugin);
 
@@ -176,7 +178,7 @@ describe('benchmark inference', () => {
             executor: '@rasm/nx-vitest:bench',
             cache: false,
             parallelism: false,
-            dependsOn: ['codegen{,--*}', '^codegen{,--*}', '^build'],
+            dependsOn: ['codegen{,--*}', '^codegen{,--*}', '^build{,--*}'],
             options: { config: 'vitest.config.ts', projects: ['a'], benchmark: true },
             metadata: { standalone: true, technologies: ['vitest'] },
         });
@@ -240,5 +242,19 @@ describe('benchmark inference', () => {
 
         expect(graph.nodes['a']?.data.targets?.['bench']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''], benchmark: true });
         expect(graph.nodes['a']?.data.targets?.['bench']?.inputs).toContain('{workspaceRoot}/libs/a/perf/*.bench.ts');
+    });
+
+    it('emits test--vitest when a sibling playwright.config.* sits beside the project root', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                ...ROOT,
+                'libs/hybrid/package.json': '{"name":"hybrid"}',
+                'libs/hybrid/vitest.config.ts': 'export default {};\n',
+                'libs/hybrid/playwright.config.ts': 'export default {};\n',
+            })
+            .graph(plugin);
+
+        expect(graph.nodes['hybrid']?.data.targets?.['test']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'test--vitest', params: 'forward' }] });
+        expect(graph.nodes['hybrid']?.data.targets?.['test--vitest']).toMatchObject({ executor: '@rasm/nx-vitest:test', options: { config: 'libs/hybrid/vitest.config.ts', projects: [''] } });
     });
 });

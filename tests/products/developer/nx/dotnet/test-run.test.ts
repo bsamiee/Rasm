@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { testDotnet } from '@rasm/nx-dotnet/executors/test';
+import { test as testDotnet } from '@rasm/nx-dotnet/executors/test/executor';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/analyzer';

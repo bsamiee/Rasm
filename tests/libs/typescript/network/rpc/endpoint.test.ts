@@ -5,7 +5,6 @@ import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
-import { Serialization } from '@rasm/rpc/serialization';
 import { Context, Effect, Layer, Schema, Stream } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
@@ -75,9 +74,9 @@ describe(Endpoint, () => {
     );
 
     it.live(
-        'serves WebSocket RPC over MessagePack and connects via clientWebSocket',
+        'serves WebSocket RPC and connects via clientWebSocket',
         Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()) });
+            const api = Endpoint.make(ApiRpcs, { serialization: RpcSerialization.layerSchemaBinary() });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
             const { address } = Context.get(services, HttpServer.HttpServer);

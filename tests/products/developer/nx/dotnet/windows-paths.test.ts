@@ -1,10 +1,10 @@
 import plugin from '@rasm/nx-dotnet';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing/path');
+    const { windows } = await import('@rasm/testing/nx/windows-path');
     return windows(await actual());
 });
 

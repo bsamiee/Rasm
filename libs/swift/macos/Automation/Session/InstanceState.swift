@@ -33,13 +33,9 @@ package enum InstanceState: Encodable, Equatable, Sendable {
 
             func encode(to encoder: any Encoder) throws {
                 switch self {
-                    case .launching:
-                        try encoder.encodeTag("launching")
-                    case .responding:
-                        try encoder.encodeTag("responding")
-                    case .unresponsive(let thread):
-                        var fields = try encoder.encodeTag("unresponsive", keyedBy: CodingKeys.self)
-                        try fields.encode(thread, forKey: .thread)
+                    case .launching: try encoder.encodeTag("launching")
+                    case .responding: try encoder.encodeTag("responding")
+                    case .unresponsive(let thread): try encoder.encodeTagged("unresponsive", key: CodingKeys.thread, value: thread)
                 }
             }
         }
@@ -95,15 +91,9 @@ package enum InstanceState: Encodable, Equatable, Sendable {
 
     package func encode(to encoder: any Encoder) throws {
         switch self {
-            case .running(let activity):
-                try encoder.encodeTag("running")
-                try activity.encode(to: encoder)
-            case .failed(let failure):
-                var fields = try encoder.encodeTag("failed", keyedBy: CodingKeys.self)
-                try fields.encode(failure, forKey: .failure)
-            case .exited(let termination):
-                var fields = try encoder.encodeTag("exited", keyedBy: CodingKeys.self)
-                try fields.encode(termination, forKey: .termination)
+            case .running(let activity): try encoder.encodeTagged("running", activity)
+            case .failed(let failure): try encoder.encodeTagged("failed", key: CodingKeys.failure, value: failure)
+            case .exited(let termination): try encoder.encodeTagged("exited", key: CodingKeys.termination, value: termination)
         }
     }
 }

@@ -153,19 +153,28 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                       );
             };
             const step = (centroids: Array.NonEmptyReadonlyArray<number[]>) => {
-                const assigned = present.map((point) => {
-                    const distances = Array.map(centroids, (centroid) => deltaEOK(point.lab, centroid));
-                    const distance = Array.min(distances, Number.Order);
-                    return { point, distance, index: distances.indexOf(distance) };
-                });
-                const members = Map.groupBy(assigned, ({ index }) => index);
+                const sums = centroids.map(() => [0, 0, 0, 0]);
+                const totalCost = present.reduce((cost, point) => {
+                    const best = centroids.reduce(
+                        (held, centroid, index) => {
+                            const distance = deltaEOK(point.lab, centroid);
+                            return distance < held.distance ? { index, distance } : held;
+                        },
+                        { index: 0, distance: Number.Number.POSITIVE_INFINITY },
+                    );
+                    const bucket = Array.getUnsafe(sums, best.index);
+                    bucket[0] = (bucket[0] ?? 0) + point.weight;
+                    bucket[1] = (bucket[1] ?? 0) + point.weight * (point.lab[0] ?? 0);
+                    bucket[2] = (bucket[2] ?? 0) + point.weight * (point.lab[1] ?? 0);
+                    bucket[3] = (bucket[3] ?? 0) + point.weight * (point.lab[2] ?? 0);
+                    return cost + point.weight * best.distance ** 2;
+                }, 0);
                 return {
                     clusters: Array.map(centroids, (centroid, index) => {
-                        const held = members.get(index) ?? [];
-                        const weight = Number.sumAll(held.map(({ point }) => point.weight));
-                        return { weight, lab: weight > 0 ? centroid.map((_, axis) => Number.sumAll(held.map(({ point }) => point.weight * (point.lab[axis] ?? 0))) / weight) : centroid };
+                        const [weight = 0, l = 0, a = 0, b = 0] = sums[index] ?? [];
+                        return weight > 0 ? { weight, lab: [l / weight, a / weight, b / weight] } : { weight: 0, lab: centroid };
                     }),
-                    cost: Number.sumAll(assigned.map(({ point, distance }) => point.weight * distance ** 2)),
+                    cost: totalCost,
                 };
             };
             const converged = (current: ReturnType<typeof step>): ReturnType<typeof step> => {
@@ -246,7 +255,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             const index = new Map(leaves('', document, type).map((leaf) => [leaf.name, leaf] as const));
             const resolved = (leaf: Leaf, seen: ReadonlySet<string>): Result.Result<Leaf, ColorError> =>
                 Option.liftPredicate(leaf.value, Predicate.isReadonlyObject).pipe(
-                    Option.flatMap((token) => Option.map(Schema.decodeUnknownOption(Reference)(token['$value']), ([, path]) => ({ token, path }))),
+                    Option.flatMap((token) => Option.map(decodeReference(token['$value']), ([, path]) => ({ token, path }))),
                     Option.match({
                         onNone: () => Result.succeed(leaf),
                         onSome: ({ token, path }) =>
@@ -264,9 +273,9 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     return Match.value({ record: Predicate.isReadonlyObject(value), type: concrete }).pipe(
                         Match.when({ record: true, type: 'color' }, () =>
                             Result.gen(function* () {
-                                const { $value, $extensions } = yield* Result.mapError(Schema.decodeUnknownResult(Token)(value), fail);
+                                const { $value, $extensions } = yield* Result.mapError(decodeToken(value), fail);
                                 const space = yield* Result.fromOption(Record.get(DTCG, $value.colorSpace), fail);
-                                const extension = yield* Result.mapError(Schema.decodeUnknownResult(Schema.UndefinedOr(Extension))(extensionKey === undefined ? undefined : $extensions?.[extensionKey]), fail);
+                                const extension = yield* Result.mapError(decodeExtension(extensionKey === undefined ? undefined : $extensions?.[extensionKey]), fail);
                                 return Option.some(Swatch.make({ name, value: extension?.device ?? { _tag: 'Color', color: Color.of(space, $value.components, $value.alpha ?? 1) }, ...(extension?.kind === undefined ? {} : { kind: extension.kind }) }));
                             }),
                         ),
@@ -489,6 +498,12 @@ const ACO = {
 const DTCG = Record.fromIterableWith([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], (space) => [space.cssId, space] as const);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeReference = Schema.decodeUnknownOption(Reference);
+
+const decodeToken = Schema.decodeUnknownResult(Token);
+
+const decodeExtension = Schema.decodeUnknownResult(Schema.UndefinedOr(Extension));
 
 const aseFail = (cause?: unknown) => (Schema.is(ColorError)(cause) ? cause : ColorError.of({ _tag: 'Codec' }, 'ase', cause));
 

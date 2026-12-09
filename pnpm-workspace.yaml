@@ -111,6 +111,8 @@ catalog:
     # --- [SEARCH]
 
     '@leeoniya/ufuzzy': 1.0.19 # Typo-tolerant ranking of MCP completion values and missed-name candidates
+    '@orama/stopwords': 3.1.18 # English stopword list for zero-network prompt memory recall
+    porter2: 2.0.0 # Snowball English stemmer for zero-network prompt memory recall
 
     # --- [FILES]
 

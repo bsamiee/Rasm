@@ -2,22 +2,10 @@ import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Cause, Config, Deferred, Duration, Effect, Fiber, Function, Option, Predicate, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Deferred, Duration, Effect, Fiber, Option, Predicate, Schema, Stream } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const store = {
-    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
-    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
-    check: '23514',
-    unique: '23505',
-    reference: '23503',
-    command: Function.identity,
-    isolated: 1,
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,9 +17,7 @@ const handles = Table.make('handles', { id: Schema.String, handle: Schema.String
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 layer(Pglite.layer({}), { buildPerTest: true, excludeTestServices: true })('pglite', (it) => {
-    Store.reconciling(it, store);
-    Relational.rows(it, store);
-    Relational.searching(it);
+    Relational.bulk(it);
 
     it.effect(
         'enforces Unicode casefold, validates retyped columns, defers Table.watch invalidation, opens via Pglite.layerConfig, and rejects non-finite timestamptz',
@@ -59,7 +45,7 @@ layer(Pglite.layer({}), { buildPerTest: true, excludeTestServices: true })('pgli
             const fromConfig = yield* Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.insert(lookups, [{ id: 'c', label: 'Cfg' }])).pipe(Effect.provide(Pglite.layerConfig(Config.all({ relaxedDurability: Config.succeed(true) }))));
             assert.deepStrictEqual(
                 {
-                    duplicateHandle: store.fault(duplicateHandle),
+                    duplicateHandle: SqlError.isSqlError(duplicateHandle) && Predicate.hasProperty(duplicateHandle.reason.cause, 'code') ? duplicateHandle.reason.cause.code : duplicateHandle,
                     retyped: yield* Table.select(counted),
                     retypedPending: yield* Store.pending(Store.declared([lookups, counted, handles])),
                     rolled: rolled._tag,

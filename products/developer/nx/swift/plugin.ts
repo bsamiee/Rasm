@@ -1,15 +1,12 @@
 import { findPackageJSON } from 'node:module';
-import { machine } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashFile, hashObject, PluginCache, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
-import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
-import { Analyzer } from '#/analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -224,8 +221,14 @@ const base = Plugin({
                   const legacy = configFiles.filter((file) => basename(file) === 'project.pbxproj' && !allFiles.has(join(dirname(file), 'project.xcproj')));
                   const containers = configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))).toSorted();
                   const marker = (containerPath: string) => containers.find((file) => dirname(file) === containerPath) ?? containerPath;
-                  const [{ default: which }, { run }] = yield* Effect.all(
-                      [Effect.tryPromise({ try: () => import('which'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load which') }), Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') })],
+                  const [{ machine }, { default: which }, { run }, { hashMultiGlobWithWorkspaceContext }, { Analyzer }] = yield* Effect.all(
+                      [
+                          Effect.promise(() => import('node:os')),
+                          Effect.tryPromise({ try: () => import('which'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load which') }),
+                          Effect.tryPromise({ try: () => import('@rasm/process/child/run'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/child/run') }),
+                          Effect.promise(() => import('nx/src/utils/workspace-context')),
+                          Effect.promise(() => import('#/analyzer')),
+                      ],
                       { concurrency: 'unbounded' },
                   );
                   const [developer, swiftBin, toolchains, xcconfig, bundledGlob] = yield* Effect.all(
@@ -359,9 +362,8 @@ const base = Plugin({
                                             onNone: Effect.fnUntraced(function* () {
                                                 const swift = (command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
                                                 const bin = (...argv: readonly string[]) => Effect.map(swift('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
-                                                const fresh = yield* Effect.fromResult(
-                                                    Result.all(yield* Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin(), release: bin('--configuration', 'release') }, { concurrency: 'unbounded', mode: 'result' })),
-                                                );
+                                                const describedAndDebug = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin() }, { concurrency: 'unbounded', mode: 'result' })));
+                                                const fresh = { ...describedAndDebug, release: describedAndDebug.debug.endsWith('/debug') ? `${describedAndDebug.debug.slice(0, -'/debug'.length)}/release` : yield* bin('--configuration', 'release') };
                                                 cache.set(key, { stamp, raw: fresh });
                                                 yield* Ref.set(dirtyRef, true);
                                                 return fresh;
@@ -994,24 +996,25 @@ const plugin: typeof base = {
             ),
         ).flat();
         const producers = Array.match(consumers, {
-            onEmpty: Array.empty<RawProjectGraphDependency>,
-            onNonEmpty: (list) => {
-                const outputs = Record.collect(context.projects, (name, data) =>
-                    Record.collect(
-                        Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
-                        (target, { configurations = {} }) =>
-                            [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
-                                .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
-                                .filter((output) => !output.startsWith('!'))
-                                .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
-                    ).flat(),
-                ).flat();
-                return list.flatMap(({ source, at }) =>
-                    Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
-                );
-            },
+            onEmpty: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
+            onNonEmpty: (list) =>
+                import('@nx/devkit').then(({ getOutputsForTargetAndConfiguration }) => {
+                    const outputs = Record.collect(context.projects, (name, data) =>
+                        Record.collect(
+                            Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
+                            (target, { configurations = {} }) =>
+                                [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
+                                    .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
+                                    .filter((output) => !output.startsWith('!'))
+                                    .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
+                        ).flat(),
+                    ).flat();
+                    return list.flatMap(({ source, at }) =>
+                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || paths.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
+                    );
+                }),
         });
-        return Promise.resolve(base.createDependencies?.(options, context) ?? []).then((edges) => [...edges, ...producers]);
+        return Promise.all([Promise.resolve(base.createDependencies?.(options, context) ?? []), producers]).then(([edges, extra]) => [...edges, ...extra]);
     },
 };
 

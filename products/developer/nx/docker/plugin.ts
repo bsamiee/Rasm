@@ -56,7 +56,7 @@ const leased = (held: string, start: string) =>
         'mkdir -p "$COLIMA_HOME/leases" && exec 9>> "$COLIMA_HOME/state.lock" && hold 9 && exec 8>> "$COLIMA_HOME/leases/$$" && hold 8 && exec 7>> "$COLIMA_HOME/reaper.lock" || exit',
         '! try 7 || ( exec 8>&- 9>&-; reap < /dev/null & )',
         'exec 7>&-',
-        `{ colima status > /dev/null 2>&1 || { ${start}; }; } 8>&- 9>&- && exec 9>&- && docker version > /dev/null 8>&- && ${held}`,
+        `( exec 7>&- 8>&- 9>&-; colima status > /dev/null 2>&1 || { ${start}; }; ) && exec 9>&- && docker version > /dev/null 8>&- && ${held}`,
     ].join('\n');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -134,8 +134,10 @@ const plugin = Plugin({
                     const manifest = posix.join(root, 'package.json');
                     const parsed = at === manifest ? context.readJson(at, PackageManifest) : Option.none();
                     const names = Option.match(parsed, { onNone: Array.empty, onSome: (stated) => Dependencies.names(stated, ['dependencies', 'devDependencies']) });
-                    const resolved = names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
-                    const tagged = Array.intersection(context.options.clients, [...names, ...resolved.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))]).length > 0;
+                    const directTagged = Array.intersection(context.options.clients, names).length > 0;
+                    const resolved = !directTagged && names.length > 0 ? names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)]))) : [];
+                    const matched = resolved.filter(({ packageJson }) => Array.intersection(context.options.clients, Record.keys(packageJson.dependencies ?? {})).length > 0);
+                    const tagged = directTagged || matched.length > 0;
                     const dockerfiles = dockerfilesByRoot[root] ?? [];
                     const images = Option.exists(parsed, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
                     const upgraded = (images || dockerfiles.length > 0) && at === (context.configFiles.includes(manifest) ? manifest : dockerfiles[0]);
@@ -164,9 +166,9 @@ const plugin = Plugin({
                                 },
                             },
                         }),
-                        sources: [at, ...(at === manifest ? [lockfile] : [])].map(escapeGlob),
+                        sources: [at, ...(at === manifest && names.length > 0 ? [lockfile] : [])].map(escapeGlob),
                         listings: [posix.join(escapeGlob(root), '{package.json,Dockerfile,Dockerfile.*}')],
-                        installed: Array.dedupe(resolved.map(Struct.get('path'))),
+                        installed: Array.dedupe(matched.map(Struct.get('path'))),
                     };
                 }),
             );

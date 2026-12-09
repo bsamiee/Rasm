@@ -16,7 +16,6 @@ const unit = Arbitrary.schema(Schema.Union([Schema.Literals(special), Schema.Str
 const value = Arbitrary.map(Arbitrary.array(unit, { maxLength: 12 }), (units) => units.join(''));
 const lined = Arbitrary.filter(value, (text) => !`<${text}>`.split('\n').some((line) => line === 'EOF' || line.startsWith('\t')));
 const posixy = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals([',', '..', '.', 'a', '1', '-', '+', '/', '@', ':', '_'])), { maxLength: 6 }), (units) => units.join(''));
-const runs = { arbitrary: { runs: 60 } } as const;
 const heredocs = [
     { stripped: false, build: (script: Template, held: string) => script`rec <<'EOF'\n<${held}>\nEOF\n` },
     { stripped: false, build: (script: Template, held: string) => script`rec <<EOF\n<${held}>\nEOF\n` },
@@ -52,7 +51,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                     ],
                 );
             }),
-            runs,
+            { arbitrary: { runs: 60, seed: 2026 } },
         );
 
         suite.effect.prop(
@@ -69,7 +68,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                     { args: [], input: `<${body}>\n` },
                 ]);
             }),
-            runs,
+            { arbitrary: { runs: 60, seed: 2026 } },
         );
     });
 
@@ -83,7 +82,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
             const ends = `<${held}>`.split('\n').some((line) => line === 'EOF' || (stripped && line.startsWith('\t')));
             assert.deepStrictEqual(refused, ends ? Option.some({ _tag: 'Construction', hole: 0, kind: 'Delimiter' }) : Option.none());
         }),
-        runs,
+        { arbitrary: { runs: 60, seed: 2026 } },
     );
 
     suite.effect(
@@ -187,21 +186,21 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
             const [shell, { named }] = yield* Effect.all([Shell, Dialects]);
             const rows = [
                 { name: 'arithmetic', dialect: 'bash', build: (script: Template) => script`rec $(( ${'v'} + 1 ))`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'a comment', dialect: 'bash', build: (script: Template) => script`rec x # ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'a parameter expansion', dialect: 'bash', build: (script: Template) => script`rec \${x:-${'v'}}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'comment', dialect: 'bash', build: (script: Template) => script`rec x # ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'parameter expansion', dialect: 'bash', build: (script: Template) => script`rec \${x:-${'v'}}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
                 { name: 'backquotes', dialect: 'bash', build: (script: Template) => script`rec \`rec ${'v'}\``, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'after a dollar sign', dialect: 'bash', build: (script: Template) => script`rec $${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'after a backslash', dialect: 'bash', build: (script: Template) => script`rec "\\${'v'}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'a heredoc delimiter', dialect: 'bash', build: (script: Template) => script`rec <<${'v'}\nbody\nEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'an ANSI-C quoted string', dialect: 'bash', build: (script: Template) => script`rec $'${'v'}'`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'an array inside double quotes', dialect: 'bash', build: (script: Template) => script`rec "x${['a', 'b']}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'an array beside quoted text in one word', dialect: 'bash', build: (script: Template) => script`rec "x"${['a', 'b']}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'an array as an assignment value', dialect: 'bash', build: (script: Template) => script`X=${['a', 'b']} rec`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-                { name: 'a value holding NUL', dialect: 'bash', build: (script: Template) => script`rec ${'a\0b'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Value' } },
-                { name: 'an invalid escape before a hole', dialect: 'bash', build: (script: Template) => script`rec \u00ZZ ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Escape' } },
-                { name: 'an invalid escape after a hole', dialect: 'zsh', build: (script: Template) => script`rec ${'v'} \u`, reason: { _tag: 'Construction', hole: 1, kind: 'Escape' } },
+                { name: 'after dollar sign', dialect: 'bash', build: (script: Template) => script`rec $${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'after backslash', dialect: 'bash', build: (script: Template) => script`rec "\\${'v'}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'heredoc delimiter', dialect: 'bash', build: (script: Template) => script`rec <<${'v'}\nbody\nEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'ANSI-C quoted string', dialect: 'bash', build: (script: Template) => script`rec $'${'v'}'`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'array inside double quotes', dialect: 'bash', build: (script: Template) => script`rec "x${['a', 'b']}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'array beside quoted text in one word', dialect: 'bash', build: (script: Template) => script`rec "x"${['a', 'b']}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'array as assignment value', dialect: 'bash', build: (script: Template) => script`X=${['a', 'b']} rec`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
+                { name: 'value holding NUL', dialect: 'bash', build: (script: Template) => script`rec ${'a\0b'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Value' } },
+                { name: 'invalid escape before hole', dialect: 'bash', build: (script: Template) => script`rec \u00ZZ ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Escape' } },
+                { name: 'invalid escape after hole', dialect: 'zsh', build: (script: Template) => script`rec ${'v'} \u`, reason: { _tag: 'Construction', hole: 1, kind: 'Escape' } },
                 { name: 'bash syntax under dash', dialect: 'dash', build: (script: Template) => script`[[ -n ${'v'} ]]`, reason: { _tag: 'Dialect' } },
-                { name: 'a syntax error after a hole, at its offset in the text without holes', dialect: 'bash', build: (script: Template) => script`rec ${'value'} "open`, reason: { _tag: 'Syntax', offset: Option.some('rec  "open'.indexOf('"')), incomplete: true } },
+                { name: 'syntax error after hole at offset in text without holes', dialect: 'bash', build: (script: Template) => script`rec ${'value'} "open`, reason: { _tag: 'Syntax', offset: Option.some('rec  "open'.indexOf('"')), incomplete: true } },
             ] as const;
             const refused = yield* Effect.forEach(rows, ({ dialect, build }) => Effect.flip(build(shell.script(named[dialect]))));
             assert.deepStrictEqual(Array.zip(rows.map(Struct.get('name')), refused.map(Struct.get('reason'))), Array.zip(rows.map(Struct.get('name')), rows.map(Struct.get('reason'))));

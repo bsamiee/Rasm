@@ -1,8 +1,10 @@
 import { assert, describe, it, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { IconographyError } from '@rasm/iconography/errors';
 import { Icon } from '@rasm/iconography/icon';
 import { Frame } from '@rasm/iconography/rendition/frame';
-import { Renderer } from '@rasm/iconography/rendition/renderer.node';
+import { Renderer } from '@rasm/iconography/rendition/renderer';
+import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
@@ -60,7 +62,7 @@ describe('Theme & Frame', () => {
     );
 });
 
-layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
+layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
     live.effect(
         'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
         Effect.fnUntraced(function* () {
@@ -103,9 +105,10 @@ layer(Layer.merge(Renderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.la
             assert.deepStrictEqual([readPng(emptyPng).width, readPng(emptyPng).height], [24, 24]);
 
             const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: lightTheme, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 0 }))]);
-            assert.strictEqual(readPng(png300).width > readPng(png96).width * 2, true);
+            assert.isAbove(readPng(png300).width, readPng(png96).width * 2);
             assert.deepStrictEqual([readPng(themed300).width, readPng(themed300).height], [readPng(png300).width, readPng(png300).height]);
-            assert.strictEqual(badDpi._tag, 'SchemaError');
+            assert.instanceOf(badDpi, IconographyError);
+            assert.deepStrictEqual(badDpi.reason, { _tag: 'Attribute', name: 'dpi', value: '0' });
 
             const [vector, adaptive, rgba, argb] = yield* Effect.all([
                 renderer.svg(parMaster, { theme: lightTheme, optimize: true }),

@@ -1,5 +1,5 @@
 import { Signal } from '@rasm/process/posix/signal';
-import type { ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, ProcessSpawnResult } from 'claude-code';
+import type { ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, PluginOptions, ProcessSpawnResult } from 'claude-code';
 import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
@@ -62,7 +62,7 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function makePlatform($: EngineInterface) {
+function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
     const stat = (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path));
     const readChunk = (path: string, range: { readonly offset?: number; readonly length?: number }) => HostCall.platform('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
@@ -287,7 +287,16 @@ function makePlatform($: EngineInterface) {
                 keys,
             }),
         ),
-        ConfigProvider.layer(HostCall.platform('process.hookEnv', $.plugin.name, () => $.process.hookEnv()).pipe(Effect.map(ConfigProvider.fromEnvRecord))),
+        HostCall.platform('process.hookEnv', $.plugin.name, () => $.process.hookEnv()).pipe(
+            Effect.map(ConfigProvider.fromEnvRecord),
+            Effect.catch((error) => Effect.logDebug('process.hookEnv unavailable', error).pipe(Effect.as(ConfigProvider.fromEnvRecord({})))),
+            Effect.cached,
+            Effect.map((getHookEnv) => {
+                const lazyHookEnv = ConfigProvider.make((path) => Effect.flatMap(getHookEnv, (provider) => provider.load(path)));
+                return pluginOptions === undefined ? lazyHookEnv : ConfigProvider.orElse(lazyHookEnv, ConfigProvider.fromUnknown(pluginOptions));
+            }),
+            ConfigProvider.layer,
+        ),
         Path.layer,
         SecureRandom.layerWebCrypto,
         Layer.succeed(Scheduler.Scheduler)(new TimeSlicedScheduler()),

@@ -13,6 +13,7 @@
         "@effect/vitest": "catalog:",
         "@octokit/webhooks-methods": "catalog:",
         "@rasm/http": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
         "cf": "catalog:",

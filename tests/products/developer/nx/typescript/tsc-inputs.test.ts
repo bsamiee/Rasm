@@ -3,10 +3,11 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, type Record } from 'effect';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -65,16 +66,16 @@ describe('check hashes the files tsc reads', () => {
             unread: ['libs/lib/src/index.spec.ts'],
             files: { 'libs/lib/tsconfig.json': '{"include":["src/**/*.ts"],"exclude":["src/**/*.spec.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/src/index.ts': 'export {};', 'libs/lib/src/index.spec.ts': 'export {};' },
         },
-        { case: 'an include of the parent folder reaches files of another folder', programs: ['tsconfig.json'], configs: ['libs/lib/tsconfig.json'], unread: [], files: { 'libs/lib/tsconfig.json': '{"include":["../shared"],"compilerOptions":{"noEmit":true}}', 'libs/shared/units.ts': 'export {};' } },
+        { case: 'include of parent folder reaches files of another folder', programs: ['tsconfig.json'], configs: ['libs/lib/tsconfig.json'], unread: [], files: { 'libs/lib/tsconfig.json': '{"include":["../shared"],"compilerOptions":{"noEmit":true}}', 'libs/shared/units.ts': 'export {};' } },
         {
-            case: 'a listed file imports a file no files entry names',
+            case: 'listed file imports file no files entry names',
             programs: ['tsconfig.json'],
             configs: ['libs/lib/tsconfig.json'],
             unread: [],
             files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"module":"preserve"}}', 'libs/lib/index.ts': "export * from './helper';", 'libs/lib/helper.ts': 'export const helper = 1;' },
         },
         {
-            case: 'a listed file imports json under resolveJsonModule',
+            case: 'listed file imports json under resolveJsonModule',
             programs: ['tsconfig.json'],
             configs: ['libs/lib/tsconfig.json'],
             unread: [],
@@ -86,7 +87,7 @@ describe('check hashes the files tsc reads', () => {
             },
         },
         {
-            case: 'a solution tsconfig references programs beside it',
+            case: 'solution tsconfig references programs beside it',
             programs: ['tsconfig.lib.json', 'tsconfig.spec.json'],
             configs: ['libs/lib/tsconfig.json', 'libs/lib/tsconfig.lib.json', 'libs/lib/tsconfig.spec.json'],
             unread: [],
@@ -99,7 +100,7 @@ describe('check hashes the files tsc reads', () => {
             },
         },
         {
-            case: 'the tsconfig extends a chain of workspace files and a workspace package preset',
+            case: 'tsconfig extends chain of workspace files and workspace package preset',
             programs: ['tsconfig.json'],
             configs: ['libs/lib/tsconfig.json', 'tsconfig.foo.json', 'tsconfig.base.json', 'libs/preset/tsconfig.preset.json'],
             unread: [],
@@ -173,16 +174,16 @@ describe('check hashes the files tsc reads', () => {
     });
 
     it.for([
-        { case: 'a source inside the folder of a project.json project nested in its own', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/sub/index.ts' },
+        { case: 'source inside folder of project.json project nested in its own', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/sub/index.ts' },
         {
-            case: 'a source inside the folder of a workspace package with its own program nested in its own',
+            case: 'source inside folder of workspace package with its own program nested in its own',
             nested: { 'package.json': '{"name":"root","workspaces":["libs/*","libs/lib/sub"]}', 'libs/lib/sub/package.json': '{"name":"sub"}', 'libs/lib/sub/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}' },
             edit: 'libs/lib/sub/index.ts',
         },
-        { case: 'a source inside the folder of a project another plugin infers nested in its own', nested: { 'libs/lib/sub/Cargo.toml': '[package]\nname = "sub"\n' }, edit: 'libs/lib/sub/index.ts' },
-        { case: 'a source in a folder of its own outside the nested project', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/src/index.ts' },
-        { case: 'a source directly in its own folder', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/index.ts' },
-    ])('hashes check of a project holding another project again after an edit to $case', async ({ nested, edit }, { workspace }) => {
+        { case: 'source inside folder of project another plugin infers nested in its own', nested: { 'libs/lib/sub/Cargo.toml': '[package]\nname = "sub"\n' }, edit: 'libs/lib/sub/index.ts' },
+        { case: 'source in folder of its own outside nested project', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/src/index.ts' },
+        { case: 'source directly in its own folder', nested: { 'libs/lib/sub/project.json': '{"name":"sub"}' }, edit: 'libs/lib/index.ts' },
+    ])('hashes check of project holding another project again after edit to $case', async ({ nested, edit }, { workspace }) => {
         const nodes = plugin.createNodes?.[1];
         const crated: CreateNodes<Parameters<NonNullable<typeof nodes>>[1]> = [
             '**/{tsconfig.json,package.json,project.json,Cargo.toml}',
@@ -274,21 +275,21 @@ describe('check hashes the files tsc reads', () => {
 describe('check hashes each configuration file and JS plugin oxlint reads', () => {
     it.for([
         {
-            case: 'an extended config names a plugin file beside itself',
+            case: 'extended config names plugin file beside itself',
             files: { '.oxlintrc.json': '{"extends":["./lint/base.json"]}', 'lint/base.json': '{"jsPlugins":["./local.mjs"]}', 'lint/local.mjs': 'export default { meta: { name: "local" }, rules: {} };\n' },
             printed: ['./local.mjs'],
             read: ['.oxlintrc.json', 'lint/base.json', 'lint/local.mjs'],
             packages: [],
         },
         {
-            case: 'an override names a plugin package beside a null plugin list',
+            case: 'override names plugin package beside null plugin list',
             files: { '.oxlintrc.json': '{"jsPlugins":null,"overrides":[{"files":["**/*.ts"],"jsPlugins":["eslint-plugin-x"]}]}' },
             printed: ['eslint-plugin-x'],
             read: ['.oxlintrc.json'],
             packages: ['npm:eslint-plugin-x'],
         },
         {
-            case: 'a JS config exports a plugin package and extends a config object naming another',
+            case: 'JS config exports plugin package and extends config object naming another',
             files: { 'oxlint.config.mts': "export default { jsPlugins: ['eslint-plugin-y'], extends: [{ jsPlugins: ['eslint-plugin-z'] }] };\n" },
             printed: ['eslint-plugin-y', 'eslint-plugin-z'],
             read: ['oxlint.config.mts'],

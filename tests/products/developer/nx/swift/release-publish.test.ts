@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { it } from '@rasm/testing/nx';
-import { listen } from '@rasm/testing/server';
-import { Workspace } from '@rasm/testing/workspace';
+import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import { listen } from '@rasm/testing/node/server';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

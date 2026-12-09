@@ -6,7 +6,7 @@ import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
@@ -37,8 +37,11 @@ const written = (files: Readonly<Record<string, string>>) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('requirement edits', () => {
+    const propTree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: '' });
+    const initialized = actioned(propTree, 'my-lib', { preserveMatchingDependencyRanges: false });
+
     effect.prop(
-        'moves only the version literal of each requirement on the released crate, whatever its spacing and comments',
+        'moves only version literal of each requirement on released crate, whatever spacing and comments',
         { padding: Schema.Literals([' ', '  ', '    ']), comment: Schema.Union([Schema.Literal(''), Schema.String.check(Schema.isPattern(/^ # [a-z ]{0,12}$/u))]) },
         Effect.fnUntraced(function* ({ padding, comment }) {
             const before = [
@@ -61,15 +64,15 @@ describe('requirement edits', () => {
                 `dependency${padding}= { path = "../dependency", version = "1.0.0" }`,
                 '',
             ].join('\n');
-            const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
-            const actions = yield* Effect.promise(() => actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: false }));
+            propTree.write(MANIFEST, before);
+            const actions = yield* Effect.promise(() => initialized);
 
-            yield* Effect.promise(() => actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' }));
+            yield* Effect.promise(() => actions.updateProjectDependencies(propTree, graph, { dependency: '2.0.0' }));
 
-            const after = tree.read(MANIFEST, 'utf-8') ?? '';
+            const after = propTree.read(MANIFEST, 'utf-8') ?? '';
             assert.deepStrictEqual([after.split('"2.0.0"').length - 1, after.replaceAll('"2.0.0"', '"1.0.0"'), after.includes(`serde${padding}= "1.0.0"`)], [4, before, true]);
         }),
-        { arbitrary: { size: 15 } },
+        { arbitrary: { size: 15, seed: 42_007 } },
     );
 
     test('includes a renamed inherited crate in release and updates the workspace row selected by its alias', async ({ workspace }) => {
@@ -168,18 +171,22 @@ describe('preserveMatchingDependencyRanges', () => {
 });
 
 describe('package versions', () => {
+    const propTree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', [MANIFEST]: '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n' });
+    const initialized = actioned(propTree);
+
     effect.prop(
-        'writes any version, prerelease included, into the package table alone and reads that version back',
+        'writes any version, prerelease included, into package table only and reads that version back',
         { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]), prerelease: Arbitrary.array(Arbitrary.schema(Schema.String.check(Schema.isPattern(/^[a-z][a-z\d]{0,7}$/u))), { maxLength: 2 }) },
         Effect.fnUntraced(function* ({ parts, prerelease }) {
             const version = [parts.join('.'), ...(prerelease.length === 0 ? [] : [prerelease.join('.')])].join('-');
-            const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', [MANIFEST]: '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n' });
-            const actions = yield* Effect.promise(() => actioned(tree));
+            propTree.write(MANIFEST, '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n');
+            const actions = yield* Effect.promise(() => initialized);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
 
-            assert.deepStrictEqual([tree.read(MANIFEST, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [`# kept\n[package]\nname = "my-lib"\nversion = "${version}"\n\n[dependencies]\nserde = "1.0.0"\n`, { manifestPath: MANIFEST, currentVersion: version }]);
+            assert.deepStrictEqual([propTree.read(MANIFEST, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [`# kept\n[package]\nname = "my-lib"\nversion = "${version}"\n\n[dependencies]\nserde = "1.0.0"\n`, { manifestPath: MANIFEST, currentVersion: version }]);
         }),
+        { arbitrary: { seed: 42_008 } },
     );
 
     test('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {

@@ -11,13 +11,13 @@ import { TextSettings } from '#/text/settings';
 // --- [DOCUMENT]
 
 class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Extent')(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)) {}
-class Layer extends Schema.TaggedClass<Layer, { readonly brand: unique symbol }>()('Layer', {
+const Layer = Schema.TaggedStruct('Layer', {
     index: Schema.Int,
     ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean),
     layerColor: Schema.Json,
     pageItems: Collection,
-} satisfies Properties<indesign.Layer>) {}
-class Link extends Schema.TaggedClass<Link, { readonly brand: unique symbol }>()('Link', {
+} satisfies Properties<indesign.Layer>);
+const Link = Schema.TaggedStruct('Link', {
     status: Schema.String,
     filePath: Schema.String,
     linkResourceURI: Schema.String,
@@ -27,8 +27,8 @@ class Link extends Schema.TaggedClass<Link, { readonly brand: unique symbol }>()
     size: Schema.Finite,
     date: Schema.String,
     parent: Specifier.Reference,
-} satisfies Properties<indesign.Link>) {}
-class Page extends Schema.TaggedClass<Page, { readonly brand: unique symbol }>()('Page', {
+} satisfies Properties<indesign.Link>);
+const Page = Schema.TaggedStruct('Page', {
     documentOffset: Schema.Int,
     side: Schema.String,
     extent: Extent,
@@ -38,7 +38,7 @@ class Page extends Schema.TaggedClass<Page, { readonly brand: unique symbol }>()
     marginPreferences: Schema.Struct({ top: Schema.Finite, bottom: Schema.Finite, left: Schema.Finite, right: Schema.Finite, columnsPositions: Schema.Array(Schema.Finite) } satisfies Properties<indesign.MarginPreference>),
     pageItems: Collection,
     masterPageItems: Collection.Count,
-} satisfies Properties<indesign.Page, 'extent'>) {}
+} satisfies Properties<indesign.Page, 'extent'>);
 const spreadFields = {
     index: Schema.Int,
     showMasterItems: Schema.Boolean,
@@ -46,8 +46,8 @@ const spreadFields = {
     pages: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Page.fields, ['side', 'extent'])))),
     pageItems: Collection,
 } satisfies Properties<indesign.Spread | indesign.MasterSpread>;
-class Spread extends Schema.TaggedClass<Spread, { readonly brand: unique symbol }>()('Spread', { ...spreadFields, allowPageShuffle: Schema.Boolean } satisfies Properties<indesign.Spread>) {}
-class MasterSpread extends Schema.TaggedClass<MasterSpread, { readonly brand: unique symbol }>()('MasterSpread', { ...spreadFields, namePrefix: Schema.String, baseName: Schema.String } satisfies Properties<indesign.MasterSpread>) {}
+const Spread = Schema.TaggedStruct('Spread', { ...spreadFields, allowPageShuffle: Schema.Boolean } satisfies Properties<indesign.Spread>);
+const MasterSpread = Schema.TaggedStruct('MasterSpread', { ...spreadFields, namePrefix: Schema.String, baseName: Schema.String } satisfies Properties<indesign.MasterSpread>);
 const ParagraphAttributes = {
     nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Properties<indesign.NestedGrepStyle>)),
     nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Properties<indesign.NestedStyle>)),
@@ -59,7 +59,7 @@ const ParagraphAttributes = {
     numberingFormat: Schema.Json,
     settings: TextSettings.Settings,
 } satisfies Properties<indesign.ParagraphStyle | indesign.Text | indesign.TextDefault, 'settings'>;
-class Document extends Schema.TaggedClass<Document, { readonly brand: unique symbol }>()('Document', {
+const Document = Schema.TaggedStruct('Document', {
     saved: Schema.Boolean,
     modified: Schema.Boolean,
     fullName: Schema.OptionFromOptionalKey(Schema.String),
@@ -85,21 +85,21 @@ class Document extends Schema.TaggedClass<Document, { readonly brand: unique sym
     } satisfies Properties<indesign.PreflightOption>),
     activeProcess: Schema.OptionFromOptionalKey(Specifier.Reference),
     textDefaults: Schema.Struct(ParagraphAttributes),
-} satisfies Properties<indesign.Document, 'overset'>) {}
+} satisfies Properties<indesign.Document, 'overset'>);
 
 // --- [SWATCHES]
 
 const swatchFields = { parentColorGroup: Schema.OptionFromOptionalKey(Specifier.Reference) } satisfies Properties<indesign.AnySwatch>;
-class Swatch extends Schema.TaggedClass<Swatch, { readonly brand: unique symbol }>()('Swatch', swatchFields) {}
-class Color extends Schema.TaggedClass<Color, { readonly brand: unique symbol }>()('Color', { ...swatchFields, model: Schema.String, space: Schema.String, colorValue: Schema.Array(Schema.Finite) } satisfies Properties<indesign.Color>) {}
-class Tint extends Schema.TaggedClass<Tint, { readonly brand: unique symbol }>()('Tint', { ...swatchFields, baseColor: Specifier.Reference, tintValue: Schema.Finite } satisfies Properties<indesign.Tint>) {}
-class Gradient extends Schema.TaggedClass<Gradient, { readonly brand: unique symbol }>()('Gradient', {
+const Swatch = Schema.TaggedStruct('Swatch', swatchFields);
+const Color = Schema.TaggedStruct('Color', { ...swatchFields, model: Schema.String, space: Schema.String, colorValue: Schema.Array(Schema.Finite) } satisfies Properties<indesign.Color>);
+const Tint = Schema.TaggedStruct('Tint', { ...swatchFields, baseColor: Specifier.Reference, tintValue: Schema.Finite } satisfies Properties<indesign.Tint>);
+const Gradient = Schema.TaggedStruct('Gradient', {
     ...swatchFields,
     type: Schema.String,
     gradientStops: Schema.Array(Schema.Struct({ stopColor: Specifier.Reference, location: Schema.Finite, midpoint: Schema.Finite } satisfies Properties<indesign.GradientStop>)),
-} satisfies Properties<indesign.Gradient>) {}
-class MixedInk extends Schema.TaggedClass<MixedInk, { readonly brand: unique symbol }>()('MixedInk', { ...swatchFields, baseColor: Specifier.Reference, inkPercentages: Schema.Array(Schema.Finite) } satisfies Properties<indesign.MixedInk>) {}
-class MixedInkGroup extends Schema.TaggedClass<MixedInkGroup, { readonly brand: unique symbol }>()('MixedInkGroup', swatchFields) {}
+} satisfies Properties<indesign.Gradient>);
+const MixedInk = Schema.TaggedStruct('MixedInk', { ...swatchFields, baseColor: Specifier.Reference, inkPercentages: Schema.Array(Schema.Finite) } satisfies Properties<indesign.MixedInk>);
+const MixedInkGroup = Schema.TaggedStruct('MixedInkGroup', swatchFields);
 
 // --- [STYLES]
 
@@ -108,15 +108,15 @@ const styleFields = {
     basedOn: Schema.Array(Specifier.Reference),
     differing: Schema.JsonObject,
 } satisfies Properties<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
-class ParagraphStyle extends Schema.TaggedClass<ParagraphStyle, { readonly brand: unique symbol }>()('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...ParagraphAttributes } satisfies Properties<indesign.ParagraphStyle, 'group' | 'differing'>) {}
-class CharacterStyle extends Schema.TaggedClass<CharacterStyle, { readonly brand: unique symbol }>()('CharacterStyle', styleFields) {}
-class ObjectStyle extends Schema.TaggedClass<ObjectStyle, { readonly brand: unique symbol }>()('ObjectStyle', styleFields) {}
-class TableStyle extends Schema.TaggedClass<TableStyle, { readonly brand: unique symbol }>()('TableStyle', styleFields) {}
-class CellStyle extends Schema.TaggedClass<CellStyle, { readonly brand: unique symbol }>()('CellStyle', styleFields) {}
+const ParagraphStyle = Schema.TaggedStruct('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...ParagraphAttributes } satisfies Properties<indesign.ParagraphStyle, 'group' | 'differing'>);
+const CharacterStyle = Schema.TaggedStruct('CharacterStyle', styleFields);
+const ObjectStyle = Schema.TaggedStruct('ObjectStyle', styleFields);
+const TableStyle = Schema.TaggedStruct('TableStyle', styleFields);
+const CellStyle = Schema.TaggedStruct('CellStyle', styleFields);
 
 // --- [TEXT]
 
-class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>()('Story', {
+const Story = Schema.TaggedStruct('Story', {
     length: Schema.Int,
     overflows: Schema.Boolean,
     overset: Schema.Int,
@@ -131,28 +131,24 @@ class Story extends Schema.TaggedClass<Story, { readonly brand: unique symbol }>
         ),
     ),
     styles: Schema.Array(Schema.String),
-} satisfies Properties<indesign.Story, 'overset' | 'styles'>) {}
-class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()(
-    'Font',
-    Specifier.Reference.mapFields(
-        Struct.assign({
-            fontFamily: Schema.String,
-            status: Schema.String,
-            uses: Schema.Array(Schema.String),
-            installed: Schema.OptionFromOptionalKey(
-                Schema.Struct({
-                    ...Struct.Record(['fontStyleName', 'postscriptName', 'fullName', 'version', 'fontType'] satisfies readonly (keyof indesign.Font)[], Schema.String),
-                    location: Schema.String,
-                    styles: Schema.Array(Schema.String),
-                    axes: Schema.Struct({ name: Schema.String, value: Schema.Finite }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
-                    features: Schema.Array(Schema.String),
-                    ...Struct.Record(['allowOutlines', 'allowPDFEmbedding', 'allowEditableEmbedding', 'restrictedPrinting'] satisfies readonly (keyof indesign.Font)[], Schema.Boolean),
-                } satisfies Properties<indesign.Font, 'styles' | 'axes' | 'features'>),
-            ),
-        } satisfies Properties<indesign.Font, 'uses' | 'installed'>),
+} satisfies Properties<indesign.Story, 'overset' | 'styles'>);
+const Font = Schema.TaggedStruct('Font', {
+    ...Specifier.Reference.fields,
+    fontFamily: Schema.String,
+    status: Schema.String,
+    uses: Schema.Array(Schema.String),
+    installed: Schema.OptionFromOptionalKey(
+        Schema.Struct({
+            ...Struct.Record(['fontStyleName', 'postscriptName', 'fullName', 'version', 'fontType'] satisfies readonly (keyof indesign.Font)[], Schema.String),
+            location: Schema.String,
+            styles: Schema.Array(Schema.String),
+            axes: Schema.Struct({ name: Schema.String, value: Schema.Finite }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
+            features: Schema.Array(Schema.String),
+            ...Struct.Record(['allowOutlines', 'allowPDFEmbedding', 'allowEditableEmbedding', 'restrictedPrinting'] satisfies readonly (keyof indesign.Font)[], Schema.Boolean),
+        } satisfies Properties<indesign.Font, 'styles' | 'axes' | 'features'>),
     ),
-) {}
-class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()('Text', {
+} satisfies Properties<indesign.Font, 'uses' | 'installed'>);
+const Text = Schema.TaggedStruct('Text', {
     parentStory: Specifier.Reference,
     contents: Schema.Json,
     length: Schema.Int,
@@ -180,7 +176,7 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
         ),
     ),
     ...ParagraphAttributes,
-} satisfies Properties<indesign.Text, 'overrides' | 'runs'>) {}
+} satisfies Properties<indesign.Text, 'overrides' | 'runs'>);
 
 // --- [VIEWS]
 
@@ -194,7 +190,7 @@ class Slice extends Schema.Class<Slice, { readonly brand: unique symbol }>('Slic
         return items.slice(this.offset, this.limit.pipe(Option.map(Number.sum(this.offset)), Option.getOrUndefined));
     }
 }
-class Application extends Schema.TaggedClass<Application, { readonly brand: unique symbol }>()('Application', {
+const Application = Schema.TaggedStruct('Application', {
     version: Schema.String,
     toolBoxTools: Schema.Struct({ currentTool: Schema.String, currentToolName: Schema.String, currentToolHint: Schema.String, tools: Schema.Array(Schema.String) } satisfies Properties<indesign.ToolBox, 'tools'>),
     panels: Schema.Array(Schema.String),
@@ -208,7 +204,7 @@ class Application extends Schema.TaggedClass<Application, { readonly brand: uniq
             undo: Schema.Struct({ mode: Schema.String, name: Schema.String, history: Schema.Array(Schema.String) }),
         }),
     ),
-} satisfies Properties<indesign.Application, 'current'>) {}
+} satisfies Properties<indesign.Application, 'current'>);
 const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
 const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, preflight.PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
 class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {
@@ -219,4 +215,4 @@ class Items extends Schema.Opaque<Items>()(Schema.TaggedStruct('Items', { specif
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Application, CellStyle, CharacterStyle, Color, Document, Extent, Font, Gradient, Items, Layer, Link, MasterSpread, MixedInk, MixedInkGroup, ObjectStyle, ObjectView, Page, ParagraphStyle, Slice, Spread, Story, Swatch, TableStyle, Text, Tint };
+export { Extent, Items, ObjectView, Slice };

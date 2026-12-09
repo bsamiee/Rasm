@@ -14,9 +14,6 @@
     ],
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
         "./digits": "./digits.ts",
         "./format": "./format.ts",
@@ -24,9 +21,6 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
         "exports": {
             "./digits": "./dist/digits.js",
             "./format": "./dist/format.js",

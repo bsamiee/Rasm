@@ -1,5 +1,5 @@
 import { type ColorSpace, type PlainColorObject, RGBColorSpace, spaces, to } from 'colorjs.io/fn';
-import { Array, Function, Number, Option, Record, Result, Schema } from 'effect';
+import { Array, Function, Number, Record, Result, Schema } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 
@@ -7,16 +7,19 @@ import { ColorError } from '#/errors';
 
 type Permutation<U extends string, K extends U = U> = [U] extends [never] ? readonly [] : K extends K ? readonly [K, ...Permutation<Exclude<U, K>>] : never;
 
-type Samples<A> = { new (length: number): A; from(source: ArrayLike<number>): A; readonly BYTES_PER_ELEMENT: number };
+type RasterArray = Uint8Array | Uint8ClampedArray | Uint16Array | Float16Array | Float32Array;
+
+type Samples<A extends RasterArray> = { new (length: number): A; from(source: ArrayLike<number>): A; readonly BYTES_PER_ELEMENT: number };
 
 // --- [SAMPLES] -------------------------------------------------------------------------
 
-const integer = <A>(array: Samples<A>) => {
+const integer = <A extends RasterArray>(array: Samples<A>) => {
     const scale = 2 ** (8 * array.BYTES_PER_ELEMENT) - 1;
-    return { array, scale, quantize: (value: number) => Math.round(Number.clamp(value * scale, { minimum: 0, maximum: scale })) };
+    const bounds = { minimum: 0, maximum: scale };
+    return { array, scale, quantize: (value: number) => Math.round(Number.clamp(value * scale, bounds)) };
 };
 
-const float = <A>(array: Samples<A>) => ({ array, scale: 1, quantize: Function.identity<number> });
+const float = <A extends RasterArray>(array: Samples<A>) => ({ array, scale: 1, quantize: Function.identity<number> });
 
 const SAMPLES = {
     Uint8Array: integer<Uint8Array>(Uint8Array),
@@ -76,50 +79,32 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
     // --- [CONVERSIONS]
 
     toPlain(): readonly PlainColorObject[] {
-        const scale = Raster.scale(this.data);
-        const order: readonly (typeof Rgba.Type)[] = this.channels.order;
-        const association = associationOf(this.channels);
-        const readers: readonly ((pixel: number) => number)[] = Rgba.literals.map((channel) =>
-            Option.match(
-                Array.findFirstIndex(order, (held) => held === channel),
-                { onNone: () => Function.constant(1), onSome: (index) => (pixel: number) => (this.data[pixel * order.length + index] ?? 0) / scale },
-            ),
-        );
-        return Array.makeBy(this.width * this.height, (pixel) => {
-            const [r = 0, g = 0, b = 0, alpha = 1] = readers.map((read) => read(pixel));
-            const unassociated = (value: number) => Option.getOrElse(Number.divide(value, association(alpha)), () => 0);
-            return { space: this.space, coords: [unassociated(r), unassociated(g), unassociated(b)], alpha };
-        });
+        const reader = pixelReader(this, Raster.scale(this.data));
+        return Array.makeBy(this.width * this.height, (pixel) => reader(pixel * this.channels.order.length));
     }
 
     map(space: ColorSpace, transform: (plain: PlainColorObject) => PlainColorObject): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];
-        const order: readonly (typeof Rgba.Type)[] = this.channels.order;
-        const association = associationOf(this.channels);
-        const writers: readonly ((plain: PlainColorObject) => number)[] = order.map((channel) =>
-            Option.match(
-                Array.findFirstIndex(Rgb.literals, (held) => held === channel),
-                {
-                    onNone:
-                        () =>
-                        ({ alpha }: PlainColorObject) =>
-                            alpha ?? 1,
-                    onSome:
-                        (index) =>
-                        ({ coords, alpha }: PlainColorObject) =>
-                            (coords[index] ?? 0) * association(alpha ?? 1),
-                },
-            ),
-        );
-        return Raster.make({
-            ...this,
-            space,
-            data: row.array.from(
-                this.toPlain()
-                    .map(transform)
-                    .flatMap((plain) => writers.map((write) => row.quantize(write(plain)))),
-            ),
+        const { order } = this.channels;
+        const stride = order.length;
+        const premultiplied = Channels.guards.Premultiplied(this.channels);
+        const pixels = this.width * this.height;
+        const ArrayType = row.array;
+        const output = new ArrayType(pixels * stride);
+        const slots = order.map((channel) => Rgba.literals.indexOf(channel));
+        const reader = pixelReader(this, row.scale);
+        forEachPixel(output, pixels, (pixel) => {
+            const base = pixel * stride;
+            const mapped = transform(reader(base));
+            const outAlpha = mapped.alpha ?? 1;
+            const factor = premultiplied ? outAlpha : 1;
+            const [mr, mg, mb] = mapped.coords;
+            const values = [(mr ?? 0) * factor, (mg ?? 0) * factor, (mb ?? 0) * factor, outAlpha] as const;
+            slots.forEach((slot, offset) => {
+                output[base + offset] = row.quantize(values[slot] ?? 0);
+            });
         });
+        return Raster.make({ ...this, space, data: output });
     }
 
     to(space: RGBColorSpace, mapping: Parameters<typeof Color.gamutMapping>[0] = {}): Raster {
@@ -131,29 +116,46 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
 
     reorder(order: Raster['channels']['order']): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];
-        const source: readonly (typeof Rgba.Type)[] = this.channels.order;
-        const target: readonly (typeof Rgba.Type)[] = order;
-        const positions = target.map((channel) => Array.findFirstIndex(source, (held) => held === channel));
+        const sourceOrder: readonly (typeof Rgba.Type)[] = this.channels.order;
+        const [sourceStride, targetStride, pixels] = [sourceOrder.length, order.length, this.width * this.height];
+        const ArrayType = row.array;
+        const output = new ArrayType(pixels * targetStride);
+        const positions = order.map((channel) => sourceOrder.indexOf(channel));
+        forEachPixel(output, pixels, (pixel) => {
+            const [srcBase, dstBase] = [pixel * sourceStride, pixel * targetStride];
+            positions.forEach((pos, offset) => {
+                output[dstBase + offset] = pos === -1 ? row.scale : (this.data[srcBase + pos] ?? 0);
+            });
+        });
         return Raster.make({
             ...this,
-            channels: Schema.is(Associated)(order) ? Channels.matchOrElse(this.channels, { Premultiplied: () => Channels.cases.Premultiplied.make({ order }) }, () => Channels.cases.Straight.make({ order })) : Channels.cases.Opaque.make({ order }),
-            data: row.array.from(
-                Array.makeBy(this.width * this.height, (pixel) =>
-                    positions.map((position) =>
-                        Option.match(position, {
-                            onNone: () => row.scale,
-                            onSome: (index) => this.data[pixel * source.length + index] ?? 0,
-                        }),
-                    ),
-                ).flat(),
-            ),
+            channels: isAssociated(order) ? Channels.matchOrElse(this.channels, { Premultiplied: () => Channels.cases.Premultiplied.make({ order }) }, () => Channels.cases.Straight.make({ order })) : Channels.cases.Opaque.make({ order }),
+            data: output,
         });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const associationOf: (channels: Raster['channels']) => (alpha: number) => number = Channels.matchOrElse({ Premultiplied: () => Function.identity<number> }, () => () => 1);
+const isAssociated = Schema.is(Associated);
+
+const pixelReader = (raster: Raster, scale: number) => {
+    const channels: readonly string[] = raster.channels.order;
+    const [rIdx, gIdx, bIdx, aIdx] = [channels.indexOf('r'), channels.indexOf('g'), channels.indexOf('b'), channels.indexOf('a')];
+    const premultiplied = Channels.guards.Premultiplied(raster.channels);
+    const source = raster.data;
+    const channelAt = (index: number, base: number) => (index === -1 ? 1 : (source[base + index] ?? 0) / scale);
+    return (base: number): PlainColorObject => {
+        const alpha = channelAt(aIdx, base);
+        const [r, g, b] = [channelAt(rIdx, base), channelAt(gIdx, base), channelAt(bIdx, base)];
+        const divisor = premultiplied ? alpha : 1;
+        return { space: raster.space, coords: divisor === 0 ? [0, 0, 0] : [r / divisor, g / divisor, b / divisor], alpha };
+    };
+};
+
+const forEachPixel = (output: RasterArray, pixels: number, body: (pixel: number) => void) => {
+    Uint8Array.prototype.forEach.call(output.subarray(0, pixels), (_, pixel) => body(pixel));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

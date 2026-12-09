@@ -1,8 +1,8 @@
 import lms from 'color-space/lms';
 import { ColorSpace, type Methods, type PlainColorObject, spaces, to } from 'colorjs.io/fn';
-import { inv, multiplyMatrices, solve } from 'colorjs.io/src/util.js';
+import { inv, multiplyMatrices } from 'colorjs.io/src/util.js';
 import { filterDeficiencyDeuter, filterDeficiencyProt } from 'culori/fn';
-import { Array, Function, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Function, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Color } from '#/color';
 import { Raster } from '#/image/raster';
 
@@ -29,6 +29,7 @@ const REDISTRIBUTION = [
 // --- [SPACES] --------------------------------------------------------------------------
 
 const FUNDAMENTALS = Array.chunksOf(lms.matrix.SS2000, Struct.keys(CONES).length);
+const FUNDAMENTALS_INV = inv(FUNDAMENTALS);
 
 const LMS = new ColorSpace({
     id: `${lms.name}-ss2000`,
@@ -41,8 +42,8 @@ const LMS = new ColorSpace({
             xyz.map((coord) => coord ?? 0),
         ),
     toBase: (cones) =>
-        solve(
-            FUNDAMENTALS,
+        multiplyMatrices(
+            FUNDAMENTALS_INV,
             cones.map((coord) => coord ?? 0),
         ),
 });
@@ -59,6 +60,28 @@ const Condition = Schema.TaggedUnion({
     Monochromacy: {},
 });
 
+const Deficiency = Object.assign(Condition, {
+    Severity,
+    simulate,
+    daltonize: (deficiency: Deficiency, color: Color): Color => {
+        const linear = color.to(spaces.sRGB_Linear);
+        const error = Array.zipWith(linear.coords, Deficiency.simulate(deficiency, linear).coords, (held, seen) => (held ?? 0) - (seen ?? 0));
+        const [r = 0, g = 0, b = 0] = Array.zipWith(linear.coords, multiplyMatrices(REDISTRIBUTION, error), (held, shift) => (held ?? 0) + shift);
+        return Color.of(spaces.sRGB_Linear, [r, g, b], color.alpha).to(color.space);
+    },
+    isConfusable: (a: Color, b: Color, { deficiencies, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean =>
+        UndefinedOr.match(deficiencies, {
+            onUndefined: () => Array.zip(simulateDichromacies(a), simulateDichromacies(b)).some(([colorA, colorB]) => colorA.deltaE(colorB, distance.method) < distance.minimum),
+            onDefined: (listed) => listed.some((deficiency) => Deficiency.simulate(deficiency, a).deltaE(Deficiency.simulate(deficiency, b), distance.method) < distance.minimum),
+        }),
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const DICHROMACIES = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone }));
+
+const simulateDichromacies = Function.memoize((color: Color): readonly Color[] => DICHROMACIES.map((deficiency) => Deficiency.simulate(deficiency, color)));
+
 function simulate(deficiency: Deficiency, input: Color): Color;
 function simulate(deficiency: Deficiency, input: Raster): Raster;
 function simulate(deficiency: Deficiency, input: Color | Raster): Color | Raster {
@@ -69,24 +92,6 @@ function simulate(deficiency: Deficiency, input: Color | Raster): Color | Raster
     };
     return Schema.is(Raster)(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
 }
-
-const Deficiency = Object.assign(Condition, {
-    Severity,
-    simulate,
-    daltonize: (deficiency: Deficiency, color: Color): Color => {
-        const linear = color.to(spaces.sRGB_Linear);
-        const error = Array.zipWith(linear.coords, Deficiency.simulate(deficiency, linear).coords, (held, seen) => (held ?? 0) - (seen ?? 0));
-        const [r = 0, g = 0, b = 0] = Array.zipWith(linear.coords, multiplyMatrices(REDISTRIBUTION, error), (held, shift) => (held ?? 0) + shift);
-        return Color.of(spaces.sRGB_Linear, [r, g, b], color.alpha).to(color.space);
-    },
-    isConfusable: (
-        a: Color,
-        b: Color,
-        { deficiencies = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone })), distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {},
-    ): boolean => deficiencies.some((deficiency) => Deficiency.simulate(deficiency, a).deltaE(Deficiency.simulate(deficiency, b), distance.method) < distance.minimum),
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stimulus = (color: Color): number[] => color.to(LMS).coords.map((coord) => coord ?? 0);
 

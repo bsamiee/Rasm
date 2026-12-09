@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import type { Workspace } from '@rasm/testing/workspace';
+import type { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, type Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

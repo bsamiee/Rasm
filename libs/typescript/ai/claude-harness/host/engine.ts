@@ -1,16 +1,20 @@
-import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, InvalidatableEventName, NotifyOptions, SessionMessage, ToastOptions, ToolSpec } from 'claude-code';
-import { Array, ByteSize, type Data, Effect, Equivalence, Exit, Function, HashSet, Match, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
+import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
+import { Array, ByteSize, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type AgentOutcome = { readonly answer: string; readonly reason: TurnCompleteReason };
+type AgentSpec = Parameters<EngineInterface['agent']['register']>[0];
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENDED_STATUS = { pending: false, running: false, waiting: false, idle: false, completed: true, failed: true, killed: true } as const satisfies Record<AgentStatus, boolean>;
 const SAME_ROWS = Record.makeEquivalence(Equivalence.strictEqual<string>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const registerAll = <A, R extends { readonly dispose: () => Promise<void> }>(event: 'tool.register' | 'agent.register', declarations: Record.ReadonlyRecord<string, A>, register: (name: string, declaration: A) => Promise<R>) =>
+const registerAll = <A, R extends { readonly dispose: () => Promise<void> }>(event: 'tool.register' | 'agent.register' | 'command.register', declarations: Record.ReadonlyRecord<string, A>, register: (name: string, declaration: A) => Promise<R>) =>
     Effect.filterMapEffect(
         Record.toEntries(declarations),
         ([key, declaration]) =>
@@ -24,6 +28,12 @@ const registerAll = <A, R extends { readonly dispose: () => Promise<void> }>(eve
         { concurrency: 'unbounded' },
     ).pipe(Effect.map(Record.fromEntries));
 
+const readMessages = <A>(subject: string, run: () => Promise<readonly A[] | { readonly deny: string }>): Effect.Effect<readonly A[], HarnessError> =>
+    HostCall.engine('session.messages', subject, {
+        run,
+        refusal: (answer) => ('deny' in answer ? answer.deny : undefined),
+    }).pipe(Effect.filterOrElse((answer): answer is readonly A[] => !('deny' in answer), Effect.die));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function makeEngine(
@@ -33,18 +43,47 @@ function makeEngine(
         band,
         tools,
         agents,
+        commands,
+        background,
+        agentCompletions,
     }: {
         readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>>;
         readonly band: Option.Option<Ref.Ref<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>>>;
         readonly tools: Record.ReadonlyRecord<string, Omit<ToolSpec, 'name'>>;
-        readonly agents: Record.ReadonlyRecord<string, Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> & { readonly isOffered: boolean }>;
+        readonly agents: Record.ReadonlyRecord<string, Omit<AgentSpec, 'name'> & { readonly isOffered: boolean }>;
+        readonly commands: Record.ReadonlyRecord<string, Omit<CommandSpec, 'name'>>;
+        readonly background: FiberSet.FiberSet<unknown, never>;
+        readonly agentCompletions: {
+            readonly waiters: Map<string, Deferred.Deferred<AgentOutcome>>;
+            readonly early: Map<string, AgentOutcome>;
+            readonly inFlightSpawns: MutableRef.MutableRef<number>;
+        };
     },
 ) {
+    const surfaces = HostCall.engine('session.surfaces', 'session', () => $.session.surfaces());
+    const limits = HostCall.engine('agent.limits', 'session', () => $.agent.limits());
     const appendUserMessage = (text: string, agent: Option.Option<string>) =>
         Effect.asVoid(
-            HostCall.engine('session.append', Option.getOrElse(agent, Function.constant('main')), { run: () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) }), refusal: Struct.get('deny') }),
+            HostCall.engine('session.append', Option.getOrElse(agent, Function.constant('main')), {
+                run: () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) }),
+                refusal: Struct.get('deny'),
+            }),
         );
     const isRunning = (agent: Option.Option<string>) => turns.pipe(SubscriptionRef.get, Effect.map(HashSet.has(agent)));
+    const spawnAgent = (args: AgentSpawnArgs) => {
+        const subject = args.subagentType ?? args.name ?? 'agent';
+        return HostCall.engine('agent.spawn', subject, { run: () => $.agent.spawn(args), refusal: Struct.get('deny') }).pipe(
+            Effect.flatMap((answer) =>
+                answer.deny === undefined
+                    ? Effect.succeed({
+                          model: answer.model,
+                          agentId: Option.fromUndefinedOr(answer.agentId),
+                          teammateId: Option.fromUndefinedOr(answer.teammateId),
+                      })
+                    : Effect.die(answer),
+            ),
+        );
+    };
     return Effect.gen(function* () {
         const [bandPermits, notifyPermits] = yield* Effect.all([Semaphore.make(1), Semaphore.make(1)]);
         const notify = (key: string, text: Option.Option<string>, options?: Omit<NotifyOptions, 'key'>) =>
@@ -74,19 +113,18 @@ function makeEngine(
             ),
             Effect.transposeOption,
         );
-        const [registeredTools, registeredAgents] = yield* Effect.all(
-            [
-                registerAll('tool.register', tools, (name, spec) => $.tool.register({ ...spec, name })).pipe(Effect.map(Record.map(Struct.get('tool')))),
-                registerAll('agent.register', agents, (name, declaration) => $.agent.register({ ...Struct.omit(declaration, ['isOffered']), name })).pipe(Effect.map(Record.map(Struct.get('agent')))),
-            ],
+        const [registeredTools, registeredCommands] = yield* Effect.all(
+            [registerAll('tool.register', tools, (name, spec) => $.tool.register({ ...spec, name })).pipe(Effect.map(Record.map(Struct.get('tool')))), registerAll('command.register', commands, (name, spec) => $.command.register({ ...spec, name })).pipe(Effect.map(Record.map(Struct.get('command'))))],
             { concurrency: 'unbounded' },
         );
+        const registeredAgents = yield* registerAll('agent.register', agents, (name, declaration) => $.agent.register({ ...Struct.omit(declaration, ['isOffered']), name })).pipe(Effect.map(Record.map(Struct.get('agent'))));
         return {
             deliver: (
                 delivery: Data.TaggedEnum<{
                     Toast: { readonly text: Option.Option<string>; readonly options?: ToastOptions };
                     Notification: { readonly key: string; readonly text: Option.Option<string>; readonly options?: Omit<NotifyOptions, 'key'> };
                     Band: { readonly group: string; readonly rows: Record.ReadonlyRecord<string, string> };
+                    Transcript: { readonly text: string };
                     Message: { readonly text: string; readonly agent: Option.Option<string> };
                     Note: { readonly text: string; readonly agent: Option.Option<string> };
                 }>,
@@ -109,6 +147,7 @@ function makeEngine(
                         Effect.uninterruptible,
                         Semaphore.withPermit(bandPermits),
                     ),
+                    Transcript: ({ text }) => Effect.flatMap(surfaces, (active) => Effect.sync(() => $.ui.log(text, { to: Array.isReadonlyArrayNonEmpty(active) ? 'transcript' : 'debug' }))),
                     Note: ({ text, agent }) => appendUserMessage(text, agent),
                     Message: ({ text, agent }) =>
                         isRunning(agent).pipe(
@@ -128,24 +167,158 @@ function makeEngine(
             id: HostCall.engine('session.id', 'session', () => $.session.id()),
             cwd: HostCall.engine('session.cwd', 'session', () => $.session.cwd()),
             root: HostCall.engine('session.root', 'session', () => $.session.root()),
+            model: HostCall.engine('session.model', 'session', () => $.session.model()),
+            turnCount: HostCall.engine('session.turns', 'session', () => $.session.turns()),
             repo: HostCall.engine('session.repo', 'session', () => $.session.repo()).pipe(Effect.map(Option.fromNullOr)),
+            info: HostCall.engine('session.info', 'session', () => $.session.info()),
+            surfaces,
+            isInteractive: Effect.map(surfaces, Array.isReadonlyArrayNonEmpty),
+            usage: HostCall.engine('session.usage', 'session', () => $.session.usage()),
+            usageBreakdown: (args: SessionUsageArgs) => HostCall.engine('session.usage', 'breakdown', () => $.session.usage(args)),
+            version: HostCall.engine('session.version', 'session', () => $.session.version()),
+            now: HostCall.engine('clock.now', 'clock', () => $.clock.now()),
+            settings: {
+                all: HostCall.engine('settings.read', 'all', () => $.settings.read()),
+                source: (source: SettingsSource) => HostCall.engine('settings.read', source, () => $.settings.read({ source })),
+                key: (key: string) => HostCall.engine('settings.read', key, () => $.settings.read({ key })).pipe(Effect.map(Option.fromUndefinedOr)),
+            },
+            config: {
+                list: HostCall.engine('config.list', 'config', () => $.config.list()),
+                set: (args: ConfigSetArgs) => HostCall.engine('config.set', args.key, { run: () => $.config.set(args), refusal: Struct.get('deny') }),
+            },
+            files: {
+                stat: (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options)),
+                list: (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path)),
+                writeIf: (path: string, data: string | FsBytes, ifVersion: number) => HostCall.platform('fs.write', path, () => $.fs.write(path, data, { ifVersion })),
+                removeIf: (path: string, ifVersion: number) => HostCall.platform('fs.remove', path, () => $.fs.remove(path, { ifVersion })),
+            },
+            agent: {
+                spawn: spawnAgent,
+                register: (spec: AgentSpec) =>
+                    Effect.acquireRelease(
+                        HostCall.engine('agent.register', spec.name, () => $.agent.register(spec)),
+                        ({ dispose }) => HostCall.engine('agent.register', spec.name, () => dispose()).pipe(Effect.catchCause((cause) => Effect.logWarning('agent dispose failed', cause).pipe(Effect.annotateLogs({ event: 'agent.register', name: spec.name })))),
+                    ).pipe(Effect.map(Struct.get('agent'))),
+                run: Effect.fnUntraced(function* (args: AgentSpawnArgs) {
+                    const { waiters, early, inFlightSpawns } = agentCompletions;
+                    const subject = args.subagentType ?? args.name ?? 'agent';
+                    const registration = yield* Effect.scoped(
+                        Effect.gen(function* () {
+                            yield* Effect.acquireRelease(
+                                Effect.sync(() => {
+                                    MutableRef.update(inFlightSpawns, Number.increment);
+                                }),
+                                () =>
+                                    Effect.sync(() => MutableRef.updateAndGet(inFlightSpawns, (count) => Math.max(0, count - 1))).pipe(
+                                        Effect.flatMap((remaining) =>
+                                            Effect.when(
+                                                Effect.sync(() => {
+                                                    early.clear();
+                                                }),
+                                                Effect.succeed(remaining === 0),
+                                            ),
+                                        ),
+                                        Effect.asVoid,
+                                    ),
+                            );
+                            const spawned = yield* spawnAgent(args);
+                            const agentId = yield* Effect.fromOption(spawned.agentId, () => HarnessError.of({ _tag: 'InvalidReply', detail: 'agent spawn returned no agentId' }, subject, spawned));
+                            return yield* Option.match(Option.fromUndefinedOr(early.get(agentId)), {
+                                onSome: (outcome) =>
+                                    Effect.sync(() => {
+                                        early.delete(agentId);
+                                    }).pipe(Effect.as({ _tag: 'Ready' as const, agentId, model: spawned.model, outcome })),
+                                onNone: () =>
+                                    Deferred.make<AgentOutcome>().pipe(
+                                        Effect.tap((deferred) =>
+                                            Effect.sync(() => {
+                                                waiters.set(agentId, deferred);
+                                            }),
+                                        ),
+                                        Effect.map((deferred) => ({ _tag: 'Pending' as const, agentId, model: spawned.model, deferred })),
+                                    ),
+                            });
+                        }),
+                    );
+                    return yield* Match.valueTags(registration, {
+                        Ready: ({ agentId, model, outcome }) => Effect.succeed({ agentId, model, ...outcome }),
+                        Pending: ({ agentId, model, deferred }) =>
+                            Deferred.await(deferred).pipe(
+                                Effect.map((outcome) => ({ agentId, model, ...outcome })),
+                                Effect.ensuring(
+                                    Effect.sync(() => {
+                                        waiters.delete(agentId);
+                                    }),
+                                ),
+                            ),
+                    });
+                }),
+                limits,
+            },
             agents: Effect.map(
                 HostCall.engine('agent.list', 'session', () => $.agent.list()),
-                (listed): Record.ReadonlyRecord<string, AgentInfo> =>
-                    Record.fromIterableBy(
-                        listed.values().filter((info) => !ENDED_STATUS[info.status]),
-                        Struct.get('id'),
-                    ),
+                (listed): Record.ReadonlyRecord<string, AgentInfo> => Record.fromIterableBy(listed, Struct.get('id')),
             ),
-            limits: HostCall.engine('agent.limits', 'session', () => $.agent.limits()),
-            messages: Effect.fnUntraced(function* (agent: Option.Option<string>): Effect.fn.Return<readonly SessionMessage[], HarnessError> {
-                const subject = Option.getOrElse(agent, Function.constant('main'));
-                const read = yield* HostCall.engine('session.messages', subject, () => Option.match(agent, { onNone: () => $.session.messages(), onSome: (agentId) => $.session.messages({ agentId }) }));
-                return Array.isArray(read) ? read : yield* HarnessError.of({ _tag: 'Refused', event: 'session.messages', ...(read.deny === '' ? {} : { detail: read.deny }) }, subject, read);
-            }),
+            limits,
+            messages: (
+                query?:
+                    | {
+                          readonly agent?: string | undefined;
+                          readonly range?: { readonly _tag: 'Last'; readonly count: number } | { readonly _tag: 'After'; readonly uuid: string } | undefined;
+                      }
+                    | { readonly id: string },
+            ): Effect.Effect<readonly SessionMessage[], HarnessError> => {
+                const subject = Match.value(query).pipe(
+                    Match.when(Match.undefined, () => 'main'),
+                    Match.when({ id: Match.string }, ({ id }) => id),
+                    Match.orElse(({ agent }) => agent ?? 'main'),
+                );
+                return readMessages(subject, () =>
+                    Match.value(query).pipe(
+                        Match.when(Match.undefined, () => $.session.messages()),
+                        Match.when({ id: Match.string }, ({ id }) => $.session.messages({ id })),
+                        Match.orElse(({ agent, range }) =>
+                            $.session.messages({
+                                ...(agent === undefined ? {} : { agentId: agent }),
+                                ...(range === undefined ? {} : Match.valueTags(range, { Last: ({ count }) => ({ last: count }), After: ({ uuid }) => ({ after: uuid }) })),
+                            }),
+                        ),
+                    ),
+                );
+            },
+            apiMessages: (query?: { readonly agent?: string | undefined; readonly last?: number | undefined }) =>
+                readMessages(query?.agent ?? 'main', () =>
+                    $.session.messages({
+                        as: 'api',
+                        ...(query?.agent === undefined ? {} : { agentId: query.agent }),
+                        ...(query?.last === undefined ? {} : { last: query.last }),
+                    }),
+                ),
+            detach: <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>
+                Effect.context<R>().pipe(
+                    Effect.flatMap((context) =>
+                        FiberSet.run(background)(
+                            effect.pipe(
+                                Effect.provideContext(context),
+                                Effect.catchCause((cause) => Effect.logWarning(`${label} detached task failed`, cause)),
+                                Effect.asVoid,
+                            ),
+                        ),
+                    ),
+                    Effect.tap((fiber) =>
+                        Effect.sync(() => {
+                            const done = Promise.withResolvers<void>();
+                            fiber.addObserver(() => {
+                                done.resolve();
+                            });
+                            $.session.waitUntil(done.promise, { label });
+                        }),
+                    ),
+                    Effect.asVoid,
+                ),
             isRunning,
             turns: SubscriptionRef.changes(turns),
-            plugin: { name: $.plugin.name, root: $.plugin.root, tools: registeredTools, agents: registeredAgents },
+            plugin: { name: $.plugin.name, root: $.plugin.root, tools: registeredTools, agents: registeredAgents, commands: registeredCommands },
         };
     });
 }

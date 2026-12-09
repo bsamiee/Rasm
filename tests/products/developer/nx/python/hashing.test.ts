@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
@@ -75,16 +75,16 @@ describe('python task hashing', () => {
     });
 
     it.for([
-        { case: 'a mypy.ini appears in the folder refurb builds mypy from', project: 'library', target: 'check', files: uv.workspace(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+        { case: 'mypy.ini appears in folder refurb builds mypy from', project: 'library', target: 'check', files: uv.workspace(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
         {
-            case: 'an edit to a member manifest, which ty reads through uv and no createNodes pattern matches',
+            case: 'edit to member manifest, which ty reads through uv and no createNodes pattern matches',
             project: 'uv-tutorial',
             target: 'check--python',
             files: uv.workspace(['ty']),
             edited: { 'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` },
         },
-        { case: 'an edit to a dependency of a workspace member its dependency group installs', project: 'library', target: 'test', files: { ...uv.workspace(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...uv.tested }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
-    ])('changes the hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
+        { case: 'edit to dependency of workspace member its dependency group installs', project: 'library', target: 'test', files: { ...uv.workspace(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...uv.tested }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
+    ])('changes hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
         uv.lock(workspace, files);
         const before = await workspace.hashed({ graph: await workspace.graph(python), project, target });
 
@@ -95,24 +95,24 @@ describe('python task hashing', () => {
 
     it.for([
         {
-            case: 'a refurb plugin is ignored by mypy-only check and hashed by refurb check',
+            case: 'refurb plugin is ignored by mypy-only check and hashed by refurb check',
             dev: ['mypy', 'checks', 'words-stubs'],
             edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' },
             changes: false,
         },
         {
-            case: 'a refurb plugin is hashed when refurb runs in check',
+            case: 'refurb plugin is hashed when refurb runs in check',
             dev: ['refurb', 'checks', 'words-stubs'],
             edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' },
             changes: true,
         },
         {
-            case: 'a stubs package is hashed by mypy check',
+            case: 'stubs package is hashed by mypy check',
             dev: ['mypy', 'checks', 'words-stubs'],
             edited: { 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: int\n' },
             changes: true,
         },
-    ])('applies the <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
+    ])('applies <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
         uv.lock(workspace, { ...uv.workspace(dev, ['checks', 'words-stubs']), ...CHECKS, ...STUBS });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed({ graph, project: 'library', target: 'check' });
@@ -146,10 +146,10 @@ describe('python task hashing', () => {
     });
 
     it.for([
-        { case: 'a mypy.ini in the member root', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-        { case: 'a mypy table in the member manifest', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.mypy]\ndisallow_untyped_defs = true\n` } },
-        { case: 'a ty.toml at the uv root', project: 'uv-tutorial', target: 'check--python', source: 'def one() -> float:\n    return 1 / 0\n', edited: { 'ty.toml': '[rules]\ndivision-by-zero = "error"\n' } },
-    ])('changes the $target hash and result of $project in the graph built before $case', async ({ project, target, source, edited }, { workspace, check }) => {
+        { case: 'mypy.ini in member root', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+        { case: 'mypy table in member manifest', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.mypy]\ndisallow_untyped_defs = true\n` } },
+        { case: 'ty.toml at uv root', project: 'uv-tutorial', target: 'check--python', source: 'def one() -> float:\n    return 1 / 0\n', edited: { 'ty.toml': '[rules]\ndivision-by-zero = "error"\n' } },
+    ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, source, edited }, { workspace, check }) => {
         uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
         const graph = await workspace.graph(python);
         const [before, passed] = [await workspace.hashed({ graph, project, target }), await check({ graph, project, target })];

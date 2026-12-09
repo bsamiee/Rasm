@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
-import { runVitest } from '@rasm/nx-vitest/executors/test';
-import { it } from '@rasm/testing/nx';
+import { run } from '@rasm/nx-vitest/executors/run/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
 import { installVitest } from '#/installed';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +30,7 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(runVitest, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(run, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
     it('runs only the named project benchmark files without executing regular tests or sibling benchmarks', async ({ workspace }) => {
@@ -44,7 +46,7 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        const result = await workspace.execute(runVitest, { graph, project: 'a', target: 'bench' });
+        const result = await workspace.execute(run, { graph, project: 'a', target: 'bench' });
 
         expect(result).toMatchObject({ success: true });
         expect([existsSync(join(workspace.root, 'a-bench-ran')), existsSync(join(workspace.root, 'a-test-ran')), existsSync(join(workspace.root, 'b-bench-ran'))]).toStrictEqual([true, false, false]);
@@ -60,7 +62,7 @@ describe('benchmark runs', () => {
             })
             .graph({});
 
-        await expect(workspace.execute(runVitest, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(run, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
     it('fails when a benchmark throws an error', async ({ workspace }) => {
@@ -73,7 +75,7 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(runVitest, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: false });
+        await expect(workspace.execute(run, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: false });
     });
 
     it('runs a standalone benchmark located under a custom test.dir cleanly', async ({ workspace }) => {
@@ -86,6 +88,6 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(runVitest, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(run, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 });

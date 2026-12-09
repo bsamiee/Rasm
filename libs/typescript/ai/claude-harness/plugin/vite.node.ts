@@ -38,7 +38,7 @@ const modules = (root: string) => {
                 method: 'import',
                 pathOrDescriptor: file,
                 cause,
-                ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'ENOENT') ? { code: 'ENOENT' as const } : {}),
+                ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') ? { code: 'ENOENT' as const } : {}),
             }),
     }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(HooksImport)),

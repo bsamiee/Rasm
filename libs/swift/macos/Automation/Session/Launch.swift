@@ -25,20 +25,15 @@ package enum LaunchEvent: Encodable, Sendable {
     package func encode(to encoder: any Encoder) throws {
         switch self {
             case .launched(let instance, let identifier, let created, let replacedOnDisk):
-                var fields = try encoder.encodeTag("launched", keyedBy: CodingKeys.self)
-                try fields.encode(instance, forKey: .instance)
-                try fields.encode(identifier, forKey: .identifier)
-                try fields.encode(created, forKey: .created)
-                try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
-            case .state(let state):
-                var fields = try encoder.encodeTag("state", keyedBy: CodingKeys.self)
-                try fields.encode(state, forKey: .state)
-            case .opened(let reply):
-                var fields = try encoder.encodeTag("opened", keyedBy: CodingKeys.self)
-                try fields.encode(reply, forKey: .reply)
-            case .failed(let failure):
-                var fields = try encoder.encodeTag("failed", keyedBy: CodingKeys.self)
-                try fields.encode(failure, forKey: .failure)
+                try encoder.encodeTagged("launched", keyedBy: CodingKeys.self) { fields in
+                    try fields.encode(instance, forKey: .instance)
+                    try fields.encode(identifier, forKey: .identifier)
+                    try fields.encode(created, forKey: .created)
+                    try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
+                }
+            case .state(let state): try encoder.encodeTagged("state", key: CodingKeys.state, value: state)
+            case .opened(let reply): try encoder.encodeTagged("opened", key: CodingKeys.reply, value: reply)
+            case .failed(let failure): try encoder.encodeTagged("failed", key: CodingKeys.failure, value: failure)
         }
     }
 }

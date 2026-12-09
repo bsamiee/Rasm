@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
-import { generate } from '@rasm/nx/generators/executor-schemas';
-import { it } from '@rasm/testing/nx';
+import { generate } from '@rasm/nx/generators/executor-schemas/generator';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { combineOptionsForExecutor } from 'nx/src/utils/params';
 import { describe, expect, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), formatFi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it.extend('tree', ({ workspace }) => {
+const test = Workspace.it.extend('tree', ({ workspace }) => {
     workspace.write({
         'package.json': '{ "name": "repo", "private": true, "workspaces": ["packages/*"] }',
         'nx.json': '{}',

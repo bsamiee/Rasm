@@ -1,6 +1,7 @@
 {
     "name": "@rasm/test-nx-chrome",
     "private": true,
+    "description": "@rasm/nx-chrome suites over Chrome extension manifests, delivery, Web Store publishing, and version actions",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

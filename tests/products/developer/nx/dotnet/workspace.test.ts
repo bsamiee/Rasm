@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { posix, relative } from 'node:path';
 import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
-import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
-import { Workspace } from '@rasm/testing/workspace';
+import { build } from '@rasm/nx-dotnet/executors/build/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
@@ -52,7 +52,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
             projectType: graph.nodes[name]?.data.projectType,
             pack: 'pack' in targets,
             test: 'test' in targets,
-            verb: Option.map(Schema.decodeUnknownOption(buildDotnet.options)(targets['build']?.options), ({ command: [verb] }) => verb).pipe(Option.getOrUndefined),
+            verb: Option.map(Schema.decodeUnknownOption(build.options)(targets['build']?.options), ({ command: [verb] }) => verb).pipe(Option.getOrUndefined),
             windows: Array.isArray(platforms) && platforms.includes('win32'),
             tags: graph.nodes[name]?.data.tags ?? [],
             references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),

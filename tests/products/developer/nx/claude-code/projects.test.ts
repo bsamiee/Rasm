@@ -1,9 +1,12 @@
 import plugin from '@rasm/nx-claude-code';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -2,9 +2,9 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
-import { listen } from '@rasm/testing/server';
-import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Schema, Struct } from 'effect';
+import { listen } from '@rasm/testing/node/server';
+import { Workspace } from '@rasm/testing/nx/workspace';
+import { Effect, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -67,20 +67,26 @@ const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(SwiftVersionActions, () => {
+    const initialized = Record.mapEntries(MANIFESTS, ({ text }, manifest) => {
+        const propTree = createTreeWithEmptyWorkspace();
+        propTree.write(`packages/my-lib/${manifest}`, text);
+        return [manifest, { propTree, actionsPromise: createVersionActions(propTree, { manifest }) }];
+    });
+
     it.effect.prop(
-        'writes any major.minor.patch version into each manifest, keeping the rest of its text, and reads that version back',
+        'writes any major.minor.patch version into each manifest, keeping rest of its text, and reads that version back',
         { manifest: Schema.Literals(Struct.keys(MANIFESTS)), parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
         Effect.fnUntraced(function* ({ manifest, parts }) {
             const [version, { stated, text }] = [parts.join('.'), MANIFESTS[manifest]];
-            const tree = createTreeWithEmptyWorkspace();
-            tree.write(`packages/my-lib/${manifest}`, text);
-            const actions = yield* Effect.promise(() => createVersionActions(tree, { manifest }));
+            const { propTree, actionsPromise } = initialized[manifest];
+            propTree.write(`packages/my-lib/${manifest}`, text);
+            const actions = yield* Effect.promise(() => actionsPromise);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
 
-            assert.deepStrictEqual([tree.read(`packages/my-lib/${manifest}`, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [text.replace(stated, stated.replace('1.0.0', version)), { currentVersion: version, manifestPath: `packages/my-lib/${manifest}` }]);
+            assert.deepStrictEqual([propTree.read(`packages/my-lib/${manifest}`, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [text.replace(stated, stated.replace('1.0.0', version)), { currentVersion: version, manifestPath: `packages/my-lib/${manifest}` }]);
         }),
-        { arbitrary: { runs: 40 } },
+        { arbitrary: { runs: 40, seed: 42_010 } },
     );
 
     it.each([

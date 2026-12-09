@@ -42,7 +42,7 @@ Startup:
 One tool call:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
-3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
+3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
 4. `libs/swift/macos/AutomationServer/AutomationRequest.swift` maps the request to the `Automation` module
 5. `Automation` reads or drives the application and replies
 6. Tool returns the reply as a typed structured result, with captures as image blocks
@@ -66,54 +66,61 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
 |  [10]   | `Applications`             | Installations, running instances, launches, pasteboard, and update checks                   |
 |  [11]   | `CodeSigning`              | Static and running code signature inspection and requirement checks                         |
-|  [12]   | `Keychain`                 | Keychain item queries and storage                                                           |
-|  [13]   | `Launchd`                  | Launchd property lists and `SMAppService` registration of bundled agents and daemons        |
-|  [14]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [15]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
+|  [12]   | `DocumentRecognition`      | Vision document recognition (`RecognizedDocument`) encoded via `FiniteFloatEncoder`         |
+|  [13]   | `Keychain`                 | Keychain item queries and storage                                                           |
+|  [14]   | `Launchd`                  | Launchd property lists and `SMAppService` registration of bundled agents and daemons        |
+|  [15]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
+|  [16]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
-Key files:
+Key files and shared Swift modules (`libs/swift/data/Encoding`, `libs/swift/network/RPC`, `Package.swift`):
+- `Automation/AutomationError.swift` defines `AutomationError` (`ModuleError`, `@CasePathable Reason`), encoded with `SearchError`
+- `Encoding` holds `ModuleError`, `SearchError`, `EncodedResult` (`$error` envelope), `EncodedError` (`cause` depth `< 2`), and `FiniteFloatEncoder`
+- `Encoding` `TagCoding` supplies `_tag` helpers and direct `CodingKeys`; `JSONLines.chunks` streams newline-delimited JSON
+- `RPCServer.serve` reads `DispatchIO` `standardInputChunks()` via `JSONLines.chunks` and emits `Response.{value,stream,chunks}` (`ChunkValues`)
 - `Automation/Session/ApplicationSession.swift` watches one instance's windows, dialogs, controls, status, and exit; `SessionQuit.swift` quits
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps on an instance
-- `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into the wire tree
+- `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into interface tree records
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
 - `Automation/WindowServer/WindowConnection.swift` reports window creation, closing, moves, order, and hangs for every application on screen
+- `Package.swift` defines `AutomationTests` (`tests/libs/swift/macos/Automation`, including `ProtocolTests.swift`), `EncodingTests`, and `RPCTests`
 
 ## [04]-[TYPESCRIPT_LIBRARIES]
 
 TypeScript holds the protocol and the tools:
 
-| [INDEX] | [PACKAGE]                | [FOLDER]                              | [HOLDS]                                                   |
-| :-----: | :----------------------- | :------------------------------------ | :-------------------------------------------------------- |
-|  [01]   | `@rasm/macos-automation` | `libs/typescript/macos/automation`    | Swift client, wire shapes, catalog, map, and descriptions |
-|  [02]   | `@rasm/darwin`           | `libs/typescript/macos/darwin`        | Core Foundation, launchd, log, host, keychain, processes  |
-|  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state |
-|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Six application tools (listed below)                      |
+| [INDEX] | [PACKAGE]                | [FOLDER]                              | [HOLDS]                                                        |
+| :-----: | :----------------------- | :------------------------------------ | :------------------------------------------------------------- |
+|  [01]   | `@rasm/macos-automation` | `libs/typescript/macos/automation`    | Swift client, protocol schemas, catalog, map, and descriptions |
+|  [02]   | `@rasm/darwin`           | `libs/typescript/macos/darwin`        | Core Foundation, launchd, log, host, keychain, processes       |
+|  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state      |
+|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Six application tools (listed below)                           |
 
 Key files in `libs/typescript/macos/automation`:
-- `client.ts` lists every request the Swift server answers and keeps the pushed state
-- `action.ts`, `capture.ts`, `errors.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift wire shapes
-- `application/catalog.ts` lists the installed applications a server offers and resolves a name to one
-- `interface/description.ts` defines the plug-in interface description contract, builds and merges toolbar sources, and composes the tree
-- `interface/map.ts` remembers each application's containers other than web areas and toolbars between runs
+- `client.node.ts` (`AutomationClient`) lists every request the Swift server answers and keeps pushed state
+- `errors.ts` (`AutomationError.Stated`, `Foreign`, `Thrown`, `Result`) decodes Swift `$error` envelopes, `SearchError`, and causes
+- `action.ts`, `capture.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift protocol schemas
+- `application/catalog.node.ts` (`ApplicationCatalog`) lists installed applications a server offers and resolves a name to one
+- `interface/description.ts` defines plug-in interface description schemas and RPC groups, merges toolbar sources, and composes the tree
+- `interface/map.node.ts` (`InterfaceMap`) remembers each application's containers other than web areas and toolbars between runs
 
 Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
-- `server/store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
-- `server/handles.ts` (`HandlesApi`) declares the HTTP API risman calls
-- `server/tool-call.ts` (`ToolCall`) registers toolkits with strict validation, typed structured results, parameter issue paths, progress reporting, and extra content blocks
-- `server/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
-- `server/resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
+- `handle-store.node.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
+- `protocol/handles-api.ts` (`HandlesApi`) declares the HTTP API risman calls
+- `protocol/tool-call.ts` (`ToolCall`) registers toolkits with validation, structured results, parameter paths, progress, and content blocks
+- `protocol/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
+- `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
 - `client/upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
-- `server/cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
-- `client/config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
+- `cli.node.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
+- `client/server-config.node.ts` (`ServerConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
 Key files in `libs/typescript/ai/automation-tools`:
-- `definitions.ts` defines each tool, and `handlers/` holds one handler file per tool, named for it
-- `handle/target.ts` holds each handle's target and attached applications, and one watch per attached running instance
-- `handle/notices.ts` turns application events into notices for each handle
-- `handle/interface-index.ts` holds each handle's last interface read, resolves reference numbers and label paths, and searches the interface map
-- `toolkit.ts` bundles the tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
+- `tools.ts` (`Tools`) defines each tool, and `handlers/` holds one handler file per tool, named for it
+- `target.ts` (`Target`) holds each handle's target and attached applications, and `Watches` holds one watch per attached running instance
+- `handle/notices.ts` (`Notices`) turns application events into notices for each handle
+- `handle/interface-index.ts` (`InterfaceIndex`) holds each handle's last interface read, resolves references and label paths, and searches the map
+- `toolkit.ts` (`AutomationTools`) bundles tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
 
 ## [05]-[PRODUCTS]
 
@@ -125,8 +132,8 @@ Products hold what one product knows:
 |  [02]   | `products/macos/rasad/server/main.ts`       | Server name, instructions, and the six tools with no extras |
 |  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries   |
 |  [04]   | `.../atelier/server/main.ts`                | Six tools with Adobe hooks and plugin links                 |
-|  [05]   | `.../atelier/server/scripts.ts`             | Script runtimes per Adobe application                       |
-|  [06]   | `.../atelier/server/native.ts`              | Adobe applications' own MCP servers                         |
+|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                       |
+|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                         |
 |  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against               |
 |  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                           |
 |  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app   |
@@ -159,7 +166,7 @@ Target and attachment decide what an agent hears:
 - `act` and `inspect` use active observation on any instance they reach
 - Other attached instances use passive observation mode: their session registers only window, sheet, and drawer creation, so it stays cheap while idle
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `Watches` in `handle/target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- `Watches` in `target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
 What each kind of application reports:
@@ -170,13 +177,13 @@ What each kind of application reports:
 |  [02]   | Attached, not target | Windows and dialogs with text and buttons, consent prompts, hangs and their reports, exits |
 |  [03]   | Not attached         | Nothing                                                                                    |
 
-Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches the target alone. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
+Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches only the target. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
 
 ## [08]-[EVENTS]
 
 Events travel four steps:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes the event, and `client.ts` publishes it as `changes`
+2. Swift pushes the event, and `client.node.ts` publishes it as `changes`
 3. `handle/notices.ts` decides for each handle whether the event becomes a notice, and whether it interrupts a running agent
 4. `server.ts` stores the notice on the handle, for the next result and for risman
 
@@ -194,7 +201,7 @@ risman is one hooks module, `plugins/claude/risman/hooks/register.ts`, running i
 risman adds delivery and nothing else:
 - Without risman, notices still lead the next result of the same handle
 - Server and library defects are fixed in the server or library, never covered in risman
-- Server and risman both import the handles API from `libs/typescript/ai/mcp/server/handles.ts`
+- Server and risman both import the handles API from `libs/typescript/ai/mcp/protocol/handles-api.ts`
 
 ## [10]-[CHANGES]
 
@@ -203,9 +210,9 @@ Each kind of change has one place:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
-- New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.ts`, and the tool, in one commit
+- New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
 - Delivery into Claude Code -> `plugins/claude/risman`
 
 Builds and installs:
-- `nx install Rasad` and `nx install Atelier` rebuild an app and re-register its server, Claude Code reconnects, and handles persist in `handles.sqlite`
+- `nx install Rasad` and `nx install Atelier` rebuild the app and re-register its server; Claude Code reconnects, keeping handles in `handles.sqlite`

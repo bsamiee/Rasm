@@ -10,15 +10,15 @@ Names follow these rules in every language:
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
 - Names another system declares keep that system's spelling: SDK types, generated bindings, and overrides of an SDK member
 
-| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                                             |
-| :-----: | :---------- | :----------------------------- | :------------------ | :-------------------------------------------------- |
-|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`                      |
-|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
-|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
-|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint` | `AlwaysUseLowerCamelCase`                           |
-|  [05]   | Python      | PEP 8                          | `ruff check`        | `N`                                                 |
-|  [06]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`                                 |
-|  [07]   | TypeScript  | TypeScript coding guidelines   | None                | None                                                |
+| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                                                            |
+| :-----: | :---------- | :----------------------------- | :------------------ | :----------------------------------------------------------------- |
+|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`                                     |
+|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming`                |
+|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming`                |
+|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint` | `AlwaysUseLowerCamelCase`                                          |
+|  [05]   | Python      | PEP 8                          | `ruff check`        | `N`                                                                |
+|  [06]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`                                                |
+|  [07]   | TypeScript  | TypeScript coding guidelines   | `oxlint`            | `unicorn/filename-case`, `rasm/error-naming`, `rasm/single-export` |
 
 ## [02]-[CSHARP]
 
@@ -81,8 +81,13 @@ Rust takes these forms:
 
 ## [08]-[TYPESCRIPT]
 
-TypeScript takes these forms:
-- `PascalCase`: types, interfaces, classes, enums, and enum members (`RenderQueue`)
-- `PascalCase`: a value sharing its name with a type, as TypeScript merges both under one name (`Schema` structs, services)
-- `camelCase`: functions, properties, and variables (`sampleCount`)
-- No `I` prefix on interfaces and no `_` prefix on private members
+TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `rasm/error-naming`, `rasm/single-export`) and `rasm/no-forbidden-layout`:
+- `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names (`src/`, `internal/`, `index.ts` banned)
+- `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
+- `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)
+- `UPPER_SNAKE_CASE`: module-scope literal constants (`MAX_SAMPLES`)
+- `#camelCase`: ES private class fields and methods (`#formatValue`), omitting `I` prefixes on interfaces and `_` prefixes on private members
+- Functions use imperative verbs (`read*`, `parse*`, `find*`, `encode*`, `check*`, `with*`); predicates and boolean getters use `is*`/`has*`
+- O(1) derived reads use getters, O(n) queries use methods, child names omit parent folder or package words, and aliases (`as`, `x: x`) stay banned
+- Modules and exports omit coined words (`wire`, `admit`, `stance`, `bridge`, `serde`, `paper`, `contract`, `raw`)
+- Names and descriptions omit `utils`, `helpers`, `common`, `misc`, `types`, and `settle`

@@ -1,18 +1,17 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execPath } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import plugin from '@rasm/nx-workspace';
-import { upgradeWorkspace } from '@rasm/nx-workspace/executors/upgrade';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
-import { Formatter, Option, Record, Schema } from 'effect';
+import { upgrade } from '@rasm/nx-workspace/executors/upgrade/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
+import { Formatter, Record } from 'effect';
+import { readNxJson } from 'nx/src/config/nx-json';
+import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
+import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const repository = {
     'package.json': '{ "name": "repo", "private": true }',
@@ -27,16 +26,12 @@ const plugged = {
     '.config/mise.toml': '[tools]\n',
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) }));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace root', () => {
     it.for([
         { case: '.github/workflows', files: { '.github/workflows/ci.yml': 'on: push\n' }, upgrades: ['upgrade', 'upgrade--jactionlint'] },
-        { case: 'a nested action.yml', files: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, upgrades: ['upgrade', 'upgrade--jactionlint'] },
+        { case: 'nested action.yml', files: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, upgrades: ['upgrade', 'upgrade--jactionlint'] },
         { case: '.config/mise.toml', files: { '.config/mise.toml': '[tools]\n' }, upgrades: ['upgrade', 'upgrade--mise'] },
         { case: 'none of them', files: {}, upgrades: [] },
     ])('gives the root package.json project holding $case the upgrade targets $upgrades and always infers root clean with zero tags', async ({ files, upgrades }, { workspace }) => {
@@ -83,9 +78,9 @@ describe('workspace root', () => {
 
 describe('override rows', () => {
     it.for([
-        { case: 'the nx field of a package.json', file: 'lib/package.json', stated: { name: 'lib', nx: { targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } } },
-        { case: 'a project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
-    ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
+        { case: 'nx field of package.json', file: 'lib/package.json', stated: { name: 'lib', nx: { targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } } },
+        { case: 'project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
+    ])('hash into verb target of project where $case states them', async ({ file, stated }, { workspace }) => {
         const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
         const graph = await workspace.write({ ...held, [file]: Formatter.formatJson(stated) }).graph(plugin);
         const before = await workspace.hashed({ graph, project: 'lib', target: 'check' });
@@ -125,36 +120,50 @@ describe('task hashes', () => {
 
 describe('upgrade executor', () => {
     it.for([
-        { mode: 'apply', options: {}, locks: ['mise.ci-llvm', 'mise.ci', 'mise.ci-clangsharp'], commands: ['upgrade', 'lock --bump', '--env ci lock --bump', '--env ci-clangsharp lock --bump', '--env ci-llvm lock --bump'] },
-        { mode: 'dryRun', options: { dryRun: true }, locks: ['mise.ci'], commands: ['upgrade --dry-run', 'lock --bump --dry-run', '--env ci lock --bump --dry-run'] },
-    ])('wires upgrade--mise to @rasm/nx-workspace:upgrade, which bumps each locked mise environment independently in parent-before-child order under $mode', async ({ options, locks, commands }, { workspace }) => {
+        {
+            mode: 'apply',
+            options: {},
+            locks: ['mise.ci-llvm', 'mise.ci', 'mise.ci-clangsharp'],
+            commands: ['upgrade', 'lock --bump', '--env ci lock --bump', '--env ci-clangsharp lock --bump', '--env ci-llvm lock --bump'],
+            hkAfter: 'amends "package://github.com/jdx/hk/releases/download/v1.14.0/hk@1.14.0#/Config.pkl"\n',
+        },
+        {
+            mode: 'dryRun',
+            options: { dryRun: true },
+            locks: ['mise.ci'],
+            commands: ['upgrade --dry-run', 'lock --bump --dry-run', '--env ci lock --bump --dry-run'],
+            hkAfter: 'amends "package://github.com/jdx/hk/releases/download/v1.0.0/hk@1.0.0#/Config.pkl"\n',
+        },
+    ])('wires upgrade--mise to @rasm/nx-workspace:upgrade, which bumps each locked mise environment independently in parent-before-child order and syncs .config/hk.pkl under $mode', async ({ options, locks, commands, hkAfter }, { workspace }) => {
         const log = join(workspace.root, 'mise.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), { mise: `printf '%s\\n' "$*" >> '${log}'` });
+        Workspace.prependPath(join(workspace.root, '.bin'), {
+            mise: `if [ "$1" = current ] && [ "$2" = hk ]; then printf '1.14.0\\n'; else printf '%s\\n' "$*" >> '${log}'; fi`,
+        });
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true }',
                 '.config/mise.toml': '[tools]\nhk = "latest"\n',
                 '.config/mise.lock': '',
+                '.config/hk.pkl': 'amends "package://github.com/jdx/hk/releases/download/v1.0.0/hk@1.0.0#/Config.pkl"\n',
                 ...Record.fromEntries(locks.map((lock) => [`.config/${lock}.lock`, ''] as const)),
             })
             .graph(plugin);
 
         expect(graph.nodes['repo']?.data.targets?.['upgrade--mise']?.executor).toBe('@rasm/nx-workspace:upgrade');
-        await expect(workspace.execute(upgradeWorkspace, { graph, project: 'repo', target: 'upgrade--mise' }, options)).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(upgrade, { graph, project: 'repo', target: 'upgrade--mise' }, options)).resolves.toStrictEqual({ success: true });
 
-        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(commands);
+        expect([readFileSync(log, 'utf-8').trim().split('\n'), readFileSync(join(workspace.root, '.config/hk.pkl'), 'utf-8')]).toStrictEqual([commands, hkAfter]);
     });
 });
 
 describe('affected selection', () => {
     it.for([
-        { case: 'a deleted workflow', file: '.github/workflows/old.yml', affected: { 'repo:upgrade': [{ kind: 'input-file' }] } },
-        { case: 'an edited mise file', file: '.config/mise.toml', affected: {} },
-    ])('selects only the tasks reading $case, with no project configuration change', ({ file, affected }, { workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-workspace/package.json')).write(plugged);
+        { case: 'deleted workflow', file: '.github/workflows/old.yml', affected: new Set(['repo:upgrade']) },
+        { case: 'edited mise file', file: '.config/mise.toml', affected: new Set<string>() },
+    ])('selects only tasks reading $case, with no project configuration change', async ({ file, affected }, { workspace }) => {
+        const projectGraph = await workspace.write(plugged).graph(plugin);
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph, nxJson: readNxJson(workspace.root), targets: ['build', 'clean', 'upgrade'], touchedFiles: calculateFileChanges([file]) });
 
-        const printed = execFileSync(...workspace.spawned(execPath, [NX, 'affected', '-t', 'build,clean,upgrade', `--files=${file}`, '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
-
-        expect(Schema.decodeOption(Explained)(printed)).toStrictEqual(Option.some({ affected }));
+        expect(affectedTaskIds).toStrictEqual(affected);
     });
 });

@@ -23,18 +23,10 @@ struct RecognizedDocument: Encodable, Sendable {
 
         func encode(to encoder: any Encoder) throws {
             switch self {
-                case .title(let lines):
-                    var fields = try encoder.encodeTag("title", keyedBy: CodingKeys.self)
-                    try fields.encode(lines, forKey: .lines)
-                case .paragraph(let lines):
-                    var fields = try encoder.encodeTag("paragraph", keyedBy: CodingKeys.self)
-                    try fields.encode(lines, forKey: .lines)
-                case .list(let items):
-                    var fields = try encoder.encodeTag("list", keyedBy: CodingKeys.self)
-                    try fields.encode(items, forKey: .items)
-                case .table(let cells):
-                    var fields = try encoder.encodeTag("table", keyedBy: CodingKeys.self)
-                    try fields.encode(cells, forKey: .cells)
+                case .title(let lines): try encoder.encodeTagged("title", key: CodingKeys.lines, value: lines)
+                case .paragraph(let lines): try encoder.encodeTagged("paragraph", key: CodingKeys.lines, value: lines)
+                case .list(let items): try encoder.encodeTagged("list", key: CodingKeys.items, value: items)
+                case .table(let cells): try encoder.encodeTagged("table", key: CodingKeys.cells, value: cells)
             }
         }
     }

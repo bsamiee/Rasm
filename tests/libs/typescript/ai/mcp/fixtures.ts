@@ -2,8 +2,8 @@ import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { Server } from '@rasm/mcp/server';
-import { Resource } from '@rasm/mcp/server/resource';
-import { ToolCall } from '@rasm/mcp/server/tool-call';
+import { Resource } from '@rasm/mcp/resource';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Array, Cause, Context, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -117,12 +117,12 @@ const app = ({ calls, watched, versions }: Probe['Service']) => {
         Layer.merge(
             Layer.effectDiscard(
                 Effect.gen(function* () {
-                    yield* Resource.register({ name: 'static-text', description: 'A static text resource for testing', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed('This is the content of the static text resource.') });
-                    yield* Resource.register({ name: 'static-binary', description: 'A static binary resource for testing', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
-                    yield* Resource.register({ name: 'watched-resource', description: 'A resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
+                    yield* Resource.register({ name: 'static-text', description: 'Static text resource for suite', mimeType: 'text/plain', schema: Schema.String, changes: Stream.empty, content: Effect.succeed('This is the content of the static text resource.') });
+                    yield* Resource.register({ name: 'static-binary', description: 'Static binary resource for suite', mimeType: 'image/png', schema: Schema.Uint8Array, changes: Stream.empty, content: Effect.succeed(Uint8Array.fromBase64(PNG)) });
+                    yield* Resource.register({ name: 'watched-resource', description: 'Resource whose value changes', mimeType: 'text/plain', schema: Schema.String, changes: SubscriptionRef.changes(watched), content: SubscriptionRef.get(watched) });
                     yield* Resource.register`template/${McpSchema.param('id', Schema.String)}/data`({
                         name: 'template',
-                        description: 'A resource template with one variable',
+                        description: 'Resource template with one variable',
                         schema: Templated,
                         changes: SubscriptionRef.changes(versions),
                         completion: { id: () => Effect.succeed([...IDS]) },

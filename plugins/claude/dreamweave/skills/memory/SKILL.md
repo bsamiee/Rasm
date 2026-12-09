@@ -1,146 +1,199 @@
 ---
 name: memory
-description: "Use when saving, changing, or auditing a Claude Code auto-memory file, its MEMORY.md line, or the memory set, covering admission, kinds, general and specific memories, links, names, descriptions that double as index lines, and evidence marks"
+description: "Use when saving, editing, or consolidating Claude Code auto-memory files, covering acceptance criteria, kinds, layers, links, names, descriptions, and index checks"
 ---
 
 # [DREAMWEAVE_MEMORY]
 
-This skill is loaded. Your next call Reads the reference for the work, before any read, search, or write in the memory folder, and its steps replace your own plan; Read it again after a compaction: a memory that does not exist yet -> `references/create.md`, a change inside one existing memory -> `references/edit.md`, the set or any merge, split, rename, or delete -> `references/evaluate.md`. `MEMORY.md` is generated from each file's `description` after every memory write, so no step writes it, even when it looks stale, and a folder holding none gets it from `scripts/index.py <memory-dir>` before any other step.
+Memory writes run silently without asking the owner, and `scripts/index.py <memory-dir>` regenerates `MEMORY.md` from file descriptions without manual edits to `MEMORY.md`. Route work by scope before reading or editing files:
+- Creating 1 memory, creating N linked memories, or editing 1 memory -> follow `[01]` through `[07]` directly in this file
+- Auditing, merging, splitting, renaming, deleting, or consolidating the set -> Read `references/consolidate.md` first and again after compaction
 
 [REFERENCES]:
-- [01]-[CREATE](references/create.md): Saving a new memory file
-- [02]-[EDIT](references/edit.md): Improving one existing memory file
-- [03]-[EVALUATE](references/evaluate.md): Auditing the memory set, and merging, splitting, renaming, or deleting files
+- [01]-[CONSOLIDATE](references/consolidate.md): Auditing the memory set, merging, splitting, renaming, deleting, and flagging graduation candidates
 
 [SCRIPTS]:
-- [01]-[INDEX](scripts/index.py): Regenerates `MEMORY.md`, validates memory files, and commits the folder when a memory file changes, run by the plugin
+- [01]-[INDEX](scripts/index.py): Validates memory files, regenerates `MEMORY.md`, commits changes, and reverts dream passes
 
 ## [01]-[RECALL]
 
-Claude Code recalls memory in an index mode or a selector mode, and every file serves both:
-- Mode: `jq '.cachedGrowthBookFeatures.tengu_moth_copse' ~/.claude.json` true, or `CLAUDE_MEMORY_STORES` set by a remote memory store, means selector mode, otherwise index mode
-- Index mode: session start loads `MEMORY.md` up to 200 lines or 25KB after stripping frontmatter, its lines usually the only memory text a session acts on
-- Opening: a session Reads a file whole only when its index line sends it there, so that line holds what a session acts on and what opening adds
-- Selector mode: `MEMORY.md` never loads, and per prompt a Sonnet call picks up to 5 files it is certain help from `- [<type>] <file> (<mtime>): <description>`
-- Description: the one text both modes read, as the selector's manifest line and as the generated index line
-- Body: selector mode injects a picked file cut at 4096 bytes, so the lead and the facts most requests need come first in every file
-- Links: neither mode resolves `[[<stem>]]`, and a session Reads a linked file only when the link clause names what that file answers
-- Caching: a session keeps its starting index until compaction, `/clear`, or the plugin's refresh, and subagents start with their parent's, against the docs
-- Outside writers: harness save steps, dream, and extraction write memory without this skill, and the plugin restores the index after each
+Claude Code recalls auto-memory in index mode or selector mode, and every memory file serves both modes:
+- Mode selection: `jq '.cachedGrowthBookFeatures.tengu_moth_copse' ~/.claude.json` true or `CLAUDE_MEMORY_STORES` set selects selector mode
+- Index mode: session start loads `MEMORY.md` up to 200 lines or 25,000 UTF-16 code units after stripping frontmatter
+- Index reads: sessions open a topic file only when its `MEMORY.md` line directs them there, making index lines the primary recall filter
+- Selector mode: `MEMORY.md` stays unloaded, and per prompt a selector model picks up to 5 files from `- [<type>] <file> (<mtime>): <description>`
+- Shared description: `description` is the single field read by both modes, serving as selector manifest text and generated `MEMORY.md` line
+- Body cap: selector mode cuts each injected body at 4,096 bytes, placing leads, bounds, and primary answers at the top of every file
+- Links: neither mode resolves `[[<stem>]]` automatically; sessions open a target only when the inline link clause names what that file answers
+- Caching: sessions retain their starting index until compaction, `/clear`, or plugin hook refresh, and subagents inherit their parent's index
+- External writers: harness save steps and external edits bypass this skill, and the plugin hook regenerates `MEMORY.md` after each write
 
-## [02]-[ADMISSION]
+## [02]-[ACCEPTANCE]
 
-Each candidate line passes every test in order, and the first failure sends it to the home in its row:
+Candidate facts pass 6 ordered gates, and the first failure decides disposition:
 
-| [INDEX] | [TEST]    | [QUESTION]                                                      | [ON_FAIL]                                   |
-| :-----: | :-------- | :-------------------------------------------------------------- | :------------------------------------------ |
-|  [01]   | Derivable | One read of a tool, doc, skill, or file tracked in a named repo | Delete, keeping incidents of it broken      |
-|  [02]   | Durable   | Matters a week from now, in a session on another task           | Task list, plan, commit body                |
-|  [03]   | Acting    | Names the future action it changes, in one clause               | Delete                                      |
-|  [04]   | Evidenced | Comes from the owner, a run, or a source read                   | Verify first, or delete                     |
-|  [05]   | Home      | Belongs to no existing general or specific memory               | Memory `[04]` places it in, edited in place |
+| [INDEX] | [GATE]        | [CRITERION]                                                                   | [ON_FAIL]                       |
+| :-----: | :------------ | :---------------------------------------------------------------------------- | :------------------------------ |
+|  [01]   | Target-Repo   | Pertains to this workspace or repository                                      | Delete foreign-repo fact        |
+|  [02]   | Non-Derivable | Unavailable from 1 read of tracked files, loaded instructions, or lint config | Delete, keep traps defying docs |
+|  [03]   | Durable       | Useful across unrelated future tasks                                          | Task list, plan, or commit body |
+|  [04]   | Actionable    | States future action changed in 1 clause                                      | Delete                          |
+|  [05]   | Evidenced     | Grounded in standing-scope owner rule or verified run or source trap          | Verify first, or delete         |
+|  [06]   | Home          | Belongs to no existing general or specific memory                             | Edit existing memory in place   |
 
-Named repositories are this one and those `CLAUDE.md` names, and untracked or git-excluded folders count as no source. Lines whose clauses take different verdicts split into one line per clause before the tests run. Status, progress, completed work, open-probe lists, plans no owner decided, values one run printed, rules drawn from one such value, and conclusions no run confirmed fail `[02]` in any wording.
+Gate rules and silent conflict resolution:
+- Clause splitting: statements with clauses taking different verdicts split into 1 line per clause before checking `[01]` through `[06]`
+- Foreign repos: paths, configs, symbols, and incidents from another repository fail `[01]`
+- Cross-repo owner rules: ungraduated owner-process rules and `user` traits without foreign-repo paths pass `[01]`; consolidation flags graduation
+- Derivable sources: tracked files, loaded `CLAUDE.md` and `AGENTS.md`, loaded skills, and lint configs fail `[02]`
+- Derivable exceptions: gitignored dependencies (`node_modules`, build caches) and runtime traps contradicting tracked docs pass `[02]`
+- Ephemeral rejection: status, progress, completed work, unapproved plans, single-run outputs, and rules drawn from 1 output fail `[03]`
+- Standing scope: task approval (`"LGTM"`, `"do X here"`) stays on that task and never ratifies a standing rule
+- Unverified claims: agent-invented architecture and unverified inference fail `[05]`
+- Expiry bounds: rules and decisions require `Allowed:` or `Holds until:` naming an observable code, tool, version, or date condition
+- Vacuous bounds: generic owner-change expiry wording fails `[05]`; `standing` applies only to explicit standing-scope owner rules
+- Newer evidence: newer verified evidence replaces stale values in place without keeping obsolete text
+- Instruction precedence: loaded instruction files (`CLAUDE.md`, `AGENTS.md`, active skills) win contradictions until evidence updates them
+- Unresolved conflicts: mark both memories inline with `Conflict:` naming rival stem and evidence for consolidation without prompting the owner
 
-## [03]-[KINDS]
+## [03]-[KINDS_AND_PROSE]
 
-Kind follows what the knowledge is, and its lead line is the text the description compresses:
+File kind follows what the knowledge is, and the lead line states what `description` compresses:
 
-| [INDEX] | [KIND]     | [TYPE]      | [LEAD_LINE]                       | [PARTS]                   |
-| :-----: | :--------- | :---------- | :-------------------------------- | :------------------------ |
-|  [01]   | Rule       | `feedback`  | `<condition>: <imperative>`       | Why, How to apply, `Not:` |
-|  [02]   | Profile    | `user`      | Trait in the scope the owner gave | Work it changes           |
-|  [03]   | Decision   | `project`   | `<choice>` and its date           | Why, `Holds until:`       |
-|  [04]   | Fact sheet | `reference` | Answer most requests need         | Groups in work order      |
-|  [05]   | Pointer    | `reference` | Location and what it holds        | When to open it           |
+| [INDEX] | [KIND]     | [TYPE]      | [LEAD_LINE]                 | [PARTS]                           |
+| :-----: | :--------- | :---------- | :-------------------------- | :-------------------------------- |
+|  [01]   | Rule       | `feedback`  | `<condition>: <imperative>` | Bounds, Why, How to apply, `Not:` |
+|  [02]   | Profile    | `user`      | Trait in scope owner gave   | Work it changes                   |
+|  [03]   | Decision   | `project`   | `<choice>` and its date     | Bounds, Why                       |
+|  [04]   | Fact sheet | `reference` | Answer most requests need   | Groups in work order              |
+|  [05]   | Pointer    | `reference` | Location and what it holds  | When to open it                   |
 
-Kinds draw from one set of parts, and content decides which appear:
-- Leads stand alone, each later line narrows or proves its lead, and a one-line rule with nothing to add is complete
-- Mixed files take the kind of their lead, and knowledge of another kind about another subject splits into its own file
-- Why names an incident, constraint, or mechanism the lead lacks, sits out when none is known, and a Why citing only the owner goes
-- `Not: <wrong> -> <right>` lines appear once a mistake recurs under the rule, at most 2, ending on the right form
-- `Holds until:` names the unlock, expiry, or owner go-ahead ending a decision, or reads `standing`
-- Bodies hold current understanding rewritten in place, facts name their subject over a pronoun, and a dead end reads `<form> fails because <cause>`
-- Type changes recall in selector mode alone: its prompt holds `[user]` and `[project]` files to requests about them, so a rule saved as `feedback` draws more
+Frontmatter and metadata rules:
+- Required fields: `name` equal to file stem, single-line `description` up to 150 characters, and `metadata.type`, closing by line 30
+- Valid types: `metadata.type` holds `user`, `feedback`, `project`, or `reference`
+- Normalization: write `metadata.type` in place of top-level `type` and omit retired `triggers:` keys
+- Preserved keys: retain harness keys (`metadata.node_type`, `metadata.modified`, `metadata.originSessionId`) and unknown keys on every edit
+- Selector effect: `user` and `project` files restrict selector recall to matching scopes, while `feedback` rules match broader task requests
 
-## [04]-[BOUNDARIES]
+Behavior-driving prose standards:
+- Standalone lead: opening line gives direct trigger-to-action (`<condition>: <imperative>`); a 1-line rule needing no detail is complete
+- Front-loaded bounds: place `Allowed:` or `Holds until:` right beneath the lead line, above examples and incidents, before 4,096-byte cuts
+- Concrete subjects: name subjects explicitly in place of pronouns and write dead ends as `<form> fails -> <cause>`
+- Recurrence examples: include at most 2 `Not: <wrong> -> <right>` lines only after a mistake recurs under the rule
+- Signal density: omit filler, session or memory meta-commentary, `"Owner runs X"` framing, and hedging
+- Why lines: name an incident, constraint, or mechanism and omit Why when none exists
+- In-place state: rewrite current understanding in place without appending history logs; mixed files take their lead's kind
 
-Knowledge sits in a general and a specific layer, and each fact lives once, in the memory every request needing it opens:
+[EVIDENCE]:
+- `(tried YYYY-MM-DD)`: verified command and build for host behavior, updated together on recheck
+- `(sourced: <path[:line] | URL@version>)`: read from a tracked file, doc, binary, or package at a stated version
+- `Inferred:`: writer's deduction with no mark, naming the disconfirming check that verifies or refutes it
+- Unmarked lines: owner statements carry no mark, and a mark opening a group covers unmarked lines beneath it
+
+## [04]-[STRUCTURE_AND_BATCHES]
+
+Knowledge splits into general and specific layers, keeping each fact in 1 file opened by requests needing it:
 
 [LAYERS]:
-- General memory: holds what stays true across the subjects of one field or concern (a mechanism, a probe form, a rule), a `<placeholder>` where values differ
-- Subsets: a fact some subjects share sits in the general memory under a condition naming their shared trait, never a list of the subjects
-- Specific memory: holds its subject's own facts word for word, the value each `<placeholder>` takes for it, and where it departs from its general memory
-- Generality: a fact is general when it stays true with its subject swapped for any sibling's, or when requests about 2 subjects need it
-- Warrant: a general memory exists once 2 or more specific memories need one set of facts, else the facts stay in the one specific memory
-- Order: shared facts enter their general memory first and specific memories build on it, so none holds what a sibling also needs
-- Content: a general memory holds facts and never a list of its specific memories, as the index shows each field's files under one heading
+- General memory: holds facts invariant across subjects of 1 field or concern (mechanism, probe form, rule), using `<placeholder>` for varying values
+- Subset conditions: facts shared by some subjects sit in the general memory under a shared-trait condition, never a subject list
+- Specific memory: holds 1 subject's exact values, `<placeholder>` substitutions, and departures from its general memory, silent on general facts
+- Per-subject storage: Anthropic's memory trial kept 57 of 57 facts on per-subject pages against 41 of 57 on shared summary tables
+- Warrant: 2 or more specific memories needing shared facts earn 1 general memory; 1 specific memory keeps those facts until a second arrives
+- No directory lists: general memories hold facts alone and omit lists of specific memories, as `MEMORY.md` groups stems under 1 field heading
 
-Anthropic's wiki trials found a shared table of per-subject values dropped 16 of 57 facts that one page per subject, quoting each value, kept (sourced: anthropic.com/research/components-of-agent-memory).
+[NAMES]: Stems equal `name` in lowercase kebab-case from the field's terms:
+
+| [INDEX] | [LAYER]          | [STEM]                        |
+| :-----: | :--------------- | :---------------------------- |
+|  [01]   | General          | `<field>-<concern>`           |
+|  [02]   | Specific         | `<field>-<subject>-<concern>` |
+|  [03]   | Whole subject    | `<field>-<subject>`           |
+|  [04]   | Rule or decision | `[<field>-]<phrase>`          |
+
+- Field and concern: `<field>` names 1 vendor, tool, or OS; `<concern>` stays identical across general and specifics; cross-field rules omit `<field>`
+- Subject: `<subject>` names 1 app, tool, or service and stays absent from general stems
+- Forbidden tokens: types, dates, statuses, numbers, method catch-alls (`tooling`, `notes`, `facts`), and stand-ins (`host`, `common`, `core`)
 
 [LINKS]:
-- Link clause: `[[<stem>]]` plus the words naming what that file answers, the one form every link takes
-- Direction: a line links a general, whole-subject, or rule memory it relies on, and a specific memory only as a sibling whose fact it relies on
-- Placement: the clause stands at the line needing the linked fact, in place of that fact, never as an opening routing line or a closing list
-- Following: a session weighs the clause's words to decide whether a Read pays, so a clause names the question its target answers, never its values
-- Silence: a specific memory restates nothing its general memory holds, neither summary, value, caution, nor example, and keeps its own facts alone
-- Resolution: `scripts/index.py` refuses a link naming no file, and a rename repoints every `[[<old>]]` in the same pass
+- Inline clause: write `[[<stem>]]` followed by words naming the question that file answers, placed at the line needing the linked fact
+- Forbidden forms: aliased links (`[[stem|alias]]`), fragment links (`[[stem#heading]]`), opening routing blocks, and closing `Related:` lists
+- Silence: specific memories omit summaries, values, cautions, and examples held by their general memory, linking inline instead
 
-[NAMES]: Stems equal `name` in kebab-case from the field's own words, so a specific memory's stem shows its general memory:
+[SIZE]:
+- Byte cap: keep files within 4,096 bytes; split oversized files or disjoint request groups at subject or concern boundaries into named files
+- Naming splits: split files take descriptive stems, never numbered suffixes
+- Consolidation moves: merge files where each request requires the other's body; fold a specific adding nothing, or a general serving 1 specific
 
-| [INDEX] | [MEMORY]       | [STEM]                                   |
-| :-----: | :------------- | :--------------------------------------- |
-|  [01]   | General        | `<field>-<concern>`                      |
-|  [02]   | Specific       | `<field>-<subject>-<concern>`            |
-|  [03]   | Whole subject  | `<field>-<subject>`                      |
-|  [04]   | Rule, decision | `[<field>-]<rule or choice as a phrase>` |
-
-Each part of a stem keeps one meaning across the set:
-- Field: the area's own word (a vendor, a tool, an OS), shared by every stem of that area, as the index heads each shared field's group with it
-- Concern: one term per concern, hyphenated where the field writes it so (`native-mcp`), the same in its general memory and every specific memory under it
-- Subject: one thing in the field (an app, a tool, a service), absent from a general memory's stem
-- Whole subject: a memory with no concern split and no general memory above it
-- Rule: a rule of one field opens with its field's word, one crossing fields takes none, and the phrase states the rule or its rules' shared condition
-- Never: type, date, status, sequence number, a method as concern (`tooling`, `notes`, `facts`), or a stand-in subject (`host`, `common`, `core`)
-
-[SIZE]: Files hold what their requests need together, neither a grab bag of subjects nor one file per fact:
-- Extract: a fact 2 files state moves into its general memory, created when the warrant holds, and each file keeps a link clause where it relied on it
-- Overlap: siblings stating one fact open together on each request about it, and extraction cures it where rewording only moved it (tried 2026-11-26)
-- Merge: files whose requests each need the other's body hold one subject
-- Split: facts serving disjoint requests part at a subject or concern into named files, never numbered, and a file past 4096 bytes splits or trims
-- Fold: a specific memory holding nothing its general memory lacks folds into it, and a general memory serving one specific memory folds back
+[BATCHES]: Multi-memory creation (`Create N`) runs in strict order:
+1. Partition candidate facts into shared general facts against per-subject specifics before writing any file
+2. Create or update the general memory before writing specifics that link it
+3. Write each specific memory silent on shared facts, linking inline via `[[<general-stem>]]` naming what that file answers
+4. Check sibling descriptions remain disjoint with 3 should-load prompts and 1 nearest-sibling excluded prompt per file
 
 ## [05]-[DESCRIPTIONS]
 
-Descriptions state which situations need the file in one line of at most 150 characters, the situation inside the first 90, as the harness's fallback index keeps about that much after the link:
-1. Requests: 3 should-load requests as the owner types them (direct, symptom, need unnamed), beside the nearest sibling's requests the line leaves out
-2. Situation: open with the act or question every should-load request shares, in request words (verb, tool, error text)
-3. Layer: a general memory's situation names its concern by the concern's identifiers, never its whole field, which every request there matches
-4. Silence: a specific memory's line omits identifiers its general memory owns, and names each concern group it holds for its subject alone
-5. Bound: state how the file differs from its nearest sibling, the term the sibling's requests lack (host, scope, identifier)
-6. Gist: close with what the file gives
-7. Rules: a `feedback` or `user` line reads `<situation>: <imperative>; <what the body answers>`, as sessions act on the imperative and open for an answer
-8. Answers: the last part names in request words the cases, proofs, exceptions, or forms the body holds past the rule, as should-load requests ask
-9. Strip: values, counts, history, keyword lists, owner framing (`Owner runs <X>`), and words any session matches (`work`, `status`, `notes`)
+Descriptions stay on 1 line of at most 150 characters with the situation inside the first 90 characters:
+1. Prompts: draft 3 should-load prompts in owner words (direct, symptom, unnamed need) beside 1 nearest-sibling prompt excluded by the line
+2. Situation: open with the verb, tool, or error text shared by all should-load prompts inside the first 90 characters
+3. Layer bound: generals name concern identifiers (never whole field); specifics name their subject and omit general identifiers
+4. Sibling bound: include the host, scope, or identifier absent from the nearest sibling's requests
+5. Rule form: format `feedback` and `user` lines as `<situation>: <imperative>; <concrete body answers>` for immediate action and body opens
+6. Concrete tail: close every kind with body answers in request words; ban opaque tails (`; signals`, `; the fix per case`, `; notes`) on all 5 kinds
+7. Strip noise: omit counts, history, keyword dumps, `"Owner runs <X>"` framing, and generic words (`work`, `status`, `notes`)
 
-Rule lines carrying the imperative alone drew most misses of a full replay, as each request needed a body answer the line never named (tried 2026-11-26).
+Contrast examples showing concrete answers replacing opaque tails and owner framing:
+- BEFORE: `Linting Python scripts: run ruff; signals and notes`
+- AFTER: `Linting Python scripts: run ruff; lazy import bans, Path checks, and keyword-only bool rules`
+- BEFORE: `Debugging native crashes: read ips reports; the fix per case`
+- AFTER: `Debugging native crashes: read ips reports; dSYM UUID checks, hardened binary signing, and core attach`
+- BEFORE: `Owner runs local Postgres containers and notes on test database resets`
+- AFTER: `Local Postgres test runs: container port, schema reset command, and seed fixture path`
 
-## [06]-[EVIDENCE]
+## [06]-[MODES]
 
-Facts from a run or a source end with one mark, and a mark opening a group covers each unmarked line under it, while the owner's facts carry none:
-- `(tried YYYY-MM-DD)` ran and seen, naming the command and the build for host behavior, a recheck on a newer build moving both, `tried by` with file birth time
-- `(sourced: <path[:line] | URL@version>)` read from a tracked file, doc, binary, or package at the version an evaluate pass rechecks
-- Host facts tried on an older build than the installed one, or on no named build, stay until an evaluate pass rechecks them by a static read
-- `Inferred:` opens the writer's own conclusion, holds no mark, and names what would settle it
-- Scope stays at its evidence: one request on one task stays that task's, never a standing preference
-- Cautions name the cause they guard against, so a reader tests whether it still holds
-- Newer evidence replaces a value in place, and `CLAUDE.md` or a loaded skill wins a contradiction until evidence corrects that file
-- Claims disagreeing with no later correction go to the owner through `sazandeh:ask` when found
+Select the workflow matching the scope of changes:
+
+[CREATE_1]:
+1. Filter candidate facts through `[02]` acceptance gates; stop when no fact passes
+2. Search `<memory-dir>` with `rg -il` for subject, tool, and error text, and list `<field>-*` stems; switch to `Edit 1` if an existing memory owns it
+3. Pick kind, `metadata.type`, and stem by `[03]` and `[04]`; write lead, bounds (`Allowed:` / `Holds until:`), body with marks, and inline links
+4. Draft `description` by `[05]` and test against 3 should-load prompts and 1 nearest-sibling excluded prompt
+5. Write the file silently, run `scripts/index.py <memory-dir>`, and fix every blocking finding
+
+[CREATE_N]:
+1. Filter all candidate facts through `[02]` and partition shared general facts from per-subject specifics by `[04]`
+2. Write or update the general memory first, then each specific memory silent on shared facts with inline `[[<general-stem>]]` link clauses
+3. Check disjoint descriptions across new and sibling files, run `scripts/index.py <memory-dir>`, and fix every blocking finding
+
+[EDIT_1]:
+1. Read target file, its `MEMORY.md` line, its general memory, nearest siblings, and linkers (`rg -l '\[\[<stem>\]\]' <memory-dir>`)
+2. Rewrite current understanding in place with Edit, preserving unknown frontmatter keys and harness `metadata.{node_type,modified,originSessionId}`
+3. Move cross-sibling facts to the general memory and fix broken, aliased, fragment, or context-free links in touched files
+4. Update `description` when lead, scope, or body answers changed, run `scripts/index.py <memory-dir>`, and fix every blocking finding
+5. Switch to `Consolidate` when the file passes 4,096 bytes, serves disjoint request groups, or repeats facts shared with siblings lacking a general
+
+[CONSOLIDATE]:
+- Read `references/consolidate.md` for auditing, merging, splitting, renaming, deleting, and flagging graduation candidates across the memory set
 
 ## [07]-[INDEX]
 
-`scripts/index.py` derives `MEMORY.md` whole from the files:
-- Lines: `- [<stem>](<stem>.md) — <description>` under a `## <field>` heading per first word 2 stems share, one not a rule, the rest first, sorted
-- Budget: the index loads 200 lines or 25KB, headings included, the set stays under 160 lines and 20,000 bytes, and merges free space before trims
-- Validation: a refused file keeps its last good line, or a bare `- [<stem>](<stem>.md)` line, and the plugin reports it back to the session
-- Runs: `scripts/index.py <memory-dir>`
+`scripts/index.py` validates topic files, regenerates `MEMORY.md`, commits changes, and reverts dream passes:
+
+| [INDEX] | [INVOCATION]                            | [EFFECT]                                                        |
+| :-----: | :-------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | `scripts/index.py <memory-dir>`         | Validates files, regenerates `MEMORY.md`, commits under OS lock |
+|  [02]   | `scripts/index.py --check <memory-dir>` | Read-only audit across all files with no lock, write, or commit |
+|  [03]   | `scripts/index.py --undo <memory-dir>`  | Reverts latest un-reverted dream commit after byte drift check  |
+|  [04]   | `--source <name>`                       | Sets `Source:` commit trailer (`manual`, `fork`, `dream`)       |
+
+Output, validation, and budget rules:
+- Quiet stdout: 0 bytes on stdout and stderr when errors and warnings are 0
+- Findings format: emits `error: <file>:<line>: <message>` or `warning: <file>:<line>: <message>` on stdout
+- Exit contract: blocking errors on changed files (or any file under `--check`) exit `1` and block commit; warnings alone exit `0`
+- Undo contract: `--undo` checks unmodified tree and byte-exact files, prints `reverted <oid>: restored <n>, removed <m>`, or exits `1` on stderr
+- Frontmatter checks: validates UTF-8, lines 1–30 YAML bounds, `name == stem`, single-line `description <= 150`, and non-conflicting `metadata.type`
+- Link and key checks: rejects broken, aliased, or fragment `[[<stem>]]` links and preserves unknown frontmatter and `metadata` keys
+- Fallback lines: refused files retain their prior `MEMORY.md` line or fall back to `- [<stem>](<stem>.md)`
+- Grouping: `## <field>` groups 2 or more stems sharing a hyphen prefix when at least 1 is `project` or `reference`, ungrouped first
+- Index budgets: warn at 160 lines or 20,000 UTF-16 code units, block at over 200 lines or 25,000 UTF-16 code units, warn per file above 4,096 bytes

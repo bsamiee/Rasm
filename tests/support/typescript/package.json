@@ -10,52 +10,63 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./axe": "./axe.ts",
         "./containers": "./containers.ts",
-        "./errors": "./errors.ts",
-        "./extension": "./extension.ts",
-        "./html-validate": "./html-validate.ts",
-        "./media": "./media.ts",
-        "./nx": "./nx.ts",
-        "./output-path": "./output-path.ts",
-        "./path": "./path.ts",
-        "./playwright": "./playwright.ts",
-        "./server": "./server.ts",
+        "./node/server": "./node/server.ts",
+        "./nx/refused": "./nx/refused.ts",
+        "./nx/windows-path": "./nx/windows-path.ts",
+        "./nx/workspace": "./nx/workspace.ts",
+        "./playwright/config": "./playwright/config.ts",
+        "./playwright/extension": "./playwright/extension.ts",
+        "./playwright/media": "./playwright/media.ts",
         "./vitest": "./vitest.ts",
-        "./workspace": "./workspace.ts",
+        "./web/accessibility": "./web/accessibility.ts",
+        "./web/html": "./web/html.ts",
+        "./web/served": "./web/served.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
-        "@fontsource-variable/google-sans-flex": "catalog:",
-        "@typescript/native": "catalog:",
-        "axe-core": "catalog:",
-        "html-validate": "catalog:"
+        "@typescript/native": "catalog:"
     },
     "devDependencies": {
+        "@fontsource-variable/google-sans-flex": "catalog:",
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
+        "axe-core": "catalog:",
         "effect": "catalog:",
+        "html-validate": "catalog:",
         "nx": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {
+        "@fontsource-variable/google-sans-flex": "catalog:peers",
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
+        "axe-core": "catalog:peers",
         "effect": "catalog:peers",
+        "html-validate": "catalog:peers",
         "nx": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@fontsource-variable/google-sans-flex": {
+            "optional": true
+        },
         "@nx/devkit": {
             "optional": true
         },
         "@playwright/test": {
+            "optional": true
+        },
+        "axe-core": {
+            "optional": true
+        },
+        "html-validate": {
             "optional": true
         },
         "nx": {

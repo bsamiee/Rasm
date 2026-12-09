@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { testDotnet } from '@rasm/nx-dotnet/executors/test';
-import { Workspace } from '@rasm/testing/workspace';
+import { test as testDotnet } from '@rasm/nx-dotnet/executors/test/executor';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
@@ -107,20 +107,20 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
 
     it.for([
         { case: 'plain text', report: 'runner did not produce XML', error: /XML/u },
-        { case: 'an empty report', report: '', error: /nonempty TRX/u },
+        { case: 'empty report', report: '', error: /nonempty TRX/u },
         { case: 'mismatched XML', report: trx().replace('</Results>', '</Other>'), error: /XML/u },
-        { case: 'an invalid XML character reference', report: trx({ results: PASSED.replace('outcome=', 'testName="&#0;" outcome=') }), error: /XML/u },
-        { case: 'a document type declaration', report: `<!DOCTYPE TestRun>${trx()}`, error: /document type/u },
+        { case: 'invalid XML character reference', report: trx({ results: PASSED.replace('outcome=', 'testName="&#0;" outcome=') }), error: /XML/u },
+        { case: 'document type declaration', report: `<!DOCTYPE TestRun>${trx()}`, error: /document type/u },
         { case: 'no tests', report: trx({ results: '', counters: COUNTERS.replaceAll('="1"', '="0"') }), error: /no tests/u },
-        { case: 'an incomplete report', report: trx({ results: '' }), error: /1 passed.*0 results/u },
-        { case: 'an unlisted execution', report: trx().replace(`<TestEntry ${IDS} />`, ''), error: /definitions and entries/u },
+        { case: 'incomplete report', report: trx({ results: '' }), error: /1 passed.*0 results/u },
+        { case: 'unlisted execution', report: trx().replace(`<TestEntry ${IDS} />`, ''), error: /definitions and entries/u },
         { case: 'duplicate executions', report: trx({ results: PASSED.repeat(2), counters: COUNTERS.replaceAll('="1"', '="2"') }), error: /definitions and entries/u },
-        { case: 'a skipped test', report: trx({ results: PASSED.replace('Passed', 'NotExecuted') }), error: /NotExecuted/u },
-        { case: 'a warning', report: trx({ info: '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>' }), error: /adapter warning/u },
-        { case: 'a missing warning counter', report: trx({ counters: COUNTERS.replace('warning="0"', '') }), error: /warning=missing/u },
-        { case: 'an aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/u },
+        { case: 'skipped test', report: trx({ results: PASSED.replace('Passed', 'NotExecuted') }), error: /NotExecuted/u },
+        { case: 'warning', report: trx({ info: '<RunInfos><RunInfo outcome="Warning"><Text>adapter warning</Text></RunInfo></RunInfos>' }), error: /adapter warning/u },
+        { case: 'missing warning counter', report: trx({ counters: COUNTERS.replace('warning="0"', '') }), error: /warning=missing/u },
+        { case: 'aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/u },
         { case: 'one missing framework report', report: undefined, error: /net11\.0/u },
-        { case: 'a report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/u },
+        { case: 'report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/u },
     ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace }) => {
         using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
         const [first, second] = [join(fixture.path, 'first.trx'), join(fixture.path, 'second.trx')];

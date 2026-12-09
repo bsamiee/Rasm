@@ -1,14 +1,15 @@
-import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
-import { execPath } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
-import { parseJson } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Formatter, Record } from 'effect';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
+import { Formatter } from 'effect';
+import { readNxJson } from 'nx/src/config/nx-json';
+import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
+import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,10 +47,10 @@ describe('Worker binding type generation', () => {
     });
 
     it.for([
-        { case: 'a module it imports from inside the folder of a project nested in its own', edit: { 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" } },
-        { case: 'a module it imports from a folder of its own outside the nested project', edit: { 'apps/edge/config/name.ts': "export const name = 'edge-renamed';\n" } },
-        { case: 'a module it imports directly from its own folder', edit: { 'apps/edge/dates.ts': "export const compatibilityDate = '2026-10-02';\n" } },
-    ])('hashes typegen of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
+        { case: 'module it imports from inside folder of project nested in its own', edit: { 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" } },
+        { case: 'module it imports from folder of its own outside nested project', edit: { 'apps/edge/config/name.ts': "export const name = 'edge-renamed';\n" } },
+        { case: 'module it imports directly from its own folder', edit: { 'apps/edge/dates.ts': "export const compatibilityDate = '2026-10-02';\n" } },
+    ])('hashes typegen of project holding another project again after edit to $case', async ({ edit }, { workspace }) => {
         workspace.install(import.meta.resolve('cf/package.json')).write({
             ...EDGE,
             'apps/edge/cloudflare.config.ts':
@@ -72,19 +73,20 @@ describe('Worker binding type generation', () => {
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/u));
     });
 
-    it('keeps unrelated projects out of affected after a Cloudflare config is deleted', ({ workspace }) => {
+    it('keeps unrelated projects out of affected after Cloudflare config is deleted', async ({ workspace }) => {
         const target = { command: 'node --version' };
-        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-typescript/package.json')).write({
-            'nx.json': '{"plugins":["@rasm/nx-typescript"]}',
-            'package.json': EDGE['package.json'],
-            'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}',
-            'apps/edge/package.json': Formatter.formatJson({ name: 'edge', nx: { targets: { check: target } } }),
-            'libs/up/package.json': Formatter.formatJson({ name: 'up', nx: { targets: { check: target } } }),
-        });
+        const graph = await workspace
+            .write({
+                'nx.json': '{}',
+                'package.json': EDGE['package.json'],
+                'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}',
+                'apps/edge/package.json': Formatter.formatJson({ name: 'edge', nx: { targets: { check: target } } }),
+                'libs/up/package.json': Formatter.formatJson({ name: 'up', nx: { targets: { check: target } } }),
+            })
+            .graph(plugin);
 
-        const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const output = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', 'check', '--files=apps/edge/cloudflare.config.ts', '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], env: { NX_ISOLATE_PLUGINS: 'false' } }));
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson: readNxJson(workspace.root), targets: ['check'], touchedFiles: calculateFileChanges(['apps/edge/cloudflare.config.ts']) });
 
-        expect(Record.keys(parseJson<{ readonly affected: Record.ReadonlyRecord<string, unknown> }>(output).affected)).toStrictEqual(['edge:check']);
+        expect([...affectedTaskIds]).toStrictEqual(['edge:check']);
     });
 });

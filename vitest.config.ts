@@ -1,105 +1,63 @@
 import { existsSync, globSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pid } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { cloudflareTest } from '@cloudflare/vitest-plugin';
-import { readJsonFile } from '@nx/devkit';
-import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type PackageJson } from '@nx/devkit/internal';
-import { playwright } from '@vitest/browser-playwright';
-import { Boolean, Duration, Function, Match, Predicate } from 'effect';
+import { vitestConfig } from '@rasm/testing/vitest';
 import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
-import type { BrowserConfigOptions, Vite } from 'vitest/node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BROWSER = '**/*.browser.test.ts';
-const WORKERS = '**/*.workers.test.ts';
-const ARTIFACTS = join(import.meta.dirname, '.artifacts/vitest');
-const LIMIT = Duration.toMillis(Duration.minutes(15));
+const ISOLATED = ['nx', '@nx/devkit', '@rasm/testing'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bounded: Vite.Plugin = {
-    name: 'process-timeout',
-    configureVitest: ({
-        vitest: {
-            config: { inspector },
-        },
-        project,
-    }) => {
-        Boolean.match(inspector.enabled !== true && !inspector.openInMainProcess, {
-            onFalse: Function.constVoid,
-            onTrue: () => {
-                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${2 * LIMIT}ms`, '--process-timeout-worker-stacks'] });
-            },
-        });
-    },
-};
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const patterns = buildPackageJsonPatterns(import.meta.dirname, (file: string) => readJsonFile<PackageJson>(join(import.meta.dirname, file)));
+const field = (record: Readonly<Record<string, unknown>>, key: string): Readonly<Record<string, unknown>> => {
+    const held = record[key];
+    return isRecord(held) ? held : {};
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const projects = await Promise.all(
+    globSync('tests/**/package.json', { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] }).map((file): Promise<readonly TestProjectInlineConfiguration[]> => {
+        const root = dirname(file);
+        const cwd = join(import.meta.dirname, root);
+        return import(pathToFileURL(join(cwd, 'package.json')).href, { with: { type: 'json' } }).then((loaded: unknown) => {
+            const manifest = field(isRecord(loaded) ? loaded : {}, 'default');
+            const name = typeof manifest['name'] === 'string' ? manifest['name'] : root;
+            const dependencies = field(manifest, 'dependencies');
+            const devDependencies = field(manifest, 'devDependencies');
+            const peerDependencies = field(manifest, 'peerDependencies');
+            const metadata = field(field(manifest, 'nx'), 'metadata');
+            const globalSetup = join(cwd, 'global-setup.ts');
+            const hasGlobalSetup = existsSync(globalSetup);
+            const isolated = ISOLATED.some((dep) => dep in dependencies || dep in devDependencies) || hasGlobalSetup || metadata['vitestIsolate'] === true;
+            return existsSync(join(cwd, 'vitest.config.ts')) || !('vitest' in devDependencies) || 'vitest' in peerDependencies
+                ? []
+                : [
+                      {
+                          test: {
+                              name,
+                              dir: root,
+                              env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
+                              exclude: [...defaultExclude, '**/*.spec.ts', '**/*.browser.test.ts', '**/*.workers.test.ts'],
+                              ...(hasGlobalSetup && { globalSetup: [globalSetup] }),
+                              pool: isolated ? 'forks' : 'threads',
+                              isolate: isolated,
+                          },
+                      },
+                  ];
+        });
+    }),
+);
+
 export default defineConfig({
+    plugins: [vitestConfig.bounded],
     test: {
-        allowOnly: false,
-        testTimeout: LIMIT,
-        hookTimeout: LIMIT,
-        restoreMocks: true,
-        restoreRandom: true,
-        unstubEnvs: true,
-        unstubGlobals: true,
-        execArgv: ['--disable-warning=ExperimentalWarning'],
-        experimental: { traceTimeline: true },
-        chaiConfig: { includeStack: true, truncateThreshold: 0 },
-        attachmentsDir: join(ARTIFACTS, 'attachments'),
-        silent: 'passed-only',
-        projects: globSync(patterns.positive, { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] })
-            .filter(Predicate.and((file: string) => file !== 'package.json' && !existsSync(join(import.meta.dirname, dirname(file), 'vitest.config.ts')), buildPackageJsonWorkspacesMatcher(patterns)))
-            .flatMap((file): TestProjectInlineConfiguration[] => {
-                const root = dirname(file);
-                const { name, devDependencies = {}, peerDependencies = {} } = readJsonFile<PackageJson>(join(import.meta.dirname, file));
-                const test = { name, env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) } };
-                return 'vitest' in peerDependencies
-                    ? []
-                    : Match.value(devDependencies).pipe(
-                          Match.when({ '@vitest/browser-playwright': Match.string }, () => {
-                              const cwd = join(import.meta.dirname, root);
-                              const hasBrowser = globSync(BROWSER, { cwd, exclude: ['**/node_modules/**'] }).length > 0;
-                              const hasNode = globSync('**/*.test.ts', { cwd, exclude: ['**/node_modules/**', BROWSER, WORKERS] }).length > 0;
-                              return [
-                                  ...(hasNode ? [{ root, plugins: [bounded], test: { ...test, name: hasBrowser ? `${name} node` : name, exclude: [...defaultExclude, BROWSER, WORKERS] } }] : []),
-                                  ...(hasBrowser
-                                      ? [
-                                            {
-                                                root,
-                                                plugins: globSync('theme.config.ts', { cwd }).map((config) => import(pathToFileURL(join(cwd, config)).href).then(({ default: theme }: { readonly default: { readonly plugin: () => Vite.Plugin } }) => theme.plugin())),
-                                                test: {
-                                                    ...test,
-                                                    name: hasNode ? `${name} browser` : name,
-                                                    include: [BROWSER],
-                                                    browser: {
-                                                        enabled: true,
-                                                        provider: playwright(),
-                                                        headless: true,
-                                                        instances: [{ browser: 'chromium' }],
-                                                        locators: { errorFormat: 'aria' },
-                                                        screenshotDirectory: join(ARTIFACTS, name, 'screenshots'),
-                                                        trace: { mode: 'retain-on-failure', tracesDir: join(ARTIFACTS, name, 'traces', String(pid)) },
-                                                    } satisfies BrowserConfigOptions,
-                                                },
-                                            },
-                                        ]
-                                      : []),
-                              ];
-                          }),
-                          Match.when({ '@cloudflare/vitest-plugin': Match.string }, () => [
-                              { root, plugins: [bounded], test: { ...test, name: `${name} node`, exclude: [...defaultExclude, WORKERS] } },
-                              { root, plugins: [cloudflareTest({ config: true })], test: { ...test, name: `${name} workers`, include: [WORKERS] } },
-                          ]),
-                          Match.when({ vitest: Match.string }, () => [{ root, plugins: [bounded], test: { ...test, exclude: [...defaultExclude, '**/*.spec.ts'] } }]),
-                          Match.orElse(() => []),
-                      );
-            }),
+        ...vitestConfig.base,
+        fsModuleCachePath: '.cache/vitest',
+        forceRerunTriggers: ['**/global-setup.ts'],
+        projects: projects.flat(),
     },
 });

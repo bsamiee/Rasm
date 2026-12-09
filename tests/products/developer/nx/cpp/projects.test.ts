@@ -4,16 +4,16 @@ import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { hashArray } from '@nx/devkit';
 import cpp from '@rasm/nx-cpp';
-import { cmake } from '@rasm/nx-cpp/executors/cmake';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
-import { presets } from '#/presets';
-import { tree } from '#/tree';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph, presets, tree } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,15 +21,15 @@ const configured = { ...tree, 'CMakePresets.json': presets({ default: {}, exampl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it.extend('graphed', { scope: 'file' }, ({ fileWorkspace }) => configuredGraph(fileWorkspace.write(configured)));
+const test = Fixtures.withConfigured(configured);
 
 describe('inferred projects', () => {
-    test('infers a project for each project() call owning a target cmake builds, named and rooted as its codemodel states, with the links its list files state and zero technology tags', ({ graphed }) => {
+    test('infers project for each project() call owning target cmake builds, named and rooted as codemodel states, with links list files state and zero technology tags', ({ configured: { graph } }) => {
         expect({
-            roots: Record.map(graphed.nodes, ({ data }) => data.root),
-            links: graphed.dependencies['fixture_tool'],
-            tags: Record.map(graphed.nodes, ({ data }) => data.tags),
-            technologies: Record.map(graphed.nodes, ({ data }) => data.metadata?.technologies),
+            roots: Record.map(graph.nodes, ({ data }) => data.root),
+            links: graph.dependencies['fixture_tool'],
+            tags: Record.map(graph.nodes, ({ data }) => data.tags),
+            technologies: Record.map(graph.nodes, ({ data }) => data.metadata?.technologies),
         }).toStrictEqual({
             roots: { Fixture: '.', fixture_core: 'libs/core', fixture_examples: 'examples', fixture_tool: 'libs/tool' },
             links: [{ source: 'fixture_tool', target: 'fixture_core', type: 'static' }],
@@ -38,8 +38,8 @@ describe('inferred projects', () => {
         });
     });
 
-    test('gives each project the configurations whose preset adds it, the first holding its tests by default', ({ graphed }) => {
-        expect(Record.map(graphed.nodes, ({ data }) => [data.targets?.['build']?.defaultConfiguration, Record.keys(data.targets?.['build']?.configurations ?? {})])).toStrictEqual({
+    test('gives each project configurations whose preset adds it, first holding its tests by default', ({ configured: { graph } }) => {
+        expect(Record.map(graph.nodes, ({ data }) => [data.targets?.['build']?.defaultConfiguration, Record.keys(data.targets?.['build']?.configurations ?? {})])).toStrictEqual({
             Fixture: [undefined, []],
             fixture_core: ['default', ['default', 'examples']],
             fixture_examples: ['examples', ['examples']],
@@ -83,7 +83,7 @@ describe('inferred projects', () => {
         expect([graph.nodes['fixture_core']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
     });
 
-    it('leaves the tree project unconstrained while its host-conditioned tree alone holds a reply, as its configure target runs every preset', async ({ workspace }) => {
+    it('leaves tree project unconstrained while host-conditioned tree only holds reply, as configure target runs every preset', async ({ workspace }) => {
         const host = type().replace(/^Windows_NT$/u, 'Windows');
         const conditioned = Formatter.formatJson({
             version: 10,
@@ -93,14 +93,14 @@ describe('inferred projects', () => {
             ],
         });
         const unconfigured = await workspace.write({ ...tree, 'CMakePresets.json': conditioned }).graph(cpp);
-        await workspace.execute(cmake, { graph: unconfigured, project: 'Fixture', target: 'configure', configuration: 'host-only' });
+        await workspace.execute(runCmake, { graph: unconfigured, project: 'Fixture', target: 'configure', configuration: 'host-only' });
         const graph = await workspace.graph(cpp);
 
         expect([graph.nodes['Fixture']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
     });
 
-    test('keeps host inputs on C++ targets only without mutating namedInputs.default or declaring lists', ({ graphed }) => {
-        expect([graphed.nodes['fixture_core']?.data.namedInputs, graphed.nodes['Fixture']?.data.namedInputs, graphed.nodes['fixture_core']?.data.targets?.['build']?.inputs, graphed.nodes['Fixture']?.data.targets?.['check--cpp']?.inputs]).toStrictEqual([
+    test('keeps host inputs on C++ targets only without mutating namedInputs.default or declaring lists', ({ configured: { graph } }) => {
+        expect([graph.nodes['fixture_core']?.data.namedInputs, graph.nodes['Fixture']?.data.namedInputs, graph.nodes['fixture_core']?.data.targets?.['build']?.inputs, graph.nodes['Fixture']?.data.targets?.['check--cpp']?.inputs]).toStrictEqual([
             undefined,
             undefined,
             expect.arrayContaining([{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, { runtime: 'node -p process.platform+process.arch' }]),
@@ -123,13 +123,13 @@ describe('inferred projects', () => {
     it('builds a project whose one list file adds its targets', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }));
 
-        await expect(Workspace.targetOptions(cmake.options, { graph, project: 'single', target: 'build' })).resolves.toStrictEqual({ tree: '.', presets: [{ configure: 'default', build: ['--preset', 'default'] }], outputs: ['build/default/single'] });
+        await expect(Workspace.targetOptions(runCmake.options, { graph, project: 'single', target: 'build' })).resolves.toStrictEqual({ tree: '.', presets: [{ configure: 'default', build: ['--preset', 'default'] }], outputs: ['build/default/single'] });
     });
 
     it.for([
-        { case: 'a workflow preset stating a displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
+        { case: 'workflow preset stating displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
         {
-            case: 'a workflow preset whose displayName cmake pads to a longer name',
+            case: 'workflow preset whose displayName cmake pads to longer name',
             files: {
                 'CMakePresets.json': presets(
                     { default: {}, examples: { FIXTURE_EXAMPLES: true } },
@@ -143,14 +143,14 @@ describe('inferred projects', () => {
             },
             projects: ['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool'],
         },
-        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
-    ])('lists the projects of $case', async ({ files, projects }, { workspace }) => {
+        { case: 'presets file include names through ${fileDir}', files: { 'CMakePresets.json': Formatter.formatJson({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
+    ])('lists projects of $case', async ({ files, projects }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, ...files }));
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(projects);
     });
 
-    it('fails configure alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
+    it('fails configure only where cmake refuses configure, graph keeping tree project that runs it', async ({ workspace }) => {
         await expect(configuredGraph(workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }))).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
 
         const kept = await workspace.graph(cpp);
@@ -207,8 +207,8 @@ describe('graph cache', () => {
         await workspace.graph(cpp);
         const afterPrune = readdirSync(recordFolder).length;
 
-        await expect(Workspace.targetOptions(cmake.options, { graph: first, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
-        await expect(Workspace.targetOptions(cmake.options, { graph: second, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
+        await expect(Workspace.targetOptions(runCmake.options, { graph: first, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
+        await expect(Workspace.targetOptions(runCmake.options, { graph: second, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
         expect([beforePrune, afterPrune]).toStrictEqual([3, 2]);
     });
 
@@ -221,7 +221,7 @@ describe('graph cache', () => {
         const edited = await configuredGraph(workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }));
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
-        await expect(Workspace.targetOptions(cmake.options, { graph: edited, project: 'fixture_core', target: 'build' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
+        await expect(Workspace.targetOptions(runCmake.options, { graph: edited, project: 'fixture_core', target: 'build' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
     });
 
     it('warns of a configure preset no recorded tree answers on the graph it serves from the cache, as on the graph it computes', async ({ workspace }) => {

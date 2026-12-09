@@ -1,11 +1,12 @@
-import { cmake } from '@rasm/nx-cpp/executors/cmake';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph } from '#/configured-graph';
-import { presets } from '#/presets';
+import { Fixtures } from '#/fixtures';
+
+const { it } = Workspace;
+const { configuredGraph, presets } = Fixtures;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,13 +22,10 @@ const tree = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => ({
-    workspace: fileWorkspace,
-    graph: await configuredGraph(fileWorkspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }) })),
-}));
+const test = Fixtures.withConfigured({ ...tree, 'CMakePresets.json': presets({ default: {} }) });
 
 describe('test', () => {
-    test('runs for each project holding tests after that project builds, building no other project', ({ ready: { graph } }) => {
+    test('runs for each project holding tests after that project builds, building no other project', ({ configured: { graph } }) => {
         const { tasks } = Workspace.taskGraph({ graph, projects: ['passing'], targets: ['test'] });
 
         expect([Record.keys(tasks).toSorted(), Record.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
@@ -36,22 +34,22 @@ describe('test', () => {
         ]);
     });
 
-    test('passes a built project holding a passing test, running no test of another project', async ({ ready: { workspace, graph } }) => {
-        await workspace.execute(cmake, { graph, project: 'passing', target: 'build' });
+    test('passes built project holding passing test, running no test of another project', async ({ configured: { workspace, graph } }) => {
+        await workspace.execute(runCmake, { graph, project: 'passing', target: 'build' });
 
-        await expect(workspace.execute(cmake, { graph, project: 'passing', target: 'test' })).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(runCmake, { graph, project: 'passing', target: 'test' })).resolves.toStrictEqual({ success: true });
     });
 
-    test('refuses with the exit of ctest a built project that holds a failing test', async ({ ready: { workspace, graph } }) => {
-        await workspace.execute(cmake, { graph, project: 'failing', target: 'build' });
+    test('refuses with exit of ctest built project holding failing test', async ({ configured: { workspace, graph } }) => {
+        await workspace.execute(runCmake, { graph, project: 'failing', target: 'build' });
 
-        await expect(workspace.execute(cmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
+        await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 
     it('refuses with the exit of ctest a built project whose tests its test preset filters out, stating no tests an error', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }] }) }));
-        await workspace.execute(cmake, { graph, project: 'passing', target: 'build' });
+        await workspace.execute(runCmake, { graph, project: 'passing', target: 'build' });
 
-        await expect(workspace.execute(cmake, { graph, project: 'passing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
+        await expect(workspace.execute(runCmake, { graph, project: 'passing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 });

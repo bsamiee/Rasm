@@ -125,6 +125,7 @@
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
+        "test": ["default", "!{projectRoot}/**/*.bench.*"],
         "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
         "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }]
@@ -188,7 +189,7 @@
     "conformance": {
         "outputPath": false,
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts" },
+            { "rule": "./tools/conformance/workspace/rule.ts", "options": { "strict": true } },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {

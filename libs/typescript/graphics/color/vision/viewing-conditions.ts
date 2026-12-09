@@ -2,7 +2,7 @@ import colorSpace from 'color-space';
 import { fromHellwig2022, toHellwig2022 } from 'color-space/hellwig2022';
 import { spaces } from 'colorjs.io/fn';
 import { type Cam16Environment, type Cam16Input, type Cam16Object, environment, fromCam16, toCam16 } from 'colorjs.io/src/spaces/cam16.js';
-import { Array, Match, Number, Record, Schema, Struct } from 'effect';
+import { Array, Function, Match, Number, Record, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,6 +17,8 @@ const MODELS = {
         },
     },
 } as const satisfies Record<string, { forward(xyz: [number, number, number], env: Cam16Environment): Cam16Object; inverse(correlates: Cam16Input, env: Cam16Environment): [number, number, number] }>;
+
+const DEFAULT_MODEL = { _tag: 'Cam16' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,17 +51,12 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     // --- [CORRELATES]
 
-    get #environment(): Cam16Environment {
-        const white = tristimulus(this.white);
-        return environment(white, this.adapting, this.background * white[1] * 100, category(this.surround), ViewingConditions.fields.adaptation.guards.Discounted(this.adaptation));
+    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): Correlates {
+        return Correlates.make(MODELS[_tag].forward(tristimulus(color), viewingEnvironment(this)), { disableChecks: true });
     }
 
-    correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = ViewingConditions.Model.cases.Cam16.make({})): Correlates {
-        return Correlates.make(MODELS[_tag].forward(tristimulus(color), this.#environment));
-    }
-
-    toColor(correlates: Cam16Input, { _tag }: (typeof ViewingConditions.Model)['Type'] = ViewingConditions.Model.cases.Cam16.make({})): Color {
-        return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, this.#environment), alpha: 1 });
+    toColor(correlates: Cam16Input, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): Color {
+        return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, viewingEnvironment(this)), alpha: 1 });
     }
 
     // --- [UNIFORM]
@@ -76,6 +73,11 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {
+    const white = tristimulus(conditions.white);
+    return environment(white, conditions.adapting, conditions.background * white[1] * 100, category(conditions.surround), ViewingConditions.fields.adaptation.guards.Discounted(conditions.adaptation));
+});
 
 const category = Match.type<number>().pipe(
     Match.when(0, () => 'dark' as const),

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-macos-automation",
     "private": true,
-    "description": "@rasm/macos-automation suites over installed-application lookup, interface description folds, and the interface map with its SQLite store",
+    "description": "@rasm/macos-automation suites for installed-application lookup, interface descriptions, SQLite interface maps, and Swift wire protocol",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
@@ -9,6 +9,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/database": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

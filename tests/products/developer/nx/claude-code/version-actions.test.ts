@@ -3,14 +3,15 @@ import { type ProjectGraph, readJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, type Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
 import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
 
 const MANIFEST_FILE = 'plugins/claude/delegate/.claude-plugin/plugin.json';
 const GRAPH: ProjectGraph = { nodes: { delegate: { name: 'delegate', type: 'app', data: { root: 'plugins/claude/delegate' } } }, dependencies: {} };
@@ -36,19 +37,23 @@ const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, fi
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-claude-code version actions', () => {
+    const propTree = createTreeWithEmptyWorkspace();
+    propTree.write(MANIFEST_FILE, manifestText('1.0.0'));
+    const initialized = Workspace.versionActions(ClaudeCodeVersionActions, { tree: propTree, graph: GRAPH, project: 'delegate' });
+
     effect.prop(
         'rewrites plugin.json version cleanly and reads it back',
         { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
         Effect.fnUntraced(function* ({ parts }) {
             const version = parts.join('.');
-            const tree = createTreeWithEmptyWorkspace();
-            tree.write(MANIFEST_FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph: GRAPH, project: 'delegate' }));
+            const actions = yield* Effect.promise(() => initialized);
+            propTree.write(MANIFEST_FILE, manifestText('1.0.0'));
 
-            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(propTree, version));
 
-            assert.deepStrictEqual([tree.read(MANIFEST_FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [manifestText(version), { currentVersion: version, manifestPath: MANIFEST_FILE }]);
+            assert.deepStrictEqual([propTree.read(MANIFEST_FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [manifestText(version), { currentVersion: version, manifestPath: MANIFEST_FILE }]);
         }),
+        { arbitrary: { seed: 42_002 } },
     );
 
     it('updates marketplace archive url using ReleaseVersion and GitHub remote slug, dropping sha256 and version', async ({ workspace }) => {
@@ -112,7 +117,7 @@ describe('@rasm/nx-claude-code version actions', () => {
     it('refuses prerelease versions and shadowed duplicate keys without writing', async ({ workspace }) => {
         const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, { [MANIFEST_FILE]: manifestText('1.0.0') }, 'delegate'));
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${MANIFEST_FILE} takes a major.minor.patch version alone, not 1.1.0-beta.0`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${MANIFEST_FILE}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
         expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('1.0.0'));
 
         const shadowed = '{ "name": "delegate", "version": "1.0.0", "version": "5.5.5" }';

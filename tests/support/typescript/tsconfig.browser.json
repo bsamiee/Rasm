@@ -1,0 +1,8 @@
+{
+    "extends": "../../../tsconfig.base.json",
+    "compilerOptions": {
+        "emitDeclarationOnly": true,
+        "lib": ["esnext", "dom"]
+    },
+    "include": ["web/accessibility.ts"]
+}

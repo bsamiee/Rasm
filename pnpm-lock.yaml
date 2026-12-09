@@ -258,6 +258,9 @@ catalogs:
     '@opentui/keymap':
       specifier: 0.9.17
       version: 0.9.17
+    '@orama/stopwords':
+      specifier: 3.1.18
+      version: 3.1.18
     '@oxlint/plugins':
       specifier: 1.96.0
       version: 1.96.0
@@ -615,6 +618,9 @@ catalogs:
     playwright-core:
       specifier: 1.66.0-alpha-2026-12-06
       version: 1.66.0-alpha-2026-12-06
+    porter2:
+      specifier: 2.0.0
+      version: 2.0.0
     postcss:
       specifier: 8.5.34
       version: 8.5.34
@@ -2627,6 +2633,9 @@ importers:
 
   plugins/claude/dreamweave:
     devDependencies:
+      '@orama/stopwords':
+        specifier: 'catalog:'
+        version: 3.1.18
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/claude-harness
@@ -2639,6 +2648,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      porter2:
+        specifier: 'catalog:'
+        version: 2.0.0
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -2782,9 +2794,6 @@ importers:
       '@types/photoshop':
         specifier: 'catalog:'
         version: 27.11.0(patch_hash=450df30b5df87e13802e2777fe4bba797ea650b771718c9a04285de1af3900b0)
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.1.1-rc
       indesign-uxp-types:
         specifier: 'catalog:'
         version: 2.0.0(patch_hash=1e2642e06583a7720fee759d4d69f916341021caf5e7e366502d3c553139154b)(@adobe/cc-ext-uxp-types@7.3.1)
@@ -3181,6 +3190,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
 
   products/developer/nx/python:
     dependencies:
@@ -3302,6 +3314,9 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
 
   products/developer/nx/unreal:
     dependencies:
@@ -4342,9 +4357,6 @@ importers:
       '@rasm/ssh':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/ssh
-      '@rasm/testing':
-        specifier: workspace:*
-        version: link:../../../../support/typescript
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -4555,9 +4567,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(nx@24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-claude-code':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/claude-code
@@ -4903,9 +4912,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(nx@24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-uxp':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/uxp
@@ -5011,9 +5017,6 @@ importers:
 
   tests/products/web/hooks:
     devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/sql-pg':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))
@@ -5080,19 +5083,13 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
-      '@fontsource-variable/google-sans-flex':
-        specifier: 'catalog:'
-        version: 5.3.5
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.1.1-rc
-      axe-core:
-        specifier: 'catalog:'
-        version: 4.14.1
-      html-validate:
-        specifier: 'catalog:'
-        version: 11.27.0(vitest@5.2.0-beta.1)
     devDependencies:
+      '@fontsource-variable/google-sans-flex':
+        specifier: 'catalog:'
+        version: 5.3.5
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(nx@24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2))
@@ -5105,9 +5102,15 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      axe-core:
+        specifier: 'catalog:'
+        version: 4.14.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      html-validate:
+        specifier: 'catalog:'
+        version: 11.27.0(vitest@5.2.0-beta.1)
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261204-2074541(@typescript/typescript6@6.0.2)
@@ -5169,6 +5172,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
 
 packages:
 
@@ -7856,6 +7862,10 @@ packages:
         optional: true
       solid-js:
         optional: true
+
+  '@orama/stopwords@3.1.18':
+    resolution: {integrity: sha512-W8V7m7RnCme+99OmKl/xs5rf6OUhFpr0aPGVmPrXzTLSg4ZqSbRY2euS2S/lgjjYi/0NhEWqwoq8nDY6Ihx4EA==}
+    engines: {node: '>= 20.0.0'}
 
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     resolution: {integrity: sha512-7rZxHs0ZndC5wp8OAooueAJp+qMjycAvhGerKMg8Kc3y2x7pdvqJ6m9YxIwZ/cao0/w9R5/HL63zRMWrL7+PYQ==}
@@ -11527,6 +11537,9 @@ packages:
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
+
+  porter2@2.0.0:
+    resolution: {integrity: sha512-xPP5MpmapEh5sekPO/6TynotcXfIuLjPwPMybnew68QE2Wmf9+OJ7xuyRZy6VIthS8uh2PQIyq0wOeYgkmA8dA==}
 
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
@@ -15724,6 +15737,8 @@ snapshots:
       - typescript
       - web-tree-sitter
 
+  '@orama/stopwords@3.1.18': {}
+
   '@oxc-parser/binding-android-arm-eabi@0.161.0':
     optional: true
 
@@ -19139,6 +19154,8 @@ snapshots:
       pgsql-deparser: 18.5.9
 
   pngjs@7.0.0: {}
+
+  porter2@2.0.0: {}
 
   possible-typed-array-names@1.1.0: {}
 

@@ -1,12 +1,12 @@
 import type { RasterProps } from 'claude-code';
-import { type Array, Context, Data, type Effect } from 'effect';
+import { type Array, Context, Data, type Effect, type Record } from 'effect';
 import type { makeUi } from '#/host/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Asked = Effect.Success<ReturnType<makeUi['Service']['ask']>>;
 interface Answers extends Data.TaggedEnum.WithGenerics<1> {
-    readonly taggedEnum: Exclude<Asked, { readonly _tag: 'Picked' }> | (Omit<Extract<Asked, { readonly _tag: 'Picked' }>, 'labels'> & Readonly<Record<'labels', Array.NonEmptyReadonlyArray<this['A']>>>);
+    readonly taggedEnum: Exclude<Asked, { readonly _tag: 'Picked' }> | (Omit<Extract<Asked, { readonly _tag: 'Picked' }>, 'labels'> & Record.ReadonlyRecord<'labels', Array.NonEmptyReadonlyArray<this['A']>>);
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

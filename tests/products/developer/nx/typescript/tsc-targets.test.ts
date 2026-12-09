@@ -1,9 +1,10 @@
 import plugin from '@rasm/nx-typescript';
-import { refused } from '@rasm/testing/errors';
-import { it } from '@rasm/testing/nx';
-import { Workspace } from '@rasm/testing/workspace';
+import { refused } from '@rasm/testing/nx/refused';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,7 +20,7 @@ describe('projects nx check type-checks', () => {
         { case: 'beside a project.json', files: { 'apps/app/project.json': '{"name":"app"}', 'apps/app/tsconfig.json': CHECKED, 'apps/app/index.ts': 'export {};' }, checked: ['app:check'] },
         { case: 'beside a package.json outside the root workspaces', files: { 'tools/tool/package.json': '{"name":"tool"}', 'tools/tool/tsconfig.json': CHECKED, 'tools/tool/index.ts': 'export {};' }, checked: [] },
         {
-            case: 'at a workspace root whose solution references programs of other projects alone',
+            case: 'at workspace root whose solution references programs of other projects only',
             files: { 'tsconfig.json': '{"files":[],"references":[{"path":"./libs/lib"}]}', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' },
             checked: ['lib:check'],
         },
@@ -56,6 +57,48 @@ describe('projects nx check type-checks', () => {
         });
     });
 
+    it('splits check into check--typescript and check--publint when both oxlint and publint resolve', async ({ workspace }) => {
+        const graph = await workspace
+            .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), new URL('../package.json', import.meta.resolve('publint')).href)
+            .write({
+                ...ROOT,
+                '.oxlintrc.json': '{}',
+                'libs/pub/package.json': '{"name":"pub","version":"1.0.0"}',
+                'libs/pub/tsconfig.json': EMITTING,
+                'libs/pub/index.ts': 'export {};',
+            })
+            .graph(plugin);
+
+        expect(
+            Record.keys(graph.nodes['pub']?.data.targets ?? {})
+                .filter((key) => key.startsWith('check'))
+                .toSorted(),
+        ).toStrictEqual(['check', 'check--publint', 'check--typescript']);
+        expect(Workspace.taskGraph({ graph, projects: ['pub'], targets: ['check'] }).dependencies).toMatchObject({
+            'pub:check': [{ id: 'pub:check--typescript' }, { id: 'pub:check--publint' }],
+            'pub:check--publint': [{ id: 'pub:build' }],
+        });
+    });
+
+    it('emits build--typescript on an emitting project with vite.config.* and wires downstream tasks to build--typescript rather than build--vite', async ({ workspace }) => {
+        const graph = await workspace
+            .install(Workspace.typescript)
+            .write({
+                ...ROOT,
+                'libs/hybrid/package.json': '{"name":"hybrid"}',
+                'libs/hybrid/tsconfig.json': EMITTING,
+                'libs/hybrid/vite.config.ts': 'export default {};\n',
+                'libs/hybrid/index.ts': 'export const value = 1;',
+                'libs/consumer/package.json': '{"name":"consumer","dependencies":{"hybrid":"workspace:*"}}',
+                'libs/consumer/tsconfig.json': CHECKED,
+                'libs/consumer/index.ts': 'export {};',
+            })
+            .graph(plugin);
+
+        expect(Record.keys(graph.nodes['hybrid']?.data.targets ?? {})).toContain('build--typescript');
+        expect(graph.nodes['consumer']?.data.targets?.['check']?.dependsOn).toContainEqual({ projects: ['hybrid'], target: 'build--typescript' });
+    });
+
     it('writes OS constraints to metadata.platforms and emits zero technology:* or os:* tags', async ({ workspace }) => {
         const graph = await workspace
             .install(Workspace.typescript)
@@ -87,9 +130,9 @@ describe('projects nx check type-checks', () => {
         expect(graph.nodes['lib']?.data.targets?.['attach']?.dependsOn).toStrictEqual(['tarball']);
     });
 
-    it('refuses the graph when the compiler package does not resolve, naming it', async ({ workspace }) => {
+    it('refuses graph when compiler package does not resolve, naming it', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
 
-        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler\/sync opens no snapshot/u));
+        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler\/async opens no snapshot/u));
     });
 });

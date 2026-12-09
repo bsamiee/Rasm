@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import type { Invocation } from '@rasm/shell/invocation';
+import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Match, Option, Path, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';

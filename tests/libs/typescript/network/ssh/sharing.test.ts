@@ -1,6 +1,6 @@
 import process from 'node:process';
 import { assert, it } from '@effect/vitest';
-import { Ssh } from '@rasm/ssh/client';
+import { SshClient } from '@rasm/ssh/client';
 import { Array, Effect, Fiber, Option, Path, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PeerRequest } from '#/peer';
@@ -19,7 +19,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh, folder }, host] = yield* Effect.all([sshd.client, sshd.hostFor('shared')]);
-            const clients = [ssh, yield* Ssh.make(folder)] as const;
+            const clients = [ssh, yield* SshClient.make(folder)] as const;
             const first = yield* Effect.forEach(callers, (index) => clients[index % 2 === 0 ? 0 : 1].run(host, connection), { concurrency: 'unbounded' });
             const later = yield* Effect.forEach(callers, (index) => clients[index % 2 === 0 ? 1 : 0].run(host, connection), { concurrency: 'unbounded' });
             assert.deepStrictEqual(Array.dedupe([...first, ...later]), [Array.headNonEmpty(first)]);

@@ -5,7 +5,7 @@ import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { Ssh } from '@rasm/ssh/client';
+import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
 import { Bytes, Deferred, Duration, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
@@ -170,7 +170,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             const scopedHost = yield* sshd.hostFor('scoped-master');
             const scopedResult = yield* Effect.scoped(
                 Effect.gen(function* () {
-                    const scopedSsh = yield* Ssh.makeScoped('test-ssh-');
+                    const scopedSsh = yield* SshClient.makeScoped('test-ssh-');
                     const text = yield* scopedSsh.run(scopedHost, ['echo', 'scoped-ok']);
                     const alive = yield* scopedSsh.status(scopedHost);
                     assert.isTrue(Option.isSome(alive));

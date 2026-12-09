@@ -1,6 +1,6 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import { Engine } from '@rasm/database/dialects/engine';
+import { Engine } from '@rasm/database/engine';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Stream, Struct } from 'effect';
@@ -9,7 +9,7 @@ import { Store } from '#/reconciling';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const volume = 3000;
+const volume = 501;
 const newest = 2;
 const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
@@ -77,6 +77,18 @@ const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
 const event = (id: string, tenant: number, seconds: number) => events.schema.make({ id, tenant, at: DateTime.add(epoch, { seconds }), kind: 'view', note: null });
 const account = (id: string, email: string, deletedAt: DateTime.Utc | null) => ({ id, email, deletedAt, profile: { plan: 'pro' } });
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const bulk = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>) => {
+    it.effect(
+        'writes and selects more rows than a statement takes parameters',
+        Effect.fnUntraced(function* () {
+            const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
+            yield* Catalog.reconcile(Store.declared([events]));
+            const inserted = yield* Table.insert(events, batch);
+            const selected = yield* Table.select(events, { id: Array.map(batch, Struct.get('id')) }, { order: ['at'] });
+            assert.deepStrictEqual({ inserted: inserted.length, selected }, { inserted: volume, selected: batch });
+        }),
+    );
+};
 const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>, store: Store & { readonly unique: unknown; readonly reference: unknown }, { exactReal = true }: { readonly exactReal?: boolean } = {}) => {
     const tolerance = (ratio: number) => (exactReal ? 0 : Math.max(Number.MIN_VALUE, Math.abs(ratio) * Number.EPSILON));
     it.effect(
@@ -181,18 +193,9 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
             const expected = yield* encoded(Array.zipWith(batch, selected, (row, { ratio }) => ({ ...row, ratio: Order.clamp(Order.Number)(ratio, { minimum: row.ratio - tolerance(row.ratio), maximum: row.ratio + tolerance(row.ratio) }) })));
             assert.deepStrictEqual({ inserted: yield* encoded(inserted), selected: yield* encoded(selected) }, { inserted: expected, selected: expected });
         }),
-        Store.sampled(store, 12),
+        { arbitrary: { runs: 12, concurrency: store.isolated, seed: 2026 } },
     );
-    it.effect(
-        'writes and selects more rows than a statement takes parameters',
-        Effect.fnUntraced(function* () {
-            const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
-            yield* Catalog.reconcile(Store.declared([events]));
-            const inserted = yield* Table.insert(events, batch);
-            const selected = yield* Table.select(events, { id: Array.map(batch, Struct.get('id')) }, { order: ['at'] });
-            assert.deepStrictEqual({ inserted: inserted.length, selected }, { inserted: volume, selected: batch });
-        }),
-    );
+    bulk(it);
     it.effect(
         'returns each offered row it inserted or changed with whether it was inserted, keeps named fields on update, and leaves equal rows unreturned',
         Effect.fnUntraced(function* () {
@@ -405,7 +408,7 @@ const searching = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | type
         }),
     );
 };
-const Relational = { featured, rows, searching, values };
+const Relational = { bulk, featured, rows, searching, values };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

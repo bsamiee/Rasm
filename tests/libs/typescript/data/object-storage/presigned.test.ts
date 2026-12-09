@@ -1,7 +1,7 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { assert, layer } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
-import { S3 } from '@rasm/object-storage/s3';
+import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { containers } from '@rasm/testing/containers';
 import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema } from 'effect';

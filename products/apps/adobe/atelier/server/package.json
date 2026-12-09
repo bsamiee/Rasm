@@ -40,7 +40,6 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
-        "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
         "vite": "catalog:"
     },

@@ -1,9 +1,12 @@
 {
     "extends": "../../../tsconfig.base.json",
-    "compilerOptions": {
-        "emitDeclarationOnly": true,
-        "lib": ["esnext", "dom"],
-        "types": ["chrome", "node"]
-    },
-    "include": ["**/*", "package.json"]
+    "files": [],
+    "references": [
+        {
+            "path": "./tsconfig.node.json"
+        },
+        {
+            "path": "./tsconfig.browser.json"
+        }
+    ]
 }

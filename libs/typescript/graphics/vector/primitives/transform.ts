@@ -39,7 +39,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
                 decode: (text, options) =>
                     Option.match(Option.fromNullishOr(ATTRIBUTE.exec(text)), {
                         onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'preserveAspectRatio grammar' }, text, options)),
-                        onSome: ([, x, y, fit = 'meet']) => SchemaParser.decodeUnknownEffect(Alignment)(x === undefined ? { _tag: 'None' } : { _tag: 'Uniform', x, y, fit }, options),
+                        onSome: ([, x, y, fit = 'meet']) => decodeAlignment(x === undefined ? { _tag: 'None' } : { _tag: 'Uniform', x, y, fit }, options),
                     }),
                 encode: (alignment) => Effect.succeed(Alignment.match(alignment, { None: () => 'none', Uniform: ({ x, y, fit }) => `x${x}Y${y} ${fit}` })),
             }),
@@ -73,7 +73,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     // --- [OPERATIONS]
 
     inverse(): Option.Option<Transform> {
-        return Schema.decodeOption(Transform)(inverse(this));
+        return decodeTransform(inverse(this));
     }
     apply(point: Point): Point {
         return applyToPoint(this, point);
@@ -82,6 +82,11 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return Box.fromPoints(Array.map(Quad.fromBox(box).corners, (corner) => this.apply(corner))).value;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAlignment = SchemaParser.decodeUnknownEffect(Alignment);
+const decodeTransform = Schema.decodeOption(Transform);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { Array, Effect, Match, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
-import { Asset } from '#/model/asset';
+import { Asset, type ImageAsset, type PdfAsset, type VideoAsset } from '#/model/asset';
 import { Prose } from '#/model/prose';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,9 +48,9 @@ const Placement: Schema.Codec<PlacementType, typeof placements.Encoded, typeof p
     focus,
     fromAsset: (asset: (typeof placements.Type)['asset']): Array.NonEmptyReadonlyArray<typeof placements.Type> =>
         Asset.match(asset, {
-            pdf: (document) => Array.map(document.sheets, (page) => ({ kind: 'pdf', asset: document, page }) as const),
-            video: (video) => [{ kind: 'video', asset: video }] as const,
-            image: (image) => [{ kind: 'image', asset: image, role: 'drawing' }] as const,
+            pdf: (document: PdfAsset) => Array.map(document.sheets, (page) => ({ kind: 'pdf', asset: document, page }) as const),
+            video: (video: VideoAsset) => [{ kind: 'video', asset: video }] as const,
+            image: (image: ImageAsset) => [{ kind: 'image', asset: image, role: 'drawing' }] as const,
         }),
     ratio: (placement: typeof placements.Type) => {
         const { width, height } = Match.value(placement).pipe(

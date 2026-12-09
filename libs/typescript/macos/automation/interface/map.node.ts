@@ -4,7 +4,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Layer, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
+import { Array, Boolean, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, Layer, Match, Number, Optic, Option, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef, UndefinedOr } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';
 import { Instance } from '#/application/instance';
@@ -27,14 +27,21 @@ type Change = Data.TaggedEnum<{
 
 const HISTORY = { builds: 8, openers: 4 } as const;
 const RETIREMENT = { misses: 3, revisions: 2 } as const;
-const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label', 'options', 'opens']));
+const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label', 'help', 'options', 'opens']));
 const ALIKE = ['parent', 'role', 'kind', 'help'] as const;
-const VOLATILE = ['last', 'missed'] as const;
+const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
+const ASCII_WORD = Uint8Array.from({ length: 128 }, (_, code) => (/^[0-9A-Za-z]$/u.test(globalThis.String.fromCharCode(code)) ? 1 : 0));
+const EMPTY_CHANGES: readonly Change[] = [];
+const EMPTY_STRING_RECORD: Readonly<Record<string, string>> = {};
+const EMPTY_CONTROLS: Entry['controls'] = {};
+const EMPTY_MISSED: Readonly<Record<string, { readonly control: Entry['controls'][string]; readonly changes: readonly Change[] }>> = {};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PROVEN = Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']);
+const isProven = Schema.is(PROVEN);
 const Remembered = Element.Observation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
+const isRemembered = Schema.is(Remembered);
 class Stats extends Schema.Opaque<Stats>()(
     Schema.Struct({
         seen: Schema.Natural,
@@ -48,6 +55,7 @@ class Stats extends Schema.Opaque<Stats>()(
         unexplained: Schema.Array(Schema.DateTimeUtcFromString),
     }),
 ) {}
+const STATS_STATIC = Struct.keys(Struct.omit(Stats.fields, ['last', 'missed']));
 const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
     Schema.Struct({
         container: Schema.Struct({
@@ -72,6 +80,8 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
         ),
     });
 class Entry extends Schema.Opaque<Entry>()(Element.Condition.pipe(Schema.Array, entry)) {}
+const CONTAINER_STATIC = Struct.keys(Struct.omit(Entry.fields.container.fields, ['stats', 'scopes']));
+const CONTROL_STATIC = Struct.keys(Struct.omit(Entry.fields.controls.value.fields, ['stats']));
 class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural })) {}
 class ApplicationState extends Schema.Opaque<ApplicationState>()(
     Schema.Struct({
@@ -108,7 +118,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
         encode: SchemaGetter.transform(({ container, controls }) => {
             const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.getSomes(Record.values(controls).map(Struct.get('presence'))).flatMap(({ present, absent }) => [...present, ...absent])]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
-            const place = Array.flatMap((atom: typeof Element.Condition.Type) => positions.pipe(HashMap.get(atom), Option.toArray));
+            const place = Array.map((atom: typeof Element.Condition.Type) => positions.pipe(HashMap.get(atom), Option.getOrThrow));
             return {
                 conditions,
                 container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) },
@@ -218,22 +228,21 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
 
     observe(read: typeof Element.Observation.Type, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
-        return Schema.is(Remembered)(read.kind)
+        return isRemembered(read.kind)
             ? (() => {
                   const { build, container, opened, kind } = read;
-                  const { username, homedir } = user;
-                  const texts = Array.sort(Array.dedupe([...read.documents.flatMap((path) => [path, basename(path), basename(path, extname(path))]), homedir, username].filter(String.isNonEmpty)), Order.mapInput(Order.flip(Order.Number), String.length));
-                  const pattern = Array.isReadonlyArrayNonEmpty(texts) ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${texts.map(RegExp.escape).join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'gu') : undefined;
-                  const hide = pattern === undefined ? Function.identity<string> : (text: string) => text.replaceAll(pattern, (found) => (found === homedir ? '~' : '<private>'));
+                  const { homedir } = user;
+                  const hide = Array.isReadonlyArrayNonEmpty(read.documents)
+                      ? redactWith(
+                            [...new Set([...documentTerms(read.documents), ...userTerms(user)])].sort((a, b) => b.length - a.length),
+                            homedir,
+                        )
+                      : userRedactor(user);
                   const hideValue = (value: typeof Element.Value.Type) => (Predicate.isString(value) ? hide(value) : value);
                   const scope: (typeof Element.Observation.Type)['conditions'] = read.conditions.map(Element.Condition.matchOrElse({ value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
-                  const shapes = Record.map(read.controls, (shape, locator) => ({
-                      ...Struct.evolve(shape, { label: Option.map(Struct.evolve({ text: hide })), help: Option.map(hide), options: Option.map(Array.map(hide)) }),
-                      frame: Record.get(read.layout, locator),
-                      value: Option.map(Record.get(read.values, locator), hideValue),
-                  }));
-                  const builds = Array.take(Array.dedupe([...Option.toArray(build), ...this.application.builds]), HISTORY.builds);
-                  const application = Equal.equals(builds, this.application.builds) ? this.application : { ...this.application, builds };
+                  const buildTag = Option.getOrUndefined(build);
+                  const builds = buildTag !== undefined && Option.getOrUndefined(Array.head(this.application.builds)) === buildTag ? this.application.builds : Array.take(Array.dedupe([...Option.toArray(build), ...this.application.builds]), HISTORY.builds);
+                  const application = builds === this.application.builds || Equal.equals(builds, this.application.builds) ? this.application : { ...this.application, builds };
                   const held = Record.get(this.containers, container);
                   const { controls: stored, container: last } = Option.getOrElse(held, (): Pick<Entry, 'controls'> & { readonly container: Pick<Entry['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
                   const cause: typeof read.opener = Option.exists(held, (prior) => !DateTime.isGreaterThan(opened, prior.container.stats.revision)) ? Option.none() : read.opener;
@@ -242,42 +251,80 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                           onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }),
                           onSome: (prior) => ({ ...prior, seen: prior.seen + (DateTime.isGreaterThan(opened, prior.revision) ? 1 : 0), last: read.at, revision: DateTime.max(prior.revision, opened), verified: build }),
                       });
-                  const [, pairs] = Array.mapAccum(
-                      Record.toEntries(shapes).filter(([locator, shape]) => shape.positional && !Record.has(stored, locator)),
-                      Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
-                      (left, [locator, shape]) => {
-                          const overlapping = left
-                              .filter(([, control]) => Equal.equals(Struct.pick(control, ALIKE), Struct.pick(shape, ALIKE)))
-                              .flatMap(([at, control]) => Option.toArray(Option.all({ from: control.frame, to: shape.frame })).map((frames) => ({ at, ...frames })))
-                              .filter(({ from: [[x1, y1], [w1, h1]], to: [[x2, y2], [w2, h2]] }) => x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1);
-                          const nearest = Option.liftPredicate(overlapping, Array.isArrayNonEmpty).pipe(Option.map(Array.min(Order.mapInput(Order.Number, ({ from: [[x1, y1]], to: [[x2, y2]] }: (typeof overlapping)[number]) => Math.hypot(x1 - x2, y1 - y2)))));
-                          return Option.match(nearest, { onNone: () => [left, Option.none()] as const, onSome: ({ at }) => [left.filter(([remaining]) => remaining !== at), Option.some([locator, at] as const)] as const });
-                      },
-                  );
-                  const paired = Record.fromEntries(Array.getSomes(pairs));
-                  const seen = Record.map(shapes, (shape, locator) => {
-                      const before = Option.getOrUndefined(Record.get(stored, paired[locator] ?? locator));
-                      const verified = before !== undefined && Equal.equals(before.stats.verified, build);
+                  const hasIncomingPositional = Record.some(read.controls, (rawShape, locator) => rawShape.positional && !Record.has(stored, locator));
+                  const paired = hasIncomingPositional
+                      ? Record.fromEntries(
+                            Array.getSomes(
+                                Array.mapAccum(
+                                    Record.toEntries(read.controls)
+                                        .filter(([locator, rawShape]) => rawShape.positional && !Record.has(stored, locator))
+                                        .map(([locator, rawShape]) => [locator, { ...rawShape, help: Option.map(rawShape.help, hide), frame: Record.get(read.layout, locator) }] as const),
+                                    Record.toEntries(stored).filter(([locator, control]) => !Record.has(read.controls, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
+                                    (left, [locator, shape]) => {
+                                        const best = Option.match(shape.frame, {
+                                            onNone: () => Option.none<{ readonly at: string; readonly distance: number }>(),
+                                            onSome: ([[x2, y2], [w2, h2]]) =>
+                                                Array.reduce(left, Option.none<{ readonly at: string; readonly distance: number }>(), (current, [at, control]) =>
+                                                    control.frame.pipe(
+                                                        Option.filter(() => sameFields(ALIKE, control, shape)),
+                                                        Option.match({
+                                                            onNone: () => current,
+                                                            onSome: ([[x1, y1], [w1, h1]]) => {
+                                                                const overlaps = x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1;
+                                                                const distance = (x1 - x2) ** 2 + (y1 - y2) ** 2;
+                                                                return overlaps && !Option.exists(current, (bestFrame) => bestFrame.distance <= distance) ? Option.some({ at, distance }) : current;
+                                                            },
+                                                        }),
+                                                    ),
+                                                ),
+                                        });
+                                        return Option.match(best, { onNone: () => [left, Option.none()] as const, onSome: ({ at }) => [left.filter(([remaining]) => remaining !== at), Option.some([locator, at] as const)] as const });
+                                    },
+                                )[1],
+                            ),
+                        )
+                      : EMPTY_STRING_RECORD;
+                  const seen = Record.map(read.controls, (rawShape, locator) => {
+                      const label = Option.map(rawShape.label, ({ text, ...rest }) => ({ ...rest, text: hide(text) }));
+                      const help = Option.map(rawShape.help, hide);
+                      const rawOptions = Option.map(rawShape.options, Array.map(hide));
+                      const frame = Record.get(read.layout, locator);
+                      const value = Option.map(Record.get(read.values, locator), hideValue);
+                      const sourceLocator = Record.has(paired, locator) ? (paired[locator] ?? locator) : locator;
+                      const before = Record.has(stored, sourceLocator) ? stored[sourceLocator] : undefined;
+                      const verified = before !== undefined && Option.getOrUndefined(before.stats.verified) === buildTag;
                       const priorOptions = before === undefined ? undefined : Option.getOrUndefined(before.options);
-                      const options = Option.map(shape.options, (listed) => (priorOptions !== undefined && !Equal.equals(priorOptions, listed) && (!Array.isArray(priorOptions) || verified) ? { count: listed.length } : listed));
+                      const options = Option.map(rawOptions, (listed) => (priorOptions !== undefined && !Equal.equals(priorOptions, listed) && (!Array.isArray(priorOptions) || verified) ? { count: listed.length } : listed));
                       const priorPresence = before === undefined ? undefined : Option.getOrUndefined(before.presence);
                       const fromLabel = before === undefined ? Option.none() : Option.map(before.label, Struct.get('text'));
-                      const toLabel = Option.map(shape.label, Struct.get('text'));
-                      const changes: readonly Change[] =
+                      const toLabel = Option.map(label, Struct.get('text'));
+                      const sameLabel = Option.getOrUndefined(fromLabel) === Option.getOrUndefined(toLabel);
+                      const changes =
                           before === undefined
                               ? [Change.Appeared({ at: locator })]
-                              : [
-                                    ...(Option.isSome(before.retired) ? [Change.Appeared({ at: locator })] : []),
-                                    ...(Equal.equals(fromLabel, toLabel) ? [] : [Change.Relabeled({ at: locator, from: fromLabel, to: toLabel })]),
-                                    ...(Equal.equals(Struct.pick(before, STATIC), Struct.pick(shape, STATIC)) && (Equal.equals(before.options, options) || !Option.exists(options, Array.isArray)) ? [] : [Change.Changed({ at: locator })]),
-                                ];
+                              : (() => {
+                                    const appeared = Option.isSome(before.retired);
+                                    const relabeled = !sameLabel;
+                                    const changed = !(sameFields(STATIC, before, rawShape) && Equal.equals(before.help, help) && (Equal.equals(before.options, options) || !Option.exists(options, Array.isArray)));
+                                    return !appeared && !relabeled && !changed
+                                        ? EMPTY_CHANGES
+                                        : [...(appeared ? [Change.Appeared({ at: locator })] : EMPTY_CHANGES), ...(relabeled ? [Change.Relabeled({ at: locator, from: fromLabel, to: toLabel })] : EMPTY_CHANGES), ...(changed ? [Change.Changed({ at: locator })] : EMPTY_CHANGES)];
+                                })();
+                      const stats =
+                          before === undefined
+                              ? { seen: 1, missed: 0, first: read.at, last: read.at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }
+                              : { ...before.stats, seen: before.stats.seen + (DateTime.isGreaterThan(opened, before.stats.revision) ? 1 : 0), last: read.at, revision: DateTime.max(before.stats.revision, opened), verified: build, persistent: before.stats.persistent || Option.isSome(before.retired) };
                       return {
                           control: {
-                              ...shape,
+                              ...rawShape,
+                              label,
+                              help,
                               options,
-                              opens: Option.orElse(shape.opens, () => before?.opens ?? Option.none()),
-                              presence: priorPresence === undefined ? Option.none() : Option.some({ ...priorPresence, present: Array.union(priorPresence.present, scope) }),
-                              stats: { ...record(before === undefined ? Option.none() : Option.some(before.stats)), persistent: before !== undefined && (before.stats.persistent || Option.isSome(before.retired)) },
+                              opens: Option.orElse(rawShape.opens, () => before?.opens ?? Option.none()),
+                              frame,
+                              value,
+                              presence: priorPresence === undefined ? Option.none() : Option.some({ ...priorPresence, present: scope.length === 0 || Equal.equals(priorPresence.present, scope) ? priorPresence.present : Array.union(priorPresence.present, scope) }),
+                              stats,
                               retired: Option.none(),
                               route: before?.route ?? Option.none(),
                           },
@@ -285,29 +332,48 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                       };
                   });
                   const recent = Array.take(application.builds, 2);
-                  const moved = new Set(Record.values(paired));
-                  const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
-                  const scopesAt = Array.reduce(last.scopes, HashMap.empty<typeof opened, readonly (typeof Element.Condition.Type)[]>(), (acc, { at, atoms }) => HashMap.set(acc, at, [...acc.pipe(HashMap.get(at), Option.getOrElse(Array.empty)), ...atoms]));
-                  const missed = Record.map(absent, (control, locator) => {
-                      if (Option.isSome(control.retired) || read.truncated) {
-                          return { control, changes: [] };
-                      }
-                      const seeded = Option.getOrUndefined(control.presence) ?? { present: scopesAt.pipe(HashMap.get(control.stats.last), Option.getOrElse(Array.empty)), absent: [] };
-                      const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.present).map(conditionSubject), seeded.present.map(conditionSubject)));
-                      const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), RETIREMENT.misses);
-                      const retiring = !explained && (!Equal.equals(control.stats.verified, build) || (!control.stats.persistent && unexplained.length >= RETIREMENT.misses && Array.dedupe(unexplained).length >= RETIREMENT.revisions));
-                      return {
-                          control: { ...control, presence: Option.some(explained ? { ...seeded, absent: Array.union(seeded.absent, scope) } : seeded), stats: { ...control.stats, missed: control.stats.missed + 1, unexplained }, retired: retiring ? build : Option.none() },
-                          changes: retiring ? [Change.Retired({ at: locator })] : [],
-                      };
-                  });
-                  const observed = { ...seen, ...missed };
-                  const controls = Record.filterMap(observed, ({ control, changes }) => (Option.isNone(build) && changes.some(Change.$is('Retired')) ? Result.failVoid : Result.succeed(control)));
-                  const pending = HashSet.fromIterable(
-                      Record.values(controls)
-                          .filter((control) => Option.isNone(control.presence) && Option.isNone(control.retired))
-                          .map((control) => control.stats.last),
-                  );
+                  const moved = Record.isEmptyRecord(paired) ? undefined : new Set(Record.values(paired));
+                  const absent = Record.filter(stored, (control, locator) => !Record.has(read.controls, locator) && !(moved?.has(locator) ?? false) && !Option.exists(control.retired, (under) => !recent.includes(under)));
+                  const hasAbsent = !Record.isEmptyRecord(absent);
+                  const scopesAt = hasAbsent
+                      ? last.scopes.reduce((acc, { at, atoms }) => {
+                            const millis = DateTime.toEpochMillis(at);
+                            const existing = acc.get(millis);
+                            return acc.set(millis, existing === undefined ? atoms : [...existing, ...atoms]);
+                        }, new Map<number, readonly (typeof Element.Condition.Type)[]>())
+                      : undefined;
+                  const scopeWithKeys = hasAbsent ? scope.map((atom) => [atom, conditionKey(atom)] as const) : [];
+                  const missed = hasAbsent
+                      ? Record.map(absent, (control, locator) =>
+                            Boolean.match(Option.isSome(control.retired) || read.truncated, {
+                                onTrue: () => ({ control, changes: EMPTY_CHANGES }),
+                                onFalse: () => {
+                                    const seeded = Option.getOrElse(control.presence, () => ({ present: scopesAt?.get(DateTime.toEpochMillis(control.stats.last)) ?? [], absent: [] }));
+                                    const presentKeys = new Set(seeded.present.map(conditionKey));
+                                    const explained = scopeWithKeys.some(([atom, key]) => presentKeys.has(key) && !seeded.present.some((heldAtom) => Equal.equals(heldAtom, atom)));
+                                    const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), RETIREMENT.misses);
+                                    const retiring = !explained && (Option.getOrUndefined(control.stats.verified) !== buildTag || (!control.stats.persistent && unexplained.length >= RETIREMENT.misses && new Set(unexplained.map(DateTime.toEpochMillis)).size >= RETIREMENT.revisions));
+                                    return {
+                                        control: { ...control, presence: Option.some(explained ? { ...seeded, absent: Array.union(seeded.absent, scope) } : seeded), stats: { ...control.stats, missed: control.stats.missed + 1, unexplained }, retired: retiring ? build : Option.none() },
+                                        changes: retiring ? [Change.Retired({ at: locator })] : EMPTY_CHANGES,
+                                    };
+                                },
+                            }),
+                        )
+                      : EMPTY_MISSED;
+                  const seenControls = Record.map(seen, Struct.get('control'));
+                  const missedControls = hasAbsent ? Record.filterMap(missed, ({ control, changes }) => (Option.isNone(build) && changes.some(Change.$is('Retired')) ? Result.failVoid : Result.succeed(control))) : EMPTY_CONTROLS;
+                  const controls = hasAbsent ? { ...seenControls, ...missedControls } : seenControls;
+                  const retainedScopes = Array.isReadonlyArrayNonEmpty(last.scopes)
+                      ? (() => {
+                            const pending = new Set(
+                                Record.values(controls)
+                                    .filter((control) => Option.isNone(control.presence) && Option.isNone(control.retired))
+                                    .map((control) => DateTime.toEpochMillis(control.stats.last)),
+                            );
+                            return [{ at: read.at, atoms: scope }, ...last.scopes.filter((reading) => pending.has(DateTime.toEpochMillis(reading.at)))];
+                        })()
+                      : [{ at: read.at, atoms: scope }];
                   const lead = Option.map(cause, (by) => ({
                       ...by,
                       stats: Array.findFirst(last.openers, (prior) => prior.container === by.container && prior.control === by.control).pipe(Option.map(Struct.get('stats')), record),
@@ -315,25 +381,39 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                   const kept: Entry = {
                       container: {
                           kind,
-                          ...Struct.pick(read, ['modal', 'layer', 'size', 'default', 'cancel', 'close']),
+                          modal: read.modal,
+                          layer: read.layer,
+                          size: read.size,
+                          default: read.default,
+                          cancel: read.cancel,
+                          close: read.close,
                           title: Option.map(read.title, hide),
-                          openers: Array.take(
-                              Array.dedupeWith([...Option.toArray(lead), ...last.openers], (left, right) => left.container === right.container && left.control === right.control),
-                              HISTORY.openers,
-                          ),
+                          openers: Option.match(lead, {
+                              onNone: () => last.openers,
+                              onSome: (leader) =>
+                                  Array.take(
+                                      Array.dedupeWith([leader, ...last.openers], (left, right) => left.container === right.container && left.control === right.control),
+                                      HISTORY.openers,
+                                  ),
+                          }),
                           stats: Option.map(held, (prior) => prior.container.stats).pipe(record),
-                          scopes: [{ at: read.at, atoms: scope }, ...last.scopes].filter((reading) => HashSet.has(pending, reading.at)),
+                          scopes: retainedScopes,
                       },
                       controls,
                   };
                   const next = Record.set(this.containers, container, kept);
-                  const linked = Option.gen(function* () {
-                      const by = yield* Option.filter(cause, (leading) => leading.container !== container);
-                      const from = yield* Record.get(next, by.container);
-                      const opener = yield* Option.filter(Record.get(from.controls, by.control), ({ opens }) => !Option.contains(opens, container));
-                      return Record.set(next, by.container, { ...from, controls: Record.set(from.controls, by.control, { ...opener, opens: Option.some(container) }) });
-                  });
-                  return [[...(Option.isNone(held) ? [Change.Appeared({ at: container })] : []), ...Record.values(observed).flatMap(({ changes }): readonly Change[] => changes)], new InterfaceMap({ application, containers: Option.getOrElse(linked, () => next) })];
+                  const linked = Option.filter(cause, (leading) => leading.container !== container).pipe(
+                      Option.flatMap((by) =>
+                          Record.get(next, by.container).pipe(
+                              Option.flatMap((from) =>
+                                  Option.filter(Record.get(from.controls, by.control), ({ opens }) => !Option.contains(opens, container)).pipe(Option.map((opener) => Record.set(next, by.container, { ...from, controls: Record.set(from.controls, by.control, { ...opener, opens: Option.some(container) }) }))),
+                              ),
+                          ),
+                      ),
+                  );
+                  const seenChanges = Record.values(seen).flatMap(({ changes }) => changes);
+                  const missedChanges = hasAbsent ? Record.values(missed).flatMap(({ changes }) => changes) : EMPTY_CHANGES;
+                  return [[...(Option.isNone(held) ? [Change.Appeared({ at: container })] : EMPTY_CHANGES), ...seenChanges, ...missedChanges], new InterfaceMap({ application, containers: Option.getOrElse(linked, () => next) })];
               })()
             : [[], this];
     }
@@ -356,7 +436,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const attempt = Result.match(outcome, {
-            onSuccess: ({ proof, route, tried }) => (Schema.is(PROVEN)(proof) ? Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) }) : Option.none()),
+            onSuccess: ({ proof, route, tried }) => (isProven(proof) ? Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) }) : Option.none()),
             onFailure: () => Option.some({ passed: Option.none<typeof Action.Route.Kind.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
         });
         const proven = Option.gen(this, function* () {
@@ -414,7 +494,22 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         const change = <A>(step: (map: InterfaceMap) => readonly [A, InterfaceMap]) =>
             SynchronizedRef.modifyEffect(state, (map) => {
                 const [value, next] = step(map);
-                const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => (Option.exists(Record.get(map.containers, locator), (held) => held === body || Equal.equals(lasting(held), lasting(body))) ? Result.failVoid : Result.succeed({ bundle, language, locator, body })));
+                const rows = Array.filterMap(Record.toEntries(next.containers), ([locator, body]) => {
+                    const held = Option.getOrUndefined(Record.get(map.containers, locator));
+                    const identical =
+                        held !== undefined &&
+                        (held === body ||
+                            (sameFields(STATS_STATIC, held.container.stats, body.container.stats) &&
+                                sameFields(CONTAINER_STATIC, held.container, body.container) &&
+                                held.container.scopes.length === body.container.scopes.length &&
+                                held.container.scopes.every((scope, at) => Equal.equals(scope.atoms, body.container.scopes[at]?.atoms)) &&
+                                Record.keys(held.controls).length === Record.keys(body.controls).length &&
+                                Record.toEntries(held.controls).every(([key, control]) => {
+                                    const other = Option.getOrUndefined(Record.get(body.controls, key));
+                                    return other !== undefined && sameFields(STATS_STATIC, control.stats, other.stats) && sameFields(CONTROL_STATIC, control, other);
+                                })));
+                    return identical ? Result.failVoid : Result.succeed({ bundle, language, locator, body });
+                });
                 const writes = [...(next.application === map.application ? [] : [Table.upsert(applications, [{ bundle, language, body: next.application }])]), ...(Array.isReadonlyArrayNonEmpty(rows) ? [Table.upsert(containers, rows)] : [])];
                 return sql.withTransaction(Effect.all(writes)).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(writes))), Effect.as([value, next] as const), Effect.provideContext(services));
             });
@@ -450,11 +545,42 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const conditionSubject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
-const lasting = ({ container, controls }: Entry) => ({
-    container: { ...container, stats: Struct.omit(container.stats, VOLATILE), scopes: container.scopes.map(Struct.get('atoms')) },
-    controls: Record.map(controls, (control) => ({ ...control, stats: Struct.omit(control.stats, VOLATILE) })),
-});
+const userTerms = Function.memoize((user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly string[] => [...new Set([user.homedir, user.username].filter(String.isNonEmpty))].sort((a, b) => b.length - a.length));
+const documentTerms = Function.memoize((documents: readonly string[]): readonly string[] => [...new Set(documents.flatMap((path) => [path, basename(path), basename(path, extname(path))]).filter(String.isNonEmpty))]);
+const redactWith = (texts: readonly string[], homedir: string): ((text: string) => string) => {
+    const step = (text: string, cursor: number, acc: string): string => {
+        const match = texts.reduce<{ readonly at: number; readonly term: string } | undefined>((best, term) => {
+            const at = findNext(text, term, cursor);
+            return at !== -1 && (best === undefined || at < best.at) ? { at, term } : best;
+        }, undefined);
+        return UndefinedOr.match(match, {
+            onUndefined: () => (cursor === 0 ? text : `${acc}${text.slice(cursor)}`),
+            onDefined: ({ at, term }) => step(text, at + term.length, `${acc}${text.slice(cursor, at)}${term === homedir ? '~' : '<private>'}`),
+        });
+    };
+    return Array.isReadonlyArrayNonEmpty(texts) ? (text: string) => step(text, 0, '') : Function.identity<string>;
+};
+const userRedactor = Function.memoize((user: Pick<UserInfo<string>, 'username' | 'homedir'>): ((text: string) => string) => redactWith(userTerms(user), user.homedir));
+const isWord = (text: string, index: number, reverse: boolean): boolean => {
+    const code = text.charCodeAt(index);
+    return code < 128
+        ? ASCII_WORD[code] === 1
+        : WORD_CHAR.test(
+              Match.value({ reverse, code }).pipe(
+                  Match.when({ reverse: true, code: (value) => index > 0 && Number.between(value, { minimum: 0xdc_00, maximum: 0xdf_ff }) }, () => text.slice(index - 1, index + 1)),
+                  Match.when({ reverse: false, code: (value) => index + 1 < text.length && Number.between(value, { minimum: 0xd8_00, maximum: 0xdb_ff }) }, () => text.slice(index, index + 2)),
+                  Match.orElse(() => text[index] ?? ''),
+              ),
+          );
+};
+const findNext = (text: string, term: string, start: number): number => {
+    const found = text.indexOf(term, start);
+    const afterAt = found + term.length;
+    const boundaryHit = found !== -1 && ((found > 0 && isWord(text, found - 1, true)) || (afterAt < text.length && isWord(text, afterAt, false)));
+    return boundaryHit ? findNext(text, term, found + 1) : found;
+};
+const sameFields = <K extends PropertyKey>(keys: readonly K[], left: Readonly<Record<K, unknown>>, right: Readonly<Record<K, unknown>>) => keys.every((key) => Equal.equals(left[key], right[key]));
+const conditionKey = Element.Condition.matchOrElse({ value: ({ _tag, at }) => `${_tag}:${at}` }, ({ _tag }) => _tag);
 const describedControls = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls'));

@@ -1,7 +1,9 @@
 import plugin from '@rasm/nx-vite';
-import { it } from '@rasm/testing/nx';
-import { listen } from '@rasm/testing/server';
+import { listen } from '@rasm/testing/node/server';
+import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
+
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

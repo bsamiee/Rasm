@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
-import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
+import type { PackageJson } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { evaluate } from '@rasm/nx/worker/evaluate';
 import { paths } from '@rasm/nx/workspace/paths';
 import { Array, Cause, Effect, Equal, FileSystem, HashMap, HashSet, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
@@ -48,9 +47,9 @@ const plugin = Plugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes:
-        (_missed, { workspaceRoot, configFiles, pluginName, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) =>
-        (file) => {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) {
+        const [{ buildPackageJsonPatterns, findProjectForPath }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/worker/evaluate'))], { concurrency: 'unbounded' });
+        return (file: string) => {
             const folder = posix.dirname(file);
             const isVitestFile = posix.parse(file).name === 'vitest.config';
             const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
@@ -150,8 +149,8 @@ const plugin = Plugin({
                                       });
                                       const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
                                       const hasSiblingPlaywright = PLAYWRIGHT_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
+                                      const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
                                       const sharedInputs = Array.dedupe([
-                                          'default',
                                           ...group
                                               .map(Struct.get('home'))
                                               .filter((home) => home !== root && paths.isContained(home))
@@ -184,7 +183,7 @@ const plugin = Plugin({
                                                           },
                                                           dependsOn: [...configInput.dependsOn],
                                                           cache: true,
-                                                          inputs: Array.dedupe([...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
+                                                          inputs: Array.dedupe([testRootInput, ...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
                                                           outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => paths.fileset(at)),
                                                           metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                       },
@@ -206,7 +205,7 @@ const plugin = Plugin({
                                                                     dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetGlob('build')}`]),
                                                                     cache: false,
                                                                     parallelism: false,
-                                                                    inputs: Array.dedupe([...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
+                                                                    inputs: Array.dedupe(['default', ...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                                     metadata: { help: { command: `${exec()} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                                 },
                                                             },
@@ -272,7 +271,8 @@ const plugin = Plugin({
                           }),
                       });
                   });
-        },
+        };
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
