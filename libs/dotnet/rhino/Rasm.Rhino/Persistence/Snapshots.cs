@@ -36,27 +36,16 @@ public sealed partial class SnapshotName {
         validationError = SnapshotText.Quotable(value) ? null : Fault.Of(RhinoReason.Unqualified, value);
 }
 
-[SmartEnum]
-public sealed partial class SnapshotOperation {
-    public static readonly SnapshotOperation Save = new(static (names, name) =>
-        $"""_-Snapshots _Save _Parameters=_All "{name}" {(SnapshotChange.Holds(names, name) ? "_Yes " : "")}_Enter""");
-
-    public static readonly SnapshotOperation Restore = new(static (names, name) =>
-        SnapshotChange.Expecting(names, [(name, true)], $"""_-Snapshots _Restore "{name}" _Enter _Enter"""));
-
-    public static readonly SnapshotOperation Delete = new(static (names, name) =>
-        SnapshotChange.Expecting(names, [(name, true)], $"""_-Snapshots _Delete "{name}" _Enter"""));
-
-    [UseDelegateFromConstructor]
-    internal partial Fin<string> Script(Seq<string> names, SnapshotName name);
-}
-
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SnapshotChange {
 
     // --- [CASES]
 
-    public sealed record Named(SnapshotOperation Operation, SnapshotName Name) : SnapshotChange;
+    public sealed record Save(SnapshotName Name) : SnapshotChange;
+
+    public sealed record Restore(SnapshotName Name) : SnapshotChange;
+
+    public sealed record Delete(SnapshotName Name) : SnapshotChange;
 
     public sealed record Rename(SnapshotName Name, SnapshotName NewName) : SnapshotChange;
 
@@ -75,7 +64,9 @@ public abstract partial record SnapshotChange {
     // --- [SCRIPTS]
 
     private Fin<string> Script(Seq<string> names) => Switch(names,
-        named: static (held, change) => change.Operation.Script(held, change.Name),
+        save: static Fin<string> (held, change) => $"""_-Snapshots _Save _Parameters=_All "{change.Name}" {(Holds(held, change.Name) ? "_Yes " : "")}_Enter""",
+        restore: static (held, change) => Expecting(held, [(change.Name, true)], $"""_-Snapshots _Restore "{change.Name}" _Enter _Enter"""),
+        delete: static (held, change) => Expecting(held, [(change.Name, true)], $"""_-Snapshots _Delete "{change.Name}" _Enter"""),
         rename: static (held, change) => Expecting(held, [(change.Name, true), (change.NewName, false)], $"""_-Snapshots _Rename "{change.Name}" "{change.NewName}" _Enter"""),
         import: static (_, change) => SnapshotText.Quotable(change.Path)
             ? $"""_-Snapshots _Import "{change.Path}" _Enter"""
@@ -84,20 +75,20 @@ public abstract partial record SnapshotChange {
             Some: value => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" "{value}" _Enter _Enter""",
             None: () => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" _Enter _Enter _Enter""")));
 
-    internal static Fin<string> Expecting(Seq<string> names, Seq<(SnapshotName Name, bool Present)> rows, string script) =>
+    private static Fin<string> Expecting(Seq<string> names, Seq<(SnapshotName Name, bool Present)> rows, string script) =>
         rows.Traverse(row => Holds(names, row.Name) == row.Present ? Fin.Succ(unit)
             : Fault.Of(row.Present ? RhinoReason.Missing : RhinoReason.Taken, row.Name)).As().Map(_ => script);
 
-    internal static bool Holds(Seq<string> names, SnapshotName name) =>
+    private static bool Holds(Seq<string> names, SnapshotName name) =>
         names.Exists(stored => name == stored);
 }
 
 public sealed record SnapshotState(StateName Name) : NamedState(Snapshots.Table, Name) {
-    internal override IO<NamedWrite> Save(RhinoDoc doc) => Snapshots.Ran(doc, SnapshotOperation.Save, Name);
+    internal override IO<NamedWrite> Save(RhinoDoc doc) => Snapshots.Ran(doc, static held => new SnapshotChange.Save(held), Name);
 }
 
 public sealed record SnapshotRestore(StateName Name) : NamedRestore(Snapshots.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) => Snapshots.Ran(doc, SnapshotOperation.Restore, Name);
+    internal override IO<NamedWrite> Restore(RhinoDoc doc) => Snapshots.Ran(doc, static held => new SnapshotChange.Restore(held), Name);
 }
 
 public sealed record SnapshotObject(RhinoDoc Doc, RhinoObject Object, Transform Transform);
@@ -269,17 +260,17 @@ public static class Snapshots {
         Rename = static (doc, entry, name) =>
             IO.lift(() => (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name)).Apply(static (current, renamed) => new SnapshotChange.Rename(current, renamed)).As())
                 .Bind(rename => rename.Run(doc)).Map(static _ => NamedWrite.Undoable),
-        Delete = static (doc, entry) => Ran(doc, SnapshotOperation.Delete, entry.Name),
+        Delete = static (doc, entry) => Ran(doc, static held => new SnapshotChange.Delete(held), entry.Name),
         Hold = static (doc, _) =>
             from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString("D")))
-            from saved in new SnapshotChange.Named(SnapshotOperation.Save, name).Run(doc)
-            select new NamedWrite(new SnapshotChange.Named(SnapshotOperation.Restore, name).Run(doc), new SnapshotChange.Named(SnapshotOperation.Delete, name).Run(doc)),
+            from saved in new SnapshotChange.Save(name).Run(doc)
+            select new NamedWrite(new SnapshotChange.Restore(name).Run(doc), new SnapshotChange.Delete(name).Run(doc)),
         Import = Some(NamedTable.Whole(static (doc, path) => new SnapshotChange.Import(path).Run(doc).Map(static _ => NamedWrite.Undoable))),
     };
 
     private static IO<Seq<NamedEntry>> Listed(RhinoDoc doc) =>
         IO.lift(() => Conversions.Rows(doc.Snapshots.Names).Map(static name => new NamedEntry(Table, name, None)).Strict());
 
-    internal static IO<NamedWrite> Ran(RhinoDoc doc, SnapshotOperation operation, string name) =>
-        IO.lift(() => SnapshotName.Validated(name)).Bind(held => new SnapshotChange.Named(operation, held).Run(doc)).Map(static _ => NamedWrite.Undoable);
+    internal static IO<NamedWrite> Ran(RhinoDoc doc, Func<SnapshotName, SnapshotChange> change, string name) =>
+        IO.lift(() => SnapshotName.Validated(name)).Bind(held => change(held).Run(doc)).Map(static _ => NamedWrite.Undoable);
 }
