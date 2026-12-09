@@ -173,7 +173,26 @@ internal static partial class Layouts {
         SKRect box = framed.ContentBox;
         AvailableSpace available = new(pass, framed, along, along.Of(box.Location), along.Of(box.Size));
         return along.Switch(
-            (Room: available, Layout: Arranged(available)),
+            (Room: available, Layout: available.Layout.View.SwitchPartially(
+                available,
+                @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
+                flex: static (held, flex) => Flexed(held, flex) switch {
+                    var placed => Shown(held.Layout, Gutter.Shared(held, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line)),
+                },
+                grid: static (held, grid) => Lattice.Of(held.Layout, grid) switch {
+                    var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
+                },
+                lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
+                overlay: static (held, _) => Shown(held.Layout, held.Layout.Members.Match(
+                    Empty: static () => Seq<LayoutNode>(),
+                    Tail: (baseNode, above) => held.Layout.ContentBox switch {
+                        var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
+                            var placed => Filled(held, baseNode).Cons(Pins(held, box, above, at => placed.MapPoint(at), Layered)),
+                        },
+                    })),
+                choice: static (held, choice) => Chosen(held, choice),
+                scroll: static (held, scroll) => Scrolled(held, scroll),
+                plot: static (held, plot) => Gutter.Empty.Plot(held, plot))),
             horizontal: static held => Wrapped(held.Room, held.Layout) switch {
                 var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
             },
@@ -221,28 +240,6 @@ internal static partial class Layouts {
         float extent = Cross(child, available.Along, space);
         return Placed(available.Pass, child, available.Along, start + ((space - extent) * align), extent);
     }
-
-    private static LayoutNode Arranged(AvailableSpace available) =>
-        available.Layout.View.SwitchPartially(
-            available,
-            @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
-            flex: static (held, flex) => Flexed(held, flex) switch {
-                var placed => Shown(held.Layout, Gutter.Shared(held, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line)),
-            },
-            grid: static (held, grid) => Lattice.Of(held.Layout, grid) switch {
-                var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
-            },
-            lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
-            overlay: static (held, _) => Shown(held.Layout, held.Layout.Members.Match(
-                Empty: static () => Seq<LayoutNode>(),
-                Tail: (baseNode, above) => held.Layout.ContentBox switch {
-                    var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
-                        var placed => Filled(held, baseNode).Cons(Pins(held, box, above, at => placed.MapPoint(at), Layered)),
-                    },
-                })),
-            choice: static (held, choice) => Chosen(held, choice),
-            scroll: static (held, scroll) => Scrolled(held, scroll),
-            plot: static (held, plot) => Gutter.Empty.Plot(held, plot));
 
     private static Seq<(LayoutNode Child, int Line)> Flexed(AvailableSpace available, View.Flex flex) {
         LayoutNode layout = available.Layout;

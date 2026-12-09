@@ -228,14 +228,11 @@ public sealed partial class Theme {
         Func<StatePalette, Func<Seq<int>, SKColorF>> palettes, HashMap<Interaction, ColorValue> targets = default, Option<DataSeries> series = default) =>
         Color(value, style, series).Map(source => toSeq(Interaction.Items).Choose(interaction =>
             from weight in layers.Find(interaction)
-            from color in InteractionColor(value, style, interaction) || targets.Find(interaction).Bind(target => Color(target, style, series))
+            from color in (value is ColorValue.Current { Interaction.IsNone: true } current ? RoleColor(current, style, interaction).Map(color => Faded(color, current.Alpha)) : None) || targets.Find(interaction).Bind(target => Color(target, style, series))
             select (Color: color, Position: (int)MathF.Round(weight * StatePalette.Divisions, MidpointRounding.ToEven))).Strict() switch {
                 { IsEmpty: true } => source,
                 var resolved => palettes(new StatePalette(source, resolved.Map(static held => held.Color), Configuration))(resolved.Map(static held => held.Position)),
             });
-
-    private Option<SKColorF> InteractionColor(ColorValue value, RoleStyle style, Interaction interaction) =>
-        value is ColorValue.Current { Interaction.IsNone: true } current ? RoleColor(current, style, interaction).Map(color => Faded(color, current.Alpha)) : None;
 
     // --- [SERIES]
 

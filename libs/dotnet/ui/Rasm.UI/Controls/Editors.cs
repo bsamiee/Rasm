@@ -198,7 +198,12 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         double hue = double.IsNaN(read) ? 0d : read;
         double alpha = Value.Alpha.A;
         return new View.Flex(PhysicalAxis.Vertical,
-            Seq(Plane(hue, alpha), Tracked(s_turn, hue, at => Colored(at, saturation, brightness, alpha), new Material.Gradient(s_hues, new GradientShape.Linear(0f)), culture))
+            Seq(new Handles<Unicolour>(Value, Points<Unicolour>.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
+                Rest = Rest,
+            }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), s_shade])]) with {
+                Aspect = Factor.Unit,
+                Width = Sizing.Grow.Unit,
+            }, Tracked(s_turn, hue, at => Colored(at, saturation, brightness, alpha), new Material.Gradient(s_hues, new GradientShape.Linear(0f)), culture))
             + (Alpha
                 ? Seq(Tracked(AxisRange.Unit, alpha, at => Colored(hue, saturation, brightness, at),
                     Spread(new ColorValue.Fixed(Colored(hue, saturation, brightness, 0d)), new ColorValue.Fixed(Colored(hue, saturation, brightness, 1d)), PhysicalAxis.Horizontal), culture))
@@ -208,14 +213,6 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
             Width = Sizing.Grow.Unit,
         };
     }
-
-    private View Plane(double hue, double alpha) =>
-        new Handles<Unicolour>(Value, Points<Unicolour>.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
-            Rest = Rest,
-        }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), s_shade])]) with {
-            Aspect = Factor.Unit,
-            Width = Sizing.Grow.Unit,
-        };
 
     private View Tracked(AxisRange domain, double value, Func<float, Unicolour> color, Material fill, CultureInfo culture) =>
         new Slider(PhysicalAxis.Horizontal, domain, Seq((float)value), edit => Edited(edit.Choose(held => held.Head.Map(color)))) {

@@ -120,7 +120,12 @@ public sealed record Mount {
     // --- [COMPLETION]
 
     private Mount Completed(Mount routed, Duration now) {
-        Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(static next => next.Hovering())
+        Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(static next => (next with {
+            Hover = next.Routing.Pointer.Map(next.Scene.Hit).Map(hits => next.Routing.Pressed.Match(
+                Some: pressing => hits.Filter(hit => hit == pressing || (next.Routing.ActiveTrack.Exists(static track => track.Lifted.IsSome) && hit.Inits.Exists(prefix => next.Scene.Index.Find(prefix).Exists(static layout => layout.View.Drop.IsSome)))),
+                None: () => hits.Filter(hit => next.Thumb(hit).IsSome || hit.Inits.Exists(prefix =>
+                    next.Scene.PartAt(prefix).IsSome || !next.Scene.Anchoring(prefix).IsEmpty || next.Scene.Index.Find(prefix).Exists(static layout => layout.View is View.Plot { Hovered.IsSome: true }))))).IfNone([]),
+        }).Unhandled)
             .Then(next => next.Nearing(this)).Then(next => next.Fragmenting(this)).Then(next => next.Watching(this)).Then(next => next.Tweening(this, now));
         Option<Vector2> detent = done.Routing.ActiveTrack.Bind(static track => track.Detent);
         Seq<Change<AutomationElement>> changes = done.Projected(this)
@@ -198,14 +203,6 @@ public sealed record Mount {
         return (this with { Returns = Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => Routing.Focus.Map(focus => (held.Layout.Path, focus)))) })
             .Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
     }
-
-    private Mount Hovering() =>
-        (this with {
-            Hover = Routing.Pointer.Map(Scene.Hit).Map(hits => Routing.Pressed.Match(
-                Some: pressing => hits.Filter(hit => hit == pressing || (Routing.ActiveTrack.Exists(static track => track.Lifted.IsSome) && hit.Inits.Exists(prefix => Scene.Index.Find(prefix).Exists(static layout => layout.View.Drop.IsSome)))),
-                None: () => hits.Filter(hit => Thumb(hit).IsSome || hit.Inits.Exists(prefix =>
-                    Scene.PartAt(prefix).IsSome || !Scene.Anchoring(prefix).IsEmpty || Scene.Index.Find(prefix).Exists(static layout => layout.View is View.Plot { Hovered.IsSome: true }))))).IfNone([]),
-        }).Unhandled;
 
     private Mount Nearing(Mount prior) =>
         (this with {

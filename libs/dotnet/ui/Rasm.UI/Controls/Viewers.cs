@@ -77,7 +77,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points<Seq<Vector2>>.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
                 .Drawn(held.Viewer.View, held.Viewer.Measured(measure, held.Ruled, held.Culture))),
             region: static (held, region) => Some(region.Brush.Drawn(held.Viewer.View)),
-            image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Extent))).ToSeq()) {
+            image: static (held, image) => Some(image.Operation.Drawn(held.Viewer.View, held.Viewer.Navigation.Rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, MathF.Abs(dimension.Axis.Domain.Span)))))).ToSeq()) {
             Role = Role,
             Sheet = ColorAxis.Sheet(Color),
             Hovered = Hovered,
@@ -87,7 +87,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             Accessible = new Accessible { Role = AccessRole.Image, Label = culture.TextInfo.Listed(shown.Map(static held => held.Series.Label)) },
         }.Grown;
         return new View.Overlay(plot, [
-            Corners(Cluster(PhysicalAxis.Vertical, Controls + Views(culture).ToSeq() + Loading), Some(Navigation.Zooms(View))),
+            Corners(Cluster(PhysicalAxis.Vertical, Controls + Views(culture).ToSeq() + Series.Choose(static series => Optional(series.Entities as Content<Seq<TEntity>>.Pending).Map(static pending => Progress.Ring(pending.Work)))), Some(Navigation.Zooms(View))),
             new View.Flex(PhysicalAxis.Vertical, Seq<View>(Corners(Cluster(PhysicalAxis.Vertical, Pointer.Map(at => (View)new View.Text([View.Spoken(at, culture)]) { Role = StyleRole.Readout }).ToSeq()), Cluster(PhysicalAxis.Vertical, Legended.ToSeq() + Overview(layers, highlighted, culture).ToSeq())))
                 + ruled.Filter(_ => Ruler).Map(Scale).ToSeq()) {
                 Width = Sizing.Grow.Unit,
@@ -138,8 +138,6 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
                 key => Saved.Find(preset => preset.Key == key).Map(static preset => preset.Label).IfNone(key.Identifier),
                 edit => Navigation.Edited(Saved.Applied(edit))).Drawn(culture));
 
-    private Seq<View> Loading => Series.Choose(static series => Optional(series.Entities as Content<Seq<TEntity>>.Pending).Map(static pending => Progress.Ring(pending.Work)));
-
     private Option<View> Legended {
         get {
             Seq<Plotted> keyed = Series.Choose(static series => series.Legend.Map(figure => new Plotted(series.Key, series.Label, figure) { Color = series.Color }));
@@ -179,6 +177,4 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             return Series.Map((series, index) => (Series: series, Ordinal: ordinals.Find(series.Key).IfNone((uint)(legended.Count + index)))).Strict();
         }
     }
-
-    private Vector2 Extent => Navigation.Rest.Dimensions.Fold(Vector2.One, static (extent, held) => held.Along.With(extent, MathF.Abs(held.Axis.Domain.Span)));
 }

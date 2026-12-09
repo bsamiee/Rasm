@@ -242,17 +242,14 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
             Step = (start, gesture) => gesture.SwitchPartially(
                 (Handles: this, Start: start, Point: point, Frame: frame, Notch: Extent(aim, point.Key)),
                 @default: static (_, _) => Option<State>.None,
-                scroll: static (held, scroll) => Some(Notches(scroll.Delta, held.Notch, held.Frame.Plane.Dimensions.Count > 1) switch {
+                scroll: static (held, scroll) => Some(new Vector2(MathF.Truncate(scroll.Delta.X / held.Notch), MathF.Truncate(scroll.Delta.Y / held.Notch)) switch {
+                    var notches => held.Frame.Plane.Dimensions.Count > 1 ? notches : MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? notches with { Y = 0f } : notches with { X = 0f },
+                } switch {
                     var steps when steps == Vector2.Zero => held.Start,
                     var steps => held.Handles.Moved(held.Start, [held.Point with { At = Stepped(held.Frame, held.Point.At, steps, held.Notch) }], scroll.Modifiers),
                 }),
                 rotate: static (held, rotate) => held.Frame.Plane.Rotated(held.Point.At, rotate.Rotation).Map(to => held.Handles.Moved(held.Start, [held.Point with { At = to }], rotate.Modifiers))),
         });
-
-    private static Vector2 Notches(Vector2 travel, float notch, bool planar) =>
-        new Vector2(MathF.Truncate(travel.X / notch), MathF.Truncate(travel.Y / notch)) switch {
-            var notches => planar ? notches : MathF.Abs(travel.X) > MathF.Abs(travel.Y) ? notches with { Y = 0f } : notches with { X = 0f },
-        };
 
     private static Vector2 Stepped(PlotFrame frame, Vector2 point, Vector2 steps, float notch) =>
         frame.Plane.Dimensions.Fold(point, (moved, free) => (frame.Plane.Dimensions.Count > 1 ? free.Along.Of(steps) : steps.X + steps.Y) switch {

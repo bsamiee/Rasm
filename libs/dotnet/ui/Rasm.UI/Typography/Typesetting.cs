@@ -176,16 +176,15 @@ internal static class Typesetting {
             Dark = cascade.Theme.States.Contains(StyleState.Dark),
             Stroked = face.Stroked,
         };
-        return resolved with { Cell = Cell(shaping, resolved) };
+        return resolved with {
+            Cell = Some(shaping.Instance(shaping.Mapper.TypefaceFromStyle(resolved, ignoreFontVariants: false), resolved)).Filter(static primary => primary.IsFixedPitch).Bind(primary => shaping.HarfBuzzFont(primary) switch {
+                var font => font.TryGetGlyph('0', out uint zero) ? Some(font.GetHorizontalGlyphAdvance(zero) * PerUnit(primary, resolved.FontSize)).Filter(static width => width > 0f) : None,
+            }),
+        };
     }
 
     private static SKColorF Colored(Cascade cascade, RoleStyle style) =>
         cascade.Theme.Color(style.Text, style).Map(color => cascade.Theme.Legible(style, cascade.Background, color, text: true)).IfNone(SKColors.Transparent);
-
-    private static Option<float> Cell(Shaping shaping, TextStyle style) =>
-        Some(shaping.Instance(shaping.Mapper.TypefaceFromStyle(style, ignoreFontVariants: false), style)).Filter(static primary => primary.IsFixedPitch).Bind(primary => shaping.HarfBuzzFont(primary) switch {
-            var font => font.TryGetGlyph('0', out uint zero) ? Some(font.GetHorizontalGlyphAdvance(zero) * PerUnit(primary, style.FontSize)).Filter(static width => width > 0f) : None,
-        });
 
     private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head) =>
         (span.Role.IsNone && span.States.IsEmpty

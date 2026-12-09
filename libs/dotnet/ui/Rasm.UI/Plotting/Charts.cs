@@ -80,11 +80,9 @@ public sealed partial class Stacking {
             curve: static (_, curve) => Pure((curve.Domain, curve.Samples.Values, fun((Samples lower, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(lower)) })))),
             bars: static (_, bars) => Pure((bars.Domain, bars.Values.Values, fun((Samples lower, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(lower) })))))).As()
         from aligned in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range, layers.Map(static layer => (layer.Domain, layer.Values.Length)))
-        let bounds = transform(Sums(layers.Map(static layer => layer.Values)))
+        let values = layers.Map(static layer => layer.Values)
+        let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => Combined(sum, held.Span, TensorPrimitives.Add)).Strict())
         select series.Map((plotted, index) => plotted with { Figure = layers[index].Rebuilt(new Samples(bounds[index]), new Samples(bounds[index + 1])) });
-
-    private static Seq<float[]> Sums(Seq<ReadOnlyMemory<float>> layers) =>
-        layers.Scan(new float[layers.Head.Map(static values => values.Length).IfNone(0)], static (sum, values) => Combined(sum, values.Span, TensorPrimitives.Add)).Strict();
 
     private static Fin<Seq<Plotted>> Dodged(Seq<Plotted> series, PlotPlane plane) =>
         series.Map(static (plotted, index) => (Plotted: plotted, Index: index)).Traverse(held => held.Plotted.Figure is Figure.Bars bars

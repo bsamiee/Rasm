@@ -204,7 +204,11 @@ public abstract record Part {
 
         // --- [READS]
 
-        private Option<Key> Item(Seq<Key> over, LayoutNode layout) => Item(over, layout, toHashSet(Items));
+        private Option<Key> Item(Seq<Key> over, LayoutNode layout) =>
+            toHashSet(Items) switch {
+                var members => toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1)
+                    .Choose(node => Tile(node, members)).Head,
+            };
 
         private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => Tiles(layout, toHashSet(Items));
 
@@ -234,10 +238,6 @@ public abstract record Part {
             toHashSet(Optional(sight.Layout.View as View.Lazy).Match(
                 Some: lazy => Layouts.Visible(sight.Scene, sight.Layout, lazy),
                 None: () => Tiles(sight.Layout).Filter(tile => sight.Scene.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key)));
-
-        private static Option<Key> Item(Seq<Key> over, LayoutNode layout, HashSet<Key> members) =>
-            toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1)
-                .Choose(node => Tile(node, members)).Head;
 
         private static Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout, HashSet<Key> members) =>
             layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child, members)), held => held.Key.IsSome
