@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -336,6 +337,11 @@ struct List {
     Interaction interaction{};
     std::uint64_t revision{};
     std::uint64_t defined{};
+
+    auto evaluation(unsigned int viewport) [[clang::lifetimebound]] -> std::optional<Evaluation&> {
+        const auto found = std::ranges::find(evaluations, viewport, &Evaluation::viewport);
+        return found == evaluations.end() ? std::nullopt : std::optional<Evaluation&>{*found};
+    }
 };
 
 struct State {
@@ -346,6 +352,19 @@ struct State {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
+    switch (format) {
+    case CRhinoDisplayEngine::PixelFormat::RGBA32F:
+        return 16U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA16F:
+        return 8U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA8:
+    case CRhinoDisplayEngine::PixelFormat::BGRA8:
+        return 4U;
+    }
+    unreachable_enumerator();
+}
 
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
 

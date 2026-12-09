@@ -78,7 +78,7 @@ auto size_of(const ON_2fSize& assigned, const std::shared_ptr<Overlay>& overlay,
         }
         const display::Look look = display::style_look_of(list, evaluation, row.style, rasm_rhino_style_state_idle);
         const rasm_rhino_style& style = look.row;
-        const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, style.tracking, style.flags);
+        const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows, style, look.font_size, 1.0);
         return ON_2fSize{static_cast<float>(run.max.x - run.min.x + (2.0 * style.inset.x)), height};
     };
     if (set(assigned.cx) && set(assigned.cy)) {
@@ -154,14 +154,13 @@ public:
         const ON_4iRect port = display::pixels_of(ComputedRect(&pipeline, false));
         const double dpi = display::dpi_of(pipeline);
         const std::array size{port.Width() / dpi, port.Height() / dpi};
-        if (row.kind != rasm_rhino_cell_kind_drawn || std::ranges::equal(std::span{list.values}.subspan(row.component, size.size()), size, display::equal, &display::Value::current)
-            || display::ease(list, row.component, size, rasm_rhino_transition{}, now)) {
+        if (row.kind != rasm_rhino_cell_kind_drawn || display::ease(list, row.component, size, rasm_rhino_transition{}, now)) {
             Defined_user_interface_object::Draw(pipeline);
         }
         if (row.caption.count != 0U) {
             const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
             const rasm_rhino_style& style = look.row;
-            const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size * dpi, style.tracking * dpi, style.flags);
+            const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows, style, look.font_size, dpi);
             display::write(pipeline, run, ON_2dPoint{port.left + (style.inset.x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
         }
     }
@@ -222,7 +221,7 @@ public:
                 const std::expected<double, display::Parse_error> parsed = display::parse(*list, format, Text(), *document);
                 refused_ = !parsed;
                 if (parsed) {
-                    commit(*overlay, mouse, part.list, part.part, component, display::typed_value(format, *parsed), now);
+                    commit(*overlay, mouse, part.list, part.part, component, *parsed, now);
                     end(*overlay);
                 }
             },

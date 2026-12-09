@@ -512,11 +512,10 @@ auto build_path(const Reader& reader, const rasm_rhino_primitive& row) -> Primit
 
 auto build_label(const Reader& reader, const rasm_rhino_primitive& row) -> Primitive_cache {
     const rasm_rhino_style& style = style_of(reader, reader.row().style);
-    const double height = evaluate(reader, std::span{style.states}[reader.placement().state].font_size) * reader.evaluation().dpi;
     ON_wString text = readout_text_of(reader, row.data.label.readout, document_of(reader.evaluation()));
     std::vector<Run> runs;
     if (text.IsNotEmpty()) {
-        runs.push_back(measure(std::move(text), reader.rows().fonts[style.font].get(), height, style.tracking * reader.evaluation().dpi, style.flags));
+        runs.push_back(measure(std::move(text), reader.rows(), style, evaluate(reader, std::span{style.states}[reader.placement().state].font_size), reader.evaluation().dpi));
     }
     return Primitive_cache{.runs = std::move(runs)};
 }
@@ -795,11 +794,9 @@ auto snap_curve(const CRhinoObject& object, const CRhinoSnapContext& context, co
 
 auto places_of(const Reader& reader, rasm_rhino_range places) -> ON_3dPointArray {
     const std::span<const rasm_rhino_scalar> scalars = slice(reader.rows().scalars, places);
-    const std::mdspan<const rasm_rhino_scalar, std::extents<std::size_t, std::dynamic_extent, 3>> coordinates{scalars.data(), scalars.size() / 3U};
+    const std::mdspan<const rasm_rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> placed{scalars.data(), scalars.size() / coordinates};
     ON_3dPointArray points;
-    assign_range(points, std::views::iota(0UZ, coordinates.extent(0)), [&](std::size_t at) {
-        return place_of(reader, rasm_rhino_place{.x = coordinates[at, 0], .y = coordinates[at, 1], .z = coordinates[at, 2]});
-    });
+    assign_range(points, std::views::iota(0UZ, placed.extent(0)), [&](std::size_t at) { return place_of(reader, rasm_rhino_place{.x = placed[at, 0], .y = placed[at, 1], .z = placed[at, 2]}); });
     return points;
 }
 

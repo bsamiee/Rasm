@@ -23,19 +23,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
-    switch (format) {
-    case CRhinoDisplayEngine::PixelFormat::RGBA32F:
-        return 16U;
-    case CRhinoDisplayEngine::PixelFormat::RGBA16F:
-        return 8U;
-    case CRhinoDisplayEngine::PixelFormat::RGBA8:
-    case CRhinoDisplayEngine::PixelFormat::BGRA8:
-        return 4U;
-    }
-    unreachable_enumerator();
-}
-
 auto bitmap_of(const rasm_rhino_bitmap& bitmap) -> std::expected<Image, Refusal> {
     return build_from(
         [&bitmap](std::span<const std::uint8_t> pixels, CRhinoDisplayEngine::PixelFormat format, rasm_rhino_bitmap_flags flags) -> std::expected<Image, Refusal> {

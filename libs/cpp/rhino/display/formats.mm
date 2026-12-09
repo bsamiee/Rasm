@@ -153,7 +153,7 @@ auto split_text(const List& list, const rasm_rhino_format& shown, double value) 
     const double whole = std::round(std::fabs(value) * scale) / scale;
     const auto [leading, parts] = std::ranges::fold_left(pieces | std::views::reverse, std::pair{whole, ON_wString{}}, [&](const std::pair<double, ON_wString>& held, const rasm_rhino_piece& piece) {
         const int decimals = &piece == &pieces.back() ? places : 0;
-        const ON_wString part{std::format(L"{:0{}.{}f}", std::fmod(held.first, piece.radix), std::max(piece.padding, 0) + (decimals > 0 ? decimals + 1 : 0), decimals).c_str()};
+        const ON_wString part{std::format(L"{:0{}.{}f}", std::fmod(held.first, piece.radix), piece.padding + (decimals > 0 ? decimals + 1 : 0), decimals).c_str()};
         return std::pair{std::floor(held.first / piece.radix), text_of(list.rows, piece.separator) + part + held.second};
     });
     return ON_wString{std::format(L"{:.{}f}", std::copysign(leading, whole > 0.0 ? value : 1.0), pieces.empty() ? places : 0).c_str()} + parts;
@@ -195,11 +195,11 @@ auto split_value(const List& list, const rasm_rhino_format& format, const ON_wSt
 
 auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const List& list = reader.list();
-    const std::optional<std::uint32_t> pressed = list.interaction.held();
-    if (!pressed || list.rows.parts[*pressed].group != reader.row().group || list.rows.parts[*pressed].input.kind != rasm_rhino_input_kind_hold) {
-        return ON_wString{};
-    }
-    const std::span<const rasm_rhino_motion> motions = slice(list.rows.motions, list.rows.drags[list.rows.parts[*pressed].input.drag].motions);
+    const std::span<const rasm_rhino_motion> motions =
+        drag_slice(list.rows,
+                   list.interaction.held().and_then([&list, &reader](std::uint32_t pressed) { return list.rows.parts[pressed].group == reader.row().group ? std::optional{pressed} : std::nullopt; }),
+                   list.rows.motions,
+                   &rasm_rhino_drag::motions);
     const auto turns = [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
     const auto held = motions
                       | std::views::filter(std::not_fn(turns))
@@ -287,11 +287,11 @@ auto parse(const List& list, const rasm_rhino_format& format, const ON_wString& 
                                           return ON_ParseLengthExpression(characters, count, settings, units, value, results, nullptr);
                                       });
     case rasm_rhino_format_kind_angle:
-        return parse_with(bare, [&settings, angles](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
-            return ON_ParseAngleExpression(characters, count, settings, angles, value, results, nullptr);
+        return parse_with(bare, [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
+            return ON_ParseAngleExpression(characters, count, settings, ON::AngleUnitSystem::Radians, value, results, nullptr);
         });
     case rasm_rhino_format_kind_number:
-        return number_value(bare, settings);
+        return number_value(bare, settings).transform([&format](double number) { return number / format.factor; });
     case rasm_rhino_format_kind_split:
         return split_value(list, format, bare, settings);
     case rasm_rhino_format_kind_item: {

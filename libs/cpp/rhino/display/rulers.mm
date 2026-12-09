@@ -81,7 +81,7 @@ struct Ruler_context {
     std::reference_wrapper<const rasm_rhino_style> lettering;
     ON_Interval drawn;
     ON_Interval visible;
-    double height;
+    double size;
     double length;
     double dpi;
 };
@@ -322,15 +322,12 @@ auto rank_of(const Ruler_context& context, const rasm_rhino_graduation& graduati
     std::vector<double> parameters = parameters_of(context.track, values);
     std::vector<ON_2dPoint> screen =
         points_at(context.track, parameters) | std::views::transform([&context](const ON_3dPoint& point) { return flat_of(context.view, point); }) | std::ranges::to<std::vector>();
-    std::vector<Run> runs = magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_labels)
-                                ? majors | std::views::transform([&](const Major& major) {
-                                      return measure(tick_label_of(context.reader.list(), graduation, major.value, major.index, context.view.get().document),
-                                                     context.reader.rows().fonts[lettering.font].get(),
-                                                     context.height,
-                                                     lettering.tracking * context.dpi,
-                                                     lettering.flags);
-                                  }) | std::ranges::to<std::vector>()
-                                : std::vector<Run>{};
+    std::vector<Run> runs =
+        magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_labels)
+            ? majors | std::views::transform([&](const Major& major) {
+                  return measure(tick_label_of(context.reader.list(), graduation, major.value, major.index, context.view.get().document), context.reader.rows(), lettering, context.size, context.dpi);
+              }) | std::ranges::to<std::vector>()
+            : std::vector<Run>{};
     const double spacing = runs.empty() ? least : std::max(least, std::ranges::max(runs | std::views::transform([](const Run& run) { return run.max.x - run.min.x; })) + (16.0 * context.dpi));
     return Rank{.graduation = graduation, .values = std::move(values), .parameters = std::move(parameters), .screen = std::move(screen), .runs = std::move(runs), .spacing = spacing};
 }
@@ -494,12 +491,12 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
     const Rows& rows = reader.rows();
     const Evaluation& evaluation = reader.evaluation();
     const rasm_rhino_style& lettering = style_of(reader, ruler.label_style);
-    const double height = evaluate(reader, std::span{lettering.states}[reader.placement().state].font_size) * evaluation.dpi;
+    const double size = evaluate(reader, std::span{lettering.states}[reader.placement().state].font_size);
     Marks& marks = built.marks;
     ON_SHA1 sha1 = hash_of(reader, built, view);
     sha1.AccumulateSubHash(evaluation.formatting);
     sha1.AccumulateBool(evaluation.dark);
-    sha1.AccumulateDouble(height);
+    sha1.AccumulateDouble(size);
     const ON_SHA1_Hash digest = sha1.Hash();
     if (digest == std::exchange(marks.digest, digest)) {
         return;
@@ -526,7 +523,7 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
         .lettering = lettering,
         .drawn = drawn,
         .visible = drawn.ParameterAt(sight->range),
-        .height = height,
+        .size = size,
         .length = sight->length,
         .dpi = evaluation.dpi,
     };

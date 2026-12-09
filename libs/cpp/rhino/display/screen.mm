@@ -79,7 +79,10 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
 
 }
 
-auto measure(ON_wString text, const ON_Font& font, double height, double tracking, rasm_rhino_style_flags flags) -> Run {
+auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
+    const ON_Font& font = rows.fonts[row.font];
+    const double height = size * dpi;
+    const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const auto digits = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U);
     const std::vector<int> numerals =
@@ -90,12 +93,12 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
     const std::optional<int> tabular = std::ranges::adjacent_find(numerals, std::ranges::not_equal_to{}) == numerals.end() ? std::nullopt : std::optional{std::ranges::max(numerals)};
     const auto numeral = [&digits](const ON_FontGlyph* glyph) { return std::ranges::contains(digits, glyph->CodePoint()); };
     const auto width = [&tabular, &numeral](const ON_FontGlyph* glyph) { return numeral(glyph) ? tabular.value_or(glyph->GlyphBox().m_advance.i) : glyph->GlyphBox().m_advance.i; };
-    const ON_wString cased = magic_enum::enum_flags_test(flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    const ON_wString cased = magic_enum::enum_flags_test(row.flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     const std::wstring_view whole{cased.Array(), cased.UnsignedLength()};
     std::vector<Line_metrics> measured =
         std::views::zip(std::views::iota(0UZ), whole.empty() ? std::vector<std::wstring_view>{} : lines_of(whole, {}))
-        | std::views::transform([&](const auto& row) {
-              const auto& [index, line] = row;
+        | std::views::transform([&](const auto& numbered) {
+              const auto& [index, line] = numbered;
               ON_wString held{line.data(), static_cast<int>(line.size())};
               ON_TextBox box;
               ON_SimpleArray<const ON_FontGlyph*> found;
@@ -147,8 +150,6 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
 }
 
-auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, 0.0, look, with_opacity(look.fill, look.opacity)); }
-
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
 
 auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
@@ -188,7 +189,9 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
                 if (down.source_size > 0 && across.source_size > 0 && down.destination_size > 0 && across.destination_size > 0) {
                     const int first = bitmap.bottom_up ? bitmap.height - down.source - down.source_size : down.source;
                     engine->DrawBitmap(
-                        std::span{bitmap.pixels}.subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * 4U)).data(),
+                        std::span{bitmap.pixels}
+                            .subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * bytes_per_pixel(bitmap.format)))
+                            .data(),
                         across.source_size,
                         down.source_size,
                         bitmap.format,
@@ -235,7 +238,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_sty
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
-    fill(pipeline, box, look);
+    draw_rounded_rectangle(pipeline, box, 0.0, look, with_opacity(look.fill, look.opacity));
     if (focused) {
         outline(pipeline, box, look);
     }

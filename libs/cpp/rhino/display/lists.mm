@@ -50,8 +50,6 @@ enum class Operand : std::uint8_t {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rasm_rhino_place) / sizeof(rasm_rhino_scalar));
-
 constexpr std::uint32_t pair = 2U;
 
 constexpr std::uint32_t hsva = 4U;
@@ -132,14 +130,15 @@ auto check(const Rows& rows, const rasm_rhino_component& component) -> std::expe
     return all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), flag_set_of(component.flags));
 }
 
-auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, Refusal> { return all(positive(piece.radix)); }
+auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, Refusal> { return all(positive(piece.radix), require(piece.padding >= 0, Refusal::invalid)); }
 
 auto check(const Rows& rows, const rasm_rhino_format& format) -> std::expected<void, Refusal> {
     return all(within(rows.texts.size(), format.items),
                within(rows.pieces.size(), format.pieces),
                enumerator_of(format.kind),
                from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
-               require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), Refusal::invalid));
+               require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), Refusal::invalid),
+               require(std::isnormal(format.factor), Refusal::invalid));
 }
 
 auto check(const Rows& rows, const rasm_rhino_graduation& graduation) -> std::expected<void, Refusal> {

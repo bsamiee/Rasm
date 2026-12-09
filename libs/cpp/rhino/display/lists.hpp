@@ -17,6 +17,7 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
@@ -48,6 +49,8 @@ enum class Parse_error : std::uint8_t {
 using Host_query = auto (Host::*)(const CRhinoViewport&) const -> bool;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rasm_rhino_place) / sizeof(rasm_rhino_scalar));
 
 inline constexpr std::uint32_t plane_components = 9U;
 
@@ -200,6 +203,14 @@ inline auto value_at(ON_Interval range, bool logarithmic, double fraction) -> st
     return std::isnormal(reach.Length()) ? std::optional{logarithmic ? std::exp(reach.ParameterAt(fraction)) : reach.ParameterAt(fraction)} : std::nullopt;
 }
 
+inline auto fraction_of(const rasm_rhino_component& component, double value) -> double {
+    return fraction_of(std::bit_cast<ON_Interval>(component.range), magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic), value);
+}
+
+inline auto value_at(const rasm_rhino_component& component, double fraction) -> std::optional<double> {
+    return value_at(std::bit_cast<ON_Interval>(component.range), magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic), fraction);
+}
+
 // --- [ROWS]
 
 constexpr auto holds(std::size_t size, rasm_rhino_range range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
@@ -214,6 +225,20 @@ template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], rasm_rhino_range range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
 }
+
+inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rasm_rhino_drag&> {
+    return part.and_then([&rows](std::uint32_t index) {
+        const rasm_rhino_input& input = rows.parts[index].input;
+        return input.kind == rasm_rhino_input_kind_hold ? std::optional<const rasm_rhino_drag&>{rows.drags[input.drag]} : std::nullopt;
+    });
+}
+
+template <typename Element>
+auto drag_slice(const Rows& rows, std::optional<std::uint32_t> part, const std::vector<Element>& pool [[clang::lifetimebound]], rasm_rhino_range rasm_rhino_drag::* range) -> std::span<const Element> {
+    return drag_of(rows, part).transform([&pool, range](const rasm_rhino_drag& drag) { return slice(pool, drag.*range); }).value_or(std::span<const Element>{});
+}
+
+inline auto values_of(const List& list, double Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
 
 inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rasm_rhino_component_flags_locked); }
 
@@ -397,15 +422,13 @@ auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::option
 
 // --- [SCREEN]
 
-auto measure(ON_wString text, const ON_Font& font, double height, double tracking, rasm_rhino_style_flags flags) -> Run;
+auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run;
 
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect;
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
-
-auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 

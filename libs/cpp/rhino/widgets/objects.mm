@@ -228,8 +228,8 @@ public:
             return false;
         }
         display::List& list = *shown->list;
-        const auto evaluation = std::ranges::find(list.evaluations, viewport->RuntimeSerialNumber(), &display::Evaluation::viewport);
-        if (evaluation == list.evaluations.end()) {
+        const std::optional<display::Evaluation&> evaluation = list.evaluation(viewport->RuntimeSerialNumber());
+        if (!evaluation) {
             return false;
         }
         const std::uint32_t inputs = inputs_of();
@@ -509,7 +509,7 @@ public:
             ON_wString text = display::format(list, format, list.values[component].current, *document);
             const CRhinoCommand::result got = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
             const std::expected<double, display::Parse_error> parsed = got == CRhinoCommand::success ? display::parse(list, format, text, *document) : std::unexpected{display::Parse_error::invalid};
-            if (!parsed || !input::apply_move(list, held, component, display::typed_value(format, *parsed), now)) {
+            if (!parsed || !input::apply_move(list, held, component, *parsed, now)) {
                 input::cancel(list, std::move(held), now);
                 return got == CRhinoCommand::success ? CRhinoCommand::failure : got;
             }

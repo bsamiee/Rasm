@@ -298,9 +298,7 @@ auto blend(const Look& from, const Look& to, double time) -> Look {
 }
 
 auto facing(const Reader& reader, const rasm_rhino_style& row) -> double {
-    const rasm_rhino_input& input = reader.row().input;
-    const std::span<const rasm_rhino_motion> motions =
-        input.kind == rasm_rhino_input_kind_hold ? slice(reader.rows().motions, reader.rows().drags[input.drag].motions) : std::span<const rasm_rhino_motion>{};
+    const std::span<const rasm_rhino_motion> motions = drag_slice(reader.rows(), reader.part(), reader.rows().motions, &rasm_rhino_drag::motions);
     const std::uint32_t axes = motions.empty() ? 0U : motions.front().axes;
     const int count = std::popcount(axes);
     const auto band = std::bit_cast<ON_Interval>(row.fade);
@@ -565,9 +563,8 @@ auto readout_of(const Reader& reader, const View& view, Clock::time_point now) -
         return std::nullopt;
     }
     const Look look = readout_look_of(reader, now);
-    const rasm_rhino_style& row = look.row;
     ON_wString text = readout_text_of(reader, reader.row().readout, view.document);
-    return look.opacity <= 0.0 || text.IsEmpty() ? std::nullopt : std::optional{measure(std::move(text), reader.rows().fonts[row.font], look.font_size * look.dpi, row.tracking * look.dpi, row.flags)};
+    return look.opacity <= 0.0 || text.IsEmpty() ? std::nullopt : std::optional{measure(std::move(text), reader.rows(), look.row, look.font_size, look.dpi)};
 }
 
 auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void {
@@ -1213,11 +1210,7 @@ auto frame_at(const Reader& reader, const rasm_rhino_plane& axes, const rasm_rhi
 auto motion_value_of(const Reader& reader, const rasm_rhino_motion& motion, std::size_t index, double value) -> double {
     const std::span<const rasm_rhino_scalar> spans = slice(reader.rows().scalars, motion.spans);
     const rasm_rhino_component& component = reader.rows().components[motion.components.first + index];
-    return spans.size() >= (2U * index) + 2U
-               ? std::lerp(evaluate(reader, spans[2U * index]),
-                           evaluate(reader, spans[(2U * index) + 1U]),
-                           fraction_of(std::bit_cast<ON_Interval>(component.range), magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic), value))
-               : value;
+    return spans.size() >= (2U * index) + 2U ? std::lerp(evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U]), fraction_of(component, value)) : value;
 }
 
 auto motion_of(const Reader& reader, const rasm_rhino_motion& motion, std::span<const double> values) -> ON_Xform {
@@ -1256,21 +1249,28 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
         .and_then([&] { return require(std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::invalid); })
         .transform([&] {
             const std::span<const std::uint32_t> written = written_by(list);
-            for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {
-                if (!std::ranges::binary_search(written, component)) {
-                    Value& value = list.values[component];
-                    value = Value{
-                        .current = transition.seconds > 0.0 ? value.current : target,
-                        .initial = target,
-                        .requested = target,
-                        .from = value.current,
-                        .changed = now,
-                        .transition = transition,
-                    };
-                }
+            const auto moved = std::views::zip(std::views::iota(first), values)
+                               | std::views::filter([&list, written](const auto& entry) {
+                                     const auto [component, target] = entry;
+                                     const Value& value = list.values[component];
+                                     return !std::ranges::binary_search(written, component) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
+                                 })
+                               | std::ranges::to<std::vector>();
+            for (const auto [component, target] : moved) {
+                Value& value = list.values[component];
+                value = Value{
+                    .current = transition.seconds > 0.0 ? value.current : target,
+                    .initial = target,
+                    .requested = target,
+                    .from = value.current,
+                    .changed = now,
+                    .transition = transition,
+                };
             }
-            list.revision += 1U;
-            redraw(list);
+            if (!moved.empty()) {
+                list.revision += 1U;
+                redraw(list);
+            }
         });
 }
 
@@ -1385,9 +1385,9 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
 }
 
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> {
-    const auto found = std::ranges::find(list.evaluations, viewport.RuntimeSerialNumber(), &Evaluation::viewport);
+    const std::optional<Evaluation&> found = list.evaluation(viewport.RuntimeSerialNumber());
     ON_Xform camera;
-    if (found == list.evaluations.end() || magic_enum::enum_flags_test(list.rows.presence, rasm_rhino_presence_flags_hidden) || !viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera)) {
+    if (!found || magic_enum::enum_flags_test(list.rows.presence, rasm_rhino_presence_flags_hidden) || !viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera)) {
         return std::nullopt;
     }
     Evaluation& evaluation = *found;
@@ -1425,8 +1425,8 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
 }
 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
-    const auto found = viewport ? std::ranges::find(list.evaluations, viewport->RuntimeSerialNumber(), &Evaluation::viewport) : list.evaluations.end();
-    Evaluation& evaluation = found != list.evaluations.end() ? *found : viewless(list, now);
+    const std::optional<Evaluation&> found = viewport.and_then([&list](const CRhinoViewport& held) { return list.evaluation(held.RuntimeSerialNumber()); });
+    Evaluation& evaluation = found ? *found : viewless(list, now);
     return std::ranges::fold_left(indices_of(list.rows.parts) | std::views::filter([&](std::uint32_t index) {
                                       return evaluation.placements[index].shown > 0.0 && list.rows.parts[index].frame_kind != rasm_rhino_frame_kind_screen;
                                   }),
@@ -1438,8 +1438,8 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock:
 }
 
 auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double> {
-    const auto found = std::ranges::find(list.evaluations, viewport.RuntimeSerialNumber(), &Evaluation::viewport);
-    if (found == list.evaluations.end() || part >= list.rows.parts.size()) {
+    const std::optional<Evaluation&> found = list.evaluation(viewport.RuntimeSerialNumber());
+    if (!found || part >= list.rows.parts.size()) {
         return std::nullopt;
     }
     Evaluation& evaluation = *found;

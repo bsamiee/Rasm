@@ -272,7 +272,7 @@ public:
                 const rasm_rhino_style& row = look.row;
                 const double dpi = display::dpi_of(pipeline);
                 const ON_3dPoint at = screen * held->capture->at;
-                const display::Run run = display::measure(held->capture->name, reader.rows().fonts[row.font], look.font_size * dpi, row.tracking * dpi, row.flags);
+                const display::Run run = display::measure(held->capture->name, reader.rows(), row, look.font_size, dpi);
                 display::label(pipeline, run, display::anchor_of(run, ON_2dPoint{at.x + (look.extent * dpi), at.y}, 0.0, row, dpi), look, false);
             }
         }
@@ -417,9 +417,7 @@ struct Change {
 
 auto change_of(const display::List& list, std::uint32_t part, std::optional<CRhinoView&> view, NSEvent* event) -> std::optional<Change> {
     const bool turns = event.type == NSEventTypeRotate;
-    const rasm_rhino_input& input = list.rows.parts[part].input;
-    const std::span<const rasm_rhino_motion> held =
-        input.kind == rasm_rhino_input_kind_hold ? display::slice(list.rows.motions, list.rows.drags[input.drag].motions) : std::span<const rasm_rhino_motion>{};
+    const std::span<const rasm_rhino_motion> held = display::drag_slice(list.rows, part, list.rows.motions, &rasm_rhino_drag::motions);
     const auto found = std::ranges::find_if(
         held, [turns](const rasm_rhino_motion& motion) { return motion.kind == (turns ? rasm_rhino_motion_kind_rotate : rasm_rhino_motion_kind_scale) && (!turns || motion.components.count == 1U); });
     if (found == held.end()) {
@@ -554,8 +552,6 @@ auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_di
     };
 }
 
-auto currents_of(const display::List& list) -> std::vector<double> { return list.values | std::views::transform(&display::Value::current) | std::ranges::to<std::vector>(); }
-
 auto release(display::List& list, Hold& held, display::Clock::time_point now) -> void {
     held.lowering.stop();
     if (held.drag) {
@@ -570,9 +566,9 @@ auto abandon(display::List& list, std::uint32_t document) -> void {
 
 }
 
-auto raise(const display::List& list, const Event& event) -> std::expected<void, Refusal> { return list.registration.ask(encode(event, currents_of(list))); }
+auto raise(const display::List& list, const Event& event) -> std::expected<void, Refusal> { return list.registration.ask(encode(event, display::values_of(list, &display::Value::current))); }
 
-auto notify(const display::List& list, const Event& event) -> void { list.registration.notify(encode(event, currents_of(list))); }
+auto notify(const display::List& list, const Event& event) -> void { list.registration.notify(encode(event, display::values_of(list, &display::Value::current))); }
 
 auto result_of(const std::expected<void, Refusal>& outcome) noexcept -> CRhinoCommand::result {
     return outcome ? CRhinoCommand::success : outcome.error() == Refusal::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;
@@ -715,7 +711,7 @@ auto revert(display::List& list, std::span<const double> start, std::uint32_t do
 
 auto gizmo(display::State& state, const std::shared_ptr<display::List>& list, const CRhinoDoc& document, Now& clock) -> std::expected<void, Refusal> {
     const std::uint32_t serial = document.RuntimeSerialNumber();
-    const std::vector<double> start = currents_of(*list);
+    const std::vector<double> start = display::values_of(*list, &display::Value::current);
     if (std::ranges::none_of(list->rows.parts, [](const rasm_rhino_part& part) { return part.input.kind == rasm_rhino_input_kind_hold; })) {
         return std::unexpected{Refusal::declined};
     }
