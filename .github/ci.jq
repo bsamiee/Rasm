@@ -14,7 +14,7 @@ def triggers: {
     node_workspace: ["^(pnpm-(lock|workspace)\\.yaml|tsconfig\\.base\\.json)$"],
     java: ["\\.java$", "^\\.config/(pmd\\.xml$|mise\\.ci-java\\.)"],
     cpp: [
-        "\\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|metal|cmake)$",
+        "\\.(c|cc|cpp|cppm|cxx|h|hh|hpp|hxx|inl|ipp|ixx|m|mm|metal|tpp|cmake)$",
         "(^|/)(CMakeLists\\.txt|CMakePresets\\.json|vcpkg(-configuration)?\\.json|\\.clang-(tidy|format)|\\.clangd)$",
         "^\\.config/(cmake/|mise\\.ci-cpp\\.)",
         "^products/developer/nx/cpp/"
