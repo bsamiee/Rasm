@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
 import { constants, endianness } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/errno';
@@ -78,7 +79,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
         const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
         const opened = new Map<string, DynamicLibrary>();
-        const library = (image: string) => opened.getOrInsertComputed(image, (path) => images.use(new ffi.DynamicLibrary(path)));
+        const library = (image: string) => opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) ? installed : join(import.meta.dirname, relative('@rpath', installed)))));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const functions = Struct.map(
             sdk.functions,

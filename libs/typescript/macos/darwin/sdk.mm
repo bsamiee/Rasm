@@ -17,6 +17,7 @@
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
+#include <mach-o/loader.h>
 #include <mach-o/utils.h>
 #include <mach/mach.h>
 #include <mach/mach_error.h>
@@ -65,12 +66,12 @@ static_assert(sizeof(CFIndex) == 8 && sizeof(mach_port_t) == 4 && sizeof(pid_t) 
 
 namespace {
 
-struct SectionLocation {
+struct Section_location {
     std::string_view segment;
     std::string_view section;
 };
 
-struct OsLogDescriptor {
+struct Os_log_descriptor {
     std::ptrdiff_t argument_offset;
     std::array<std::uint8_t, __builtin_os_log_format_buffer_size(FORMAT, static_cast<const char*>(FORMAT))> buffer;
 };
@@ -124,7 +125,7 @@ consteval auto cstring_size() noexcept -> std::size_t {
     return sizeof(Field);
 }
 
-consteval auto split_section(const std::string_view location) noexcept -> SectionLocation {
+consteval auto split_section(const std::string_view location) noexcept -> Section_location {
     const auto first = location.find(',');
     if (first == std::string_view::npos) {
         return {.segment = {}, .section = {}};
@@ -134,7 +135,7 @@ consteval auto split_section(const std::string_view location) noexcept -> Sectio
     return {.segment = location.substr(0, first), .section = location.substr(first + 1, end - first - 1)};
 }
 
-constexpr SectionLocation os_log_section = split_section(OS_LOG_STRING_SECTION);
+constexpr Section_location os_log_section = split_section(OS_LOG_STRING_SECTION);
 static_assert(!os_log_section.segment.empty() && !os_log_section.section.empty(), "OS_LOG_STRING_SECTION must name segment,section");
 
 auto entry(const std::string_view name, const std::string_view value) -> std::string { return std::format("{:?}: {}", name, value); }
@@ -181,10 +182,18 @@ auto text(const CFStringRef value) -> std::string {
 
 auto image(const void* const address) -> std::string {
     Dl_info found{};
-    if (dladdr(address, &found) == 0 || found.dli_fname == nullptr) {
+    if (dladdr(address, &found) == 0 || found.dli_fbase == nullptr) {
         __builtin_verbose_trap("sdk", "dladdr finds no image holding a symbol");
     }
-    return text(std::string_view{found.dli_fname});
+    const auto* const header = static_cast<const mach_header_64*>(found.dli_fbase);
+    const auto* command = reinterpret_cast<const load_command*>(header + 1);
+    for (std::uint32_t index = 0; index < header->ncmds; ++index) {
+        if (command->cmd == LC_ID_DYLIB) {
+            return text(std::string_view{reinterpret_cast<const char*>(command) + reinterpret_cast<const dylib_command*>(command)->dylib.name.offset});
+        }
+        command = reinterpret_cast<const load_command*>(reinterpret_cast<const std::byte*>(command) + command->cmdsize);
+    }
+    __builtin_verbose_trap("sdk", "image holding a symbol states no install name");
 }
 
 template <typename Result, typename... Parameters, std::convertible_to<std::string_view>... Entries>
@@ -197,9 +206,9 @@ auto signature(Result (*)(Parameters...), const Entries&... entries) -> std::str
 template <typename Result, typename... Parameters, typename... Entries>
 auto signature(Result (*)(Parameters..., ...), const Entries&...) -> std::string = delete("node:ffi calls no variadic function");
 
-auto os_log_descriptor() noexcept -> OsLogDescriptor {
+auto os_log_descriptor() noexcept -> Os_log_descriptor {
     const char* const argument = FORMAT;
-    OsLogDescriptor descriptor{.argument_offset = 0, .buffer = {}};
+    Os_log_descriptor descriptor{.argument_offset = 0, .buffer = {}};
     __builtin_os_log_format(descriptor.buffer.data(), FORMAT, argument);
     const auto bytes = std::as_writable_bytes(std::span{descriptor.buffer});
     const auto slot = std::ranges::search(bytes, std::as_bytes(std::span{&argument, 1}));

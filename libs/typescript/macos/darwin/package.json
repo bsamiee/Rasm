@@ -81,7 +81,7 @@
             "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
-                    "command": "set -eu\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nswift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --product DocumentRecognition\nproducts=$(swift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --show-bin-path)\nxcrun clang++ -std=c++2c -fno-objc-arc -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -L\"$products\" -lDocumentRecognition -Wl,-rpath,\"$products\" -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\nnode --eval 'require(\"node:fs\").renameSync(process.argv[1], \"sdk.ts\")' \"$scratch/sdk.ts\"",
+                    "command": "set -eu\nproduct=DocumentRecognition\ncache=\"$NX_WORKSPACE_ROOT/.cache\"\nmkdir -p \"$cache\"\nscratch=$(mktemp -d \"$cache/darwin-sdk.XXXXXXXX\")\ntrap 'rm -f \"$scratch/sdk\" \"$scratch/sdk.ts\" \"$scratch/lib$product.dylib\"; rmdir \"$scratch\"' EXIT\ntrap 'exit 130' INT\ntrap 'exit 143' TERM\nswift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --product \"$product\"\nproducts=$(swift build --package-path \"$NX_WORKSPACE_ROOT\" --configuration release --show-bin-path)\nxcrun clang++ -std=c++2c -DOS_OBJECT_USE_OBJC=0 -Wall -Wextra -Werror -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework IOKit -framework Security -framework Vision -L\"$products\" -l\"$product\" -Wl,-rpath,\"$products\" -o \"$scratch/sdk\" sdk.mm\n\"$scratch/sdk\" > \"$scratch/sdk.ts\"\ncp \"$products/lib$product.dylib\" \"$scratch/\"\nnode --eval 'process.argv.slice(1).forEach((file) => require(\"node:fs\").renameSync(file, require(\"node:path\").basename(file)))' \"$scratch/sdk.ts\" \"$scratch/lib$product.dylib\"",
                     "cwd": "{projectRoot}",
                     "parallel": false
                 },
@@ -115,10 +115,11 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/sdk.ts"
+                    "{projectRoot}/sdk.ts",
+                    "{projectRoot}/*.dylib"
                 ],
                 "metadata": {
-                    "description": "Builds the DocumentRecognition dynamic library, compiles sdk.mm against the macOS SDK and that library, and writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image paths it prints to sdk.ts"
+                    "description": "Builds the DocumentRecognition dynamic library, compiles sdk.mm against the macOS SDK and that library, writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image install names it prints to sdk.ts, and copies the library beside it"
                 }
             }
         }
