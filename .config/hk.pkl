@@ -1,6 +1,7 @@
-amends "hk:/Config.pkl"
+// Keep both hk imports on package:// URLs and never edit them by hand: pkl-lsp resolves no hk: URI, and nx upgrade moves their versions to mise's hk
+amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
 
-import "hk:/Builtins.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtins.pkl"
 import "pkl:json"
 import "pkl:platform"
 
