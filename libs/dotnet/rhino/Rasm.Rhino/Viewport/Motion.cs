@@ -1,16 +1,40 @@
 using Eto.Forms;
 using Rasm.Rhino.Document;
 using Rhino;
-using UnitsNet;
-using Rasm.Rhino.Document.Units;
 
 namespace Rasm.Rhino.Viewport;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration Span, Func<double, double> Progress, RedrawPolicy Redraw) {
+
+    // --- [SOURCES]
+
+    public static Func<Sink<Duration>, IO<Unit>> Timer(Duration period, TimeProvider time) =>
+        ticks => use(() => new UITimer((_, _) => Session.Run(ticks.Post(time.GetElapsedTime(0L).ToDuration()))) { Interval = period.TotalSeconds }, static timer => {
+            timer.Stop();
+            timer.Dispose();
+        })
+            .Bind(static timer => IO.lift(timer.Start));
+
     internal Reduced<double> Sample(Duration elapsed) =>
         elapsed < Span ? Reduced.Continue(Progress(elapsed / Span)) : Reduced.Done(Progress(1d));
+
+    // --- [DRIVING]
+
+    public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<Duration>, IO<Unit>> frames) =>
+        from rows in Viewport.Viewports.Resolve(document, Viewports)
+        from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
+        from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
+        from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
+        from motion in use(IO.lift(() => new Motion(
+            document, this, frames, ticks, Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
+        from consumer in use(
+            motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt().OnUiThread()).Fork(),
+            static fork => fork.Cancel)
+        let handle = new MotionHandle(motion, consumer)
+        from resumed in handle.Resume()
+        select handle;
 }
 
 internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening) {
@@ -58,6 +82,27 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
 
     internal static IO<Unit> Written(ViewportRef row, CameraPose pose) =>
         IO.lift(() => Cameras.Write(row.Viewport, pose)) >> row.Commit;
+
+    internal IO<Reduced<Unit>> Frame(Duration tick) =>
+        (from moved in Transition(held => held.Phase is Phase.Running
+             ? held with { Clock = held.Last.Match(Some: last => held.Clock + (tick - last), None: () => held.Clock), Last = tick }
+             : held)
+         from reduced in moved.Next.Phase.Switch(
+             (Motion: this, State: moved.Next),
+             running: static (state, _) => state.Motion.Show(state.State, state.Motion.Move.Sample(state.State.Clock - state.State.Start)),
+             paused: static (_, _) => Reduced.ContinueIO(unit),
+             stopped: static (_, _) => Reduced.DoneIO(unit))
+         select reduced)
+        .OnUiThread();
+
+    private IO<Reduced<Unit>> Show(MotionState state, Reduced<double> sample) =>
+        from shown in Commits.WithinRedraw(Document, Move.Redraw, Uncommitted(
+            state.Viewports.Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written).TraverseM(leg =>
+                from pose in IO.lift(() => leg.From.Toward(state.To, sample.Value))
+                from written in Written(leg.Row, pose)
+                select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter }).As()))
+        from updated in Transition(held => held with { Viewports = shown })
+        select sample.Continue ? Reduced.Continue(unit) : Reduced.Done(unit);
 }
 
 public sealed class MotionHandle {
@@ -89,93 +134,4 @@ public sealed class MotionHandle {
             .Bind(static moved => when(moved.Prior.Phase is Phase.Stopped, IO.fail<Unit>(Errors.Cancelled)).As());
 
     public IO<Unit> Stop() => _motion.Halt();
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Motions {
-
-    // --- [SOURCES]
-
-    public static Func<Sink<Duration>, IO<Unit>> Timer(Duration period, TimeProvider time) =>
-        ticks => use(() => new UITimer((_, _) => Session.Run(ticks.Post(time.GetElapsedTime(0L).ToDuration()))) { Interval = period.TotalSeconds }, static timer => {
-            timer.Stop();
-            timer.Dispose();
-        })
-            .Bind(static timer => IO.lift(timer.Start));
-
-    // --- [POSES]
-
-    public static Fin<CameraPose> Interpolated(CameraPose from, CameraPose to, double progress) =>
-        (Fault.Unless(Quaternion.Slerp(Quaternion.Rotation(Plane.WorldXY, from.Frame), Quaternion.Rotation(Plane.WorldXY, to.Frame), progress).GetRotation(out Plane turned),
-                    RhinoReason.Invalid, progress)
-                .Map(_ => turned),
-            Local(from),
-            Local(to))
-        .Apply((rotated, near, far) => new Plane(new Line(from.Target, to.Target).PointAt(progress), rotated.XAxis, rotated.YAxis) switch {
-            var aimed => new CameraPose(
-                new Plane(new Line(near, far).PointAt(progress) switch { var at => aimed.PointAt(at.X, at.Y, at.Z) }, rotated.XAxis, rotated.YAxis),
-                aimed.Origin,
-                Lens(from.Lens, to.Lens, progress)),
-        })
-        .As();
-
-    public static Fin<Seq<CameraPose>> Frames(CameraPose from, CameraPose to, int count, Func<double, double> progress) =>
-        toSeq(Enumerable.Range(0, int.Max(count, 1))).Traverse(frame => Interpolated(from, to, progress(count > 1 ? frame / (double)(count - 1) : 1d))).As();
-
-    private static Fin<Point3d> Local(CameraPose pose) =>
-        Fault.Unless(new Plane(pose.Target, pose.Frame.XAxis, pose.Frame.YAxis).RemapToPlaneSpace(pose.Frame.Origin, out Point3d local), RhinoReason.Invalid, pose.Frame.Origin)
-            .Map(_ => local);
-
-    private static CameraLens Lens(CameraLens from, CameraLens to, double progress) =>
-        from.Paired<CameraLens>(
-                to,
-                parallel: (near, far) => new CameraLens.Parallel(double.Lerp(near.Extent, far.Extent, progress)),
-                perspective: (near, far) => new CameraLens.Perspective(Turned(near.Angle, far.Angle, progress)),
-                twoPoint: (near, far) => new CameraLens.TwoPoint(
-                    Turned(near.Angle, far.Angle, progress),
-                    Transform.Rotation(progress * Vector3d.VectorAngle(near.Up, far.Up), Vector3d.CrossProduct(near.Up, far.Up) switch {
-                        var axis => axis.IsTiny() ? new Plane(Point3d.Origin, near.Up).XAxis : axis,
-                    }, Point3d.Origin) * near.Up))
-            .IfNone(progress > 0d ? to : from);
-
-    private static Angle Turned(Angle from, Angle to, double progress) =>
-        Angle.FromRadians(Quantities.Exact(double.Lerp(from.Radians.ToDouble(), to.Radians.ToDouble(), progress)));
-
-    // --- [DRIVING]
-
-    public static IO<MotionHandle> Drive(RhinoDoc document, CameraMove move, Func<Sink<Duration>, IO<Unit>> frames) =>
-        from rows in Viewports.Resolve(document, move.Viewports)
-        from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
-        from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
-        from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
-        from motion in use(IO.lift(() => new Motion(
-            document, move, frames, ticks, Ref(new MotionState(motions, move.To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
-        from consumer in use(
-            motion.Ticks.Reduce(unit, (_, tick) => Frame(motion, tick)).Finally(motion.Halt().OnUiThread()).Fork(),
-            static fork => fork.Cancel)
-        let handle = new MotionHandle(motion, consumer)
-        from resumed in handle.Resume()
-        select handle;
-
-    private static IO<Reduced<Unit>> Frame(Motion motion, Duration tick) =>
-        (from moved in motion.Transition(held => held.Phase is Phase.Running
-             ? held with { Clock = held.Last.Match(Some: last => held.Clock + (tick - last), None: () => held.Clock), Last = tick }
-             : held)
-         from reduced in moved.Next.Phase.Switch(
-             (Motion: motion, State: moved.Next),
-             running: static (state, _) => Show(state.Motion, state.State, state.Motion.Move.Sample(state.State.Clock - state.State.Start)),
-             paused: static (_, _) => Reduced.ContinueIO(unit),
-             stopped: static (_, _) => Reduced.DoneIO(unit))
-         select reduced)
-        .OnUiThread();
-
-    private static IO<Reduced<Unit>> Show(Motion motion, MotionState state, Reduced<double> sample) =>
-        from shown in Commits.WithinRedraw(motion.Document, motion.Move.Redraw, motion.Uncommitted(
-            state.Viewports.Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written).TraverseM(leg =>
-                from pose in IO.lift(() => Interpolated(leg.From, state.To, sample.Value))
-                from written in Motion.Written(leg.Row, pose)
-                select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter }).As()))
-        from updated in motion.Transition(held => held with { Viewports = shown })
-        select sample.Continue ? Reduced.Continue(unit) : Reduced.Done(unit);
 }

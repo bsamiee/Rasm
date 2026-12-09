@@ -21,27 +21,27 @@ public sealed class MotionTests(Fixtures fixtures) {
     [Fact]
     public void InterpolatingAPoseWithItselfHoldsItAtEveryProgress() =>
         s_pose.Select(ModelGrid.Fraction).Sample(static (pose, t) =>
-            Assert.True(Motions.Interpolated(pose, pose, t).ThrowIfFail().Matches(pose, s_close)));
+            Assert.True(pose.Toward(pose, t).ThrowIfFail().Matches(pose, s_close)));
 
     [Fact]
     public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem() =>
         s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
             Plane turned = pose.Frame;
             turned.Rotate(nudge * 1e-12, pose.Frame.YAxis);
-            Assert.True(Motions.Interpolated(pose, pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, s_close));
+            Assert.True(pose.Toward(pose with { Frame = turned }, t).ThrowIfFail().Matches(pose, s_close));
         });
 
     [Fact]
     public void InterpolationStartsAtTheFirstPoseAndEndsAtTheSecond() =>
         s_pose.Select(s_pose).Sample(static (start, end) => {
-            Assert.True(Motions.Interpolated(start, end, 0d).ThrowIfFail().Matches(start, s_close));
-            Assert.True(Motions.Interpolated(start, end, 1d).ThrowIfFail().Matches(end, s_close));
+            Assert.True(start.Toward(end, 0d).ThrowIfFail().Matches(start, s_close));
+            Assert.True(start.Toward(end, 1d).ThrowIfFail().Matches(end, s_close));
         });
 
     [Fact]
     public void InterpolatedTargetIsTheLinearBlendOfBothTargets() =>
         s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
-            Assert.InRange(Motions.Interpolated(start, end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
+            Assert.InRange(start.Toward(end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
 
     // --- [DRIVING]
 
@@ -62,7 +62,7 @@ public sealed class MotionTests(Fixtures fixtures) {
                 sampled.Writer.TryWrite(share);
                 return share * share / 2d;
             }, new RedrawPolicy.Silent())
-            from handle in Motions.Drive(doc, move, sink => toSeq(ticks).TraverseM(tick => sink.Post(Duration.FromSeconds(tick)) >> Paced(sampled.Reader, tick).Bind(share => IO.lift(() => shares.Swap(held => held.Add(share))))).As().Map(static _ => unit))
+            from handle in move.Drive(doc, sink => toSeq(ticks).TraverseM(tick => sink.Post(Duration.FromSeconds(tick)) >> Paced(sampled.Reader, tick).Bind(share => IO.lift(() => shares.Swap(held => held.Add(share))))).As().Map(static _ => unit))
             from completed in Ended(handle)
             from shown in Cameras.Read(view.MainViewport)
             select (start, shown)).OnUiThread());
@@ -125,7 +125,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.Equal(lenses.Far, LensAt(start, end, lenses.Near, lenses.Far, step / 1000d)));
 
     private static CameraLens LensAt(CameraPose start, CameraPose end, CameraLens near, CameraLens far, double t) =>
-        Motions.Interpolated(start with { Lens = near }, end with { Lens = far }, t).ThrowIfFail().Lens;
+        (start with { Lens = near }).Toward(end with { Lens = far }, t).ThrowIfFail().Lens;
 
     private static double Apart(CameraLens near, CameraLens far) =>
         near.Switch(
