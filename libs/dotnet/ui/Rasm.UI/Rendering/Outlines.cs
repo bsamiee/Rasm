@@ -94,12 +94,11 @@ internal abstract class Outline : IDisposable {
     private static Fin<SKPath> Lowered(OutlineKey key) =>
         key.Shape.Switch(
             key,
-            rounded: static (held, _) => held.Smoothing <= 0f
-                ? Built(path => {
-                    using SKRoundRect radii = Radii(held.Corners, held.Frame, held.Offset);
-                    path.AddRoundRect(radii, SKPathDirection.Clockwise);
-                })
-                : Built(path => Continuous(path, held.Corners.Grown(held.Offset), SKRect.Inflate(held.Frame, held.Offset, held.Offset), held.Smoothing)),
+            rounded: static (held, _) => Built(path => {
+                using SKRoundRect radii = Radii(held.Corners, held.Frame, held.Offset);
+                if (held.Smoothing <= 0f) path.AddRoundRect(radii, SKPathDirection.Clockwise);
+                else Continuous(path, radii, held.Smoothing);
+            }),
             capsule: static (held, _) => Lowered(held with { Shape = new Shape.Rounded() }),
             outlined: static (held, outlined) => {
                 SKPath parsed = outlined.Path;
@@ -150,8 +149,7 @@ internal abstract class Outline : IDisposable {
     }
 
     private static SKRoundRect Radii(Corners corners, SKRect frame, float offset) {
-        SKRoundRect radii = new();
-        radii.SetRectRadii(frame, [.. corners.Clockwise.Select(static radius => new SKPoint(radius, radius))]);
+        SKRoundRect radii = corners.Rounded(frame);
         radii.Inflate(offset, offset);
         return radii;
     }
@@ -160,8 +158,8 @@ internal abstract class Outline : IDisposable {
 
     private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
 
-    private static void Continuous(SKPathBuilder path, Corners corners, SKRect frame, float smoothing) {
-        Seq<float> radii = corners.Fitted(frame.Size).Clockwise;
+    private static void Continuous(SKPathBuilder path, SKRoundRect shape, float smoothing) {
+        (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X));
         Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
         Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => Smoothed(radius,
             float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f)));

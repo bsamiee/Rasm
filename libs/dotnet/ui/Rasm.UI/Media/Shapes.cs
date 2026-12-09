@@ -81,16 +81,16 @@ public sealed partial class Corners {
         return new(Concentric(TopLeft, gap.Left, gap.Top), Concentric(TopRight, gap.Right, gap.Top), Concentric(BottomRight, gap.Right, gap.Bottom), Concentric(BottomLeft, gap.Left, gap.Bottom));
     }
 
-    internal Corners Fitted(SKSize size) =>
-        Seq((Length: size.Width, Radii: TopLeft + TopRight), (Length: size.Height, Radii: TopRight + BottomRight), (Length: size.Width, Radii: BottomRight + BottomLeft), (Length: size.Height, Radii: BottomLeft + TopLeft))
-            .Fold(1f, static (least, edge) => edge.Radii > edge.Length ? float.Min(least, edge.Length / edge.Radii) : least) switch {
-                < 1f and var scale => Each(radius => radius * scale),
-                _ => this,
-            };
+    internal SKRoundRect Rounded(SKRect frame) {
+        SKRoundRect shape = new();
+        shape.SetRectRadii(frame, [.. Clockwise.Select(static radius => new SKPoint(radius, radius))]);
+        return shape;
+    }
 
-    internal Corners Grown(float by) => Each(radius => radius > 0f ? float.Max(0f, radius + by) : 0f);
-
-    private Corners Each(Func<float, float> radius) => new(radius(TopLeft), radius(TopRight), radius(BottomRight), radius(BottomLeft));
+    internal Corners Fitted(SKSize size) {
+        using SKRoundRect fitted = Rounded(SKRect.Create(size));
+        return fitted.Radii switch { var radii => new(radii[0].X, radii[1].X, radii[2].X, radii[3].X) };
+    }
 
     private static float Concentric(float outer, float across, float down) => float.Max(0f, outer - float.Max(across, down));
 }
