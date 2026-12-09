@@ -33,7 +33,7 @@ internal static class Semantics {
 
     internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    private static readonly string s_help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is nameof(s_help)).Value;
+    private static readonly string s_help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is "Help").Value;
 
     internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{s_help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
 
