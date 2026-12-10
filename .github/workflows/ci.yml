@@ -72,7 +72,7 @@ jobs:
                   engines="$(git ls-files -z -- '*.uproject' | xargs -0 -r jq -cs -L .github 'include "ci"; engines')"
                   plan="$({ [[ -z "${BASE}" ]] || git diff -z --name-only "${BASE}" HEAD; } | jq -Rsc -L .github --arg base "${BASE}" --argjson engines "${engines:-[]}" 'include "ci"; plan($base; split("\u0000") | map(select(. != "")); $engines)')"
                   jq -r '"matrix=\(.matrix | tojson)", "engines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
-                  jq -r -L .github 'include "ci"; summary("\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)"; $ENV.GITHUB_SHA)' <<< "${plan}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -r -L .github --arg repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --arg head "${GITHUB_SHA}" 'include "ci"; summary($repository; $head)' <<< "${plan}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
     # --- [CHECK]
 
