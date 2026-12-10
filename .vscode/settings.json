@@ -1,106 +1,7 @@
 {
-    // --- [GIT] -------------------------------------------------------------------------
-
-    "git.autoRepositoryDetection": false,
-
-    // --- [FILES] -----------------------------------------------------------------------
-
-    // --- [ASSOCIATIONS]
-
-    "files.associations": {
-        "*.aepx": "xml",
-        "*.apinotes": "yaml",
-        "*.entitlements": "xml",
-        "*.ghx": "xml",
-        "*.globalconfig": "properties",
-        "*.gltf": "json",
-        "*.idms": "xml",
-        "*.ips": "jsonl",
-        "*.rhw": "xml",
-        "*.rui": "xml",
-        "*.uplugin": "json",
-        "*.uproject": "json",
-        "*.xcscheme": "xml",
-        "*.xcstrings": "json",
-        "*.xctestplan": "json",
-        "*.xcworkspacedata": "xml",
-        "*.xfdf": "xml",
-        "*.xmp": "xml",
-        "Package.resolved": "json",
-        "pixi.lock": "yaml",
-        "project.xcproj": "jsonc"
-    },
-
-    // --- [EXCLUSIONS]
-
-    "files.exclude": {
-        ".artifacts": true,
-        ".cache": true,
-        ".cargo/rustc-source": true,
-        ".config/.pixi": true,
-        ".nx": true,
-        "**/.build": true,
-        "**/.cloudflare": true,
-        "**/.swiftpm": true,
-        "**/.venv": true,
-        "**/__pycache__": true,
-        "**/dist": true,
-        "**/node_modules": true,
-        "**/xcuserdata": true,
-        "products/apps/unreal/**/Binaries": true,
-        "products/apps/unreal/**/DerivedDataCache": true,
-        "products/apps/unreal/**/Intermediate": true,
-        "products/apps/unreal/**/Saved": true
-    },
-    "files.watcherExclude": {
-        ".artifacts/**": true,
-        ".cache/**": true,
-        ".cargo/rustc-source/**": true,
-        ".config/.pixi/**": true,
-        ".nx/**": true,
-        "**/.archive/**": true,
-        "**/.build/**": true,
-        "**/.cloudflare/**": true,
-        "**/.swiftpm/**": true,
-        "**/.venv/**": true,
-        "**/__pycache__/**": true,
-        "**/dist/**": true,
-        "**/node_modules/**": true,
-        "**/xcuserdata/**": true,
-        "products/apps/unreal/**/Binaries/**": true,
-        "products/apps/unreal/**/DerivedDataCache/**": true,
-        "products/apps/unreal/**/Intermediate/**": true,
-        "products/apps/unreal/**/Saved/**": true
-    },
-
-    // --- [EXPLORER] --------------------------------------------------------------------
-
-    "explorer.fileNesting.enabled": true,
-    "explorer.fileNesting.patterns": {
-        "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
-        "*.py": "${capture}.py.lock",
-        ".gitignore": ".gitattributes, .gitmodules",
-        "c-family.json": "ClangSharp.*",
-        "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
-        "CLAUDE.md": "AGENTS.md",
-        "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
-        "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
-        "config.toml": "config.*.toml, mise.lock, mise.*.lock",
-        "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
-        "hk.pkl": ".globalconfig, jscpd.json, knip.config.ts, oxlint.config.ts, pmd.xml, ryl.toml, stylelint.config.ts, swift-format.json, swiftlint.yml",
-        "Info.plist": "*.entitlements",
-        "nx.json": ".editorconfig, sgconfig.yml",
-        "package.json": "*.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json",
-        "Package.swift": "Package.resolved",
-        "pixi.toml": "pixi.lock",
-        "pyproject.toml": "hatch_build.py, uv.lock",
-        "README.md": "LICENSE",
-        "xcode.xcconfig": "*.cfg, *.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
-    },
-
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    "clangd.arguments": ["-j=4", "--background-index-priority=background"],
+    "clangd.arguments": ["--background-index-priority=background", "-j=4"],
     "clangd.path": "${workspaceFolder}/.cache/mise-vscode/clangd",
 
     // --- [CMAKE] -----------------------------------------------------------------------
@@ -110,7 +11,6 @@
     // --- [CSS] -------------------------------------------------------------------------
 
     "css.validate": false,
-    "stylelint.configFile": "${workspaceFolder}/.config/stylelint.config.ts",
 
     // --- [DOTNET] ----------------------------------------------------------------------
 
@@ -123,26 +23,112 @@
     "dotnet.server.sourceGeneratorExecution": "Automatic",
     "dotnet.server.useServerGC": false,
 
+    // --- [EXPLORER] --------------------------------------------------------------------
+
+    "explorer.fileNesting.enabled": true,
+    "explorer.fileNesting.patterns": {
+        "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
+        "*.props": "${capture}.targets",
+        "*.py": "${capture}.py.lock",
+        "*.toml": "${capture}.lock",
+        ".gitignore": ".git*",
+        "c-family.json": "ClangSharp.*",
+        "Cargo.toml": "rust-toolchain.toml",
+        "CLAUDE.md": "AGENTS.md",
+        "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
+        "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
+        "config.toml": "config.*.toml, mise*.lock",
+        "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
+        "hk.pkl": "*.config.ts, .globalconfig, jscpd.json, pmd.xml, ryl.toml, swift*",
+        "nx.json": ".editorconfig, sgconfig.yml",
+        "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
+        "Package.swift": "Package.resolved",
+        "pyproject.toml": "hatch_build.py, uv.lock",
+        "README.md": "LICENSE",
+        "xcode.xcconfig": "*.cfg, *.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
+    },
+
+    // --- [FILES] -----------------------------------------------------------------------
+
+    // --- [ASSOCIATIONS]
+
+    "files.associations": {
+        "*.apinotes": "yaml",
+        "*.globalconfig": "properties",
+        "*.ips": "jsonl",
+        "*.xcproj": "jsonc",
+        "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml",
+        "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json",
+        "Package.resolved": "json",
+        "pixi.lock": "yaml"
+    },
+
+    // --- [EXCLUSIONS]
+
+    "files.exclude": {
+        "**/.artifacts": true,
+        "**/.build": true,
+        "**/.cache": true,
+        "**/.cloudflare": true,
+        "**/.nx": true,
+        "**/.pixi": true,
+        "**/.swiftpm": true,
+        "**/.types": true,
+        "**/.venv": true,
+        "**/__pycache__": true,
+        "**/dist": true,
+        "**/node_modules": true,
+        "**/xcuserdata": true,
+        ".cargo/rustc-source": true,
+        "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}": true
+    },
+    "files.watcherExclude": {
+        "**/.archive/**": true,
+        "**/.artifacts/**": true,
+        "**/.build/**": true,
+        "**/.cache/**": true,
+        "**/.cloudflare/**": true,
+        "**/.nx/**": true,
+        "**/.pixi/**": true,
+        "**/.swiftpm/**": true,
+        "**/.types/**": true,
+        "**/.venv/**": true,
+        "**/__pycache__/**": true,
+        "**/dist/**": true,
+        "**/node_modules/**": true,
+        "**/xcuserdata/**": true,
+        ".cargo/rustc-source/**": true,
+        "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}/**": true
+    },
+
+    // --- [GIT] -------------------------------------------------------------------------
+
+    "git.autoRepositoryDetection": false,
+
     // --- [JSON] ------------------------------------------------------------------------
 
-    "json.schemas": [{ "fileMatch": ["**/*.xcodeproj/project.xcproj"], "schema": { "allowTrailingCommas": true } }],
+    "json.schemas": [{ "fileMatch": ["*.xcproj"], "schema": { "allowTrailingCommas": true } }],
 
     // --- [MATERIAL_ICON_THEME] ---------------------------------------------------------
 
     "material-icon-theme.files.associations": {
+        "*.csproj.template": "visualstudio",
         "*.gh": "3d",
         "*.ghz": "3d",
         "*.globalconfig": "tune",
         "*.ips": "log",
+        "*.lock.json": "lock",
         "*.metal": "shader",
         "*.modulemap": "clangd",
         "*.mq": "pipeline",
+        "*.props": "visualstudio",
+        "*.targets": "visualstudio",
         "*.uasset": "3d",
         "*.umap": "3d",
         "*.xcconfig": "settings",
+        "*.xcproj": "swift",
         "*.xcstrings": "i18n",
-        "Package.resolved": "lock",
-        "project.xcproj": "swift"
+        "Package.resolved": "lock"
     },
     "material-icon-theme.files.customClones": [
         {
@@ -167,8 +153,8 @@
     "mise.configureExtensionsUseSymLinks": true,
     "mise.customBinaryExtensions": [
         { "binName": "metal-analyzer", "extensionId": "eugenebokhan.metal-analyzer", "toolSources": ["github:computer-graphics-tools/metal-analyzer"], "vscodeSetting": { "key": "metal-analyzer.serverPath" } },
-        { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } },
-        { "extensionId": "justinwme.swiftlint-vsx", "toolSources": ["swiftlint"], "vscodeSetting": { "key": "swiftlint.path" } }
+        { "extensionId": "justinwme.swiftlint-vsx", "toolSources": ["swiftlint"], "vscodeSetting": { "key": "swiftlint.path" } },
+        { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } }
     ],
     "mise.enableCodeLens": false,
 
@@ -177,9 +163,13 @@
     "[css][html][javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
     "oxc.configPath": ".config/oxlint.config.ts",
 
-    // --- [PYTHON] ----------------------------------------------------------------------
+    // --- [RUFF] ------------------------------------------------------------------------
 
     "ruff.path": ["${workspaceFolder}/.cache/mise-vscode/ruff"],
+
+    // --- [STYLELINT] -------------------------------------------------------------------
+
+    "stylelint.configFile": "${workspaceFolder}/.config/stylelint.config.ts",
 
     // --- [SWIFTLINT] -------------------------------------------------------------------
 
