@@ -5,15 +5,14 @@ description: "Use when debugging Python at runtime (failing test, wrong value, s
 
 # [PYTHON_DEBUGGING]
 
-Covers CPython programs under debugpy and CPython's own stack, fault, and profiling tools. Use `tool:debugging` for the method, session answers, native stacks, crash reports, and the report.
+Use `tool:debugging` for the method, session answers, native stacks, crash reports, and the report.
 
 ## [01]-[ENVIRONMENT]
 
-Sessions use the interpreter uv selects for the project or the launch's `python` path. Derang resolves debugpy through uv in a separate environment. Test launches need `pytest` in the selected interpreter.
+Sessions use the interpreter uv selects for the project or the launch's `python` path. uv supplies debugpy from a separate environment. Test launches need `pytest` in the selected interpreter.
 
 Launch readings:
-- `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` returns `False` when debugpy uses its Python tracer
-- Breakpoints work with the Python tracer, with timing differences possible on prerelease or free-threaded interpreters
+- `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` returns `False` under debugpy's Python tracer, where breakpoints still stop
 - `adapter session unconfigured` or `Timed out waiting for debuggee to spawn` with forced lazy imports -> omit `-X lazy_imports=all`
 - Set `PYTHON_LAZY_IMPORTS=normal` in `env` if the project enables lazy imports there
 
@@ -60,7 +59,7 @@ Scripts launch as `program`, package files as `module` with `cwd` at the project
 |  [02]   | `"showReturnValue": true` | Steps over or out list `(return) <function>` among locals  |
 |  [03]   | `"pythonArgs": [<flag>]`  | Interpreter flags (`-X dev`)                               |
 
-Breakpoints in library files never stop until `justMyCode` is `false`. Where a call runs decides whether it stops:
+Where a call runs decides whether it stops:
 
 | [INDEX] | [CALL]                                               | [STOP]                                           |
 | :-----: | :--------------------------------------------------- | :----------------------------------------------- |
@@ -95,18 +94,17 @@ debugpy's exception filters:
 Running processes of Python 3.14 or later attach by `pid`, the server starting debugpy inside them. `detach` leaves its port open for later attaches. For Python older than 3.14 or started with `-X disable-remote-debug`, restart under `<python> -m debugpy --listen 127.0.0.1:<port> <script>`. Attach to a listening debugpy with `address` `127.0.0.1:<port>` and `language` `python`.
 
 Attach facts:
-- `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>` reads one frame without opening a port; `q` leaves the process running
+- `sudo -n <target> -m pdb -p <pid> -c 'p <name>' -c w -c q` reads one frame without opening a port and leaves the process running
 - Use the interpreter from `ps -o command= -p <pid>` as `<target>`
 - `import` statements in that `pdb` call bind names in the stopped frame, `__import__` expressions bind none
-- Set `settings` to `{"justMyCode": false}` to stop in library code
 - Files of another tree (container, remote host) map through `settings` `{"pathMappings": [{"localRoot": "<here>", "remoteRoot": "<there>"}]}`
 
 ## [07]-[HANGS]
 
 Read hung processes in order, each read leaving them running:
-1. On Python 3.15 or later, `sudo -n <target> -m profiling.sampling dump -a <pid>` prints all Python stacks, including threads inside a C call
-2. Python 3.15 or later with asyncio -> `sudo -n <target> -m profiling.sampling dump --async-aware <pid>` prints await chains. Omit `-a`
-3. Python 3.14 -> `printf 'w\nq\n' | sudo -n <target> -m pdb -p <pid>` prints the main thread's stack
+1. Python 3.15 or later -> `sudo -n <target> -m profiling.sampling dump -a <pid>` prints all Python stacks, threads inside a C call included
+2. Asyncio programs on Python 3.14 or later -> `sudo -n <target> -m asyncio pstree <pid>` prints each task's await chain
+3. Python 3.14 -> `sudo -n <target> -m pdb -p <pid> -c w -c q` prints the main thread's stack
 4. Attach (`[06]`), then `resume` `pause`, which stops nothing while the thread sits in a C call and stops once it returns
 5. Frames ending in a C extension -> native stack by `tool:debugging`
 

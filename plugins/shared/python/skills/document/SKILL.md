@@ -5,8 +5,6 @@ description: "Use when writing or reviewing Python docstrings or fixing ruff D o
 
 # [PYTHON_DOCUMENT]
 
-Covers Google-style docstrings on Python modules, classes, functions, and methods.
-
 Ruff settings in `pyproject.toml` fire every `D` rule the convention keeps and, under `preview`, `D420`, `D421`, and every `DOC` rule:
 
 ```!
@@ -26,6 +24,7 @@ Members that take a docstring:
 
 Exemptions:
 - Methods decorated with `typing.override` unless the override changes the base contract, `D102` skips them
+- Property setters and deleters, `D102` skips them
 - `self` and `cls` under `Args:`
 
 Accurate existing docstrings stay. Docstrings in another convention (Sphinx `:param:` fields, NumPy underlines) convert to Google sections with their content preserved.
@@ -58,48 +57,48 @@ Accurate existing docstrings stay. Docstrings in another convention (Sphinx `:pa
 Docstrings that need no section are one-liners: opening and closing quotes on one line (`D200`), no blank line before (`D201`) or after (`D202`), `DOC` rules skip them (`ignore-one-line-docstrings`):
 
 ```python
-def is_valid(self) -> bool:
-    """Checks whether the configuration passes every validation rule."""
+def ended(runs: tuple[Run, ...], moment: datetime, /) -> bool:
+    """Checks whether every run ends before a moment."""
+    return all(run.end < moment for run in runs)
 ```
 
 Docstrings that need a section or a description are multi-line, with closing quotes on their own line (`D209`).
 
 ## [03]-[TYPE_ANNOTATIONS]
 
-Docstrings add meaning a type hint cannot state, with no `(str)` after an argument name, no type before `Returns:` text, and no signature in prose (`D402`):
+Docstrings add meaning a type hint cannot state, with no `(str)` after an argument name, no type before `Returns:` text, and no signature in prose (`D402`). `Outcome`, `Fault`, and `Reason` come from `python:coding`:
 
 ```python
-def connect(host: str, port: int, timeout: float = 30.0) -> Connection:
-    """Opens a connection to the remote server.
+def connected(host: str, port: int, /, *, timeout: timedelta) -> Outcome[socket]:
+    """Opens a connection to a remote server.
 
     Args:
-        host: Hostname or IP address.
-        port: TCP port number.
-        timeout: Seconds to wait before the attempt fails.
+        host: Host name or IP address.
+        port: TCP port the server listens on.
+        timeout: Longest wait before the attempt fails.
 
     Returns:
-        The open connection ready for queries.
+        Open connection, or the `FAILED` fault of a refused attempt.
     """
+    return catch(create_connection, exception=OSError)((host, port), timeout.total_seconds()).map_error(partial(Fault.of, Reason.FAILED, host))
 ```
 
 ## [04]-[FUNCTIONS]
 
 ### [04.1]-[RETURNS]
 
-Tuple and dict returns describe their shape, `Option` returns state when they hold `NOTHING`:
+Descriptions name what each tuple position, mapping key, and absence holds, in the one-line summary or under `Returns:`, and a `Result` return names its `Ok` value and each fault reason:
 
 ```text
 Returns:
-    The tuple (matched_items, unmatched_items), where each element is a list of strings.
+    Matched names, then unmatched names, each in input order.
 
 Returns:
-    The dict mapping user IDs to profile data, where each value is a dict with keys "name", "email", and "role".
+    Profile by user id.
 
 Returns:
-    The parsed configuration, or NOTHING when the file does not exist.
+    Parsed configuration, or None for a missing file.
 ```
-
-Functions returning `expression.Result` state the `Ok` value and each fault reason, in the one-line summary or under `Returns:`.
 
 ### [04.2]-[RAISES]
 
@@ -107,8 +106,7 @@ Functions returning `expression.Result` state the `Ok` value and each fault reas
 
 ```text
 Raises:
-    ValueError: If the input is not a valid ISO 8601 date string.
-    FileNotFoundError: If the template path does not exist.
+    ValueError: If the text is no ISO 8601 date.
 ```
 
 ### [04.3]-[GENERATORS]
@@ -116,12 +114,18 @@ Raises:
 `Yields:` describes the item `next()` returns:
 
 ```python
-def read_chunks(path: Path, size: int = 8192) -> Iterator[bytes]:
+def chunks(path: Path, /, *, size: int = io.DEFAULT_BUFFER_SIZE) -> Iterator[bytes]:
     """Reads a file in fixed-size chunks.
 
+    Args:
+        path: File to read.
+        size: Byte limit of one chunk.
+
     Yields:
-        Chunks of at most `size` bytes.
+        Next chunk of at most `size` bytes.
     """
+    with path.open("rb") as stream:
+        yield from iter(partial(stream.read, size), b"")
 ```
 
 ### [04.4]-[ASYNC]
@@ -134,22 +138,14 @@ Implementations hold one docstring covering every `@overload` signature, `D418` 
 
 ```python
 @overload
-def parse(data: str) -> dict[str, object]: ...
+def newest(runs: tuple[Run, *tuple[Run, ...]], /) -> Run: ...
 @overload
-def parse(data: bytes) -> dict[str, object]: ...
+def newest(runs: tuple[Run, ...], /) -> Run | None: ...
 
 
-def parse(data: str | bytes) -> dict[str, object]:
-    """Parses JSON input into a mapping.
-
-    Accepts a JSON string or UTF-8 bytes.
-
-    Args:
-        data: JSON content as a string or bytes.
-
-    Returns:
-        The parsed mapping.
-    """
+def newest(runs: tuple[Run, ...], /) -> Run | None:
+    """Returns the run ending last, or None for no runs."""
+    return max(runs, key=lambda run: run.end, default=None)
 ```
 
 ### [04.6]-[DECORATORS]
@@ -162,15 +158,14 @@ Class docstrings open with what an instance represents (`"""The address of a sho
 
 ### [05.1]-[FIELDS]
 
-Field classes (`msgspec.Struct`, attrs classes, Pydantic models, TypedDicts) document fields by name and type alone with no `Attributes:` entry:
+Field classes (`msgspec.Struct`, attrs classes, Pydantic models, TypedDicts) document fields by name and type alone, and take `Attributes:` where a library prints it as help:
 
 ```python
-class SearchResult(msgspec.Struct, frozen=True):
+class Match(msgspec.Struct, frozen=True):
     """Search result with a relevance score."""
 
     url: str
-    title: str
-    score: float
+    score: Annotated[float, msgspec.Meta(ge=0.0, le=1.0)]
     snippet: str | None = None
 ```
 
@@ -180,21 +175,13 @@ Abstract methods and stub functions (`pass`, `...`, `raise NotImplementedError`)
 
 ### [05.3]-[PROPERTIES]
 
-Property docstrings are a noun phrase with no leading verb (`D421`) and no `Args:` or `Returns:` (`DOC201` exempts `@property` and `functools.cached_property`). Setters document like methods:
+Property docstrings are a noun phrase with no leading verb (`D421`) and no `Args:` or `Returns:` (`DOC201` exempts `@property` and `functools.cached_property`):
 
 ```python
 @property
-def is_expired(self) -> bool:
-    """Whether the token expired."""
-
-
-@name.setter
-def name(self, value: str) -> None:
-    """Sets the display name.
-
-    Raises:
-        ValueError: If the name is empty or exceeds 100 characters.
-    """
+def duration(self) -> timedelta:
+    """Time between start and end."""
+    return self.end - self.start
 ```
 
 ## [06]-[EXAMPLES]

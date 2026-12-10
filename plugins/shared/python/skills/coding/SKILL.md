@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python, covering functional design w
 
 # [PYTHON_CODING]
 
-Code targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release its member's `requires-python` accepts where older (3.13 for code Blender's bundled interpreter runs). Examples use Expression, msgspec, anyio, and numpy types as standard library.
+Code targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release `requires-python` accepts where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Functions as values, from partial application and dispatch to iteration, topological order, and pipelines
@@ -19,36 +19,32 @@ Code targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, c
 ## [01]-[FUNCTIONS]
 
 Parameter types state every value a function accepts and return types every outcome its caller handles:
-- Bounds name a `Protocol` of the operations a body reads and keep each caller's type, constraints (`[S: (str, bytes)]`) replace `AnyStr`
+- Constraints (`[S: (str, bytes)]`) return the argument's own type in place of overloads, and bounds name a `Protocol` of the operations a body reads
 - `**P` captures a wrapped function's parameters, `*Ts` ties an argument tuple to them (`Callable[[*Ts], R]`), `*args: object` erases both
 - `Protocol` types a callable `Callable` cannot spell (keyword parameters, `__name__`, overloads) beside the consumer reading it
 - Modules pass as a `Protocol` of the members a body reads, a module constant as a `@property` member
 - Subjects take positional-only `/` parameters, a value a caller varies is a keyword-only `*` parameter, required unless an owner states its default
-- Choices a composition passes down are one record its caller builds once
+- Keyword sets shared across signatures are one `closed=True` `TypedDict` each spreads as `**options: Unpack[Options]`
 - Members differing only in a number, flag, type, or applied function are one generic member taking it as a parameter
 
-`Field` combines optype's multiplication and reflected-subtraction protocols, and `smoothstep` preserves its scalar or array argument's type:
+`smoothstep` takes a scalar or an array and returns the same type:
 
 ```python
-class Field(optype.CanMulSame[float], optype.CanRSubSelf[float], Protocol): ...
-
-
-def smoothstep[V: Field](values: V, /) -> V:
+def smoothstep[V: (float, npt.NDArray[np.float64])](values: V, /) -> V:
     return values * values * (3.0 - values * 2.0)
 ```
 
 ### [01.1]-[TOTAL_FUNCTIONS]
 
-Functions are total when each declared input produces a declared output, with no exception or `None` their signature omits. Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Outcome[T]`:
+Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Outcome[T]`:
 - `int -> Tier` is incomplete when some integers fail validation, `Quantity -> Tier` over a record validating at construction covers every value
-- `min`, `max`, and `next` raise on empty input, `max(items, default=...)` and `next(iter(items), default)` make empty reads total
-- `T | None` appears where an external API speaks it, `option.of_optional` converts it at the read
-- Types narrow through `match`, `isinstance`, or a `TypeIs` predicate
+- `dict.get`, `next`, `min`, and `max` take the value for absence as an argument, and `x or default` replaces `0` and `""`
+- `TypeIs[T]` predicates narrow both branches and `filter`, and `tuple(filter(<predicate>, values))` types `tuple[T, ...]`
 - Behavior a caller selects enters as the function it applies, a `bool` parameter holds data
 
 ### [01.2]-[PURITY]
 
-Pure functions compute their result from arguments alone with no side effect, and the result can replace the call. Mutating a local that stays in its function is no side effect:
+Pure functions read their arguments alone, and mutating a local that stays in its function keeps them pure:
 - Clock, randomness, and configuration enter as arguments (`def expired(now: datetime, issued: datetime, lifetime: timedelta) -> bool`)
 - Module state and parameter defaults are immutable values built without I/O (`()`, `frozenset()`, `frozendict()`, `NOTHING`, a frozen record)
 - State a step changes returns as its next value (`(State, Event) -> State`)
@@ -56,20 +52,20 @@ Pure functions compute their result from arguments alone with no side effect, an
 
 ### [01.3]-[HIGHER_ORDER_FUNCTIONS]
 
-Higher-order functions take or return a function and own fixed control flow, their caller supplies the varying rule. Bind each varying part through `partial` over a top-level function:
-- Parameters order for partial application: dependencies and configuration, then policies, then the subject
+Higher-order functions own fixed control flow and take the varying rule as a function, which `partial` binds over a top-level function:
+- Parameters run dependency, policy, then subject, and `partial` binds a prefix
+- Prefixes building a costly value (a decoder, a compiled pattern) return a closure, where a `partial` builds it per call
 - Callables pass as themselves (`map(str.strip, lines)`, `reduce(Box.merged, boxes)`)
-- Key functions are lambdas or unbound methods (`str.casefold`)
+- Key functions are lambdas or unbound methods (`str.casefold`), as `attrgetter`, `itemgetter`, and `methodcaller` type results `Any`
 
 `read` owns the catch and its fault once, and each reader is a `partial` over the function it applies, `partial(read, Path.read_text)` for text:
 
 ```python
 def read[T](reader: Callable[[Path], T], path: Path, /) -> Outcome[T]:
-    caught: Callable[[Path], Result[T, OSError]] = catch(reader, exception=OSError)
-    return caught(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+    return catch(reader, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
 
 
-content: Callable[[Path], Outcome[bytes]] = partial(read, Path.read_bytes)
+content = partial(read, Path.read_bytes)
 ```
 
 ## [02]-[EXPRESSIONS]
@@ -91,42 +87,44 @@ def keys(pattern: re.Pattern[str], lines: Iterable[str], /) -> frozenset[str]:
 
 ### [02.1]-[PATTERN_MATCHING]
 
-Pattern matching selects a result by a value's type, shape, or fields, and keeps extraction, guards, and results together. `toggled` derives each transition from the case it receives:
+Matches keep extraction, guards, and results of one decision together. `toggled` derives each transition from the one field that gates it:
 
 ```python
-type Watch = Running | Paused
+class Watch(msgspec.Struct, frozen=True):
+    total: timedelta = timedelta()
+    since: datetime | None = None
 
-
-def toggled(watch: Watch, at: datetime, /) -> Watch:
-    match watch:
-        case Running(since=since, total=total) if at > since:
-            return Paused(total=total + (at - since))
-        case Paused(total=total):
-            return Running(since=at, total=total)
-        case _:
-            return watch
+    def toggled(self, at: datetime, /) -> Watch:
+        match self.since:
+            case None:
+                return copy.replace(self, since=at)
+            case since if at > since:
+                return copy.replace(self, total=self.total + (at - since), since=None)
+            case _:
+                return self
 ```
 
-`Running` holds `since` and `total`, `Paused` holds `total`, and a toggle at or before `since` returns `watch` unchanged:
-- Class patterns bind by keyword, a `kw_only` record or a pydantic model has empty `__match_args__`
-- `|` alternatives share an arm when each binds the same names (`case Running(total=total) | Paused(total=total):`)
+`since` holds the start of a running watch and `None` a paused one, and a toggle at or before `since` returns the watch unchanged:
+- Class patterns bind by position through `__match_args__`, and by keyword for a `kw_only` record or a pydantic model, which leave it empty
+- `|` alternatives share an arm when each binds the same names (`case Circle(size) | Square(size):`)
 - Sequence patterns (`[first, *rest]`) bind `rest` as a `list` and match no `str` or `bytes`, `case (only,):` proves exactly one
 - `case (first, *rest): return sum(rest, first)` folds a non-empty sequence with no zero sentinel
 - Mapping patterns (`{"key": float(value), **rest}`) decode each key once, dotted value patterns (`Color.RED`) compare members
 - Guards test what no pattern expresses, a walrus in a guard binds a derived value its arm reads
-- Matches over a closed union return from each arm with no `case _:`, a guarded arm or a tuple subject ends in `case _:`
+- Matches over a closed union return from each arm with no `case _:`, and a match closing on a guarded arm ends in `case _:`
+- Tuple subjects match state against command, and mypy checks them total where an early arm closes one position with `_` and later arms list the rest
 - Matches over decoded or external input end in `case _:` returning an `Error`
 
 ## [03]-[RECORDS]
 
-Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds every decode enforces, a `type` alias names each bounded domain, and behavior is a method or property. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
+Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds every decode enforces, a `type` alias names each bounded domain fields share, and behavior is a method or property. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
 
 ```python
 type Unit = Annotated[float, msgspec.Meta(ge=0.0, le=1.0)]
 type Positive = Annotated[float, msgspec.Meta(gt=0.0)]
 
 
-class Ramp(msgspec.Struct, frozen=True, kw_only=True):
+class Ramp(msgspec.Struct, frozen=True):
     stops: Annotated[tuple[tuple[Unit, Positive], ...], msgspec.Meta(min_length=2)]
 
     def __post_init__(self) -> None:
@@ -140,30 +138,29 @@ class Ramp(msgspec.Struct, frozen=True, kw_only=True):
 
 `msgspec.json.decode(raw, type=Ramp)` refuses a stop outside its bound or a lone stop with the refused key path (`$.stops[1][0]`):
 - Parts a projection reads together by position are a typed tuple (`tuple[Unit, Positive]`), parts read by name are record fields
-- `Meta` validates decoding and raw-value conversion; constructors and `Annotated` parameters do not enforce `Meta` bounds
-- `__post_init__` raises `ValueError` for cross-field invariants on new records; `convert` reuses matching records unchanged
-- Transitions keep every invariant by construction or return `Outcome[Self]`
+- Decoders enforce `Meta` and constructors skip it, `msgspec.convert(mapping, Ramp)` validates and `Ramp(...)` trusts its caller
+- `__post_init__` raises `ValueError` for cross-field invariants on every construction, decode, and replacement
+- Transitions run `copy.replace`, where ty and mypy check each keyword, and a transition that can break an invariant returns an `Outcome`
+- Methods returning `copy.replace(self, ...)` declare the class name, as ty types it apart from `Self`
 - Fields hold frozen typed values (`tuple[T, ...]`, `frozenset[T]`, `frozendict[K, V]`, a frozen record), hashing a record hashes every field
-- Absence is an `Option[T]` property over a decoded `T | None` field
 - Fields no consumer reads apart from another merge into it, and optional fields set together are one optional record
-- Code reads fields by attribute, `msgspec.structs.fields` and `msgspec.inspect` serve a codec alone
-- `functools.cached_property` on a record needs `dict=True`
-- `hash()` salts `str` and `bytes` per process, and keys that outlive a process hash a deterministic encoding
+- `msgspec.inspect.type_info(<record>)` derives a table from wire names, defaults, and constraints
+- Keys that outlive a process hash a deterministic encoding, as `hash()` salts `str` and `bytes` per process
 - Use `python:msgspec` for msgspec records and codecs
 
 ### [03.1]-[UNIONS]
 
-Model each state a consumer inspects as its own case, and states differing only by a value as one record of that value. Counting a type's values (a product multiplies its fields' counts, `Option[T]` adds one) exposes unneeded states. One tagged base serves every record union in a package, and a callable `tag` derives each wire tag from its class name. Operations over every case are one function with one `match`:
+Model each state a consumer inspects as its own case, states differing only by a value as one record of that value, and a two-case union with one payload case as a `T | None` field. One tagged base serves every record union in a package, and a callable `tag` derives each wire tag from its class name. Operations over every case are one function with one `match`:
 
 ```python
-class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower): ...
+class Case(msgspec.Struct, frozen=True, tag_field="kind", tag=str.lower): ...
 
 
-class Circle(Case, frozen=True, kw_only=True):
+class Circle(Case, frozen=True):
     radius: Positive
 
 
-class Rect(Case, frozen=True, kw_only=True):
+class Rect(Case, frozen=True):
     width: Positive
     height: Positive
 
@@ -173,15 +170,15 @@ type Shape = Circle | Rect
 
 def area(shape: Shape, /) -> float:
     match shape:
-        case Circle(radius=radius):
+        case Circle(radius):
             return math.pi * radius**2
-        case Rect(width=width, height=height):
+        case Rect(width, height):
             return width * height
 ```
 
 `msgspec.json.decode(raw, type=tuple[Shape, ...])` dispatches each element by `kind` in one pass, and `math.fsum(map(area, shapes))` sums them:
 - Consumers take the `Shape` alias, and a new case adds its arm to every `match` over it
-- Cases extend the tagged base directly and restate `frozen=True` and `kw_only=True`
+- Cases extend the tagged base directly and restate `frozen=True`, as ty and mypy read it per class
 - Fields that hold meaning under one value of a status field make one case per value, each holding its own fields
 
 ### [03.2]-[DERIVATION]
@@ -200,9 +197,10 @@ class Tier(IntEnum):
 ```
 
 `Tier.TEAM.quota` is `1 << 20`, and a new member takes every fact from its rank:
+- Facts no rule derives are the member's tuple row, `__new__` assigning `_value_` and each field, and `msgspec.convert` decodes the token to it
 - `StrEnum` with `auto()` takes each wire token from its member name, an explicit value holds a datum consumers read (a template)
 - Tables take each key from the entry's own declaration: a member, a class, or a function's `__name__`
-- Labels a host shows derive from their identifier through the host's member (`bpy.path.display_name(<key>)` in Blender), a `name=` literal restating it
+- Labels a host shows derive from their identifier through the host's own member
 - Class facts derive at class build through `__init_subclass__` and `__set_name__`
 - Constants hold what no owner derives, and values one relation joins (a minimum and maximum, names and their order) are one value
 - Code reads facts a tool resolves (canonical names, workspace members, constraints) from its lock file or output in place of re-deriving them
@@ -213,13 +211,14 @@ Fallible functions return a result type, one type per concern:
 
 | [INDEX] | [TYPE]       | [CONCERN]                                          |
 | :-----: | :----------- | :------------------------------------------------- |
-|  [01]   | `Option[T]`  | Absence without a reason                           |
-|  [02]   | `Outcome[T]` | Expected failure with reasons, first failure stops |
+|  [01]   | `T \| None`  | Absence one `match` reads                          |
+|  [02]   | `Option[T]`  | Absence that nests or chains                       |
+|  [03]   | `Outcome[T]` | Expected failure with reasons, first failure stops |
 
 Input boundaries select the result type and functions keep it. One boundary converts it through the member named for its target (`to_result_with`, `to_option`, `option.of_optional`, `to_optional`):
 - `default_value` and `default_with` supply a default the domain defines for absence or failure
 - Empty `tuple` is a result, `Option[tuple[T, ...]]` exists only where a consumer treats no collection and an empty one apart
-- Operational failures stay `Error` through every producer, `NOTHING` holds absence alone
+- Operational failures stay `Error` through every producer
 - Use `python:expression` for expression members
 
 ### [04.1]-[ERRORS]
@@ -229,6 +228,7 @@ Exceptions mark a violated precondition or a third-party raise a boundary conver
 ```python
 type Faults = tuple[Fault, *tuple[Fault, ...]]
 type Outcome[T] = Result[T, Faults]
+
 
 class Reason(StrEnum):
     ABSENT = "{subject} holds no {member}"
@@ -245,7 +245,7 @@ def shown(value: object, /) -> str:
         case str():
             return value
         case os.PathLike():
-            return os.fspath(value)
+            return os.fsdecode(value)
         case tuple():
             return shlex.join(map(str, value))
         case type():
@@ -325,10 +325,8 @@ def accepted(limit: int, taken: frozenset[str], entry: Entry, /) -> Outcome[Entr
 Values stay inside a result through a pipeline, and the entry point reads it once through `match`. Unix commands map reasons to native `sysexits` statuses:
 
 ```python
-EXITS: frozendict[StrEnum, int] = frozendict({
-    Reason.ABSENT: os.EX_DATAERR,
-    Reason.INVALID: os.EX_DATAERR,
-    Reason.OUTSIDE: os.EX_DATAERR,
+EXITS = frozendict[StrEnum, int]({
+    **dict.fromkeys((Reason.ABSENT, Reason.INVALID, Reason.OUTSIDE), os.EX_DATAERR),
     Reason.UNREADABLE: os.EX_NOINPUT,
     Reason.UNWRITABLE: os.EX_CANTCREAT,
     Reason.EXPIRED: os.EX_TEMPFAIL,
@@ -354,41 +352,37 @@ def exited(outcome: Outcome[int], /) -> int:
 
 ### [05.1]-[CODECS]
 
-Decode external bytes or builtins in one typed call through `msgspec.<format>.decode(raw, type=T)` or `msgspec.convert`. Module-level codecs hold a fixed type or decoder-only options (JSON `float_hook`). `TypeForm[T]` parameters accept any type form, a `type` alias over `Annotated` included, and type the result as `T`:
+Decode external bytes or builtins in one typed call through `msgspec.<format>.decode(raw, type=T)` or `msgspec.convert`. Module-level codecs hold a fixed type or decoder-only options (JSON `float_hook`). `TypeForm[T]` parameters accept any type form, a `type` alias over `Annotated` included, and type the result as `T`. `stored` builds one decoder per form and returns the reader of its files:
 
 ```python
-def stored[T](form: TypeForm[T], path: Path, /) -> Outcome[T]:
-    decode: Callable[[bytes], Result[T, msgspec.DecodeError]] = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
-    return content(path).bind(lambda raw: decode(raw).map_error(partial(Fault.of, Reason.INVALID, path)))
+def stored[T](form: TypeForm[T], /) -> Callable[[Path], Outcome[T]]:
+    decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
+    return lambda path: content(path).bind(lambda raw: decode(raw).map_error(partial(Fault.of, Reason.INVALID, path)))
 ```
 
-`stored(Ports, path)` over `type Ports = tuple[Annotated[int, msgspec.Meta(ge=1, le=65535)], ...]` reads as `Outcome[tuple[int, ...]]`:
-- `partial(stored, Ports)` is the reader of one file kind
+`stored(Ports)(path)` over `type Ports = tuple[Annotated[int, msgspec.Meta(ge=1, le=65535)], ...]` reads as `Outcome[tuple[int, ...]]`:
 - `DecodeError` covers malformed input and its subclass `ValidationError` a schema mismatch
-- Wire records apart from domain records exist only where the wire shape differs (names, units, nesting)
+- Wire records apart from domain records exist only where units or nesting differ, and `rename=` covers names
 - Files a program owns are read by key path at their use site, schemas validate input a program does not own
 - Text with a grammar parses through its grammar's parser (`tomllib`, `ast`, `string.Formatter().parse`, a markdown parser)
 - Use `python:pydantic` for validation that reports every error at once or publishes a schema
 
 ### [05.2]-[RESOURCES]
 
-Inject a snapshot value, an on-demand function, or a `Protocol` each platform implements in full. Handle owners needing field-level equality or representation exclusions use frozen `dataclass` records with `field(compare=False, repr=False)`. Prefer generated dataclass initialization when declared fields express the constructor. Custom constructors initialize frozen dataclass fields, including inherited fields, with `object.__setattr__`; ordinary frozen field assignment raises `FrozenInstanceError`. Dynamic host writes use `setattr` for native `__setattr__` dispatch. Scopes yield acquisition results:
+Inject a snapshot value, an on-demand function, or a `Protocol` each platform implements in full. Scopes yield acquisition results, and `catch` over `tuple` converts a raise inside the generator `tuple` consumes:
 
 ```python
-@catch(exception=OSError)
-def _entered(stack: ExitStack, paths: Sequence[Path], /) -> tuple[BufferedReader, ...]:
-    return tuple(stack.enter_context(path.open("rb")) for path in paths)
-
-
 @contextmanager
 def opened(paths: Sequence[Path], /) -> Generator[Outcome[tuple[BufferedReader, ...]]]:
     with ExitStack() as stack:
-        yield _entered(stack, paths).map_error(partial(Fault.of, Reason.UNREADABLE, tuple(paths)))
+        yield catch(tuple, exception=OSError)(stack.enter_context(path.open("rb")) for path in paths).map_error(partial(Fault.of, Reason.UNREADABLE, tuple(paths)))
 ```
 
 Failed opens release every stream opened before them at scope exit, and the body receives one fault in place of an exception:
 - `@contextmanager` and `@asynccontextmanager` return `Generator[T]` or `AsyncGenerator[T]`, and `ExitStack` owns every release
 - Commits are a step after the work, outside its release
+- Handle owners excluding fields from equality or `repr` are frozen `dataclass` records with `field(compare=False, repr=False)`
+- Custom `__init__` methods of a frozen dataclass assign each field through `object.__setattr__`
 - Use `python:telemetry` for logs, traces, and measurements
 
 ### [05.3]-[CONCURRENCY]
@@ -410,14 +404,11 @@ async def loaded(path: anyio.Path, /) -> Outcome[bytes]:
 
 ### [05.4]-[TIME]
 
-Instants are aware `datetime` values and durations are `timedelta` values, in fields, parameters, and arithmetic alike. `Instant` refuses a naive value at decode, and `Lease` computes from a `now` its caller reads once:
+Instants are aware `datetime` values and durations are `timedelta` values, in fields, parameters, and arithmetic alike. `Lease` refuses a naive `issued` at decode and computes from a `now` its caller reads once:
 
 ```python
-type Instant = Annotated[datetime, msgspec.Meta(tz=True)]
-
-
-class Lease(msgspec.Struct, frozen=True, kw_only=True):
-    issued: Instant
+class Lease(msgspec.Struct, frozen=True):
+    issued: Annotated[datetime, msgspec.Meta(tz=True)]
     lifetime: timedelta
 
     def left(self, now: datetime, /) -> timedelta:
@@ -435,22 +426,18 @@ class Lease(msgspec.Struct, frozen=True, kw_only=True):
 Each module holds one owner, and imports point down its layers, absolute from its package root:
 
 ```python
-import msgspec
-lazy from expression import Ok
+from expression.extra.result import catch
 lazy import numpy as np
 
-lazy from signals import Outcome
+lazy from signals import Samples
 
 
-class Window(msgspec.Struct, frozen=True, kw_only=True):
-    width: int
-
-
-def smoothed(window: Window, values: np.ndarray, /) -> Outcome[np.ndarray]:
-    return Ok(np.convolve(values, np.full(window.width, 1 / window.width), mode="same"))
+@catch(exception=ValueError)
+def smoothed(values: Samples, weights: Samples, /) -> Samples:
+    return np.convolve(values, weights / weights.sum(), mode="same")
 ```
 
-`msgspec` loads with the module for the base `Window` reads, `numpy` and `Ok` load at the first call, and `Outcome` at the first read of the function's annotations:
+`expression` loads with the module for the decorator `smoothed` reads, `numpy` at the first call, and `Samples` at the first read of the function's annotations:
 - Sources take one statement, `import <module>` read through attributes or `from <module> import <names>`
 - Imports bind each name as its source declares it or as its import convention aliases it (`np`)
 - Names another import or definition holds read through their module (`msgspec.Struct`)
@@ -462,7 +449,7 @@ def smoothed(window: Window, values: np.ndarray, /) -> Outcome[np.ndarray]:
 - Names a host or codec derives from (command key, wire tag) stay public or state the derived value
 - Annotations stay unquoted, runtime readers call `annotationlib.get_annotations`
 - Program modules hold boundary code alone in import-safe top-level code, `to_process` and `to_interpreter` workers re-import them
-- Use `blender:coding` for imports under Blender's Python 3.13
+- Use `blender:coding` for `bpy` code
 - Use `python:cyclopts` for command-line applications
 - Use `python:document` for docstrings
 - Use `writing:prose` for names, messages, and descriptions

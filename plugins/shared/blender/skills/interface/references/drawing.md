@@ -18,7 +18,7 @@ Handlers receive what they draw and draw over editor state they restore:
 - `preferences.system.use_region_overlap` lays toolbar, sidebar, asset shelf, and tool header over 3D View, Image Editor, and node `WINDOW` regions
 - Drawings in an overlapped `WINDOW` region inset by each overlapping region
 - Blending restores the mode `gpu.state.blend_get()` read on entry
-- Clips intersect enabled parent clips and restore entry box/test state; their caller supplies the test state `gpu.state` cannot read
+- Clips intersect the rectangle `gpu.state.scissor_get()` reads on entry and restore it, the caller stating whether `scissor_test_set` was on
 - `POST_VIEW` bodies call `gpu.state.depth_test_set('LESS_EQUAL')` to hide geometry behind objects and restore the prior test after
 
 ## [02]-[COORDINATES]
@@ -90,7 +90,7 @@ type Blend = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PRE
 
 
 @contextmanager
-def blended(mode: Blend, /) -> Iterator[None]:
+def blended(mode: Blend, /) -> Generator[None]:
     with ExitStack() as scope:
         scope.callback(gpu.state.blend_set, msgspec.convert(gpu.state.blend_get(), Blend))
         gpu.state.blend_set(mode)
@@ -130,7 +130,7 @@ Custom shaders come from `gpu.shader.create_from_info` over a `gpu.types.GPUShad
 Shapes built-in shaders lack draw as a signed distance over one quad per shape, every shape of a kind in one batch:
 
 ```python
-WIDTHS = {"rect": 4, "fill": 4, "edge": 4, "shape": 2}
+WIDTHS = MappingProxyType({"rect": 4, "fill": 4, "edge": 4, "shape": 2})
 BOX = np.dtype([(name, np.float32, width) for name, width in WIDTHS.items()])
 
 
@@ -162,8 +162,9 @@ def boxed() -> gpu.types.GPUShader:
 
 
 def framed(rows: NDArray[np.void], /) -> gpu.types.GPUBatch:
-    corners = np.tile(np.array(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)), np.float32), (len(rows), 1))
-    return batch_for_shader(boxed(), "TRIS", {"corner": corners} | {name: np.repeat(rows[name], 6, axis=0) for name in WIDTHS})
+    quad = np.array(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)), np.float32)
+    held = {"corner": np.tile(quad, (len(rows), 1))} | {name: np.repeat(rows[name], len(quad), axis=0) for name in WIDTHS}
+    return batch_for_shader(boxed(), "TRIS", {name: gpu.types.Buffer("FLOAT", values.shape, memoryview(values)) for name, values in held.items()})
 ```
 
 `framed(np.array(<rows>, BOX))` takes one row per frame: `rect` as pixel origin and size, `fill` and `edge` as sRGB colors, `shape` as corner radius and line width. Fragments write premultiplied color, and `framed(rows).draw(boxed())` runs under `blended("ALPHA_PREMULT")` like `stroked`. `fwidth` of the signed distance keeps edges one pixel soft at any scale. `boxed` compiles at first call inside a GPU context, and a raise caches nothing.
@@ -172,45 +173,42 @@ def framed(rows: NDArray[np.void], /) -> gpu.types.GPUBatch:
 
 Offscreen buffers draw outside a window:
 - `gpu.types.GPUOffScreen(<width>, <height>, format=<format>)` takes `RGBA8`, `RGBA16`, `RGBA16F`, or `RGBA32F`
-- Allocations clamp dimensions to at least one; reads and pixel extents take the allocated buffer's `width` and `height`
+- `GPUOffScreen` clamps dimensions to at least one, its `width` and `height` sizing reads, and `GPUTexture` raises `RuntimeError` below one
 - Buffer dimensions stay within `gpu.capabilities.max_texture_size_get()`
-- `GPUOffScreen` construction binds the default framebuffer; allocate before entering another framebuffer's drawing scope
-- Framebuffer scopes restore binding; save and restore viewport and scissor rectangles across backend bind resets
+- `GPUOffScreen` construction binds the default framebuffer, so handlers and open framebuffer scopes draw into a `GPUFrameBuffer` over textures
+- `with framebuffer.bind():` restores the prior binding, viewport, and scissor at exit, and `ExitStack.enter_context` on it crashes Blender
 - Offscreen buffers bind in any window's GPU context, outliving the window that made them, and access after `free()` raises `ReferenceError`
 - Offscreen framebuffers are no sRGB target, `srgbTarget` reading `False` and colors writing as given
 - `read_color(<x>, <y>, <width>, <height>, <channels>, <slot>, "FLOAT")` returns a `[height, width, channels]` float buffer bottom row first
 - `"FLOAT"` reads normalize integer formats and retain floating values; `texture_color.read()` returns `RGBA8` texels as bytes
 - `draw_view3d(scene, view_layer, view3d, region, view_matrix, projection_matrix, do_color_management=<bool>)` uses `view3d` shading and overlays
 - Camera views take `camera.calc_matrix_camera(depsgraph, x=<width>, y=<height>)` as projection and `matrix_world.normalized().inverted()` as view
-- `gpu.types.Buffer` borrows buffer-protocol storage and retains its owner; sequences copy, and borrowed dtype matches GPU format
+- `gpu.types.Buffer` borrows C-contiguous buffer-protocol storage and keeps its owner, sequences copying, and reads a mismatched dtype as raw bytes
 
 Panels render previews through owned color and depth textures attached to a framebuffer, pixels bottom row first as preview buffers store them:
 
 ```python
 def rendered(draw: Callable[[], None], extent: float, size: int, /) -> NDArray[np.float32]:
     color = gpu.types.GPUTexture((size, size), format="RGBA8")
-    depth = gpu.types.GPUTexture((color.width, color.height), format="DEPTH32F_STENCIL8")
+    depth = gpu.types.GPUTexture((size, size), format="DEPTH32F_STENCIL8")
     framebuffer = gpu.types.GPUFrameBuffer(depth_slot=depth, color_slots=color)
     with ExitStack() as scope:
-        scope.callback(gpu.state.viewport_set, *gpu.state.viewport_get())
-        scope.callback(gpu.state.scissor_set, *gpu.state.scissor_get())
-        scope.enter_context(framebuffer.bind())  # type: ignore[func-returns-value]  # ty: ignore[invalid-argument-type]
         gpu.matrix.push()
         scope.callback(gpu.matrix.pop)
         gpu.matrix.push_projection()
         scope.callback(gpu.matrix.pop_projection)
-        framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0), depth=1.0)
-        gpu.matrix.load_identity()
-        gpu.matrix.load_projection_matrix(Matrix.Translation((-1.0, -1.0, 0.0)) @ Matrix.Diagonal((2.0 / extent, 2.0 / extent, 1.0, 1.0)))
-        draw()
-        return np.asarray(framebuffer.read_color(0, 0, color.width, color.height, 4, 0, "FLOAT"), np.float32)
+        with framebuffer.bind():  # type: ignore[func-returns-value]  # ty: ignore[invalid-context-manager]
+            framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0), depth=1.0)
+            gpu.matrix.load_identity()
+            gpu.matrix.load_projection_matrix(Matrix.Translation((-1.0, -1.0, 0.0)) @ Matrix.Diagonal((2.0 / extent, 2.0 / extent, 1.0, 1.0)))
+            draw()
+            return np.asarray(framebuffer.read_color(0, 0, size, size, 4, 0, "FLOAT"), np.float32)
 
 
 def pictured(previews: bpy.utils.previews.ImagePreviewCollection, name: str, draw: Callable[[], None], extent: float, /) -> int:
     preview: bpy.types.ImagePreview = previews.get(name) or previews.new(name)
-    pixels = rendered(draw, extent, bpy.app.render_preview_size)
-    preview.image_size = preview.icon_size = (pixels.shape[1], pixels.shape[0])
-    pixels = pixels.ravel()
+    pixels = rendered(draw, extent, size := bpy.app.render_preview_size).ravel()
+    preview.image_size = preview.icon_size = (size, size)
     preview.image_pixels_float.foreach_set(pixels)
     preview.icon_pixels_float.foreach_set(pixels)
     return preview.icon_id

@@ -55,39 +55,37 @@ result = {"object": viewer.base_data_name, "errors": {node.name: node["US_error"
 Formula to Nodes compiles a VEX-like script into a geometry node group, and its `api` functions answer dicts holding `ok`:
 
 ```python
-import importlib
+from bl_ext.blender_org.formula_to_nodes import api
 
-api = importlib.import_module("bl_ext.blender_org.formula_to_nodes.api")
 built = api.build_group('float amp = chf("amplitude", 0.2, min=0);\n@P.z += sin(@P.x * chf("frequency", 3.0)) * amp;', name="<Group>", object_name="<Object>")
 result = {"built": built, "set": api.set_parameters("<Object>", {"amplitude": 1.0}), "read": api.inspect("<Object>", attributes=["height"], limit=8)}
 ```
 
-1. `ai.build_system_prompt(for_tools=True)` from `formula_to_nodes.ai` returns the language reference
-2. `compiler.check(source, mode)` returns `(ok, error, notes)` with no Blender write
+1. `api.language_guide()` returns the language reference for the running Blender
+2. `compiler.check(source, mode)` from `formula_to_nodes.compiler` returns `(ok, error, notes)` with no Blender write
 3. `api.build_group(script, name=, object_name=)` builds the group and adds its modifier when the script writes attributes
 4. `api.build_group` answers a failed compile with `ok` False and the line, building nothing
 5. `mode="FORMULA"` on `api.build_group` builds a field group with one float input per free variable
 6. `api.set_parameters(object_name, {name: value})` writes modifier inputs by interface name and tags the object
 7. `api.build_group(script, update_group="<Group>")` rebuilds a group the extension made and keeps its modifiers and values
 8. `api.inspect(object_name, attributes=, limit=)` returns evaluated attribute values and node warnings
+9. `api.decompile_group("<Group>")` returns any geometry node group as a script, with notes on nodes it left out
 
 Shader, compositor, and texture math comes from Node Quick Maths composers, its operator gathering input through its dialog alone:
 
 ```python
 import ast
-import importlib
 
-import bpy
+from bl_ext.blender_org.node_quick_maths.node_composers import ComposeShaderMathNodes
+from bl_ext.blender_org.node_quick_maths.operations import ShaderMathOperation
 
-operations = importlib.import_module("bl_ext.blender_org.node_quick_maths.operations")
-composers = importlib.import_module("bl_ext.blender_org.node_quick_maths.node_composers")
-expression = ast.parse("<expression>", mode="exec").body[0]
-parsed = operations.ShaderMathOperation.parse(expression).to_tree(sort_mode="NONE")
-composers.ComposeShaderMathNodes(socket_type="GROUP", center_nodes=True, hide_nodes=False).execute(expression, parsed, <tree>)
+expression = ast.parse("<expression>").body[0]
+ComposeShaderMathNodes(socket_type="GROUP").execute(expression, ShaderMathOperation.parse(expression).to_tree(sort_mode="ALPHABET"), <tree>)
 ```
 
 - `ComposeGeometryMathNodes`, `ComposeCompositorMathNodes`, and `ComposeTextureMathNodes` serve the other tree types
-- `operations.ShaderMathOperation.validate(module)` answers an `Err` for attribute access, subscripts, and calls outside the scalar function table
+- `sort_mode="ALPHABET"` orders group inputs by variable name, other modes leaving set order
+- `ShaderMathOperation.validate(module)` answers an `Err` for attribute access, subscripts, and calls outside the scalar function table
 - Composed nodes sit at the origin until a layout or `location` writes
 
 ## [04]-[TREE_CODE]
@@ -95,47 +93,61 @@ composers.ComposeShaderMathNodes(socket_type="GROUP", center_nodes=True, hide_no
 Tree code comes from an RNA walk that writes each node's settings and socket values that differ from a fresh node of the same `bl_idname`:
 
 ```python
-from collections.abc import Sized
+from collections.abc import Iterator, Mapping, Sequence, Sized
 
 import bpy
 
+SHARED = {*bpy.types.Node.bl_rna.properties.keys()} - {"label", "mute"} | {"active_index", "active_item"}
+
+
+def literal(value: object) -> object:
+    return tuple(value) if isinstance(value, Sized) and not isinstance(value, str | set) else value
+
+
+def settings(node: bpy.types.Node) -> dict[str, object]:
+    return {p.identifier: literal(getattr(node, p.identifier)) for p in node.bl_rna.properties if not p.is_readonly and p.identifier not in SHARED}
+
+
+def defaults(sockets: Sequence[bpy.types.NodeSocket]) -> dict[int, object]:
+    return {i: literal(s.default_value) for i, s in enumerate(sockets) if s.enabled and not s.is_linked and "default_value" in s.bl_rna.properties}
+
+
+def changed[K](held: Mapping[K, object], fresh: Mapping[K, object]) -> dict[K, object]:
+    return {key: value for key, value in held.items() if key not in fresh or fresh[key] != value}
+
+
+def node_code(node: bpy.types.Node, fresh: bpy.types.Node) -> Iterator[str]:
+    yield f"node = tree.nodes.new({node.bl_idname!r})"
+    yield f"node.name, node.location = {node.name!r}, {tuple(node.location)!r}"
+    for key, value in changed(settings(node), settings(fresh)).items():
+        setattr(fresh, key, value)
+        yield f"node.{key} = {value!r}"
+    for index, value in changed(defaults(node.inputs), defaults(fresh.inputs)).items():
+        yield f"node.inputs[{index}].default_value = {value!r}"
+
+
+def socket_code(socket: bpy.types.NodeTreeInterfaceSocket) -> Iterator[str]:
+    yield f"socket = tree.interface.new_socket({socket.name!r}, in_out={socket.in_out!r}, socket_type={socket.socket_type!r})"
+    if "default_value" in socket.bl_rna.properties:
+        yield f"socket.default_value = {literal(socket.default_value)!r}"
+
 
 def tree_code(tree: bpy.types.NodeTree) -> str:
-    def literal(value: object) -> object:
-        return tuple(value) if isinstance(value, Sized) and not isinstance(value, str) else value
-
     scratch = bpy.data.node_groups.new("<Scratch>", tree.bl_idname)
-    lines = [f"tree = bpy.data.node_groups.new({tree.name!r}, {tree.bl_idname!r})"]
-    for item in (i for i in tree.interface.items_tree if i.item_type == "SOCKET"):
-        lines.append(f"socket = tree.interface.new_socket({item.name!r}, in_out={item.in_out!r}, socket_type={item.socket_type!r})")
-        lines += [f"socket.default_value = {literal(item.default_value)!r}"] if item.in_out == "INPUT" and "default_value" in item.bl_rna.properties else []
-    for node in tree.nodes:
-        fresh = scratch.nodes.new(node.bl_idname)
-        changed = {
-            p.identifier: literal(getattr(node, p.identifier))
-            for p in node.bl_rna.properties
-            if p.identifier not in {"rna_type", "name", "location", "location_absolute", "width", "height", "dimensions", "select", "show_options", "show_preview", "hide", "color", "use_custom_color", "color_tag", "warning_propagation"}
-            and not p.is_readonly
-            and p.type in {"BOOLEAN", "INT", "FLOAT", "ENUM", "STRING"}
-            and literal(getattr(node, p.identifier)) != literal(getattr(fresh, p.identifier))
-        }
-        for key, value in changed.items():
-            setattr(fresh, key, value)
-        lines += [f"node = tree.nodes.new({node.bl_idname!r})", f"node.name, node.location = {node.name!r}, {tuple(node.location)!r}"]
-        lines += [f"node.{key} = {value!r}" for key, value in changed.items()]
-        lines += [
-            f"node.inputs[{index}].default_value = {literal(s.default_value)!r}"
-            for index, s in enumerate(node.inputs)
-            if s.enabled and not s.is_linked and "default_value" in s.bl_rna.properties and (index >= len(fresh.inputs) or literal(s.default_value) != literal(fresh.inputs[index].default_value))
-        ]
-    lines += [f"tree.links.new(tree.path_resolve({link.from_socket.path_from_id()!r}), tree.path_resolve({link.to_socket.path_from_id()!r}))" for link in tree.links]
+    code = "\n".join((
+        f"tree = bpy.data.node_groups.new({tree.name!r}, {tree.bl_idname!r})",
+        *(line for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) for line in socket_code(item)),
+        *(line for node in tree.nodes for line in node_code(node, scratch.nodes.new(node.bl_idname))),
+        *(f"tree.links.new(*map(tree.path_resolve, {(link.from_socket.path_from_id(), link.to_socket.path_from_id())!r}))" for link in tree.links),
+    ))
     bpy.data.node_groups.remove(scratch)
-    return "\n".join(lines)
+    return code
 ```
 
 - With a node declaring only the sockets of its current mode, settings apply to the fresh node before socket comparison
+- Writable pointers hold data-blocks, and their `repr` is the `bpy.data` expression finding each one
 - Interface items emit in `items_tree` order, the order fixing the socket indices link and default lines name
-- Nested groups emit after their own tree's code and assign `node.node_tree = bpy.data.node_groups[<name>]`
+- Nested groups run their own tree's code first, as group nodes assign `node.node_tree = bpy.data.node_groups[<name>]`
 - Node To Python exports drop node settings, which the walk keeps
 
 ## [05]-[NODE_LAYOUT]
@@ -206,20 +218,20 @@ GUI solves run `bpy.ops.topopt.solve_3d()`, a modal stepping on a window timer, 
 
 ```python
 from collections import deque
-import importlib
 
+from bl_ext.blender_org.struct_topo_opt import problem, results
+from bl_ext.blender_org.struct_topo_opt.solver.runner import solve_3d
 import bpy
 
-problem, runner, results = (importlib.import_module(f"bl_ext.blender_org.struct_topo_opt.{name}") for name in ("problem", "solver.runner", "results"))
 bpy.ops.topopt.voxelize_preview()
-settings = bpy.context.scene.topopt
-steps = runner.solve_3d(problem.gather_problem(bpy.context), penal=settings.penalty, filter_radius=settings.filter_radius_voxels, max_iter=settings.max_iterations, conv_tol=settings.convergence_tol, move_limit=settings.oc_move_limit)
-results.cache_density(deque(steps, maxlen=1).pop().density)
+settings, gathered = bpy.context.scene.topopt, problem.gather_problem(bpy.context)
+steps = solve_3d(gathered, penal=settings.penalty, filter_radius=settings.filter_radius_voxels, max_iter=settings.max_iterations, conv_tol=settings.convergence_tol, move_limit=settings.oc_move_limit)
+results.cache_result(gathered, deque(steps, maxlen=1).pop().density)
 bpy.ops.topopt.generate_mesh()
 bpy.ops.wm.save_mainfile()
 ```
 
-- With density caches in module memory, `generate_mesh` runs in the solving process
+- With the result cache in module memory, `generate_mesh` runs in the solving process
 - `gather_problem` raises `problem.ProblemError` naming a missing or duplicate role
 
 ## [08]-[PIN_SOLVE]

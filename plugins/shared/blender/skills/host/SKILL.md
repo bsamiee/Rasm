@@ -40,7 +40,7 @@ Server `blender` reaches the GUI through extension `bl_ext.blender_lab.mcp` on p
 |  [18]   | `import_asset` on `mcp-for-blender`         | "Bring a found asset into the scene"                          |
 |  [19]   | `generate_3d` on `mcp-for-blender`          | "Generate a model from a prompt or image"                     |
 
-For a named object’s transform, materials, or mesh statistics, a material’s users, or a collection’s object count, read the matching resource template on `mcp-for-blender` before using Python.
+For a named object's transform, materials, or mesh statistics, a material's users, or a collection's object count, read the matching resource template on `mcp-for-blender` before using Python.
 
 Pictures come from the source that draws current state:
 - `look` draws offscreen at call time with `target` naming objects, else frames every object, a ground plane included
@@ -52,8 +52,6 @@ Pictures come from the source that draws current state:
 - Writing `region_3d.view_location` and `view_distance` on a 3D view frames an object with selection and mode kept
 
 ## [02]-[SESSION]
-
-- Inspect UI, logs, and crash reports, resolve dialogs and errors, decline submission
 
 Sessions open in order:
 1. `lsof -a -nP -iTCP:9876-9877 -sTCP:LISTEN` names the GUI pid
@@ -68,7 +66,7 @@ Sessions open in order:
 Quitting saves preferences, the last GUI to quit overwriting what others saved. Restore preferences a task GUI changed before quitting it. Blender draws menus and dialogs inside its windows, its Accessibility menu bar holding the Blender and Window menus alone. Quitting an edited file raises a save prompt only a window capture shows, and `bpy.ops.wm.read_homefile()` before the quit discards a task GUI's edits.
 
 Script-driven task GUIs run a runner script:
-- `BLENDER_USER_RESOURCES=<folder> TMPDIR=<folder> blender --no-window-focus --python-use-system-env --python <runner.py>` runs one on a fresh profile without focus and returns its exit status once it quits
+- `blender --no-window-focus --python-use-system-env --python <runner.py>` on a fresh profile ([09]) runs one and returns its exit status at quit
 - Runners register a persistent `bpy.app.timers` function that runs one step per call, modal jobs and drawing advancing between steps
 - `--enable-event-simulate` enables `window.event_simulate` and discards real keyboard and mouse input, the call otherwise raising `RuntimeError`
 - Runners end with `bpy.ops.wm.quit_blender()` under a `temp_override` naming the first window
@@ -100,6 +98,7 @@ User startup files replace factory values, and sessions read each listed member 
 Window reads name what Blender shows before a call that depends on it:
 - `get_screenshot_of_window_as_json` excludes popups
 - `bpy.context.window_manager.windows` lists each window's areas and `modal_operators`
+- Crash report dialogs close unsent
 
 | [INDEX] | [STATE]         | [READS_AS]                                        | [RESOLUTION]                                       |
 | :-----: | :-------------- | :------------------------------------------------ | :------------------------------------------------- |
@@ -153,8 +152,10 @@ Repository `user_default` holds extensions installed from a file, remote reposit
 - `install-file` output's `STATUS Installed "<id>"`, `STATUS Reinstalled "<id>"`, or `ERROR <id>: <reason>` line states the result
 - `install` and `install-file` save preferences an enable or asset library changed, and `remove`, `repo-add`, and `repo-remove` always save
 - `--no-prefs` skips preference saves for a command that changes extension files and leaves the enabled set as found
-- Calls reach extension modules through `importlib.import_module("bl_ext.<repository>.<id>.<module>")`
-- Calls reach legacy add-ons (`sverchok`, `vi_suite`, `BlenderGIS`) by package name
+- `bpy.context.preferences.addons.keys()` lists enabled extensions and add-ons, the installed rest serving no operator, property, or bundled wheel
+- `bpy.ops.preferences.addon_enable(module="bl_ext.<repository>.<id>")` enables one, for that run alone in a background run
+- `--addons <module>,<module>` enables extensions for one run, one reading its preferences at registration (`BlenderGIS`) failing there
+- Calls import modules as `from bl_ext.<repository>.<id> import <module>`, legacy add-ons (`sverchok`, `vi_suite`, `BlenderGIS`) by package name
 
 ## [08]-[LOGS]
 
@@ -168,7 +169,7 @@ Each source writes its log to one place:
 |  [04]   | Queue run        | `runs/<key>.log` under `extension_path_user`, output of render and farm programs as JSON records       |
 
 Log reads follow host rules:
-- Blender Python reads Python variables (`PYTHONUNBUFFERED`) under `--python-use-system-env` alone, prints reaching the log per line
+- Blender Python reads `PYTHON*` variables under `--python-use-system-env` alone, `PYTHONUNBUFFERED` sending prints to the log per line
 - `--log "<categories>"` selects log categories, and `--log-level trace` prints every level
 - `--log-level trace --log "context"` prints each context member an operator read, tagged with the calling script line
 - `--log operator --log-level debug --log-file <file>` logs operator calls, `rg -o 'Finished (bpy\.ops\..*)' -r '$1' <file>` printing each runnable
@@ -176,7 +177,10 @@ Log reads follow host rules:
 
 ## [09]-[EVALUATION]
 
-Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES` naming an existing base folder; unresolved lookups have no profile fallback. A fresh profile is an empty folder those variables name:
-- `folder=$(mktemp -d) && BLENDER_USER_RESOURCES=$folder TMPDIR=$folder blender --python-use-system-env <arguments>` runs Blender on an empty profile and prints its output
-- `--python-use-system-env` before other arguments reads `PYTHONUSERBASE` from the process
-- Fresh profiles load Blender's bundled interpreter alone, and project packages reach a run as an extension installed on the user's profile ([07])
+Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES`, each naming an existing folder. An empty folder is a fresh profile, loading Blender's bundled interpreter alone:
+
+```bash
+folder=$(mktemp -d) && BLENDER_USER_RESOURCES=$folder TMPDIR=$folder blender --python-use-system-env <arguments>
+```
+
+Project packages reach a run as an extension installed on the user's profile ([07]).

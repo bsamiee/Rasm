@@ -30,6 +30,7 @@ Network calls run from an explicit user action and read `bpy.app.online_access` 
 - `bl_file_extensions` (`".a;.b"`, case-insensitive) filters drops alone, and the file browser filters by the operator's `filter_glob`
 - Handlers take drops their `poll_drop` classmethod returns `True` for, none without one, and drops matching more than one handler open a menu
 - Drops call the import operator with the first matching path in `filepath` and every matching path in `directory` and `files`, skipping other files
+- `bl_collection_import_enabled = True` opens a handler to collection importers, `importer_add` raising `RuntimeError` on one without it
 - Script calls and collection importers set `filepath` alone
 - Collection importers run the operator in an empty `context.blend_data` with `scene` `None`, and `collection` or view layer reads crash Blender
 - IDs created in the importer's `blend_data` join its collection, and an import creating none returns `CANCELLED`
@@ -41,7 +42,7 @@ class Import(bpy.types.Operator, ImportHelper):
     bl_idname = "item.import_item"
     bl_label = "Import Item"
 
-    filepath: str
+    filepath: Annotated[str, ImportHelper.__annotations__["filepath"]]
     filter_glob: Annotated[str, bpy.props.StringProperty(default="*.item;*.itm", options={"HIDDEN"})]
     directory: Annotated[str, bpy.props.StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE", "HIDDEN"})]
     files: Annotated[Elements[bpy.types.OperatorFileListElement], bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"SKIP_SAVE", "HIDDEN"})]
@@ -67,6 +68,7 @@ class Handler(bpy.types.FileHandler):
     bl_idname = "ITEM_FH_item"
     bl_label = "Item"
     bl_import_operator = Import.bl_idname
+    bl_collection_import_enabled = True
     bl_file_extensions = msgspec.convert(annotated(Import)["filter_glob"].keywords["default"], str).replace("*", "")
 
     @override
@@ -75,7 +77,7 @@ class Handler(bpy.types.FileHandler):
         return context is not None and poll_file_object_drop(context)
 ```
 
-`filepath: str` types the member `ImportHelper` declares, and `ImportHelper.invoke_popup` confirms a set `filepath`, else opens the file browser. `bpy_extras.io_utils.poll_file_object_drop` accepts drops on the 3D Viewport and on the Outliner in View Layer mode.
+`filepath` restates `ImportHelper`'s definition for checkers, as a plain `str` annotation in the subclass replaces the definition and drops the property. `ImportHelper.invoke_popup` confirms a set `filepath`, else opens the file browser. `bpy_extras.io_utils.poll_file_object_drop` accepts drops on the 3D Viewport and on the Outliner in View Layer mode.
 
 ## [04]-[COLLECTION_IO]
 

@@ -24,11 +24,11 @@ def fault(title: str, detail: ErrorDetails, /) -> Fault:
 
 def faulted(error: ValueError, /) -> Faults:
     match error:
-        case ValidationError() if details := error.errors(include_url=False):
-            head, *rest = (fault(error.title, detail) for detail in details)
-            return (head, *rest)
+        case ValidationError(title=title):
+            first, *rest = (fault(title, detail) for detail in error.errors(include_url=False))
+            return (first, *rest)
         case _:
-            return Fault.of(Reason.INVALID, type(error).__name__, error)
+            return Fault.of(Reason.INVALID, type(error), error)
 ```
 
 `Window` holds a stripped non-empty `name` and `limit: PositiveInt | None`. `catch(Window.model_validate_json, exception=ValueError)(raw).map_error(faulted)` over `{"limit": 0, "x": 1}` returns one fault per error. Faults read `Window holds no name`, `limit is invalid. Input should be greater than 0`, `x is invalid. Extra inputs are not permitted`. Malformed JSON returns one `json_invalid` fault on `Window`:
@@ -76,7 +76,7 @@ class Knot[X: float, Y: float](BaseModel, frozen=True, extra="forbid"):
 - Length bounds count items that validated
 - Metadata after a validator checks output: `Code` uppercases before strip and pattern, `StringConstraints` alone checks `pattern` before `to_upper`
 - `PlainValidator` discards every validator and constraint to its left, `Annotated[int, Gt(0), PlainValidator(int)]` accepts `-5`
-- Constraints after a validator drop out of the JSON schema, `Code` publishes a plain string
+- Constraints after a validator publish no JSON schema keyword, `Code` publishes a plain string
 - `type` aliases over `Annotated` publish a named `$defs` entry, an assignment alias inlines its node
 - `AwareDatetime` and `NaiveDatetime` require timezone state, pydantic ignores `at.Timezone` and `at.doc`
 - `pattern` compiles with the Rust `regex` crate, a lookaround raises `SchemaError` at class build until `regex_engine="python-re"`
@@ -276,7 +276,7 @@ Validation cost sits in one schema build per type and one Rust pass per call, an
 Composition roots read settings through one `BaseSettings` class composing nested `BaseModel` groups. `settings_cached()` builds one instance per process, returns `Self`, and leaves a failed build uncached:
 
 ```python
-_PACKAGE: str = __name__.partition(".")[0]
+_PACKAGE: Final = __name__.partition(".")[0]
 
 
 class Settings(BaseSettings, frozen=True, env_prefix=f"{_PACKAGE.upper()}_", env_nested_delimiter="__", toml_file=f"{_PACKAGE}.toml"):
@@ -300,7 +300,7 @@ def settings() -> Outcome[Settings]:
     return catch(Settings.settings_cached, exception=ValueError)().map_error(faulted)
 ```
 
-`Store` holds `host` and a `port` bounded by `Field(gt=0, lt=65536)`. Under package `app`, `app.toml` `[store] host` and `APP_STORE__PORT=70000` return `store.port is invalid. Input should be less than 65536` and `Settings holds no token`:
+`Store` holds `host` and a `port` bounded by `Field(gt=0, lt=65536)`. Under package `app`, `app.toml` `[store] host` and `APP_STORE__PORT=70000` return `Settings holds no token` and `store.port is invalid. Input should be less than 65536`:
 - `settings_customise_sources` returns sources highest priority first, a source left out of the tuple reads nothing
 - File sources (TOML, pyproject, JSON, YAML) enter through the hook alone, a file key without its source warns and goes unread
 - `BaseSettings` defaults to `extra="forbid"` and `validate_default=True`

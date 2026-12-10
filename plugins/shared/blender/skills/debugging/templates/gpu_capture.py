@@ -5,6 +5,10 @@ import os
 
 import bpy
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+GPU_TRACE_DOCUMENT = ctypes.c_long(2)
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -34,7 +38,7 @@ if os.environ.get("MTL_CAPTURE_ENABLED") != "1":
 manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
 descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
 send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
-send(descriptor, "setDestination:", ctypes.c_long(2))
+send(descriptor, "setDestination:", GPU_TRACE_DOCUMENT)
 send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
 error = Id()
 send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))

@@ -41,7 +41,6 @@ MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion) uv pip install \
 ```
 
 - Check for `debugpy/_vendored/pydevd/_pydevd_bundle/pydevd_cython.*.so` under `<scripts>/modules` to confirm a native wheel
-- Every process the template armed holds `<temp>/blender-debug/<pid>.stacks`
 - `<temp>` is the launching shell's `TMPDIR`, `getconf DARWIN_USER_TEMP_DIR` for a GUI the Dock opened, and `/tmp` when that folder is missing
 
 Running Blender opens its endpoint on a signal:
@@ -62,7 +61,7 @@ BLENDER_DEBUGPY_PORT=<port> blender --python-use-system-env --background --pytho
 - `lsof -nP -iTCP:<port> -sTCP:LISTEN` prints the listener, and no line means `<log>` holds the import error
 - `BLENDER_DEBUGPY_PORT` leaves the environment at startup, so Blender processes the run starts take their own port in their own launch
 - Python children Blender starts (extension installer, pip, `multiprocessing`) run outside the session
-- `PYTHON*` variables reach Blender under `--python-use-system-env` alone, `PYTHON_FROZEN_MODULES=off` among them for standard library breakpoints
+- `PYTHON_FROZEN_MODULES=off` under `--python-use-system-env` binds breakpoints in the standard library
 
 ## [03]-[SESSION]
 

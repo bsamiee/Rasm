@@ -18,7 +18,7 @@ Importers run in exec form with operator defaults, and importer preferences seed
 |  [08]   | Attribute table out                | `export.attrio_csv` on the point domain, Python `csv` on other domains | Background or GUI |
 |  [09]   | Attribute table in                 | Geometry Nodes Import CSV node                                         | Background or GUI |
 
-Bundled wheels (`rhino3dm`, `ezdxf`, `cascadio`) import in any Blender Python run on the configured user folder.
+Bundled wheels (`rhino3dm`, `ezdxf`, `cascadio`) import while the extension bundling them is enabled.
 
 ## [02]-[RHINO_IN]
 
@@ -84,7 +84,7 @@ import ezdxf
 from ezdxf.enums import InsertUnits
 from ezdxf.units import conversion_factor
 
-match InsertUnits(ezdxf.readfile("<file>.dxf").header.get("$INSUNITS", 0)):
+match InsertUnits(ezdxf.readfile("<file>.dxf").units):
     case InsertUnits.Unitless:
         scale = <meters per the drawing's stated unit>
     case InsertUnits.USSurveyFeet:
@@ -111,13 +111,12 @@ Georeferenced drawings lose precision in float32 conversion and move to a local 
 ```python
 import bpy
 import ezdxf
-from ezdxf import bbox
+from ezdxf import bbox, transform
 
 doc = ezdxf.readfile("<file>.dxf")
 modelspace = doc.modelspace()
 origin = bbox.extents(modelspace).extmin
-for entity in modelspace:
-    entity.translate(-origin.x, -origin.y, 0)
+transform.translate(modelspace, (-origin.x, -origin.y, 0))
 doc.saveas("<local>.dxf")
 bpy.context.scene["dxf_origin"] = (origin.x, origin.y)
 ```
@@ -154,15 +153,22 @@ Rhino exports differ by format:
 
 ## [07]-[SVG_IN]
 
-With `import_curve.svg` sizing a document as millimeters times its root unit, millimeter documents import at size and others take a factor on added objects:
+With `import_curve.svg` multiplying a `viewBox` document by its root unit in millimeters and reading pixels at 90 per inch, added objects take the inverse factor:
 
 ```python
+from xml.etree import ElementTree
+
 import bpy
+from io_curve_svg.svg_util import units
 from mathutils import Matrix
 
+match ElementTree.parse("<file>.svg").getroot().get("height", "").lstrip("0123456789. "):
+    case "mm" | "cm" | "in" | "pt" | "pc" as unit:
+        factor = units["mm"] / units[unit]
+    case _:
+        factor = units["in"] / 96
 before = set(bpy.data.objects)
 bpy.ops.import_curve.svg(filepath="<file>.svg")
-factor = {"mm": 1.0, "cm": 0.1, "in": 1 / 25.4, "px": 90 / 96}["<root height unit, px when none>"]
 for obj in set(bpy.data.objects) - before:
     obj.matrix_world = Matrix.Scale(factor, 4) @ obj.matrix_world
 ```
@@ -214,12 +220,11 @@ Mesh-only exchanges take GLB once each mesh holds a material and mesh data holds
 ```python
 import bpy
 
-grey = bpy.data.materials.new("<Default>")
-for obj in bpy.context.scene.objects:
-    if obj.type == "MESH" and not obj.data.materials:
-        obj.data.materials.append(grey)
-    if obj.data is not None and obj.data.users == 1:
-        obj.data.name = obj.name
+objects, grey = bpy.context.scene.objects, bpy.data.materials.new("<Default>")
+for mesh in {obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh) and not obj.data.materials}:
+    mesh.materials.append(grey)
+for obj in (obj for obj in objects if obj.data and obj.data.users == 1):
+    obj.data.name = obj.name
 bpy.ops.export_scene.gltf(filepath="<file>.glb", export_format="GLB", export_hierarchy_full_collections=True, export_apply=True, use_visible=True)
 ```
 
@@ -258,9 +263,8 @@ nodes, links = group.nodes, group.links
 reader = nodes.new("GeometryNodeImportCSV")
 reader.inputs["Path"].default_value = "<file>.csv"
 combine = nodes.new("ShaderNodeCombineXYZ")
-for axis, socket in zip("xyz", combine.inputs):
+for axis, socket in zip("xyz", combine.inputs, strict=True):
     column = nodes.new("GeometryNodeInputNamedAttribute")
-    column.data_type = "FLOAT"
     column.inputs["Name"].default_value = f"<prefix>_{axis}"
     links.new(column.outputs["Attribute"], socket)
 place = nodes.new("GeometryNodeSetPosition")

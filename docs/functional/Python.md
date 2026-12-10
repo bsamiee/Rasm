@@ -15,14 +15,12 @@ class Order(msgspec.Struct, frozen=True):
     placed: Annotated[datetime, msgspec.Meta(tz=True)] | None = None
 ```
 
-- Read-once types stay inline, argument records become keyword parameters, and mirrors (DTO, Raw, Input, Patch, Options) merge into their owner
 - `Literal` unions listing a table's keys become one enum whose members hold the rows, so keys and rows share one declaration
-- Thin types differing in a type, data, booleans, or same-typed named fields become one generic, enum of rows, `Flag`, or `frozendict[Kind, V]`
 - Fields a status gates become one tagged case per status, and `Draft | Placed(at)` holding `1 + |datetime|` values becomes `datetime | None`
 - Constructors skip `Meta` and decoders enforce it, so `msgspec.convert(mapping, Order)` is the smart constructor and `Order(...)` trusts its caller
 - `__match_args__` lists a msgspec record's positional fields, so `case Order(lines, None)` matches by position, and `kw_only=True` empties it
 - `NewType("ItemId", int)` brands an identity at no runtime cost, msgspec decodes it as its base, and `Annotated[ItemId, Meta(ge=1)]` bounds it
-- `copy.replace(order, placed=at)` checks each keyword under ty and mypy, and `convert(to_builtins(order) | patch, Order)` validates a patch
+- `copy.replace(order, placed=at)` checks each keyword of a concrete record, and `msgspec.structs.replace` keeps a union's or type parameter's type
 - `msgspec.UNSET` tells an omitted key from `null`, and `sentinel("KEEP")` tells "unchanged" from `None`, matched by `case sentinel():`
 
 ## [02]-[FUNCTIONS]
@@ -62,11 +60,15 @@ def stepped(order: Order, command: Add | Place, /) -> Order:
 `Add` holds `sku` and `count`, `Place` holds `at`, and a new command fails mypy's `exhaustive-match` (`tuple[None, Cancel]`) and ty:
 - Tuple subjects narrow one position at a time under mypy, so an early arm closes one position with `_` and later arms enumerate the rest
 - Guards test what no pattern states and bind a walrus their arm reads (`if (left := stock - count) >= 0`), and a failed guard falls through
+- Keyword class patterns read attributes of any object and fail on an absent one: `case Namespace(undo=True, memory=memory)` tests and binds
+- `match` has no expression form, so a decision per element is a function returning parts or `()`, unpacked by `*parts(item) for item in items`
 - Closed case sets with growing operations take one `match` per operation, open case sets with fixed operations one method per case
 - `functools.singledispatch` selects a handler by the first argument's class from each handler's annotation, `singledispatchmethod` after `self`
 - Tokens decode once into a member holding its behavior through `msgspec.convert`, which calls `_missing_`, as mypy checks `Unit(x)` against `__new__`
-- Conditional expressions and lone `if` statements become `Some(x).filter(test).map(f).default_value(x)`, a member's data, or `min` and `max`
-- `x or default` treats `0` and `""` as absent, and `dict.get`, `next`, `max`, and `getattr` take the default as an argument
+- `Some(x).filter(test).map(f).default_value(y)` fits a `test` and `f` reading `x`, `min` and `max` a clamp, a conditional expression any other test
+- Independent tests are `(refused, message)` rows one comprehension filters, in place of an `if` per test
+- Truth tests (`x or default`, `filter(None, xs)`) treat `0` and `""` as absent, and an optional value tests `is None`
+- `dict.get`, `next`, `max`, and `getattr` evaluate their default on every call, and `default_with` takes a costly one as a function
 - `__and__`, `__or__`, and `__invert__` on a predicate record make `bulk & ~placed` one value `filter` and `partition` take
 - `__missing__` on a `dict` subclass computes an absent key's value in place of a `key in table` test
 - `IntEnum` floors ascending from zero compare as `int`, so `TIERS[bisect(TIERS, total) - 1]` over `TIERS = tuple(Tier)` replaces a threshold chain
@@ -87,11 +89,14 @@ class Tree[T](msgspec.Struct, frozen=True):
 Algebras receive a node's value and its children's results: `tree.fold(lambda _, depths: 1 + max(depths, default=0))` reads depth:
 - Annotations evaluate at first read, so `Tree[T]` names itself unquoted and msgspec resolves the recursion at its first decode
 - Recursion follows data depth alone, as CPython eliminates no tail call, and `@tailrec` fails mypy where ty types its result `T | TailCall`
-- `reduce(stepped, commands, order)` folds a `(State, Event) -> State` step, and `accumulate(commands, stepped, initial=order)` scans every state
+- `reduce(stepped, commands, order)` folds a step, `accumulate(commands, stepped, initial=order)` scans every state, and `next` ends it at a match
 - `Block.unfold(step, seed)` grows a collection from an `S -> Option[tuple[T, S]]` step
 - Comprehensions unpack parts and walrus filters bind what they test: `frozenset(*hit.groups() for line in lines if (hit := rx.fullmatch(line)))`
+- One-item clauses (`for box in (bounds(piece),)`) bind a value later clauses read, and `islice(hits, 1)` a first match, skipping items without one
+- State growing with its input stays a local `dict` returned as a `frozendict`, as a union per step copies every entry
 - Fixed points read `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`, and `iter(read, b"")` calls `read` until its sentinel
-- `map_reduce(items, key, value, reduce)` groups in one pass, `bucket` lazily, `partition` failing items first, `Block.partition` passing
+- `groupby` over sorted rows groups in key order, `more_itertools.map_reduce` in one pass and first-seen order, and `bucket` lazily
+- `more_itertools.partition` returns failing items first, `Block.partition` passing items first
 
 ## [05]-[FAILURE]
 
@@ -165,6 +170,7 @@ class Unit(StrEnum):
 `msgspec.convert("kg", Unit)` and `msgspec.json.decode(raw, type=Unit)` read a symbol, and `partial(Unit.POUND, Unit.GRAM)` converts pounds to grams:
 - Member data has no expression form: `__new__` assigns `_value_` and each field, as a `_value_` assigned in `__init__` keys lookup by the whole row
 - Tables derive from `msgspec.inspect.type_info(Config)` (wire names, defaults, constraints) and `get_args(State.__value__)` (a union's cases)
+- Text a record renders comes from a changed record (`copy.replace(name, suffixes=()).text`) in place of string surgery on its output
 - `t"..."` literals iterate as `str` and `Interpolation` parts, so one renderer escapes each value by its target's rule in place of a helper per query
 - `__init_subclass__` and `__set_name__` derive class facts at class creation, in place of a registration call per class or `getattr` by name
 
@@ -176,24 +182,18 @@ Each smell rebuilds into the form its section teaches:
 | :-----: | :----------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | Alias or record one signature reads              | Inline annotation or inferred local                       |
 |  [02]   | Record carrying one call's arguments             | Keyword-only parameters of that call                      |
-|  [03]   | Patch or Input record mirroring an owner         | `msgspec.convert` over the owner's builtins and the patch |
+|  [03]   | Patch, Input, or DTO record mirroring an owner   | `msgspec.convert(to_builtins(order) \| patch, Order)`     |
 |  [04]   | Wire record mirroring a domain record            | One record with `rename=`                                 |
-|  [05]   | `Literal` union listing a table's keys           | `Enum` whose members hold the rows                        |
-|  [06]   | Two-case union with one payload case             | `T \| None` field                                         |
-|  [07]   | Class per kind with the same fields              | `Enum` of tuple rows set in `__new__`                     |
-|  [08]   | Record of `bool` fields                          | `Flag` members                                            |
-|  [09]   | Classes differing in one field type              | One generic class                                         |
-|  [10]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                     |
-|  [11]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` alias decoded at the boundary   |
-|  [12]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns |
-|  [13]   | Command union applied once and never stored      | Functions the caller passes                               |
-|  [14]   | `if`/`elif` over string tokens                   | Enum decoded once, member data or `__call__`              |
-|  [15]   | `isinstance` chain                               | `match` class patterns or `singledispatch`                |
-|  [16]   | `native: bool` selecting a code path             | Function each path runs, passed by its caller             |
-|  [17]   | `x = f(item)` then `if x:` in a loop             | Walrus in a comprehension filter or guard                 |
-|  [18]   | `groups.setdefault(key, []).append(item)`        | `map_reduce` or `bucket`                                  |
-|  [19]   | `for` holding an early `return`                  | `first_true`, `Seq.try_pick`, or `traverse`               |
-|  [20]   | `pop` and `update` on a `dict` inside a loop     | `reduce` over a `frozendict` union                        |
-|  [21]   | `list` and `dict` accumulators in a walk         | `fold` with an algebra                                    |
-|  [22]   | Per-call `try` copied across functions           | `@catch(exception=E)` on each raising `def`               |
-|  [23]   | One `match` arm spanning a whole algorithm       | One arm per case calling the case's own method            |
+|  [05]   | Class per kind with the same fields              | `Enum` of tuple rows set in `__new__`                     |
+|  [06]   | Record of `bool` fields                          | `Flag` members                                            |
+|  [07]   | Classes differing in one field type              | One generic class                                         |
+|  [08]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                     |
+|  [09]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` alias decoded at the boundary   |
+|  [10]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns |
+|  [11]   | Command union applied once and never stored      | Functions the caller passes                               |
+|  [12]   | `isinstance` chain                               | `match` class patterns or `singledispatch`                |
+|  [13]   | `native: bool` selecting a code path             | Function each path runs, passed by its caller             |
+|  [14]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row      |
+|  [15]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`         |
+|  [16]   | `list` and `dict` accumulators in a tree walk    | `fold` with an algebra                                    |
+|  [17]   | One `match` arm spanning a whole algorithm       | One arm per case calling the case's own method            |

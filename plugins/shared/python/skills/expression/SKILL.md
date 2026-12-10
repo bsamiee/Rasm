@@ -5,22 +5,24 @@ description: "Use when calling an expression member, covering cases, results, op
 
 # [PYTHON_EXPRESSION]
 
-`Some`, `Nothing`, `NOTHING`, `Option`, `Ok`, `Error`, `Result`, `option`, `result`, `case`, `tag`, `TaggedUnion`, `effect`, `pipe`, `compose`, `pipeable`, and `apipe` import from `expression`, `Block`, `Map`, and `Seq` from `expression.collections`, `catch`, `pipeline`, and `traverse` from `expression.extra.result`, and `async_result` from `expression.extra`.
+`Some`, `Nothing`, `NOTHING`, `Option`, `Ok`, `Error`, `Result`, `option`, `result`, `case`, `tag`, `TaggedUnion`, `effect`, `pipe`, `compose`, `pipeable`, and `apipe` import from `expression`, `Block`, `Map`, and `Seq` from `expression.collections`, and `catch`, `pipeline`, and `traverse` from `expression.extra.result`.
 
 ## [01]-[CASES]
 
 `Some`, `Nothing`, `Ok`, and `Error` are frozen case classes, `Option[T]` and `Result[T, E]` alias their unions, and `match` reads each case by its class:
 
 ```python
-def width(found: Option[int], /) -> int:
-    match found:
-        case Some(value):
-            return value
-        case Nothing():
-            return 0
+def merged[T](join: Callable[[T, T], T], left: Option[T], right: Option[T], /) -> Option[T]:
+    match left, right:
+        case Nothing(), _:
+            return right
+        case Some(), Nothing():
+            return left
+        case Some(first), Some(second):
+            return Some(join(first, second))
 ```
 
-`case Ok(value)` and `case Error(error)` read a result the same way:
+`merged(max, Some(1), NOTHING)` returns `Some(1)`, and `case Ok(value)` and `case Error(error)` read a result the same way:
 - `NOTHING` is the empty instance, `Nothing()`, copy, pickle, and decoding return it, and `Nothing` alone names the class
 - `case Nothing():` matches the empty case, and bare `case Nothing:` captures every subject
 - `isinstance(value, Some | Nothing)` and `isinstance(value, Ok | Error)` test a case, `isinstance` over `Option` or `Result` raises `TypeError`
@@ -37,8 +39,9 @@ def width(found: Option[int], /) -> int:
 - `map2` takes `other` first on `Result` and `mapper` first on `Option`, and a `Result` pair keeps the first error
 - `catch(f, exception=E)(arguments)` returns `Ok` or `Error[E]` for one raising call with `f`'s parameters, and `exception` takes one class
 - Steps returning `Result` catch their raising call inside, as ty types `catch` over such a step `Ok[Ok[T] | Error[F] | T]`
-- Generic callables take the caught form in a local typed `Callable[[<parameters>], Result[T, E]]`, as ty types `catch` over a type parameter `Ok[Unknown]`, and a `partial` takes a `try` returning `Ok` or `Error`
-- Decoders catch a typed `msgspec.json.Decoder(<type>).decode`, as `catch` over `msgspec.json.decode(raw, type=...)` types `Ok[Unknown]`
+- `catch` keeps `T` of a `Callable[[A], T]`, and ty types it over a `partial` `Ok[Unknown]`, so bound arguments go in the caught call
+- Decoders catch a typed `msgspec.json.Decoder(<type>).decode`, as `catch` over `msgspec.json.decode(raw, type=...)` types `Ok[Unknown]` under ty
+- `outcome.amap(f)` awaits `f` on `Ok` and wraps its value, and `outcome.abind(step)` returns the awaited `Result` under both error types
 
 ## [03]-[OPTIONS]
 
@@ -192,8 +195,8 @@ def labeled(raw: str, names: Map[int, str], /) -> Generator[str]:
 `labeled("2", Map.of_seq([(2, "pair")]))` returns `Ok("pair=2")`:
 - Direct style (`value = yield from step`) binds one type, the type every yield shares
 - Bodies propagate exceptions, a broad `except Exception` intercepts the `EffectError` that ends them, and `effect.try_` converts no exception
-- `apipe(value, *stages)` awaits each stage returning a coroutine and hands each `Result` whole to the next stage
-- `async_result.bind(step)` awaits an async step on `Ok` and passes `Error` through: `await apipe(outcome, async_result.bind(fetched))`
+- `apipe(value, *stages)` awaits each stage returning a coroutine and hands each `Result` whole to the next
+- Stages built by `result.abind(step)` type `apipe` as `Unknown` under ty, where `await outcome.abind(step)` keeps its `Result`
 
 ## [09]-[BOUNDARIES]
 

@@ -27,13 +27,13 @@ Parts take pass display names, and channels take component suffixes in file orde
 def parts(path: Path, /) -> Outcome[dict[str, OpenImageIO.ImageBuf]]:
     match OpenImageIO.ImageBuf(str(path)):
         case OpenImageIO.ImageBuf(has_error=True) as failed:
-            return Error(Fault.of(Reason.UNREADABLE, str(path), failed.geterror()))
+            return Error(Fault.of(Reason.UNREADABLE, path, failed.geterror()))
         case opened:
             held = (OpenImageIO.ImageBuf(str(path), index, 0) for index in range(opened.nsubimages))
             return Ok({part.spec().get_string_attribute("name"): part for part in held})
 ```
 
-`parts(path).bind(lambda held: option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, str(path), member=name)))` reads a pass render settings can skip, each buffer reading pixels at `get_pixels`:
+`parts(path).bind(lambda held: option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, path, member=name)))` reads a pass render settings can skip, each buffer reading pixels at `get_pixels`:
 - `get_pixels(OpenImageIO.FLOAT)` returns `(height, width, channels)` top row first, and `np.flipud` gives `Image.pixels` row order
 - Missing files open with `has_error` set and `nsubimages` 0, `geterror()` reading the cause OpenImageIO otherwise prints at teardown
 
@@ -52,15 +52,16 @@ def matte(path: Path, layer: str, names: frozenset[str], /) -> Outcome[NDArray[n
     def summed(held: dict[str, OpenImageIO.ImageBuf], manifest: dict[str, str], /) -> NDArray[np.float32]:
         hashes = np.array([int(manifest[name], 16) for name in names], np.uint32)
         ranks = np.concatenate([part.get_pixels(OpenImageIO.FLOAT) for key, part in held.items() if re.fullmatch(rf"{re.escape(layer)}\d+", key)], axis=-1)
-        return np.where(np.isin(ranks.view(np.uint32)[..., ::2], hashes & 0x807FFFFF | np.clip(hashes >> 23 & 0xFF, 1, 254) << 23), ranks[..., 1::2], 0).sum(axis=-1)
+        matched = np.isin(ranks.view(np.uint32)[..., ::2], hashes & 0x807FFFFF | np.clip(hashes >> 23 & 0xFF, 1, 254) << 23)
+        return np.asarray(ranks[..., 1::2].sum(axis=-1, where=matched))
 
     def manifested(held: dict[str, OpenImageIO.ImageBuf], /) -> Outcome[NDArray[np.float32]]:
         header = next(iter(held.values())).spec()
         return (
             option.of_optional(next((attribute.name for attribute in header.extra_attribs if attribute.name.startswith("cryptomatte/") and attribute.value == layer), None))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, str(path), member=layer))
+            .to_result_with(partial(Fault.of, Reason.ABSENT, path, member=layer))
             .bind(lambda key: catch(msgspec.json.Decoder(dict[str, str]).decode, exception=msgspec.DecodeError)(header.get_string_attribute(key.replace("/name", "/manifest"))).map_error(partial(Fault.of, Reason.INVALID, key)))
-            .filter_with(lambda manifest: names <= manifest.keys(), lambda manifest: Fault.of(Reason.ABSENT, layer, member=", ".join(sorted(names - manifest.keys()))))
+            .filter_with(lambda manifest: names <= manifest.keys(), lambda manifest: Fault.of(Reason.ABSENT, layer, member=tuple(sorted(names - manifest.keys()))))
             .map(partial(summed, held))
         )
 

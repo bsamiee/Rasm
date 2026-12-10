@@ -37,8 +37,8 @@ def sampled(context: bpy.types.Context, points: NDArray[np.float32], field: Call
                 return NOTHING
         cloud.resize(len(points))
         cloud.points.foreach_set("co", points.reshape(-1))
-        for side in ("INPUT", "OUTPUT"):
-            interface.new_socket(name, in_out=side, socket_type="NodeSocketGeometry")
+        side = partial(Socket, name=name, socket_type=bpy.types.NodeSocketGeometry)
+        interfaced(tree, (side(in_out="INPUT"), side(in_out="OUTPUT")))
         source, sink = (tree.nodes.new(kind.__name__) for kind in (bpy.types.NodeGroupInput, bpy.types.NodeGroupOutput))
         tree.links.new(source.outputs[0], sink.inputs[0])
         match tree.links.new(field(tree), sink.inputs[-1], handle_dynamic_sockets=True):

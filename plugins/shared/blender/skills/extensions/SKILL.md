@@ -33,30 +33,25 @@ Acquisitions follow Blender dependency order and releases reverse it, an attachm
 
 ```python
 class Settings(bpy.types.PropertyGroup):
-    """Amount the item runs by."""
-
     amount: Annotated[int, bpy.props.IntProperty(name="Amount", min=1, default=1)]
 
 
 class RunItem(bpy.types.Operator):
-    """Run the item by its amount."""
-
     bl_idname = "object.run_item"
     bl_label = "Run Item"
 
-    amount: Annotated[int, bpy.props.IntProperty(name="Amount", min=1, default=1)]
-
     @override
     def execute(self, context: bpy.types.Context) -> Returns:
-        self.report({"INFO"}, f"Ran {self.amount} times")
+        self.report({"INFO"}, f"Ran in {context.mode}")
         return {"FINISHED"}
 
 
 HELD = ExitStack()
+settings = type(Settings.__name__, (Settings,), {"__annotations__": annotated(Settings)})
+run_item = type(RunItem.__name__, (RunItem,), {"bl_options": {"UNDO", "INTERNAL"}})
 
 
-def registered(stack: ExitStack, form: type, /, **namespace: object) -> type:
-    kind = type(form.__name__, (form,), {"__annotations__": annotated(form), **namespace})
+def registered[T: bpy.types.Operator | bpy.types.PropertyGroup](stack: ExitStack, kind: type[T], /) -> type[T]:
     bpy.utils.register_class(kind)
     stack.callback(bpy.utils.unregister_class, kind)
     return kind
@@ -64,9 +59,9 @@ def registered(stack: ExitStack, form: type, /, **namespace: object) -> type:
 
 def register() -> None:
     with ExitStack() as stack:
-        setattr(bpy.types.Scene, "<id>_item", bpy.props.PointerProperty(type=registered(stack, Settings)))
+        setattr(bpy.types.Scene, "<id>_item", bpy.props.PointerProperty(type=registered(stack, settings)))
         stack.callback(delattr, bpy.types.Scene, "<id>_item")
-        operator = registered(stack, RunItem, bl_options={"UNDO", "INTERNAL"})
+        operator = registered(stack, run_item)
         for addon in option.of_optional(bpy.context.window_manager).bind(lambda manager: option.of_optional(manager.keyconfigs.addon)).to_list():
             keymap = addon.keymaps.new(name="Object Mode")
             stack.callback(keymap.keymap_items.remove, keymap.keymap_items.new(operator.bl_idname, type="J", value="PRESS", ctrl=1))
@@ -87,7 +82,7 @@ Attachments:
 - `setattr(<host type>, "<id>_<key>", bpy.props.PointerProperty(type=<group>))` attaches a registered group, `delattr` releasing it
 - Group storage on an ID starts at its first read, saves with files, and outlives a release, reading back once the group attaches again
 - Static RNA members (`render`, `frame_current`) refuse an attachment with `ValueError`, and `name`, RNA functions, and `bl_rna` take a shadowing one
-- Second attachments under one name replace the first with no raise, and a name `<host type>.bl_rna.properties` lists is a built-in member or an earlier attachment
+- Second attachments under one name replace the first with no raise, and `<host type>.bl_rna.properties` lists each name taken
 
 ## [02]-[CLASSES]
 
@@ -176,12 +171,10 @@ Online Manual lookups call manual map functions returning `(<url prefix>, ((<pat
 Patterns derive from the registered classes, an operator's `bl_idname` and a group's class name each keying one pattern and one anchor:
 
 ```python
-def manual(root: str, classes: Iterable[type[Struct]], /) -> tuple[str, tuple[tuple[str, str], ...]]:
-    return root, tuple(
-        (f"bpy.ops.{cls.bl_idname}", f"#{cls.bl_idname}") if issubclass(cls, bpy.types.Operator) else (f"bpy.types.{cls.__name__.lower()}.*", f"#{cls.__name__.lower()}")
-        for cls in classes
-        if issubclass(cls, (bpy.types.Operator, bpy.types.PropertyGroup, bpy.types.AddonPreferences))
-    )
+def manual(root: str, classes: Collection[type[Struct]], /) -> tuple[str, tuple[tuple[str, str], ...]]:
+    operators = (cls.bl_idname for cls in classes if issubclass(cls, bpy.types.Operator))
+    groups = (cls.__name__.lower() for cls in classes if issubclass(cls, bpy.types.PropertyGroup | bpy.types.AddonPreferences))
+    return root, (*((f"bpy.ops.{name}", f"#{name}") for name in operators), *((f"bpy.types.{name}.*", f"#{name}") for name in groups))
 ```
 
 `register_manual_map` and `unregister_manual_map` take one held `partial(manual, "<url>", <classes>)`, called at each lookup.
@@ -229,8 +222,7 @@ Code changes reach a running session through `bpy.ops.extensions.package_install
 ```python
 def preferred[P: bpy.types.AddonPreferences](kind: type[P], preferences: bpy.types.Preferences, /) -> Option[P]:
     addon: bpy.types.Addon | None = preferences.addons.get(kind.bl_idname)
-    stored = addon and addon.preferences
-    return Some(stored) if isinstance(stored, kind) else NOTHING
+    return option.of_optional(addon).bind(lambda row: option.of_optional(try_downcast(kind, row.preferences)))
 ```
 
 `preferred` returns `NOTHING` while the class is unregistered and where `--addons` or a first `default_set=False` enable created no row. Stored values follow host rules:

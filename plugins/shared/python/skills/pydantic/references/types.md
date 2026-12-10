@@ -48,7 +48,7 @@ JSON input `"1.x"` fails as `string_pattern_mismatch`, and the validation schema
 Struct records validate inside pydantic models through one `__get_pydantic_core_schema__` on their base:
 
 ```python
-class Record(msgspec.Struct, frozen=True, kw_only=True):
+class Record(msgspec.Struct, frozen=True):
     @classmethod
     def __get_pydantic_core_schema__(cls, source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
         return core_schema.no_info_plain_validator_function(partial(msgspec.convert, type=cls), serialization=core_schema.plain_serializer_function_ser_schema(msgspec.to_builtins))

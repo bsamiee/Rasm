@@ -5,16 +5,15 @@ description: "Use when writing or reviewing Python that runs inside Blender, cov
 
 # [BLENDER_CODING]
 
-Code runs on Blender's bundled Python 3.13 and takes no 3.14 or 3.15 form: imports stay eager, frozen mappings are `types.MappingProxyType`, `TypeForm` imports from `typing_extensions`, annotations read through `inspect.get_annotations(owner, eval_str=True)`, and text another program parses escapes each value at its format site (`shlex.join`) in place of a t-string. A package entry that also runs on 3.15 names its private modules in `__lazy_modules__`, which 3.13 ignores.
+Code runs on Blender's bundled Python 3.13: imports are eager, frozen mappings are `types.MappingProxyType`, `TypeForm` imports from `typing_extensions`, comprehensions flatten through a second `for` clause, and text another program parses escapes each value at its format site (`shlex.join`). A package entry that also runs on 3.15 names its private modules in `__lazy_modules__`, which 3.13 ignores.
 
 - Kinds, keys, and states are Blender's own values (`rna_enums` literals, `<Class>.bl_idname`)
-- Rewrites keep every used behavior, failure cause, public export, and named value
 
 [REFERENCES]:
 - [01]-[DATA](references/data.md): Persistence, the store a value's lifetime selects and what keeps IDs and paths valid across saves and files
 - [02]-[OPERATORS](references/operators.md): Operator classes, every way of running one reaching `execute` through its properties
 - [03]-[GEOMETRY](references/geometry.md): Per-element data (vertices, keys, bones), reached through the store its mode and evaluation select
-- [04]-[MATHUTILS](references/mathutils.md): Math over scene values, `mathutils` semantics against RNA and numpy, host members over hand-written geometry
+- [04]-[MATHUTILS](references/mathutils.md): Math over scene values through `mathutils` values and host geometry members
 - [05]-[LIFECYCLE](references/lifecycle.md): Code Blender runs on its own schedule, the state each body can read and where its writes and long work go
 - [06]-[TYPING](references/typing.md): Types checkers and Blender's runtime both accept, one form for each place stubs and runtime disagree
 
@@ -150,22 +149,18 @@ Calls and their return sets:
 - `window.workspace` and file-browser `params` writes apply one event-loop pass later, dependent work running from a timer or modal step
 - `area.type` and `show_region_*` writes apply inside the write
 
-Created IDs are the `bpy.data.all_ids` difference across a call in place of a requested name or `selected_objects`. Raising calls keep their writes, and one function serving every importer removes the created set on a failure. Importers share no stub base, and `Importer` states the execution context and `filepath` keyword each takes:
+Created IDs are the `bpy.data.all_ids` difference across a call in place of a requested name or `selected_objects`. Raising calls keep their writes, and one function serving every importer removes the created set on a failure:
 
 ```python
-class Importer(Protocol):
-    def __call__(self, execution_context: "OperatorContextItems", /, *, filepath: str) -> Returns: ...
-
-
-def imported(importer: Importer, source: Path, /) -> Outcome[frozenset[bpy.types.ID]]:
+def imported[**P](importer: Callable[Concatenate["OperatorContextItems", P], Returns], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Outcome[frozenset[bpy.types.ID]]:
     before = frozenset(bpy.data.all_ids)
-    answer = called(importer, str(source), filepath=str(source))
+    answer = called(importer, subject, *args, **keywords)
     created = frozenset(bpy.data.all_ids) - before
     bpy.data.batch_remove(ids=tuple(created if answer.is_error() else ()))
     return answer.map(lambda _: created)
 ```
 
-`imported(bpy.ops.wm.obj_import, source)` returns the created mesh and object, and an unreadable file returns one fault holding the importer's report.
+`imported(bpy.ops.wm.obj_import, source.name, filepath=str(source), up_axis="Z")` returns the created mesh and object, and an unreadable file returns one fault holding the importer's report.
 
 ## [03]-[PROPERTIES]
 
@@ -211,14 +206,15 @@ class Lamp(bpy.types.PropertyGroup):
 ```
 
 `kind` starts at `POINT` and stores `AREA` as its `Light.type` value 4, where 3-tuples store position 3. `copied(<class>, <member>)` copies static or context-free RNA enum items, booleans, and scalar floats; `light` binds owner and callback once:
-- `partial` binds each kind's keywords and one call adds name, description, and callback, ty refusing a `**` dict of mixed values at each typed `bpy.props` parameter
-- Scalar RNA floats state array subtypes (`XYZ`, `COLOR`), which `register_class` refuses on `FloatProperty` with `ValueError` and drops the property
+- `partial` binds each kind's keywords, as ty refuses a `**` dict of mixed values at a typed `bpy.props` parameter
+- Copied floats take `unit` in place of `subtype`, as scalar RNA floats state array subtypes (`XYZ`, `COLOR`) `FloatProperty` refuses
 
 `bpy.props` definitions take the form Blender registers:
 - `poll` and `update` take function objects with exact positional arity, defaulted parameters counted, and a factory returns the closure
-- Bad arguments print `TypeError` at `register_class` and drop the property from the registered class, `int32` overflows printing `OverflowError`
+- Refused definitions (unknown keyword, `int32` overflow, `partial` callback) raise `ValueError` at `register_class`, an `Operator` printing it alone
+- Classes with a refused definition stay registered with the properties declared before it
 - Float bounds past `float32` store as infinity, and `min > max` and out-of-range defaults register with no error
-- Operator properties hold IDs by name or `session_uid`, ID `PointerProperty` printing `ValueError` at `register_class` and dropping from operator
+- `Operator` and `AddonPreferences` refuse an ID `PointerProperty`, and their properties hold IDs by name or `session_uid`
 - `PointerProperty` takes ID and `PropertyGroup` types, `CurveMapping`, `ColorRamp`, `Scopes`, and `Histogram` coming from an owning ID
 - `PointerProperty` `poll` filters UI assignment alone, and assigning an embedded ID (`Scene.collection`, `Material.node_tree`) raises `RuntimeError`
 - Float property units follow `subtype` (`DISTANCE` and `XYZ_LENGTH` read `unit` `LENGTH`), a mismatched `unit` logging at each `subtype` read

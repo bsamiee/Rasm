@@ -8,7 +8,7 @@ Blender's Python 3.13 evaluates module, class, and signature annotations as thei
 - Signatures name earlier declarations and aliases, a quote holding a later declaration
 - Unresolvable annotations raise at `register_class` on `PropertyGroup` and `AddonPreferences` classes or bases, and leave `Operator` with no property
 - Registrable classes annotate properties and runtime-bound names alone
-- Extension classes declare `Annotated[<value type>, <bpy.props definition>]` and register as `type(<name>, (<class>,), {"__annotations__": annotated(<class>)})`
+- Extension classes declare `Annotated[<type>, <bpy.props call>]` and register as `type(<name>, (<class>,), {"__annotations__": annotated(<class>)})`
 - Classes an MCP run or `blender:host` script registers take the bare `bpy.props` call
 - `register_class` registers nothing from an `Annotated` hint and prints no error, and a bare call takes `# ty: ignore[invalid-type-form]`
 - Blender's main thread flushes subnormal floats to zero where worker threads keep them, and `msgspec.Meta(gt=0.0)` accepts `0.0` on the main thread
@@ -48,9 +48,9 @@ Stub defects take their row's form, and suppressions stay only where a live run 
 |  [11]   | `Menu.append` draw as `draw(context)`        | `draw(self, context)`          | Two-parameter draw, `invalid-argument-type`          |
 |  [12]   | `bl_ui` classes on `_bpy_types` bases        | `bpy.types` class subclasses   | `type[bpy.types.Panel]` local, `invalid-assignment`  |
 |  [13]   | `gpu.matrix` stack contexts as plain classes | Context managers               | `push` with a `pop` callback                         |
-|  [14]   | `GPUFrameBuffer.bind` returning `None`       | `enter_context` takes it       | `func-returns-value`, `invalid-argument-type`        |
+|  [14]   | `GPUFrameBuffer.bind` returning `None`       | `with` takes it                | `func-returns-value`, `invalid-context-manager`      |
 |  [15]   | `gpu.state.blend_get` as `str`               | Mode `blend_set` takes         | `msgspec.convert(<read>, <mode literal>)`            |
-|  [16]   | `foreach_set`, batch, `FromPolygons` arrays  | Take numpy arrays              | Arrays as is, `tolist()` into `FromPolygons`         |
+|  [16]   | `foreach_set`, batch, `FromPolygons` arrays  | Take numpy arrays              | Array, `Buffer` over a `memoryview`, `tolist()`      |
 |  [17]   | `PropertyGroup` without `is_registered`      | Flag on registrable classes    | `"bl_rna" in vars(<class>)`                          |
 |  [18]   | `bpy.props` call as class annotation         | Registers the property         | `Annotated[<value type>, <definition>]`              |
 |  [19]   | `libraries.load` returning `None`            | Yields `(data_from, data_to)`  | Local, `func-returns-value`, `invalid-assignment`    |

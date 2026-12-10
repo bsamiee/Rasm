@@ -84,8 +84,7 @@ layer = ifcopenshell.util.element.get_material(wall_type).MaterialLayers[0]
 ifcopenshell.api.material.edit_layer(f, layer=layer, attributes={"LayerThickness": <thickness_m> / ifcopenshell.util.unit.calculate_unit_scale(f)})
 model = tool.Model.get_model_props()
 model.length, model.extrusion_depth = <length_m>, <height_m>
-for obj in bpy.context.selected_objects:
-    obj.select_set(False)
+bpy.ops.object.select_all(action="DESELECT")
 bpy.context.scene.cursor.location = (<x>, <y>, 0.0)
 bpy.ops.bim.add_occurrence(relating_type_id=wall_type.id())
 wall = bpy.context.view_layer.objects.active
@@ -107,6 +106,8 @@ bpy.ops.bim.edit_object_placement(obj=wall.name)
 Slab outlines change through the profile editor in object space:
 
 ```python
+from itertools import pairwise
+
 import bmesh
 import bpy
 
@@ -115,8 +116,8 @@ bpy.ops.bim.enable_editing_extrusion_profile()
 bm = bmesh.from_edit_mesh(<slab object>.data)
 bmesh.ops.delete(bm, geom=list(bm.verts), context="VERTS")
 ring = [bm.verts.new((x, y, 0.0)) for x, y in <outline>]
-for a, b in zip(ring, ring[1:] + ring[:1]):
-    bm.edges.new((a, b))
+for ends in pairwise((*ring, ring[0])):
+    bm.edges.new(ends)
 bmesh.update_edit_mesh(<slab object>.data)
 bpy.ops.bim.edit_extrusion_profile()
 ```
@@ -137,8 +138,7 @@ bpy.ops.bim.select_library_file(filepath=str(library))
 source = next(t for t in IfcStore.library_file.by_type("IfcDoorType") if t.RepresentationMaps)
 bpy.ops.bim.append_library_element(definition=source.id())
 door_type = next(t for t in tool.Ifc.get().by_type("IfcDoorType") if t.Name == source.Name)
-for obj in bpy.context.selected_objects:
-    obj.select_set(False)
+bpy.ops.object.select_all(action="DESELECT")
 host = tool.Ifc.get_object(<wall element>)
 host.select_set(True)
 bpy.context.view_layer.objects.active = host
@@ -223,9 +223,9 @@ docs = bpy.context.scene.DocProperties
 docs.target_view = "PLAN_VIEW"
 docs.location_hint = str(<storey>.id())
 bpy.context.scene.cursor.location = (<x>, <y>, 0.0)
-cameras = {obj for obj in bpy.data.objects if obj.type == "CAMERA"}
+before = set(bpy.data.objects)
 bpy.ops.bim.add_drawing()
-camera = next(obj for obj in bpy.data.objects if obj.type == "CAMERA" and obj not in cameras)
+camera = next(obj for obj in set(bpy.data.objects) - before if obj.type == "CAMERA")
 bpy.ops.bim.activate_drawing(drawing=tool.Ifc.get_entity(camera).id(), should_view_from_camera=False)
 settings = camera.data.BIMCameraProperties
 settings.diagram_scale = '1/4"=1\'-0"|1/48'

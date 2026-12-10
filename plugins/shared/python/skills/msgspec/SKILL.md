@@ -7,10 +7,10 @@ description: "Use when declaring msgspec records or codecs, covering struct opti
 
 ## [01]-[STRUCT_OPTIONS]
 
-Subclasses inherit every struct option, one base class declares encoding options every union member shares:
+Subclasses inherit every struct option except `kw_only`, which covers fields of its own class, and one base declares encoding options every union member shares:
 
 ```python
-class Event(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, rename="camel", tag_field="kind", tag=str.lower): ...
+class Event(msgspec.Struct, frozen=True, forbid_unknown_fields=True, rename="camel", tag_field="kind", tag=str.lower): ...
 ```
 
 `Closed(Event, frozen=True, kw_only=True)` decodes `{"kind": "closed", "itemId": 1}`, unknown keys fail (`` Object contains unknown field `extra` ``):
@@ -31,6 +31,7 @@ Options beyond `frozen` and `kw_only` change encoding or memory under a conditio
 |  [04]   | `array_like=True`            | Positional array on the wire         | Error paths read `$[<index>]`                                      |
 |  [05]   | `cache_hash=True`            | Hash computed once                   | Requires `frozen=True`                                             |
 |  [06]   | `gc=False`                   | GC skips instances with containers   | `dict=True` or `weakref=True` raises `ValueError`, a cycle leaks   |
+|  [07]   | `dict=True`                  | Instances hold a `__dict__`          | `functools.cached_property` stores its value there                 |
 
 ## [02]-[CONSTRAINTS]
 
@@ -53,17 +54,15 @@ type Key = Annotated[str, msgspec.Meta(pattern=r"^[a-z][a-z0-9_]*$")]
 `convert` over `to_builtins` reruns every constraint and `__post_init__` once, and one merge with a decoded object patches any record:
 
 ```python
-def patched[S: msgspec.Struct](record: S, raw: bytes, /) -> Outcome[S]:
-    try:
-        return Ok(msgspec.convert(msgspec.to_builtins(record) | msgspec.json.decode(raw, type=dict[str, object]), type(record)))
-    except msgspec.DecodeError as error:
-        return Error(Fault.of(Reason.INVALID, type(record).__name__, error))
+@caught(msgspec.DecodeError, reason=Reason.INVALID)
+def patched[S: msgspec.Struct](record: S, raw: bytes, /) -> S:
+    return msgspec.convert(msgspec.to_builtins(record) | msgspec.json.decode(raw, type=dict[str, object]), type(record))
 ```
 
-Over a `rename="camel"` record, `{"closingNote": null}` clears `closing_note`, absent keys keep their field, and `{"title": ""}` fails at `$.title`. Python name `closing_note` fails under `forbid_unknown_fields=True` and drops unread without it:
+`caught` is the `python:coding` decorator returning a raised `DecodeError` as a fault. Over a `rename="camel"` record, `{"closingNote": null}` clears `closing_note`, absent keys keep their field, and `{"title": ""}` fails at `$.title`. Python name `closing_note` fails under `forbid_unknown_fields=True` and drops unread without it:
 - `structs.force_setattr(self, "<field>", <canonical>)` in frozen `__post_init__` gives decode, `convert`, `replace`, `==`, and `cache_hash` one form
 - `copy.deepcopy` runs `__post_init__`, `copy.copy` skips it, and `convert(record, T)` returns `record` unchecked
-- `structs.replace` takes `**changes: Any`, a change of wrong type passes type checkers and runtime
+- `copy.replace` runs `__post_init__` and stores a change of the wrong type unchecked
 - `__post_init__` errors besides `TypeError` and `ValueError` (`KeyError`) propagate raw from decode and `convert`
 - Constructors store arguments unconverted, an `int` passed to a `float` field encodes as `1` where a decoded record writes `1.0`
 - `T | UnsetType = UNSET` tells absence from `null`, encode and `to_builtins` drop it, `structs.asdict` keeps it, and `is UNSET` narrows its type
@@ -82,7 +81,7 @@ Readers and writers on different record releases exchange data when every change
 Records declaring only fields a consumer reads skip the rest of a document unallocated, `msgspec.Raw` fields hold bytes undecoded:
 
 ```python
-class Routed(msgspec.Struct, frozen=True, kw_only=True):
+class Routed(msgspec.Struct, frozen=True):
     topic: str
     body: msgspec.Raw
 
@@ -105,7 +104,7 @@ ROUTED = msgspec.json.Decoder(Routed)
 `enc_hook` receives values msgspec cannot encode, `dec_hook` annotations it cannot decode, and both raise `NotImplementedError` for unsupported types. `TEXTUAL` serves `enc_hook`, `dec_hook`, and `schema_hook` for types with a text form:
 
 ```python
-TEXTUAL: frozendict[type, frozendict[str, str]] = frozendict({Path: frozendict({"type": "string"}), IPv4Address: frozendict({"type": "string", "format": "ipv4"})})
+TEXTUAL = frozendict[type, frozendict[str, str]]({Path: frozendict(type="string"), IPv4Address: frozendict(type="string", format="ipv4")})
 
 
 def encoded(value: object, /) -> str:
@@ -144,12 +143,12 @@ LINK = 1
 
 
 def linked[H: Hashable](kind: type[H], record: msgspec.Struct, /) -> tuple[bytes, tuple[H, ...]]:
-    table: dict[H, int] = {}
+    table = defaultdict[H, int](count().__next__)
 
     def referenced(value: object, /) -> msgspec.msgpack.Ext:
         if not isinstance(value, kind):
             raise NotImplementedError(type(value))
-        return msgspec.msgpack.Ext(LINK, table.setdefault(value, len(table)).to_bytes(4))
+        return msgspec.msgpack.Ext(LINK, table[value].to_bytes(4))
 
     return msgspec.msgpack.encode(record, enc_hook=referenced, order="deterministic"), tuple(table)
 

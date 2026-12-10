@@ -28,34 +28,34 @@ Every task starts from one read of georeference stores and grid north, the clock
 ```python
 import math
 
-from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
+from pyproj import Proj
 
 scene = bpy.context.scene
-geo = GeoScene(scene)
-sun = scene.sun_pos_properties
-x, y = reprojPt(4326, geo.crs, geo.lon, geo.lat)
-north_x, north_y = reprojPt(4326, geo.crs, geo.lon, geo.lat + 0.001)
+geo, sun = GeoScene(scene), scene.sun_pos_properties
 result = {
-    "georeference": [geo.crs, geo.lon, geo.lat, geo.crsx, geo.crsy, geo.isGeoref, geo.isBroken],
-    "projected_drift": [x - geo.crsx, y - geo.crsy],
+    "georeference": [geo.crs, geo.lon, geo.lat, geo.crsx, geo.crsy],
     "blosm": [scene.get("lat"), scene.get("lon")],
     "sun_site": [sun.latitude, sun.longitude, math.degrees(sun.north_offset)],
-    "grid_north": math.degrees(math.atan2(north_x - x, north_y - y)),
     "sun_bound": [sun.sun_object and sun.sun_object.name, sun.sky_texture],
 }
+if geo.isFullyGeoref:
+    projection = Proj(geo.crs)
+    x, y = projection(geo.lon, geo.lat)
+    result["projected_drift"] = [x - geo.crsx, y - geo.crsy]
+    result["grid_north"] = -projection.get_factors(geo.lon, geo.lat).meridian_convergence
 ```
 
 | [INDEX] | [READING]                                                     | [NEXT_STEP]                   |
 | :-----: | :------------------------------------------------------------ | :---------------------------- |
 |  [01]   | Drift zero, Blosm and Sun Position at the origin, north equal | Work on the site as it stands |
-|  [02]   | `isGeoref` false, `isBroken` true, or non-zero drift          | New site sequence             |
+|  [02]   | No `projected_drift`, or a non-zero one                       | New site sequence             |
 |  [03]   | Blosm keys or Sun Position site off the origin                | Both writes from new site     |
 |  [04]   | `north_offset` off `grid_north`                               | `sun.north_offset` write      |
 |  [05]   | `sun_bound` holding `None` or an empty sky name               | Sun binding                   |
 
-With `isGeoref` holding while a stale projected origin sits beside a moved latitude and longitude, drift is the read that finds it.
+With `isFullyGeoref` holding while a stale projected origin sits beside a moved latitude and longitude, drift is the read that finds it.
 
 ## [03]-[NEW_SITE]
 
@@ -66,25 +66,25 @@ from datetime import datetime, timedelta
 import math
 from zoneinfo import ZoneInfo
 
-from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
+from pyproj import Proj
+from pyproj.aoi import AreaOfInterest
+from pyproj.database import query_utm_crs_info
 
 scene = bpy.context.scene
 latitude, longitude = <latitude>, <longitude>
 moment = datetime(<year>, <month>, <day>, <hour>, <minute>, tzinfo=ZoneInfo("<zone>"))
 geo = GeoScene(scene)
 geo.delOrigin()
-geo.crs = f"EPSG:{(32600 if latitude >= 0 else 32700) + int((longitude + 180) // 6) + 1}"
+zone, *_ = query_utm_crs_info("WGS 84", AreaOfInterest(longitude, latitude, longitude, latitude))
+geo.crs = f"EPSG:{zone.code}"
 geo.setOriginGeo(longitude, latitude)
 scene["lat"], scene["lon"] = latitude, longitude
-x, y = reprojPt(4326, geo.crs, longitude, latitude)
-north_x, north_y = reprojPt(4326, geo.crs, longitude, latitude + 0.001)
-daylight = moment.dst() / timedelta(hours=1)
 sun = scene.sun_pos_properties
 sun.latitude, sun.longitude = latitude, longitude
-sun.UTC_zone, sun.use_daylight_savings = moment.utcoffset() / timedelta(hours=1) - daylight, bool(daylight)
-sun.north_offset = math.atan2(north_x - x, north_y - y)
+sun.UTC_zone, sun.use_daylight_savings = (moment.utcoffset() - moment.dst()) / timedelta(hours=1), bool(moment.dst())
+sun.north_offset = -math.radians(Proj(geo.crs).get_factors(longitude, latitude).meridian_convergence)
 sun.year, sun.month, sun.day, sun.time = moment.year, moment.month, moment.day, moment.hour + moment.minute / 60
 ```
 
@@ -101,27 +101,29 @@ Data in a frame other than scene CRS meets scene through one object matrix, the 
 
 ```python
 from collections.abc import Callable
+from itertools import starmap
 
-from mathutils import Matrix, Vector
+from BlenderGIS.geoscene import GeoScene
+from mathutils import Matrix
 
 
-def framed(to_scene: Callable[[float, float], Vector], height: float) -> Matrix:
-    origin, east, north = to_scene(0.0, 0.0), to_scene(100.0, 0.0), to_scene(0.0, 100.0)
+def framed(geo: GeoScene, to_map: Callable[[float, float], tuple[float, float]], height: float, /) -> Matrix:
+    (x, y), east, north = starmap(to_map, ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0)))
     return Matrix((
-        ((east.x - origin.x) / 100.0, (north.x - origin.x) / 100.0, 0.0, origin.x),
-        ((east.y - origin.y) / 100.0, (north.y - origin.y) / 100.0, 0.0, origin.y),
+        ((east[0] - x) / 100.0, (north[0] - x) / 100.0, 0.0, x - geo.crsx),
+        ((east[1] - y) / 100.0, (north[1] - y) / 100.0, 0.0, y - geo.crsy),
         (0.0, 0.0, 1.0, height),
         (0.0, 0.0, 0.0, 1.0),
     ))
 ```
 
-| [INDEX] | [SOURCE]                | [TO_SCENE]                                                                                    |
-| :-----: | :---------------------- | :-------------------------------------------------------------------------------------------- |
-|  [01]   | Survey in another CRS   | `reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit)` minus scene origin    |
-|  [02]   | Blosm import            | `TransverseMercator(lat=, lon=).toGeographic(x, y)`, then `reprojPt(4326, geo.crs, lon, lat)` |
-|  [03]   | Survey in the scene CRS | `Vector((east * unit - geo.crsx + x, north * unit - geo.crsy + y))`, a translation            |
+| [INDEX] | [SOURCE]                | [TO_MAP]                                                                                |
+| :-----: | :---------------------- | :-------------------------------------------------------------------------------------- |
+|  [01]   | Survey in another CRS   | `reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit)`                 |
+|  [02]   | Blosm import            | `reprojPt(4326, geo.crs, *reversed(TransverseMercator(lat=, lon=).toGeographic(x, y)))` |
+|  [03]   | Survey in the scene CRS | `(east * unit + x, north * unit + y)`, a translation                                    |
 
-`reprojPt` runs offline through the `pyproj` BlenderGIS bundles. Height is source origin's elevation minus site elevation. Calls placing data through `framed` define it in the same call.
+`to_map` answers map coordinates as Python floats, `Vector` rounding a northing to float32. `reprojPt` and `Proj` run offline through the `pyproj` BlenderGIS puts on the import path. Height is source origin's elevation minus site elevation. Calls placing data through `framed` define it in the same call.
 
 ## [05]-[TERRAIN]
 
@@ -134,12 +136,11 @@ curl -fsS -o <dir>/dem.tif 'https://elevation.nationalmap.gov/arcgis/rest/servic
 ```python
 import bpy
 
-before = set(bpy.data.objects)
-status = bpy.ops.importgis.georaster(filepath="<dir>/dem.tif", importMode="DEM", subdivision="mesh")
-dem = next(obj for obj in bpy.data.objects if obj not in before)
-hit, location, normal, index = dem.ray_cast((0.0, 0.0, 10000.0), (0.0, 0.0, -1.0), depsgraph=bpy.context.evaluated_depsgraph_get())
-dem.location.z = -location.z
-result = {"status": sorted(status), "terrain": dem.name, "site_elevation": location.z}
+bpy.ops.importgis.georaster(filepath="<dir>/dem.tif", importMode="DEM", subdivision="mesh")
+dem = bpy.context.view_layer.objects.active
+_, ground, *_ = dem.ray_cast((0.0, 0.0, 10000.0), (0.0, 0.0, -1.0), depsgraph=bpy.context.evaluated_depsgraph_get())
+dem.location.z = -ground.z
+result = {"terrain": dem.name, "site_elevation": ground.z}
 ```
 
 - Box corners are `geo.crsx` and `geo.crsy` plus and minus half extent, and `<pixels>` the extent in meters up to 8000
@@ -162,9 +163,8 @@ printf '%s\n0\n0\n-%s\n%s\n%s\n' <pixel size> <pixel size> <west + pixel size / 
 ```python
 import bpy
 
-dem = bpy.data.objects["<terrain>"]
-dem.data.materials.clear()
-status = bpy.ops.importgis.georaster(filepath="<dir>/<image>", importMode="MESH", objectsLst=str(list(bpy.context.scene.objects).index(dem)))
+bpy.data.objects["<terrain>"].data.materials.clear()
+bpy.ops.importgis.georaster(filepath="<dir>/<image>", importMode="MESH", objectsLst=str(bpy.context.scene.objects.find("<terrain>")))
 ```
 
 - `objectsLst` takes the mesh's index in `scene.objects` as a string
@@ -184,10 +184,9 @@ curl -fsS -A '<application name>' -o <dir>/site.osm 'https://overpass-api.de/api
 from BlenderGIS.operators import io_import_osm
 import bpy
 
-dem = bpy.data.objects["<terrain>"]
 io_import_osm.OSMTAGS = io_import_osm.getTags()
-status = bpy.ops.importgis.osm_file(filepath="<dir>/site.osm", filterTags={"building", "highway"}, separate=True, useElevObj=True, objElevLst=str(list(bpy.context.scene.objects).index(dem)))
-result = {"status": sorted(status), "collections": {c.name: len(c.objects) for c in bpy.data.collections["OSM"].children}}
+bpy.ops.importgis.osm_file(filepath="<dir>/site.osm", filterTags={"building", "highway"}, separate=True, useElevObj=True, objElevLst=str(bpy.context.scene.objects.find("<terrain>")))
+result = {collection.name: len(collection.objects) for collection in bpy.data.collections["OSM"].children}
 ```
 
 - Box corners come from the terrain extent through `reprojPt(geo.crs, 4326, geo.crsx + <x>, geo.crsy + <y>)`
@@ -205,22 +204,13 @@ Blosm builds roof shapes and `building:part` stacks in a spherical transverse Me
 from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
-from mathutils import Vector
 from util.transverse_mercator import TransverseMercator
 
 scene = bpy.context.scene
 geo = GeoScene(scene)
 scene["lat"], scene["lon"] = geo.lat, geo.lon
 projection = TransverseMercator(lat=geo.lat, lon=geo.lon)
-
-
-def to_scene(x: float, y: float) -> Vector:
-    lat, lon = projection.toGeographic(x, y)
-    east, north = reprojPt(4326, geo.crs, lon, lat)
-    return Vector((east - geo.crsx, north - geo.crsy))
-
-
-frame = framed(to_scene, 0.0)
+frame = framed(geo, lambda x, y: reprojPt(4326, geo.crs, *reversed(projection.toGeographic(x, y))), 0.0)
 dem = bpy.data.objects["<terrain>"]
 mesh = bpy.data.meshes.new_from_object(dem.evaluated_get(bpy.context.evaluated_depsgraph_get()))
 mesh.transform(frame.inverted() @ dem.matrix_world)
@@ -228,13 +218,14 @@ terrain = bpy.data.objects.new("<terrain>_blosm", mesh)
 scene.collection.objects.link(terrain)
 settings = scene.blosm
 settings.dataType, settings.mode, settings.osmSource, settings.osmFilepath = "osm", "3Dsimple", "file", "<dir>/site.osm"
-settings.buildings, settings.highways, settings.water, settings.forests, settings.vegetation, settings.railways = True, False, False, False, False, False
+settings.buildings = True
+settings.highways = settings.water = settings.forests = settings.vegetation = settings.railways = False
 settings.terrainObject, settings.singleObject = terrain.name, False
 before = set(bpy.data.objects)
-status = bpy.ops.blosm.import_data()
-added = [obj for obj in bpy.data.objects if obj not in before]
-envelopes = [obj for obj in added if obj.name.endswith("_envelope")]
-for obj in (obj for obj in added if obj not in envelopes and obj.parent is None):
+bpy.ops.blosm.import_data()
+added = set(bpy.data.objects) - before
+envelopes = {obj for obj in added if obj.name.endswith("_envelope")}
+for obj in {obj for obj in added - envelopes if obj.parent is None}:
     obj.matrix_world = frame @ obj.matrix_world
 bpy.data.batch_remove(ids=(terrain, mesh, *envelopes, *(obj.data for obj in envelopes)))
 ```
@@ -243,7 +234,7 @@ bpy.data.batch_remove(ids=(terrain, mesh, *envelopes, *(obj.data for obj in enve
 - With Blosm reading terrain vertices with no modifiers, its terrain is the baked `<terrain>_blosm` mesh
 - `settings.terrainObject` drops features outside the terrain, and an empty one builds every feature at z 0
 - Roads and water come from BlenderGIS, Blosm projecting them onto its envelope
-- `osmSource="server"` downloads the same Overpass `map` file into `<dataDir>/osm`
+- Imports raise until Blosm preference `dataDir` names a folder, where `osmSource="server"` downloads the same Overpass `map` file
 
 ## [09]-[SURVEY_TIN]
 
@@ -253,18 +244,16 @@ LandXML TINs import with minimum easting and northing subtracted and stored per 
 from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
-from mathutils import Vector
 
-geo = GeoScene(bpy.context.scene)
-status = bpy.ops.import_scene.landxml_tin(filepath="<file>.xml", source_units="<units>")
-for tin in [obj for obj in bpy.context.selected_objects if "landxml_source" in obj]:
-    unit, east, north = tin["landxml_unit_to_meters"], tin["landxml_origin_easting"], tin["landxml_origin_northing"]
 
-    def to_scene(x: float, y: float) -> Vector:
-        px, py = reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit)
-        return Vector((px - geo.crsx, py - geo.crsy))
+def placed(geo: GeoScene, tin: bpy.types.Object) -> Matrix:
+    unit, east, north, height = (tin[f"landxml_{key}"] for key in ("unit_to_meters", "origin_easting", "origin_northing", "origin_elevation"))
+    return framed(geo, lambda x, y: reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit), height * unit - <site elevation>)
 
-    tin.matrix_world = framed(to_scene, tin["landxml_origin_elevation"] * unit - <site elevation>)
+
+bpy.ops.import_scene.landxml_tin(filepath="<file>.xml", source_units="<units>")
+for tin in (obj for obj in bpy.context.selected_objects if "landxml_source" in obj):
+    tin.matrix_world = placed(GeoScene(bpy.context.scene), tin)
 ```
 
 - `source_units` names file's `<Units>` element on every call (`METERS`, `US_SURVEY_FEET`, `INTERNATIONAL_FEET`), default US survey feet
@@ -283,14 +272,13 @@ from BlenderGIS.geoscene import GeoScene
 import bpy
 
 geo = GeoScene(bpy.context.scene)
-before = set(bpy.data.objects)
-status = bpy.ops.import_scene.point_cloud_las(filepath="<file>.las", auto_radius=False, point_radius=<half point spacing>)
-cloud = next(obj for obj in bpy.data.objects if obj not in before)
+bpy.ops.import_scene.point_cloud_las(filepath="<file>.las", auto_radius=False, point_radius=<half point spacing>)
+cloud = bpy.context.view_layer.objects.active
 east, north, height = cloud["las_origin_offset"]
 cloud.location = (east - geo.crsx, north - geo.crsy, height - <site elevation>)
 ```
 
-E57 scans import in each scanner's frame, and each scan's header pose places it:
+E57 scans import in each scanner's frame, linked in file order without empty scans, and each scan's header pose places it:
 
 ```python
 import bpy
@@ -298,19 +286,28 @@ from mathutils import Matrix
 import pye57
 
 before = set(bpy.data.objects)
-status = bpy.ops.import_scene.point_cloud_e57(filepath="<file>.e57", merge_scans=False)
+bpy.ops.import_scene.point_cloud_e57(filepath="<file>.e57", merge_scans=False)
 reader = pye57.E57("<file>.e57")
-for index, scan in enumerate(sorted((obj for obj in bpy.data.objects if obj not in before), key=lambda obj: obj.name)):
-    header = reader.get_header(index)
+scans = [obj for obj in bpy.context.collection.objects if obj not in before]
+headers = [header for header in map(reader.get_header, range(reader.scan_count)) if header.point_count]
+for scan, header in zip(scans, headers, strict=True):
     scan.matrix_world = Matrix.Translation(header.translation) @ Matrix(header.rotation_matrix).to_4x4()
 ```
 
-- XYZ, PTS, PLY, and PCD imports cast coordinates to float32 uncentered
-- Projected text clouds shift to site-local meters in Blender's Python before import (`cloud = numpy.loadtxt("<cloud>", skiprows=<header lines>)`, `cloud[:, :3] -= (<crs x>, <crs y>, <site elevation>)`, `numpy.savetxt("<local cloud>", cloud, fmt="%.4f", header=<PTS point count, else "">, comments="")`)
 - With `merge_scans` joining scans before any pose applies, posed E57 files import per scan
 - Airborne LiDAR takes `auto_radius=False` with half the point spacing
 - With `scale_factor` leaving `las_origin_offset` in file units, feet clouds scale offset by the unit
 - LAS clouds in another CRS take `framed` with the offset as source origin
+
+XYZ, PTS, PLY, and PCD imports cast coordinates to float32 uncentered, and projected text clouds shift to site-local meters before import:
+
+```python
+import numpy as np
+
+cloud = np.loadtxt("<cloud>", skiprows=<header lines>)
+cloud[:, :3] -= <crs x>, <crs y>, <site elevation>
+np.savetxt("<local cloud>", cloud, fmt="%.4f", header="<PTS point count, empty for XYZ>", comments="")
+```
 
 ## [11]-[SHAPEFILE]
 
@@ -339,11 +336,12 @@ Sun Position places bound lamp and sky node of the context scene from every fiel
 import bpy
 
 scene = bpy.context.scene
-world = scene.world or bpy.data.worlds.new("<World>")
-scene.world = world
-sky = next((node for node in world.node_tree.nodes if node.type == "TEX_SKY"), None) or world.node_tree.nodes.new("ShaderNodeTexSky")
-world.node_tree.links.new(sky.outputs["Color"], next(node for node in world.node_tree.nodes if node.type == "BACKGROUND").inputs["Color"])
-if (light := next((obj for obj in scene.objects if obj.type == "LIGHT" and obj.data.type == "SUN"), None)) is None:
+scene.world = scene.world or bpy.data.worlds.new("<World>")
+nodes, links = scene.world.node_tree.nodes, scene.world.node_tree.links
+sky = next((node for node in nodes if isinstance(node, bpy.types.ShaderNodeTexSky)), None) or nodes.new("ShaderNodeTexSky")
+background = next(node for node in nodes if isinstance(node, bpy.types.ShaderNodeBackground))
+links.new(sky.outputs["Color"], background.inputs["Color"])
+if (light := next((obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)), None)) is None:
     light = bpy.data.objects.new("<Sun>", bpy.data.lights.new("<Sun>", "SUN"))
     scene.collection.objects.link(light)
 sun = scene.sun_pos_properties

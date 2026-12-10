@@ -26,40 +26,45 @@ Lengths in code are meters and angles radians, imperial values entering as liter
 CAD Sketcher holds a sketch as a hidden Curves object under a `Body` mesh with a Geometry Nodes modifier filling closed loops as faces. Model API builds and solves sketches with no viewport:
 
 ```python
-from importlib import import_module
+from itertools import batched, pairwise
 
+from bl_ext.user_default.CAD_Sketcher.curve_solver import solve_system
+from bl_ext.user_default.CAD_Sketcher.model.curve_ref import LineRef, PointRef
+from bl_ext.user_default.CAD_Sketcher.operators.add_sketch import build_sketch_on_workplane
+from bl_ext.user_default.CAD_Sketcher.utilities.body import body_of
+from bl_ext.user_default.CAD_Sketcher.utilities.curve_data import read_uuid_list
+from bl_ext.user_default.CAD_Sketcher.utilities.workplane import ensure_origin_workplane_empties
 import bpy
 
-add_sketch, workplane, curves, solver, curve_data, body_of = (import_module(f"bl_ext.user_default.CAD_Sketcher.{name}") for name in ("operators.add_sketch", "utilities.workplane", "model.curve_ref", "curve_solver", "utilities.curve_data", "utilities.body"))
 context = bpy.context
-workplane.ensure_origin_workplane_empties(context)
-sketch = add_sketch.build_sketch_on_workplane(context, context.scene.sketcher.wp_xy)
-origin = next(ref for ref in (curves.curve_ref(sketch, cid) for cid in curve_data.read_uuid_list(sketch.target_object.data, "curve_id")) if isinstance(ref, curves.PointRef) and ref.is_origin)
+ensure_origin_workplane_empties(context)
+sketch = build_sketch_on_workplane(context, context.scene.sketcher.wp_xy)
+data = sketch.target_object.data
+origin = next(key for key, mark in zip(read_uuid_list(data, "curve_id"), data.attributes["is_origin"].data) if mark.value)
 w, d = <width_m>, <depth_m>
-corners = [curves.PointRef.create(sketch, co) for co in ((0, 0), (w, 0), (w, d), (0, d))]
-sides = [curves.LineRef.create(sketch, a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+corners = [PointRef.create(sketch, co) for co in ((0, 0), (w, 0), (w, d), (0, d))]
+sides = [LineRef.create(sketch, *ends) for ends in pairwise((*corners, corners[0]))]
 constraints = sketch.constraints
-constraints.add_coincident(corners[0].curve_id, origin.curve_id)
-for side in sides[0::2]:
-    constraints.add_horizontal(side.curve_id)
-for side in sides[1::2]:
-    constraints.add_vertical(side.curve_id)
+constraints.add_coincident(corners[0].curve_id, origin)
+for level, plumb in batched(sides, 2):
+    constraints.add_horizontal(level.curve_id)
+    constraints.add_vertical(plumb.curve_id)
 for side, length in zip(sides, (w, d)):
     constraints.add_distance(curve_id_1=side.p1.curve_id, curve_id_2=side.p2.curve_id, value=length)
-solved = solver.solve_system(context, sketch=sketch)
-result = {"solved": solved, "dof": sketch.dof, "state": sketch.solver_state, "body": body_of.body_of(sketch.target_object).name}
+solved = solve_system(context, sketch=sketch)
+result = {"solved": solved, "dof": sketch.dof, "state": sketch.solver_state, "body": body_of(sketch.target_object).name}
 ```
 
 - Finished sketches solve to `dof` 0 with `solver_state` `OKAY`
 - Sketch coordinates are local 2D meters on the workplane (`wp_xy`, `wp_xz`, `wp_yz`)
 - Lines sharing a `PointRef` join
 - Constraints take `curve_id` strings
-- Circles take `curves.CircleRef.create(sketch, center, radius)` and their size through `add_diameter`
+- Circles take `CircleRef.create(sketch, center, radius)` and their size through `add_diameter`
 - Point-to-line distances are signed by line direction
 - `add_distance(init=True, curve_id_1=, curve_id_2=)` with `.value` written after keeps the point's side
 - `add_angle(init=True, value=<v>)` takes degrees and `init=False` radians
 - With constraint values reading and writing through `bpy.context.scene`, sketch work runs with the sketch's scene as context scene
-- Extrusion assigns `import_module("bl_ext.user_default.CAD_Sketcher.utilities.extrude_nodes").build_extrude_node_group()` to a new `NODES` modifier on the body
+- Extrusion assigns `build_extrude_node_group()` of module `utilities.extrude_nodes` to a new `NODES` modifier on the body
 - Extrusion writes the modifier's `Size` input through `operators.modifiers.set_modifier_input`, then `body.update_tag()`
 - Sketches become sweep profiles with convert modifier's `Fill` input off, then `bpy.data.meshes.new_from_object` of the evaluated body
 - `object.convert(target="CURVE")` converts the new mesh's object to the profile curve
@@ -69,15 +74,13 @@ result = {"solved": solved, "dof": sketch.dof, "state": sketch.solver_state, "bo
 Curve Profile Creator sweeps a 2D profile curve along a path as its bevel object, both built from point lists:
 
 ```python
-from importlib import import_module
-
+from bl_ext.user_default.curve_profile_creator import geometry
 import bpy
 from mathutils import Vector
 
-geometry = import_module("bl_ext.user_default.curve_profile_creator.geometry")
 collection = bpy.data.collections.new("<Trim>")
 bpy.context.scene.collection.children.link(collection)
-profile = geometry.create_profile_curve("<Profile>", [[Vector(co) for co in <outline>]], Vector((0, 0, 0)), collection)
+profile = geometry.create_profile_curve("<Profile>", [[Vector((x, y, 0.0)) for x, y in <outline>]], Vector((0.0, 0.0, 0.0)), collection)
 sweep = geometry.create_sweep_path("<Sweep>", [[Vector(co) for co in <path>]], profile, collection)
 ```
 
@@ -224,12 +227,10 @@ art.use_clip_plane_boundaries = True
 Dimensions annotations are empties holding `dimension_props`, anchored to mesh vertices by stable ids and baked to Grease Pencil for sheets:
 
 ```python
-from importlib import import_module
-
+from bl_ext.user_default.dimensions import anchors, collections, dimension_geometry, scene_sync
 import bpy
 from mathutils import Vector
 
-collections, anchors, geometry, sync = (import_module(f"bl_ext.user_default.dimensions.{name}") for name in ("collections", "anchors", "dimension_geometry", "scene_sync"))
 target = bpy.data.objects["<Object>"]
 dimension = collections.create_dimension_object(bpy.context, "<Label>")
 props = dimension.dimension_props
@@ -237,9 +238,9 @@ props.annotation_kind = "LINEAR"
 anchors.set_anchor(props.start, target, <vertex_a>)
 anchors.set_anchor(props.end, target, <vertex_b>)
 props.dimension_type, props.offset_distance, props.offset_plane_normal = "<X|Y|Z>", <offset_m>, <toward_camera>
-line = geometry.get_dimension_world_geometry(props.dimension_type, Vector(props.start.world_co), Vector(props.end.world_co), Vector(props.offset_plane_normal), props.offset_distance)
+line = dimension_geometry.get_dimension_world_geometry(props.dimension_type, Vector(props.start.world_co), Vector(props.end.world_co), Vector(props.offset_plane_normal), props.offset_distance)
 dimension.location = line["line_mid_world"]
-sync.sync_scene_objects(bpy.context.scene)
+scene_sync.sync_scene_objects(bpy.context.scene)
 ```
 
 - `dimension_type` names the axis the line offsets along, and `offset_distance` sign selects the side
@@ -300,7 +301,7 @@ bpy.ops.dimensions.export_pdf(filepath="<annotations>.pdf")
 ```
 
 - Paper sizes are `A4`, `A3`, and `LETTER`, and only annotations draw
-- Border and title block shrink the printable area, and a sheet camera spanning the paper at 1:N exports only at the larger denominator `sheet_sync_scale()` writes
+- Border and title block shrink the printable area, and a camera spanning the paper exports at the larger denominator `sheet_sync_scale()` writes
 - `export_pdf` and `export_svg` answer CANCELLED with a warning naming the cause
 
 Raster sheets render per camera, each camera's paper applying:

@@ -5,7 +5,7 @@
 Streams decode one record at a time where a malformed record leaves siblings valid, and a bound the run states is a decoder type argument:
 
 ```python
-class Quota[L: int](msgspec.Struct, frozen=True, kw_only=True):
+class Quota[L: int](msgspec.Struct, frozen=True):
     name: str
     limit: L
 
@@ -65,13 +65,14 @@ def _links(folder: Path, /) -> frozendict[Path, Path]:
     return frozendict({entry: entry.readlink() for entry in folder.iterdir() if entry.info.is_symlink()})
 
 
-def reconciled(wanted: Mapping[Path, Path], live: Mapping[Path, Path], /) -> Outcome[tuple[Path, ...]]:
-    def relinked(link: Path, sides: tuple[Option[Path], Option[Path]], /) -> Outcome[Path]:
-        before, after = sides
-        removed: Outcome[Path] = changed(Path.unlink, link) if before.is_some() else Ok(link)
-        return after.map(lambda source: removed.bind(lambda _: changed(Path.symlink_to, link, source))).default_value(removed)
+def _relinked(link: Path, sides: tuple[Option[Path], Option[Path]], /) -> Outcome[Path]:
+    before, after = sides
+    removed = before.map(lambda _: changed(Path.unlink, link)).default_value(Ok(link))
+    return after.map(lambda source: removed.bind(lambda _: changed(Path.symlink_to, link, source))).default_value(removed)
 
-    return accumulated(starmap(relinked, edits(live, wanted).items()))
+
+def reconciled(wanted: Mapping[Path, Path], live: Mapping[Path, Path], /) -> Outcome[tuple[Path, ...]]:
+    return accumulated(starmap(_relinked, edits(live, wanted).items()))
 ```
 
 `read(_links, folder).bind(partial(reconciled, wanted))` reads live state once and applies its plan. `read(_links, folder).map(lambda live: edits(live, wanted))` returns a dry run. Failed reads stop all changes, failed unlinks stop their relink, and `entry.info.is_symlink()` reuses directory-scan metadata.

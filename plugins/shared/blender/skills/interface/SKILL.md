@@ -110,7 +110,7 @@ def drawn(layout: bpy.types.UILayout, struct: Struct, /, *, switch: str = "use_{
     declared = tuple(prop.identifier for prop in rna.properties if prop.identifier not in inherited and not prop.is_hidden)
     companions = frozenset((*map(switch.format, declared), *map(index.format, declared)))
     layout.use_property_split = True
-    for name in (name for name in declared if name not in companions):
+    for name in filterfalse(companions.__contains__, declared):
         match getattr(struct, name):
             case bpy.types.PropertyGroup() as group:
                 header, body = layout.panel(name)
@@ -156,6 +156,7 @@ Layout needs beyond the declaration take one form each:
 Icons draw by name or `icon_value`, and previews load on demand:
 - Built-in icons go by name (`icon=<name>`), their `icon_value` numbers changing between builds
 - `icon_value` takes `<previews>[<name>].icon_id`, a `bpy.app.icons` id, or `layout.icon(<id>)`
+- `import bpy.utils.previews` binds the submodule, `import bpy` alone raising `AttributeError` at its read
 - Previews load files through `<previews>.load(<name>, <path>, 'IMAGE')` or pixels through `new(<name>)`, `image_size`, and `image_pixels_float`
 - `load` and `new` raise `KeyError` for a name the collection holds
 - Preview pixels load on first draw or read of `icon_size`, `image_size`, or a pixel array, file loads capping images at 256 pixels and icons at 32

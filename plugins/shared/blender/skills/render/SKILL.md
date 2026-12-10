@@ -73,12 +73,12 @@ Render code writes every member its output reads:
 Colors in code follow the working space and config names:
 - Colors written in code (socket defaults, light colors) are scene-linear in the working space, `COLOR_GAMMA` members (theme colors) sRGB-encoded
 - `mathutils.Color` converts through `from_srgb_to_scene_linear()` and `from_scene_linear_to_<space>()` with no display, view, or look
-- Colorspace writes take the name `config.getCanonicalName(<name, alias, or role>)` returns, aliases written as is (`Linear`, `Raw`) raising `TypeError`
+- Colorspace writes take what `config.getCanonicalName(<name, alias, or role>)` returns, an alias itself (`Linear`, `Raw`) raising `TypeError`
 - `colorspace_settings.interop_id` and `ColorSpace.getInteropID()` name a space across configs (`data` for `Non-Color`)
 - `bpy.data.colorspace.working_space_interop_id` names the working space across configs
 - `CompositorNodeConvertColorSpace` converts by space name or interop id, `CompositorNodeConvertToDisplay` applying display, view, and look
 
-`DisplayViewTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, display=..., view=...)` applies display and view at look `None`; a preceding `ExposureContrastTransform` adds exposure. Blender gamma, white balance, and curves stay outside that processor. `PyOpenColorIO.ROLE_SCENE_LINEAR` names the current working space. Premultiplied buffers divide alpha out of a copy, run one CPU processor, and multiply alpha back:
+`DisplayViewTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, display=..., view=...)` applies display and view at look `None`, its source role naming the working space, and a preceding `ExposureContrastTransform` adds exposure. Blender gamma, white balance, and curves stay outside that processor. Premultiplied buffers divide alpha out of a copy, run one CPU processor, and multiply alpha back:
 
 ```python
 def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, display: str, view: str) -> Outcome[NDArray[np.float32]]:
@@ -102,7 +102,7 @@ def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, d
 def cubed(config: PyOpenColorIO.Config, space: str, path: Path, /, *, display: str, view: str, form: str, looks: str = "", size: int = -1) -> Outcome[Path]:
     def baked(baker: PyOpenColorIO.Baker) -> Outcome[Path]:
         baker.setDisplayView(display, view)
-        return catch(baker.bake, exception=PyOpenColorIO.Exception)(str(path)).map(lambda _: path).map_error(partial(Fault.of, Reason.FAILED, str(path)))
+        return catch(baker.bake, exception=PyOpenColorIO.Exception)(str(path)).map(lambda _: path).map_error(partial(Fault.of, Reason.FAILED, path))
 
     made = catch(PyOpenColorIO.Baker, exception=PyOpenColorIO.Exception)(config=config, format=form, inputSpace=space, targetSpace="", looks=looks, cubeSize=size)
     return made.map_error(partial(Fault.of, Reason.INVALID, form)).bind(baked)
@@ -179,7 +179,7 @@ Light linking on an emitter names `light_linking.receiver_collection` and `block
 - `scene.copy()` shares effect groups with its source, effects sharing one group keeping their own input values
 - Effect inputs key through `scene.keyframe_insert(data_path=item.path_from_id("value"))`, frames reading keys on effect inputs or tree sockets
 
-Stacks reconcile in place, keeping each surviving effect's input values and keys. `SceneCompositorEffects` holds `new`, `remove`, and `clear` alone, and `move_compositor_effect_to_index` moves an effect by name within `context.scene`, raising `RuntimeError` at its current index:
+Stacks reconcile in place, keeping each surviving effect's input values and keys. `bpy.ops.scene.move_compositor_effect_to_index` moves an effect by name within `context.scene`, raising `RuntimeError` at its current index:
 
 ```python
 def stacked(context: bpy.types.Context, scene: bpy.types.Scene, groups: Sequence[bpy.types.CompositorNodeTree], /) -> None:
@@ -294,7 +294,7 @@ One scope adds a target node to every material, makes it active, and removes it 
 def baked(context: bpy.types.Context, item: bpy.types.Object, image: bpy.types.Image, /, *, kind: "rna_enums.BakePassTypeItems") -> Outcome[bpy.types.Image]:
     with ExitStack() as scope:
         for tree in {tree for slot in item.material_slots if slot.material is not None and (tree := slot.material.node_tree) is not None}:
-            if isinstance(target := tree.nodes.new(bpy.types.ShaderNodeTexImage.bl_idname), bpy.types.ShaderNodeTexImage):
+            if isinstance(target := tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__), bpy.types.ShaderNodeTexImage):
                 scope.callback(setattr, tree.nodes, "active", tree.nodes.active)
                 scope.callback(tree.nodes.remove, target)
                 target.image, tree.nodes.active = image, target
@@ -334,7 +334,7 @@ Exports take a caller-prepared scene's output format and color settings through 
 
 ```python
 def exported(image: bpy.types.Image, path: Path, scene: bpy.types.Scene, /) -> Outcome[Path]:
-    return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, str(path)))
+    return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
 ```
 
 `exported(image, path, scene)` writes a half-float ACEScg EXR when the scene's output uses `OVERRIDE` color management, `OPEN_EXR`, depth `16`, and linear colorspace `ACEScg`. Unwritable folders fail `UNWRITABLE` with the host's report as cause.

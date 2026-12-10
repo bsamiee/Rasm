@@ -25,10 +25,9 @@ async def launch(folder: Path, /, *arguments: str, executable: Executable) -> Ou
         Host exit status, or the `FAILED` fault of a host that never starts.
     """
     try:
-        done = await anyio.run_process((executable, *arguments), cwd=folder, stdout=None, stderr=None, check=False)
+        return Ok((await anyio.run_process((executable, *arguments), cwd=folder, stdout=None, stderr=None, check=False)).returncode)
     except OSError as error:
-        return Error(Fault.of(Reason.FAILED, executable.name, error))
-    return Ok(done.returncode)
+        return Error(Fault.of(Reason.FAILED, executable, error))
 ```
 
 `launch <folder> -- -c <code>` passes `-c` to host, `HOST_PATH` fills an omitted `--executable`, and host status becomes command result. Registration reads a signature at once or at first use:
@@ -56,7 +55,7 @@ Hints decide coercion, and `Annotated[T, Parameter(...)]` configures one paramet
 |  [06]   | `Flag` enum      | `--<name>.<member>` flag per member or repeated `--<name> <member>`, members OR together               |
 |  [07]   | `list[T]` option | One token per occurrence, `--empty-<name>` gives `[]`, `consume_multiple=True` takes a run             |
 |  [08]   | Scalar option    | Second occurrence raises `RepeatArgumentError`, `allow_repeating=True` keeps the last                  |
-|  [09]   | `dict[str, T]`   | `--<name>.<key> <value>`, a JSON object fails coercion                                                 |
+|  [09]   | `dict[str, T]`   | `--<name>.<key> <value>` per key or one JSON object                                                    |
 |  [10]   | `timedelta`      | Duration strings (`30s`, `1h30m`)                                                                      |
 |  [11]   | `StdioPath`      | `-` reads stdin and writes stdout through every `Path` read and write method, unbound ones included    |
 
@@ -66,7 +65,6 @@ Bounds are `cyclopts.types` aliases or `validators` members. `Parameter` options
 - `cyclopts.types` aliases adding `converter=` alone (`ResolvedExistingFile`) keep their inner validator
 - `annotated_types` and pydantic `Field` bounds on plain parameters apply only while `pydantic` is in `sys.modules`, `msgspec.Meta` bounds never apply
 - Validators run on defaults, `n: PositiveInt = -1` fails an empty command line with `ValidationError`
-- `Pair[int]` from `type Pair[T] = tuple[T, T]` drops its `Parameter` and fails every parse with `'typing.TypeAliasType' object is not callable`
 - `negative=()` drops `--no-` and `--empty-` flags, `count=True` on an `int` counts `-vvv`, `allow_leading_hyphen=True` takes values opening with `-`
 - `App(default_parameter=Parameter(short_alias=True))` makes each initial a short flag, uppercase when taken (`--host` as `-H`, `-h` is help)
 
@@ -90,32 +88,30 @@ class Remote(BaseModel, frozen=True):
     port: Annotated[int, Field(ge=1, le=65535)] | None = None
 
 
-def locate(path: str, /, *, remote: Remote) -> Outcome[str]:
+def locate(path: str, /, *, remote: Remote) -> Outcome[AnyUrl]:
     """Print the address of a server path.
 
     Args:
-        path: Path on the server.
+        path: Path under the server root.
 
     Returns:
         Server address of the path.
     """
-    authority: str = remote.host if remote.port is None else f"{remote.host}:{remote.port}"
-    return Ok(urljoin(f"{remote.scheme}://{authority}", path))
+    return Ok(AnyUrl.build(scheme=remote.scheme, host=remote.host, port=remote.port, path=path))
 ```
 
-`locate /a --host <host>` returns `https://<host>/a`, `--port 0` exits 2 with pydantic's message, and help shows `Remote` fields in one panel placed by creation order among `Group.create_ordered` panels. Class kind decides which library coerces and validates:
+`locate a --host <host>` returns `https://<host>/a`, `--port 0` exits 2 with pydantic's message, and help shows `Remote` fields in one panel placed by creation order among `Group.create_ordered` panels. Class kind decides which library coerces and validates:
 
 | [INDEX] | [CLASS]          | [BINDING]                                                                   |
 | :-----: | :--------------- | :-------------------------------------------------------------------------- |
 |  [01]   | Pydantic model   | Pydantic coerces and validates every field through a `TypeAdapter`, exits 2 |
 |  [02]   | `attrs` class    | Cyclopts coerces, a validator's `ValueError` escapes with exit code 1       |
 |  [03]   | `TypedDict`      | `**fields: Unpack[<TypedDict>]` binds each field as a top-level option      |
-|  [04]   | `msgspec.Struct` | `--<name> <token>` puts the raw token string in its first field, unchecked  |
+|  [04]   | `msgspec.Struct` | `--<name> <token>` puts an unchecked string in its first field, keys fail   |
 
 - Classes under `Parameter(name="*")` with every field defaulted need a default instance, and registration raises `ValueError` without one
 - Dataclass, `attrs`, and pydantic parameters bind `--<name>.<field>` keys or one JSON token (`--box '{"w": 3}'`)
-- `msgspec.Struct` parameters reject keys whatever `accepts_keys` holds
-- Omitted `NotRequired` keys of a `TypedDict` stay absent, and fields typed `ReadOnly[T]` fail every parse with `Cannot instantiate typing.ReadOnly`
+- Omitted `NotRequired` keys of a `TypedDict` stay absent
 
 ## [04]-[VALIDATION]
 
@@ -125,10 +121,11 @@ Validators take `(type_, value)`, `type_` without `Annotated`, and return `None`
 | :-----: | :----------------------------- | :-------- | :--------------------------------------- |
 |  [01]   | `validators.Number`            | Parameter | `gt`, `gte`, `lt`, `lte`, `modulo`       |
 |  [02]   | `validators.Path`              | Parameter | `exists`, `file_okay`, `dir_okay`, `ext` |
-|  [03]   | `validators.MutuallyExclusive` | Group     | At most one member supplied              |
-|  [04]   | `validators.LimitedChoice`     | Group     | Supplied count from `min` to `max`       |
-|  [05]   | `validators.all_or_none`       | Group     | Every member or none                     |
-|  [06]   | `validator=` on an `App`       | Command   | Supplied arguments as keywords           |
+|  [03]   | `validators.Slice`             | Parameter | `allow_empty`                            |
+|  [04]   | `validators.MutuallyExclusive` | Group     | At most one member supplied              |
+|  [05]   | `validators.LimitedChoice`     | Group     | Supplied count from `min` to `max`       |
+|  [06]   | `validators.all_or_none`       | Group     | Every member or none                     |
+|  [07]   | `validator=` on an `App`       | Command   | Supplied arguments as keywords           |
 
 - Converters take `(type_, tokens)` and read each `Token.value`
 - `Group("<title>", validator=validators.LimitedChoice(1, 2))` fails a call that supplies no member of the group, `allow_none=True` accepts it
@@ -178,18 +175,19 @@ def stamp(name: str, /, *, scratch: Annotated[Path, Parameter(parse=False)], now
 - `app.meta()` runs `session`, and `app()` skips it and leaves every unparsed parameter unfilled, so a meta app's script entry point names `app.meta`
 - `parse=` takes a `bool` or a regex searched against parameter names, and `parse=False` on a positional parameter without default raises `ValueError`
 - Meta apps answer `--help` and `--version` before `session` runs
+- `async def` commands need an `async def session` awaiting a result `inspect.iscoroutine` accepts, as `isawaitable` accepts every `Result`
 - `parse_args` applies no `result_action`, a nested `app(tokens)` inside `session` returns its command result, and the meta app maps it once
 - `parse_mode="fallthrough"` (default) binds a meta option after the command name, and a command option of one name wins
 - `parse_mode="strict"` raises `UnknownOptionError` for a meta option after the command name
-- Meta options naming a settings file set `app.config` before `parse_args`, and `config.Dict` values never bind a meta parameter
+- Meta options naming a settings file set `app.config` before `parse_args`
 
 ## [06]-[CONFIGURATION]
 
 `App(config=...)` takes a source or a sequence, values resolve from command line, `env_var=`, each source in order, then signature default:
 
 ```python
-package: str = __name__.partition(".")[0]
-app = App(config=(config.Env(f"{package.upper()}_", command=True), config.Toml(f"{package}.toml", search_parents=True)))
+_PACKAGE: Final = __name__.partition(".")[0]
+app = App(config=(config.Env(f"{_PACKAGE.upper()}_"), config.Toml(f"{_PACKAGE}.toml", search_parents=True)))
 ```
 
 | [INDEX] | [SOURCE]                      | [KEYS]                                      |
@@ -204,7 +202,7 @@ app = App(config=(config.Env(f"{package.upper()}_", command=True), config.Toml(f
 - `must_exist=True` raises raw `FileNotFoundError` at parse outside `CycloptsError`
 - `root_keys=("tool", "<name>")` reads a `pyproject.toml` table, and keys at its root fill the default command
 - Unknown keys in file and dict sources raise `UnknownOptionError` unless `allow_unknown=True`, unknown variables pass unread
-- Source values pass the coercion and validators tokens pass, and errors name their source (`TOOL_WRITE_COUNT provided by env`)
+- Source values pass the coercion and validators tokens pass, and errors name their source (`TOOL_WRITE_COUNT from env`)
 - Variables for a multi-token hint split on whitespace, a `Path` collection on `os.pathsep`, and `Parameter(env_var_split=...)` replaces the split
 
 ## [07]-[COMPLETION]
@@ -251,8 +249,8 @@ Entry-point modules hold one `App`, one registration by import path per command 
 ```python
 """Run host executables in prepared folders."""
 
-from pathlib import Path
 import sys
+from typing import Final
 
 from cyclopts import App, Parameter, config
 lazy from expression import Error, Ok
@@ -275,11 +273,11 @@ def exited(result: Outcome[object] | None, /) -> int:
             return EXITS[faults[0].reason]
 
 
-package: str = __name__.partition(".")[0]
-app = App(help=__doc__, result_action=(exited, "sys_exit"), config=config.Env(f"{package.upper()}_", command=False), default_parameter=Parameter(negative=()))
-app.command(f"{package}._runs:launch", help="Run the host executable inside a folder.")
-app.command(f"{package}._remote:locate", help="Print the address of a server path.")
-app.command(f"{package}._entries:remove", help="Remove one file under a folder.")
+_PACKAGE: Final = __name__.partition(".")[0]
+app = App(help=__doc__, result_action=(exited, "sys_exit"), config=config.Env(f"{_PACKAGE.upper()}_", command=False), default_parameter=Parameter(negative=()))
+app.command(f"{_PACKAGE}._runs:launch", help="Run the host executable inside a folder.")
+app.command(f"{_PACKAGE}._remote:locate", help="Print the address of a server path.")
+app.command(f"{_PACKAGE}._entries:remove", help="Remove one file under a folder.")
 app.register_install_completion_command()
 ```
 

@@ -33,13 +33,13 @@ Bracketed residuals are continuous and change sign across endpoints, fitting int
 type Samples = npt.NDArray[np.float64]
 
 
-def roots[*Ts](curve: Callable[[Samples, *Ts], Samples], guess: Samples, /, *args: *Ts) -> Outcome[Samples]:
-    found = elementwise.find_root(curve, elementwise.bracket_root(curve, guess, args=args).bracket, args=args)
+def roots[**P](curve: Callable[Concatenate[Samples, P], Samples], guess: Samples, /, *args: P.args, **kwargs: P.kwargs) -> Outcome[Samples]:
+    found = elementwise.find_root(curve, elementwise.bracket_root(curve, guess, args=args, kwargs=kwargs).bracket, args=args, kwargs=kwargs)
     return Ok(found).filter_with(lambda result: bool(result.success.all()), partial(Fault.of, Reason.ABSENT, "curve", member="root")).map(lambda result: np.asarray(result.x))
 ```
 
 `roots(lambda x, level: x - level, np.zeros(3), levels)` solves each broadcast residual through a monotonic elementwise function:
-- Per-element parameters enter through `args`, broadcast against the guesses
+- Per-element parameters enter through `args` and `kwargs`, broadcast against the guesses
 - Results hold per-element `success` and `status`, a failed element can retain a finite root estimate
 - Refused results stay the fault's cause
 - `elementwise` imports as `from scipy.optimize import elementwise`, every other member reads through `import scipy as sp`

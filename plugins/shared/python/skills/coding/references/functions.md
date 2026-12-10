@@ -24,7 +24,7 @@ class Term(msgspec.Struct, frozen=True):
 
 ## [02]-[DISPATCH]
 
-Decisions over values read a member that states the decision or a table built once. `graded` maps each error to a grade through sorted breaks, and `max` reads the worst grade from the `IntEnum` order:
+Decisions over values read a member that states the decision or a table built once. `graded` grades the worst error through sorted breaks:
 
 ```python
 class Grade(IntEnum):
@@ -34,22 +34,24 @@ class Grade(IntEnum):
 
 
 def graded(errors: Iterable[float], /, *, breaks: tuple[float, float]) -> Grade:
-    return max((Grade(bisect(breaks, error)) for error in errors), default=Grade.PASS)
+    return Grade(bisect(breaks, max(errors, default=-math.inf)))
 ```
 
-`Grade` values count the breaks below each grade, `breaks` types one caller break per member past the first (a stated tolerance, a quantile of a measured baseline), and empty input grades `PASS` through `default`. Tables keyed by a tuple of members hold every combination, `TABLE[kind, tier]` reads one, and a missing pair raises `KeyError` as a defect.
+`Grade` values count the breaks below each grade, `breaks` types one caller break per member past the first (a stated tolerance, a quantile of a measured baseline), and empty input grades `PASS`. Tables keyed by a tuple of members hold every combination, `TABLE[kind, tier]` reads one, and a missing pair raises `KeyError` as a defect.
 
 ## [03]-[ITERATION]
 
 Select the member by the operation:
 
-| [INDEX] | [OPERATION]              | [MEMBER]                                       |
-| :-----: | :----------------------- | :--------------------------------------------- |
-|  [01]   | Parallel apply           | `map(f, a, b)`                                 |
-|  [02]   | Neighbor pairs with ends | `pairwise((None, *items, None))`               |
-|  [03]   | Bounded batches          | `batched(items, size)`                         |
-|  [04]   | Sorted merge             | `heapq.merge(*runs, key=f)` over sorted inputs |
-|  [05]   | Chunked reads            | `iter(partial(stream.read, size), b"")`        |
+| [INDEX] | [OPERATION]               | [MEMBER]                                                           |
+| :-----: | :------------------------ | :----------------------------------------------------------------- |
+|  [01]   | Neighbor pairs with ends  | `pairwise((None, *items, None))`                                   |
+|  [02]   | Groups in one pass        | `more_itertools.map_reduce(items, key, value, reduce)`             |
+|  [03]   | Failing and passing items | `more_itertools.partition(predicate, items)`                       |
+|  [04]   | Sorted merge              | `heapq.merge(*runs, key=f)` over sorted inputs                     |
+|  [05]   | Chunked reads             | `iter(partial(stream.read, size), b"")`                            |
+|  [06]   | Fixed point               | `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`      |
+|  [07]   | Growth from a seed        | `Block.unfold(step, seed)` over an `S -> Option[tuple[T, S]]` step |
 
 `filled` repeats each reading across the ticks before the next one, each adjacent pair bounding one `range`:
 
@@ -62,14 +64,13 @@ def filled[V](readings: Sequence[tuple[int, V]], /, *, step: int) -> tuple[tuple
 
 ## [04]-[TOPOLOGICAL_ORDER]
 
-Walks over an acyclic graph with shared successors run through `graphlib.TopologicalSorter`, with no recursion depth and no node visited twice. `generations` yields each batch of nodes with every predecessor done, one batch per longest-path layer, from a sorter it owns:
+Walks over an acyclic graph with shared successors run through `graphlib.TopologicalSorter`, with no recursion depth and no node visited twice. `generations` yields each batch of nodes with every predecessor done, one batch per longest-path layer, from a sorter it owns, and `iter` calls `get_ready` until the empty tuple it returns once every node is done:
 
 ```python
 def generations[K: Hashable](graph: Mapping[K, Iterable[K]], /) -> Iterator[tuple[K, ...]]:
     sorter = TopologicalSorter(graph)
     sorter.prepare()
-    while sorter.is_active():
-        ready = sorter.get_ready()
+    for ready in iter(sorter.get_ready, ()):
         yield ready
         sorter.done(*ready)
 ```
@@ -85,7 +86,7 @@ slug: Callable[[str], str] = compose(str.strip, str.casefold, partial(re.compile
 
 
 def tide(text: str, /) -> Outcome[Tide]:
-    return catch(Tide, exception=ValueError)(slug(text)).map_error(partial(Fault.of, Reason.INVALID, repr(text)))
+    return catch(Tide, exception=ValueError)(slug(text)).map_error(partial(Fault.of, Reason.INVALID, text))
 ```
 
 `Tide` is a `StrEnum` with an `auto()` member `HIGH_WATER`, and `tide(" High-Water ")` returns it:

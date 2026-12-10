@@ -13,7 +13,7 @@ Engine classes subclass `bpy.types.RenderEngine`, and code selects one through `
 
 Final renders construct the class twice per frame and keep one instance across that frame's view layers, `render.use_persistent_data` or `bl_use_gpu_context` keeping it across frames. `__init__(self, *args, **kwargs)` calls `super().__init__(*args, **kwargs)` and acquires nothing, and `update` acquires render state and holds it on `self`.
 
-Built-in property panels poll `context.engine in cls.COMPAT_ENGINES`. `COMPAT_ENGINES` is optional class metadata; missing attributes raise `AttributeError`. Engines join built-in panels by adding their `bl_idname` to each `COMPAT_ENGINES` set holding a reference engine, and unregistration discards the names they added.
+Built-in property panels poll `context.engine in cls.COMPAT_ENGINES`. Engines join them by adding their `bl_idname` to each `COMPAT_ENGINES` set holding a reference engine, panel classes without one aside, and unregistration discards the names they added.
 
 `bpy.types.HydraRenderEngine` syncs, renders, and draws the viewport itself, and engines over a USD Hydra render delegate subclass it:
 - `bl_delegate_id` names an `HdRendererPlugin` type, Blender holding `HdStormRendererPlugin` alone
@@ -66,31 +66,34 @@ class Engine(bpy.types.RenderEngine):
     bl_idname = "ITEM_ENGINE"
     bl_label = "Item"
 
-    passes: ClassVar[Mapping[str, tuple[str, Fill]]] = MappingProxyType({
-        "Combined": ("RGBA", lambda uv: np.concatenate((uv, np.zeros_like(uv[..., :1]), np.ones_like(uv[..., :1])), axis=-1)),
-        "Coverage": ("X", lambda uv: uv[..., :1]),
+    passes: ClassVar[Mapping[str, tuple[str, Literal["COLOR", "VECTOR", "VALUE"], Fill]]] = MappingProxyType({
+        "Combined": ("RGBA", "COLOR", lambda uv: np.concatenate((uv, np.zeros_like(uv[..., :1]), np.ones_like(uv[..., :1])), axis=-1)),
+        "Coverage": ("X", "VALUE", lambda uv: uv[..., :1]),
     })
+
+    def filled(self, target: bpy.types.RenderPass, uv: NDArray[np.float32], /) -> None:
+        *_, fill = self.passes[target.name]
+        target.rect.foreach_set(np.ascontiguousarray(fill(uv), np.float32).ravel())
 
     @override
     def update_render_passes(self, scene: bpy.types.Scene | None = None, renderlayer: bpy.types.ViewLayer | None = None) -> None:
-        for name, (chanid, _) in self.passes.items():
-            self.register_pass(scene, renderlayer, name, len(chanid), chanid, "COLOR" if chanid.startswith("RGB") else "VALUE" if len(chanid) == 1 else "VECTOR")
+        for name, (chanid, kind, _) in self.passes.items():
+            self.register_pass(scene, renderlayer, name, len(chanid), chanid, kind)
 
     @override
     def render(self, depsgraph: bpy.types.Depsgraph | None) -> None:
         match depsgraph:
-            case bpy.types.Depsgraph(scene=bpy.types.Scene() as scene, view_layer=bpy.types.ViewLayer() as layer):
+            case bpy.types.Depsgraph(scene=bpy.types.Scene(render=settings), view_layer=bpy.types.ViewLayer(name=name)) if (
+                result := self.begin_result(0, 0, self.resolution_x, self.resolution_y, layer=name)
+            ):
                 frame = np.array((self.resolution_x, self.resolution_y), np.float32)
+                origin = np.floor(np.array((settings.border_min_x, settings.border_min_y), np.float32) * frame) * settings.use_border
+                uv = np.moveaxis(np.indices((result.resolution_y, result.resolution_x), np.float32)[::-1] + (origin + 0.5)[:, None, None], 0, -1) / frame
+                for target in result.layers[0].passes:
+                    self.filled(target, uv)
+                self.end_result(result, cancel=self.test_break())
             case _:
-                return self.report({"ERROR"}, f"{self.bl_label} received no depsgraph")
-        origin = np.floor(np.array((scene.render.border_min_x, scene.render.border_min_y), np.float32) * frame) * scene.render.use_border
-        if (result := self.begin_result(0, 0, self.resolution_x, self.resolution_y, layer=layer.name)) is None:
-            return self.report({"ERROR"}, f"{layer.name} allocated no render result")
-        uv = np.moveaxis(np.indices((result.resolution_y, result.resolution_x), np.float32)[::-1] + (origin + 0.5)[:, None, None], 0, -1) / frame
-        for rendered in result.layers[0].passes:
-            _, fill = self.passes[rendered.name]
-            rendered.rect.foreach_set(np.ascontiguousarray(fill(uv), np.float32).ravel())
-        self.end_result(result, cancel=self.test_break())
+                self.report({"ERROR"}, f"{self.bl_label} allocated no render result")
 
     @override
     def bake(
@@ -103,27 +106,24 @@ class Engine(bpy.types.RenderEngine):
         height: int | None,
     ) -> None:
         match depsgraph, width, height:
-            case bpy.types.Depsgraph(view_layer=bpy.types.ViewLayer() as layer), int(), int():
-                primitive = np.empty((width * height, 3), np.float32)
+            case bpy.types.Depsgraph(view_layer=bpy.types.ViewLayer(name=name)), int(), int() if result := self.begin_result(0, 0, width, height, layer=name):
+                held = result.layers[0].passes
+                held["BakePrimitive"].rect.foreach_get(primitive := np.empty(width * height * 3, np.float32))
+                self.filled(held["Combined"], primitive.reshape(-1, 3)[:, :2])
+                self.end_result(result)
             case _:
-                return self.report({"ERROR"}, f"{self.bl_label} received no depsgraph or size")
-        if (result := self.begin_result(0, 0, width, height, layer=layer.name)) is None:
-            return self.report({"ERROR"}, f"{layer.name} allocated no render result")
-        result.layers[0].passes["BakePrimitive"].rect.foreach_get(primitive.ravel())
-        _, fill = self.passes["Combined"]
-        result.layers[0].passes["Combined"].rect.foreach_set(np.ascontiguousarray(fill(primitive[:, :2]), np.float32).ravel())
-        self.end_result(result)
+                self.report({"ERROR"}, f"{self.bl_label} allocated no bake result")
 ```
 
-Stereo border renders write both eyes of each layer inside the border, `Coverage` reading each pixel center's horizontal frame position, and bakes write each texel's surface UV. Fills receive `(height, width, 2)` arrays in renders and `(texels, 2)` arrays in bakes, each indexing its last axis. Signatures take the optional parameters the `bpy` stubs declare, and one class pattern narrows them.
+Stereo border renders write both eyes of each layer inside the border, `Coverage` reading each pixel center's horizontal frame position, and bakes write each texel's surface UV. Fills receive `(height, width, 2)` arrays in renders and `(texels, 2)` arrays in bakes, each indexing its last axis. Signatures take the optional parameters the `bpy` stubs declare, one class pattern narrows them, and its guard binds the allocated result.
 
 ## [04]-[VIEWPORT]
 
 `view_update(context, depsgraph)` and `view_draw(context, depsgraph)` run on the main thread for a 3D viewport in Rendered shading, one instance per viewport:
 - `view_update` runs before `view_draw` on each depsgraph change, its first call holding empty `depsgraph.updates`
 - Engines holding no scene state sync every object before applying `updates`
-- `view_draw` supplies scene-linear pixels; viewport applies display/view/look and full scene settings with scene lights or world enabled
-- `bind_display_space_shader(scene)` binds the built-in image shader; its scene argument applies no color transform
+- `view_draw` supplies scene-linear pixels, and the viewport applies display, view, and look, scene lights or world enabling every scene setting
+- `bind_display_space_shader(scene)` binds the built-in image shader, its scene argument applying no color transform
 - Region-filling draws upload `gpu.types.GPUTexture((width, height), format="RGBA16F", data=gpu.types.Buffer("FLOAT", width * height * 4, pixels))`
 - `gpu_extras.presets.draw_texture_2d(texture, (0, 0), width, height)` draws the texture at `context.region` size
 - `tag_redraw()` requests the next `view_draw` and `tag_update()` the next `view_update`, a timer refining an image progressively calling them

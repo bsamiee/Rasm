@@ -25,7 +25,7 @@ Holders decide how code reaches a tree:
 |  [06]   | Node editor                              | `space.node_tree` root, `space.edit_tree` entered group                                       |
 
 Tree kinds decide node classes and socket types:
-- Built-in tree, node, and socket classes name their idname in `__name__` and hold no `bl_idname`, Python classes state it in `bl_idname` apart from `__name__`
+- Built-in tree, node, and socket classes hold their idname in `__name__` alone, Python classes in `bl_idname`
 - `nodes.new(bl_idname)` raises `RuntimeError` for a class the tree refuses or the build lacks
 - `interface.new_socket` raises `TypeError` listing socket types the tree kind takes
 - Geometry, shader, and compositor trees take Bundles, Menu Switch, and Index Switch, geometry trees all zones, shader trees Repeat and Closure zones
@@ -98,23 +98,25 @@ Multi-input sockets order their links by `multi_input_sort_id`, each new link ad
 `NodeSocket.links` scans `tree.links` on each read and lists muted links. Graph walks index one `tree.links` pass by target node:
 
 ```python
+def ordered[T: Hashable](roots: Iterable[T], feeding: Callable[[T], Iterable[T]], /) -> tuple[T, ...]:
+    graph: dict[T, tuple[T, ...]] = {}
+    for node in (pending := list(roots)):
+        if node not in graph:
+            graph[node] = tuple(feeding(node))
+            pending.extend(graph[node])
+    return tuple(TopologicalSorter(graph).static_order())
+
+
 def upstream(tree: bpy.types.NodeTree, root: bpy.types.Node, /, *, kept: Callable[[bpy.types.NodeLink], bool] = lambda link: link.is_valid and not link.is_muted) -> tuple[bpy.types.Node, ...]:
-    feeding: defaultdict[bpy.types.Node, dict[bpy.types.Node, None]] = defaultdict(dict)
-    for link in filter(kept, tree.links):
-        feeding[link.to_node][link.from_node] = None
-    reached: dict[bpy.types.Node, dict[bpy.types.Node, None]] = {}
-    pending = [root]
-    while pending:
-        node = pending.pop()
-        if node not in reached:
-            reached[node] = feeding[node]
-            pending.extend(reversed(feeding[node]))
-    return tuple(TopologicalSorter(reached).static_order())
+    feeding: defaultdict[bpy.types.Node, list[bpy.types.Node]] = defaultdict(list)
+    for target, source in ((target, source) for link in tree.links if kept(link) and (target := link.to_node) and (source := link.from_node)):
+        feeding[target].append(source)
+    return ordered((root,), feeding.__getitem__)
 ```
 
 `upstream` returns sources first and `root` last over links `kept` passes:
 - `kept=lambda link: link.is_valid` follows muted links
-- Iteration reaches the root's dependencies once before sorting them, leaving disconnected components outside the operation
+- `ordered` visits each node the roots reach once and sorts those alone, so cycles in disconnected nodes raise nothing
 
 Geometry and compositor trees convert link values by type pair:
 - Floats, integers, and booleans convert among each other and into vectors and colors, a scalar filling every channel and color alpha reading 1
@@ -190,7 +192,7 @@ Item collections (`capture_items`, `bake_items`, `bundle_items`, `index_switch_i
 ## [06]-[INTERFACES]
 
 `NodeTree.interface` declares a group's parameters as sockets and panels:
-- `new_socket(name, description=, in_out=, socket_type=, parent=)` takes a base socket idname (`NodeSocketFloat`)
+- `new_socket(name, description=, in_out=, socket_type=, parent=)` takes a base socket idname, `NodeSocketFloat` without one
 - `subtype` and vector `dimensions` follow as separate writes refining the item class `items_tree` returns (`NodeTreeInterfaceSocketFloatDistance`)
 - Refined items keep the base idname in `socket_type`
 - `subtype` `enum_items` read `DEFAULT` alone on every item class, and an unknown value's `TypeError` lists subtypes the socket type takes
@@ -202,7 +204,6 @@ Item collections (`capture_items`, `bake_items`, `bundle_items`, `index_switch_i
 - Each parent orders outputs, then inputs, then panels, and `move` and `move_to_parent` clamp a request to the nearest legal slot with no error
 - Top-level items name `interface.root_panel` as `parent`, a nameless panel outside `items_tree`
 - `remove(panel)` moves panel contents up one level, and `move_content_to_parent=False` deletes contents with the panel
-- `new_socket` with no `socket_type` creates a `NodeSocketFloat` item
 - `socket_type` writes reset `default_value`, `min_value`, `max_value`, and `subtype`, an equal value included
 - `socket_type` writes reset `default_input` to `VALUE` where the new type lacks it, and `structure_type` to `AUTO` on types without fields or grids
 - Float socket and interface `default_value` writes clamp to `float32` limits, and `min_value` and `max_value` writes past them store infinity
@@ -257,29 +258,37 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     max_value: float | None = None
 
 
+def agreed(held: object, value: object, /) -> bool:
+    match value:
+        case float() | tuple():
+            return np.array_equal(np.asarray(held, np.float32), np.asarray(value, np.float32))
+        case _:
+            return held == value
+
+
 def interfaced(tree: bpy.types.NodeTree, sockets: Iterable[Socket], /) -> None:
     match tree.interface:
         case bpy.types.NodeTreeInterface() as interface:
             live = tuple(item for item in interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket))
         case _:
             raise TypeError(tree)
-    held = dict(reversed([((item.name, item.in_out), item.identifier) for item in live]))
+    held = {(item.name, item.in_out): item.identifier for item in reversed(live)}
     wanted = {(socket.name, socket.in_out): socket for socket in sockets}
+    kept = {held[key] for key in held.keys() & wanted.keys()}
     for item in live:
-        if (key := (item.name, item.in_out)) not in wanted or held[key] != item.identifier:
+        if item.identifier not in kept:
             interface.remove(item)
     for key, socket in wanted.items():
         identifier = held.get(key) or interface.new_socket(socket.name, in_out=socket.in_out).identifier
         for member, value in msgspec.to_builtins(socket, enc_hook=lambda kind: kind.__name__).items():
-            if msgspec.to_builtins(getattr(current := interface.items_tree[identifier], member), enc_hook=list) != (np.asarray(value, np.float32).tolist() if isinstance(value, float | tuple) else value):
+            if not agreed(getattr(current := interface.items_tree[identifier], member), value):
                 setattr(current, member, value)
 ```
 
 Repeat `interfaced` calls with the same sockets write and tag nothing:
 - Field order writes `socket_type` before the defaults it resets, retyping a fresh item under its identifier
 - `None` fields leave a member at the value the socket type gives it, `omit_defaults` keeping them out of the write
-- Float members read back at `float32` precision, and compares round the record's floats through `np.float32`
-- `bpy_prop_array` values equal other `bpy_prop_array` values alone, and compares convert them through `enc_hook=list`
+- `agreed` compares at the `float32` precision members read back, and `bpy_prop_array` values equal other `bpy_prop_array` values alone
 - When live order per side differs from records, `move(item, len(items_tree))` per socket in record order moves each last on its side
 - Refused socket types and values raise `TypeError` uncaught, a defect in the record
 
@@ -320,7 +329,7 @@ def pasted(context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.ty
         case bpy.types.NodeTree() as source:
             before = frozenset(target.nodes)
         case _:
-            return Error(Fault.of(Reason.ABSENT, repr(nodes[0]), member=bpy.types.NodeTree.__name__))
+            return Error(Fault.of(Reason.ABSENT, repr(nodes[0]), member=bpy.types.NodeTree))
     with ExitStack() as scope:
         scope.callback(setattr, area, "ui_type", area.ui_type)
         area.ui_type = source.bl_idname
@@ -328,7 +337,7 @@ def pasted(context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.ty
             case bpy.types.SpaceNodeEditor() as space:
                 space.node_tree = source
             case held:
-                return Error(Fault.of(Reason.OUTSIDE, f"{area!r}.spaces.active", type(held).__name__, member=bpy.types.SpaceNodeEditor.__name__))
+                return Error(Fault.of(Reason.OUTSIDE, repr(area), held, member=bpy.types.SpaceNodeEditor))
         for node in source.nodes:
             node.select = node in nodes
         with context.temp_override(area=area):

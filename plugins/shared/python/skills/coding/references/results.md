@@ -8,8 +8,8 @@
 def accumulated[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     held = tuple(results)
     match tuple(*result.swap().default_value(()) for result in held):
-        case (head, *rest):
-            return Error((head, *rest))
+        case (first, *rest):
+            return Error((first, *rest))
         case _:
             return Ok(tuple(*result.to_option().to_list() for result in held))
 
@@ -22,7 +22,7 @@ def paired(*results: Outcome[object]) -> Outcome[tuple[object, ...]]:
     return accumulated(results)
 ```
 
-`accumulated` builds the non-empty tuple `Faults` requires in its `(head, *rest)` arm, and an empty batch returns `Ok(())`.
+`accumulated` builds the non-empty tuple `Faults` requires in its `(first, *rest)` arm, and an empty batch returns `Ok(())`.
 
 `priced` reads each line against a catalog and reports every unknown SKU at once. `Line` is a decoded record of `sku` and a `Meta`-bounded `count`:
 
@@ -51,20 +51,19 @@ def recovered[T](kind: type[Exception], fallback: T, faults: Faults, /) -> Outco
 
 
 def ended[T](work: Outcome[T], mark: Callable[[], Outcome[None]], /) -> Outcome[T]:
-    return work.or_else_with(lambda faults: Error(mark().map_error(lambda marked: (*faults, *marked)).swap().default_value(faults)))
+    return work.map_error(lambda faults: (faults[0], *faults[1:], *mark().swap().default_value(())))
 ```
 
 `content(path).or_else_with(partial(recovered, FileNotFoundError, b""))` reads a missing file as empty. A directory, a denied read, or a missing file beside a second fault keeps its faults. `ended` skips the marking step on success and returns the work faults followed by the marking fault.
 
 ## [03]-[OPTIONS]
 
-Options combine where every part must be present. `collected` reads each part's value through `to_list` in one linear pass, and one absent part leaves fewer values than parts:
+Options combine where every part must be present, and `collected` returns every part's value or `NOTHING` where one is absent:
 
 ```python
 def collected[T](options: Iterable[Option[T]], /) -> Option[tuple[T, ...]]:
     held = tuple(options)
-    values = tuple(*part.to_list() for part in held)
-    return Some(values) if len(values) == len(held) else NOTHING
+    return NOTHING if NOTHING in held else Some(tuple(*part.to_list() for part in held))
 ```
 
 `collected` returns `Some(())` for no parts, and `found.map(Ok).default_with(partial(fetched, key))` runs a costly fallible load only on a miss.
@@ -74,7 +73,7 @@ def collected[T](options: Iterable[Option[T]], /) -> Option[tuple[T, ...]]:
 `STATUS` maps each reason a client causes to its HTTP status, and `responded` answers an outcome with a status and a JSON body:
 
 ```python
-STATUS: frozendict[StrEnum, HTTPStatus] = frozendict({Reason.ABSENT: HTTPStatus.NOT_FOUND, Reason.INVALID: HTTPStatus.BAD_REQUEST, Reason.OUTSIDE: HTTPStatus.BAD_REQUEST})
+STATUS = frozendict[StrEnum, HTTPStatus]({Reason.ABSENT: HTTPStatus.NOT_FOUND, Reason.INVALID: HTTPStatus.BAD_REQUEST, Reason.OUTSIDE: HTTPStatus.BAD_REQUEST})
 
 
 def responded(outcome: Outcome[object], /) -> tuple[HTTPStatus, bytes]:
@@ -85,4 +84,4 @@ def responded(outcome: Outcome[object], /) -> tuple[HTTPStatus, bytes]:
             return max(STATUS.get(fault.reason, HTTPStatus.INTERNAL_SERVER_ERROR) for fault in faults), msgspec.json.encode([fault.message for fault in faults])
 ```
 
-Keys take members of any package's reason enum, and a reason with no row answers `500`. `responded` returns the highest fault status, absent and unreadable faults together answer `500`. `max` reads the faults with no default, `Faults` holds at least one.
+Reasons with no row answer `500`, and the highest status answers for every fault, `500` for an absent and an unreadable one together. `max` takes no default, as `Faults` holds at least one.

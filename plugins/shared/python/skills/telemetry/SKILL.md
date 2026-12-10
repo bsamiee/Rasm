@@ -10,20 +10,15 @@ description: "Use when writing or reviewing Python that logs, traces, or measure
 Applications install SDK providers, instrumentors, and structlog in one scope that releases each on exit. Libraries depend on `opentelemetry-api` and structlog alone. Roots pass only what no `OTEL_*` variable sets:
 
 ```python
-class Instrumentor(Protocol):
-    def instrument(self, *, raise_exception_on_conflict: bool) -> object: ...
-
-    def uninstrument(self) -> object: ...
-
-
 def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
     span = trace.get_current_span().get_span_context()
     return {**event_dict, "trace_id": trace.format_trace_id(span.trace_id), "span_id": trace.format_span_id(span.span_id)} if span.is_valid else event_dict
 
 
 @contextmanager
-def observed(distribution: str, /, *, level: int = logging.INFO, views: Sequence[View] = (), instrumentors: Iterable[Instrumentor] = ()) -> Generator[None]:
-    resource, encoder = Resource.create({SERVICE_NAME: distribution, SERVICE_VERSION: version(distribution)}), msgspec.json.Encoder(enc_hook=repr)
+def observed(distribution: str, /, *, level: int = logging.INFO, views: Sequence[View] = (), instrumentors: Iterable[BaseInstrumentor] = ()) -> Generator[None]:
+    encoder = msgspec.json.Encoder(enc_hook=repr)
+    resource = Resource.create({SERVICE_NAME: distribution, SERVICE_VERSION: version(distribution)})
     tracing = TracerProvider(resource=resource, shutdown_on_exit=False)
     tracing.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     metering = MeterProvider(metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())], resource=resource, views=views, shutdown_on_exit=False)
@@ -60,12 +55,12 @@ Roots run every handler inside `with observed(<distribution>):` with the level, 
 - Tracers and instruments obtained before `observed` record once `observed` sets providers, and earlier measurements drop
 - `shutdown_on_exit=False` leaves release to `observed`, and a default provider registers a second release through `atexit`
 - Exporter `timeout=` bounds each export and `shutdown`, and `BatchSpanProcessor` ignores `export_timeout_millis` and a `force_flush` timeout
-- `BatchSpanProcessor` queues 2048 spans and exports every 5 s, and a full queue drops its oldest span with a warning per drop
+- Full `BatchSpanProcessor` queues drop their oldest span and log one warning for a run of drops, and `OTEL_BSP_*` variables size them
 - `OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED=true` meters queue size, spans by `error.type` (`queue_full`, `already_shutdown`) in `opentelemetry-sdk`
 - Instrumentors hold one instance per class and patch a library for every caller through global providers, and `uninstrument` restores the library
 - `instrument()` over a patched library warns and changes nothing
 - `raise_exception_on_conflict=True` turns the error log and skipped patch for an unsupported library release into `DependencyConflictError`
-- `Instrumentor` types members a root calls, and mypy reads every instrumentor as `Any` under a file-level `# type: ignore` in their base module
+- `no-untyped-call` fires on instrumentor constructors, and `untyped_calls_exclude = ["opentelemetry.instrumentation"]` accepts them
 - `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names detector entry points to run, `*` every installed one
 - Forked children draw a new `service.instance.id` over any value a root set
 - Last processor encodes through one held `Encoder` to bytes `BytesLogger` writes, `enc_hook=repr` reprs types msgspec rejects (`Path`, exceptions)
@@ -92,9 +87,9 @@ def traced[**P, T](step: Callable[P, Outcome[T]], /) -> Callable[P, Outcome[T]]:
             outcome = step(*args, **kwargs)
             elapsed = perf_counter() - started
             match outcome:
-                case Error((head, *_) as faults):
+                case Error(faults):
                     span.set_status(Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults)))
-                    span.set_attributes(attributes := {ERROR_TYPE: head.reason.name})
+                    span.set_attributes(attributes := {ERROR_TYPE: faults[0].reason.name})
                 case _:
                     attributes = {}
             durations.record(elapsed, {CODE_FUNCTION_NAME: f"{run.__module__}.{run.__qualname__}"} | attributes)
@@ -105,8 +100,8 @@ def traced[**P, T](step: Callable[P, Outcome[T]], /) -> Callable[P, Outcome[T]]:
 ```
 
 Histogram series count calls per function, one per `error.type` and one for successes, and no counter restates them. Spans record what their block returns, raises, or sets:
-- Raises inside `start_as_current_span` set `ERROR` as `<Type>: <message>` with an `exception` event and replace a status set before them
-- Successes stay `UNSET`, `OK` set before a raise stays final, and cancellation under anyio ends a span `UNSET` with no event
+- Raises inside `start_as_current_span` set `ERROR` as `<Type>: <message>` with an `exception` event, and a status set before them stays
+- Successes stay `UNSET`, and cancellation under anyio ends a span `UNSET` with no event
 - Samplers read attributes passed at start through `attributes=`, and `span.is_recording()` gates a later attribute that costs work
 - `@tracer.start_as_current_span(...)` opens one span per call and holds it across an `async def`'s whole await
 - Decorated generators parent every span their caller opens between `next` calls, and consumers open a span around their loop
@@ -120,13 +115,13 @@ Observable instruments read library statistics (limiter tokens, stream buffers, 
 ```python
 def limited(resource: str, limit: int, /) -> anyio.CapacityLimiter:
     limiter = anyio.CapacityLimiter(limit)
-    metrics.get_meter(__name__).create_observable_up_down_counter(
-        f"{resource}.limiter",
-        callbacks=[
-            lambda _options: (Observation((statistics := limiter.statistics()).borrowed_tokens, {"limiter.state": "borrowed"}), Observation(statistics.tasks_waiting, {"limiter.state": "waiting"}))
-        ],
-        unit="{task}",
-    )
+
+    def read(_options: CallbackOptions, /) -> Iterator[Observation]:
+        statistics = limiter.statistics()
+        yield Observation(statistics.borrowed_tokens, {"limiter.state": "borrowed"})
+        yield Observation(statistics.tasks_waiting, {"limiter.state": "waiting"})
+
+    metrics.get_meter(__name__).create_observable_up_down_counter(f"{resource}.limiter", callbacks=[read], unit="{task}")
     return limiter
 ```
 
@@ -134,8 +129,8 @@ Roots call `limited` once per resource, and each collection reads borrowed token
 - Callbacks run on the collecting thread (a periodic reader's worker), read state safe across threads, and await nothing
 - Repeated `create_*` calls of one name on one meter return the first instrument, and every `@traced` step in a module feeds one `step.duration`
 - Repeated `create_observable_*` calls of one name drop their callbacks unreported
-- Default histogram boundaries run from 0 to 10000 for milliseconds, and a view aggregation overrides them and `explicit_bucket_boundaries_advisory`
-- `View(instrument_type=Histogram, aggregation=ExponentialBucketHistogramAggregation())` fits buckets to each stream's measured scale
+- `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` fits buckets to each stream's measured scale
+- Default boundaries fit milliseconds, and a view aggregation overrides that variable and `explicit_bucket_boundaries_advisory`
 - SDK metric streams aggregate at most 2000 attribute sets per collection and fold further sets into one `otel.metric.overflow=true` point
 - Metric attributes hold low-cardinality values (an `error.type`, a state), and ids go on spans and log fields
 - Views with `attribute_keys` merge series over the keys they keep, and each view matching an instrument adds its own stream

@@ -2,17 +2,15 @@
 
 ## [01]-[FALLIBLE_TRANSITIONS]
 
-Fallible transitions reach `__post_init__` through `replaced`, and its `ValueError` returns as an `INVALID` fault:
+Fallible transitions are methods under `caught` from the decorators reference, and the `ValueError` `__post_init__` raises returns as an `INVALID` fault:
 
 ```python
-def replaced[R: msgspec.Struct](record: R, /, **changes: object) -> Outcome[R]:
-    try:
-        return Ok(msgspec.structs.replace(record, **changes))
-    except ValueError as error:
-        return Error(Fault.of(Reason.INVALID, type(record), error))
+@caught(ValueError, reason=Reason.INVALID)
+def reflected(self) -> Ramp:
+    return copy.replace(self, stops=tuple((1.0 - at, value) for at, value in reversed(self.stops)))
 ```
 
-`replaced(ramp, stops=tuple((1.0 - at, value) for at, value in reversed(ramp.stops)))` returns a reflected ramp or an `INVALID` fault when rounding merges distinct stop positions.
+`ramp.reflected()` returns `Outcome[Ramp]`, an `INVALID` fault where rounding merges distinct stop positions.
 
 ## [02]-[KEYED_DIFFS]
 
@@ -20,9 +18,8 @@ Keyed diffs retain presence separately from each stored value:
 
 ```python
 def edits[K, V](before: Mapping[K, V], after: Mapping[K, V], /) -> frozendict[K, tuple[Option[V], Option[V]]]:
-    return frozendict({
-        key: (old, new) for key in dict.fromkeys((*before, *after)) if (old := Some(before[key]) if key in before else NOTHING) != (new := Some(after[key]) if key in after else NOTHING)
-    })
+    old, new = ({key: Some(value) for key, value in side.items()} for side in (before, after))
+    return frozendict({key: (old.get(key, NOTHING), new.get(key, NOTHING)) for key in old | new if old.get(key) != new.get(key)})
 ```
 
 `Some(None)` retains a present null value, `NOTHING` marks absence, and equal present values produce no edit. Keys retain first-seen order across both mappings.
@@ -32,7 +29,7 @@ def edits[K, V](before: Mapping[K, V], after: Mapping[K, V], /) -> frozendict[K,
 `Plan` refuses an unknown dependency or a cycle at decode, `TopologicalSorter.prepare` raises the `CycleError` msgspec reports as `ValidationError`:
 
 ```python
-class Plan(msgspec.Struct, frozen=True, kw_only=True):
+class Plan(msgspec.Struct, frozen=True):
     needs: frozendict[str, frozenset[str]]
 
     def __post_init__(self) -> None:
@@ -53,18 +50,24 @@ Recursive unions take a package type per leaf and one record per node, and each 
 type Condition = str | Group
 
 
-class Group(msgspec.Struct, frozen=True, kw_only=True):
-    mode: Literal["all", "any", "none"]
+class Mode(StrEnum):
+    ALL = auto()
+    ANY = auto()
+    NONE = auto()
+
+
+class Group(msgspec.Struct, frozen=True):
+    mode: Mode
     members: tuple[Condition, ...]
 
 
 def unmet(condition: Condition, facts: frozenset[str], /) -> tuple[Condition, ...]:
     match condition:
-        case Group(mode="all", members=members):
+        case Group(Mode.ALL, members):
             return tuple(*unmet(member, facts) for member in members)
-        case Group(mode="any", members=members) if any(not unmet(member, facts) for member in members):
+        case Group(Mode.ANY, members) if any(not unmet(member, facts) for member in members):
             return ()
-        case Group(mode="none", members=members) if all(unmet(member, facts) for member in members):
+        case Group(Mode.NONE, members) if all(unmet(member, facts) for member in members):
             return ()
         case str() if condition in facts:
             return ()
@@ -83,15 +86,11 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
     interval: timedelta
     past: tuple[tuple[datetime, T], ...] = ()
 
-    def added(self, entry: tuple[datetime, T], /) -> Self:
-        match self.past:
-            case ((moment, _), *rest) if timedelta() <= entry[0] - moment < self.interval:
-                return msgspec.structs.replace(self, past=(entry, *rest))
-            case _:
-                return msgspec.structs.replace(self, past=(entry, *self.past))
+    def added(self, entry: tuple[datetime, T], /) -> History[T]:
+        return copy.replace(self, past=(entry, *dropwhile(lambda held: timedelta() <= entry[0] - held[0] < self.interval, self.past)))
 ```
 
-Entries within `interval` of the newest replace it, every other entry goes first. Entries at `0s`, `0.5s`, and `2s` under a `1s` interval leave `2s` and `0.5s`:
+New entries go first and replace the leading entries within `interval` before them. Entries at `0s`, `0.5s`, and `2s` under a `1s` interval leave `2s` and `0.5s`:
 - Generic records decode per parameterization, `type=History[str]` refuses an `int` entry at `$.past[0][1]`
 
 ## [06]-[ARRAY_FIELDS]
@@ -99,7 +98,7 @@ Entries within `interval` of the newest replace it, every other entry goes first
 `Trace` checks its array's shape in `__post_init__`, and each new array derives through a whole-array call:
 
 ```python
-class Trace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Trace(msgspec.Struct, frozen=True, eq=False):
     step: float
     volts: Samples
 
@@ -113,6 +112,6 @@ class Trace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 ```
 
 Records holding an array take `eq=False` and compare and hash by identity. Default records raise `ValueError` from `==` on the array's truth value and `TypeError` from `hash`:
-- Frozen records refuse field assignment, array elements stay writable, and `replaced(trace, volts=trace.volts[start:stop])` views the parent's buffer
+- Array elements of a frozen record stay writable, and `copy.replace(trace, volts=trace.volts[start:stop])` views the parent's buffer
 - Codecs refuse an `ndarray` field (`` Expected `numpy.ndarray`, got `list` - at `$.volts` ``), and a wire record holds `tuple[float, ...]`
 - Per-channel values take the shape their consumer takes whole, a `tuple[float, float, float]` for one color and one `(n, 3)` array for many

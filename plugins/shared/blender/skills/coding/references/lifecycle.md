@@ -87,15 +87,15 @@ Drivers read sources through variables, each target taking its ID and path from 
 
 ```python
 def driven(owner: Struct, member: str, source: Struct, read: str, /, *, index: int = -1) -> Outcome[bpy.types.Driver]:
-    match owner.driver_add(member, index):
-        case bpy.types.FCurve(driver=bpy.types.Driver() as driver):
+    match owner.driver_add(member, index), source.id_data:
+        case bpy.types.FCurve(driver=bpy.types.Driver() as driver), bpy.types.ID() as holder:
             variable = driver.variables.new()
             target = variable.targets[0]
-            target.id_type, target.id, target.data_path = source.id_data.id_type, source.id_data, source.path_from_id(read)
+            target.id_type, target.id, target.data_path = holder.id_type, holder, source.path_from_id(read)
             driver.expression = variable.name
             return Ok(driver)
-        case held:
-            return Error(Fault.of(Reason.OUTSIDE, member, type(held), member=bpy.types.FCurve))
+        case held, _:
+            return Error(Fault.of(Reason.OUTSIDE, member, held, member=bpy.types.FCurve))
 ```
 
 `index` names an array channel and stays `-1` for a scalar, an array driven at `-1` returning a list of every channel's F-curve that `driven` refuses:

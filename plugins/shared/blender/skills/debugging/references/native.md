@@ -31,8 +31,8 @@ Installed Blender carries the hardened runtime with no `get-task-allow` (`codesi
 4. `repl` `bt` prints each frame's function
 5. After detaching, make the copy's directories writable with `find <run>/Blender.app -type d -exec chmod u+w {} +`, then delete the copy
 
-- Installed apps are never re-signed, as privacy grants and updates key on their signature
-- Releases ship no dSYM, so frames carry names alone, and lines and locals need a build of the commit `blender --version` prints
+- Re-sign the copy alone, as privacy grants and updates key on an installed app's signature
+- Releases include no dSYM, so frames hold names alone, and lines and locals need a build of the commit `blender --version` prints
 - `command script import <file>` loads Blender's formatter, `tools/debug/lldb/blender_lldb_formatter.py` at the running commit
 - `--debug-exit-on-error` ends the process at the first internal error, `--debug-memory` guards every allocation
 

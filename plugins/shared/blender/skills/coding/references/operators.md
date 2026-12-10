@@ -32,7 +32,7 @@ Popups read operator members:
 
 ## [03]-[MODAL]
 
-Modal gestures capture targets and prior values in `invoke`, update properties for Redo, and roll back through native modal or cancel callbacks. Context-free resource disposal has its own lifetime:
+Modal gestures capture prior values in `invoke`, write properties and run `execute` at each step, and roll back in `cancel`:
 
 ```python
 class Shrink(bpy.types.Operator):
@@ -52,29 +52,22 @@ class Shrink(bpy.types.Operator):
 
     @override
     def modal(self, context: bpy.types.Context, event: bpy.types.Event) -> Returns:
-        reply: Returns
-        match context.area, context.region, event.type, event.value:
-            case (None, _, _, _) | (_, None, _, _):
+        match context.region, event.type, event.value:
+            case (None, _, _) | (_, "RIGHTMOUSE" | "ESC", "PRESS"):
                 self.cancel(context)
                 return {"CANCELLED"}
-            case _, region, "MOUSEMOVE", _:
+            case region, "MOUSEMOVE", _:
                 self.factor = event.mouse_region_x / region.width
-                reply = {"RUNNING_MODAL"}
-            case _, _, "LEFTMOUSE", "PRESS":
-                reply = {"FINISHED"}
-            case _, _, ("RIGHTMOUSE" | "ESC"), "PRESS":
-                self.cancel(context)
-                return {"CANCELLED"}
+                self.execute(context)
+                return {"RUNNING_MODAL"}
+            case _, "LEFTMOUSE", "PRESS":
+                return self.execute(context)
             case _:
                 return {"RUNNING_MODAL"}
-        selected = [obj for obj in bpy.data.objects if obj.session_uid in self.before]
-        with context.temp_override(selected_editable_objects=selected):
-            self.execute(context)
-        return reply
 
     @override
-    def cancel(self, _context: bpy.types.Context) -> None:
-        for obj in (obj for obj in bpy.data.objects if obj.session_uid in self.before):
+    def cancel(self, context: bpy.types.Context) -> None:
+        for obj in filter(lambda held: held.session_uid in self.before, bpy.data.objects):
             obj.delta_scale = self.before[obj.session_uid]
 
     @override
@@ -91,7 +84,7 @@ Buttons passing `factor` skip the gesture, and Redo after a drag reruns `execute
 - Instance attributes persist from `invoke` through every `modal` step, and each Redo builds a fresh instance holding properties alone
 - `modal` runs in `invoke`'s area and region, or with `self.options.use_cursor_region` the same-type region under the cursor (a quad view quarter)
 - File load and window close call `cancel`; class unregistration removes modal handlers without it
-- Area or region teardown clears modal UI context, and a step with absent area or region ends that lifetime
+- Closing an area leaves later steps `context.region` at `None`, and the step reading it cancels the gesture
 - Every window timer sends `TIMER` to each modal step with no timer on `Event`, and steps read progress from their own `timer.time_duration`
 - `event_timer_add(<seconds>, window=context.window)` timers release through `event_timer_remove`
 - Steps returning `PASS_THROUGH` let undo and other operators run between steps, and state held across them keys by `session_uid`
