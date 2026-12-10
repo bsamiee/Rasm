@@ -130,7 +130,7 @@ using Gesture = std::variant<std::monostate, Waiting, Running, Pressing, Solving
 
 class Overlay;
 
-struct Typed_entry : CRhinoUserInterfaceTextBox {
+struct Typed_entry : CRhinoUserInterfaceTextBox, Protected_region::Retire_node {
     Typed_entry() = default;
     Typed_entry(const Typed_entry&) = delete("typed entry is a UI object Rhino holds at its address");
     Typed_entry(Typed_entry&&) = delete("typed entry is a UI object Rhino holds at its address");
@@ -138,9 +138,6 @@ struct Typed_entry : CRhinoUserInterfaceTextBox {
     auto operator=(Typed_entry&&) -> Typed_entry& = delete("typed entry is a UI object Rhino holds at its address");
     ~Typed_entry() override;
 
-    auto retire_slot() noexcept -> Protected_region::Retire_holder<Typed_entry>& { return retire_node; }
-
-    Protected_region::Retire_holder<Typed_entry> retire_node{};
     Part target{};
 };
 

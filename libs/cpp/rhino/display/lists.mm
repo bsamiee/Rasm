@@ -76,8 +76,8 @@ auto values_of(std::span<const Value> live, std::span<const double> values, std:
 
 // --- [ENDINGS]
 
-auto take_host(State& state, rasm_rhino_handle handle) -> std::expected<std::unique_ptr<Host>, Refusal> {
-    return state.hosts.take(handle).transform([](std::unique_ptr<Host> taken) noexcept {
+auto take_host(State& state, rasm_rhino_handle handle) -> std::expected<std::shared_ptr<Host>, Refusal> {
+    return state.hosts.take(handle).transform([](std::shared_ptr<Host> taken) noexcept {
         redraw(*taken);
         return taken;
     });
@@ -87,7 +87,7 @@ auto take_list(State& state, rasm_rhino_handle handle) -> std::expected<std::sha
     const std::vector<rasm_rhino_handle> hosts = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
     return state.lists.take(handle).transform([&state, &hosts](std::shared_ptr<List> taken) {
         for (const rasm_rhino_handle host : hosts) {
-            if (!take_host(state, host).transform(&Protected_region::end<Host>)) {
+            if (!take_host(state, host).transform(&Protected_region::end)) {
                 __builtin_verbose_trap("rasm-rhino", "listed host left its pool before its list");
             }
         }
@@ -181,10 +181,10 @@ auto access_of(const std::weak_ptr<State>& display, rasm_rhino_handle list) -> s
 
 auto release(State& state, rasm_rhino_handle handle) -> std::expected<void, Refusal> {
     if (handle.pool == state.lists.serial()) {
-        return take_list(state, handle).transform(&Protected_region::end<List>);
+        return take_list(state, handle).transform(&Protected_region::end);
     }
     if (handle.pool == state.hosts.serial()) {
-        return take_host(state, handle).transform(&Protected_region::end<Host>);
+        return take_host(state, handle).transform(&Protected_region::end);
     }
     if (handle.pool == state.images.serial()) {
         return state.images.remove(handle);

@@ -29,7 +29,7 @@ static_assert(std::same_as<std::underlying_type_t<decltype(CRhinoPickContext::m_
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Defined_pick_filter final : public CRhinoPickFilter {
+class Defined_pick_filter final : public CRhinoPickFilter, public Protected_region::Retire_node {
 public:
     // --- [LIFETIME]
 
@@ -45,7 +45,7 @@ public:
 
     ~Defined_pick_filter() override;
 
-    friend struct Retirement;
+    friend struct State;
 
     auto adopt() noexcept -> void {
         if (registration_) {
@@ -78,24 +78,15 @@ public:
 
 private:
     std::optional<Registration<rasm_rhino_pick_filter_callbacks>> registration_;
-    Protected_region::Retire_node retire_node_{};
 };
 
 Defined_pick_filter::~Defined_pick_filter() = default;
 
-auto Retirement::operator()(Defined_pick_filter* filter) const noexcept -> void {
-    std::unique_ptr<Defined_pick_filter> owned{filter};
-    if (owned == nullptr) {
-        return;
-    }
-    owned->registration_.reset();
-    if (::RhinoIsMainThread() && !Protected_region::active()) {
-        return;
-    }
-    Protected_region::Retire_node& node = owned->retire_node_;
-    node.context = owned.release();
-    node.run = [](void* _Nullable context) noexcept -> void { const std::unique_ptr<Defined_pick_filter> retired{static_cast<Defined_pick_filter*>(context)}; };
-    Protected_region::retire(node);
+auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> {
+    return pick_filters.take(handle).transform([](std::shared_ptr<Defined_pick_filter> filter) noexcept {
+        filter->registration_.reset();
+        Protected_region::end(std::move(filter));
+    });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -104,9 +95,9 @@ extern "C" rasm_rhino_status rasm_rhino_input_pick_filter_register(rasm_rhino_se
     return boundary(borrowed(filter), [session, callbacks] {
         return present(session, Refusal::invalid).and_then([callbacks](rasm_rhino_session& held) {
             return held.input->pick_filters.add([callbacks](rasm_rhino_handle) {
-                auto made = std::make_unique<Defined_pick_filter>(callbacks);
+                auto made = std::make_shared<Defined_pick_filter>(callbacks);
                 made->adopt();
-                return std::unique_ptr<Defined_pick_filter, Retirement>{made.release()};
+                return made;
             });
         });
     });

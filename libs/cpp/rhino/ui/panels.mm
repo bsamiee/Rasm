@@ -55,16 +55,13 @@ struct Row {
     std::shared_ptr<CRhinoUserInterfaceGrid> nested;
 };
 
-struct Row_storage {
+struct Row_storage : Protected_region::Retire_node {
     std::vector<Row> rows;
-    Protected_region::Retire_holder<Row_storage> retire_node{};
-
-    auto retire_slot() noexcept -> Protected_region::Retire_holder<Row_storage>& { return retire_node; }
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Panel final : public CRhinoUserInterfaceGrid {
+class Panel final : public CRhinoUserInterfaceGrid, public Protected_region::Retire_node {
 public:
     // --- [LIFETIME]
 
@@ -139,8 +136,6 @@ public:
         return Visible() && found != footprints_.end() && mouse.IsMouseOver(found->second, false);
     }
 
-    auto retire_slot() noexcept -> Protected_region::Retire_holder<Panel>& { return retire_node_; }
-
 private:
     auto draw_panel(CRhinoDisplayPipeline& pipeline, display::Clock::time_point now) -> void {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
@@ -211,7 +206,6 @@ private:
     std::vector<Panel_cell> cells_;
     std::shared_ptr<Row_storage> rows_;
     std::flat_map<unsigned int, ON_4iRect> footprints_;
-    Protected_region::Retire_holder<Panel> retire_node_{};
 };
 
 }

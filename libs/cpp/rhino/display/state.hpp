@@ -313,7 +313,7 @@ struct Evaluation {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Host {
+class Host : public Protected_region::Retire_node {
 public:
     explicit Host(rasm_rhino_handle list) noexcept
         : list_{list} {}
@@ -332,16 +332,13 @@ public:
 
     virtual auto redefined() -> void {}
 
-    auto retire_slot() noexcept -> Protected_region::Retire_holder<Host>& { return retire_node_; }
-
 private:
     rasm_rhino_handle list_;
-    Protected_region::Retire_holder<Host> retire_node_{};
 };
 
 struct State;
 
-struct List {
+struct List : Protected_region::Retire_node {
     Rows rows{};
     Registration<rasm_rhino_display_callbacks> registration;
     std::weak_ptr<State> state{};
@@ -355,22 +352,19 @@ struct List {
     Interaction interaction{};
     std::uint64_t revision{};
     std::uint64_t defined{};
-    Protected_region::Retire_holder<List> retire_node{};
 
     auto evaluation(unsigned int viewport) [[clang::lifetimebound]] -> std::optional<Evaluation&> {
         const auto found = std::ranges::find(evaluations, viewport, &Evaluation::viewport);
         return found == evaluations.end() ? std::nullopt : std::optional<Evaluation&>{*found};
     }
-
-    auto retire_slot() noexcept -> Protected_region::Retire_holder<List>& { return retire_node; }
 };
 
 struct State {
     Pool<Image> images;
     Pool<std::shared_ptr<List>> lists;
-    Pool<std::unique_ptr<Host>> hosts;
+    Pool<std::shared_ptr<Host>> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents{};
-    std::flat_map<ON_Arrowhead::arrow_type, double> arrowhead_bases{};
+    std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -44,7 +44,7 @@ class State;
 
 }
 
-struct rasm_rhino_session {
+struct rasm_rhino_session : rasm::rhino::Protected_region::Retire_node {
     std::shared_ptr<rasm::rhino::widgets::State> widgets;
     std::shared_ptr<rasm::rhino::grips::State> grips;
     std::unique_ptr<rasm::rhino::input::State> input;
@@ -52,8 +52,5 @@ struct rasm_rhino_session {
     std::unique_ptr<rasm::rhino::events::State> events;
     std::shared_ptr<rasm::rhino::display::State> display;
     std::shared_ptr<rasm_rhino_session> self;
-    rasm::rhino::Protected_region::Retire_holder<rasm_rhino_session> retire_node{};
     std::atomic<bool> closing{false};
-
-    auto retire_slot() noexcept -> rasm::rhino::Protected_region::Retire_holder<rasm_rhino_session>& { return retire_node; }
 };

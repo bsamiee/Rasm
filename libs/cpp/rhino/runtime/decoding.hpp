@@ -25,6 +25,9 @@ namespace rasm::rhino {
 template <typename Value>
 concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
 
+template <typename Value, typename... Cases>
+concept One_of = (std::same_as<Value, Cases> || ...);
+
 template <typename Value>
 using Outcome_of = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
 
