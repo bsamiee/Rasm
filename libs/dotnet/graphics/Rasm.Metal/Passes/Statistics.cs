@@ -240,7 +240,7 @@ internal static class Statistics {
                 return Fin.Succ(unit);
             })
             from accumulated in target.Scope.Dispatch(
-                Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, top_stop = histogram.TopStop, bins = entries })
+                Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, bins = entries })
                     .Called("histogram_accumulate"),
                 target.Source, [], inputBuffer: Some(counts))
             from written in target.Scope.Dispatch(Parameters.Empty.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))

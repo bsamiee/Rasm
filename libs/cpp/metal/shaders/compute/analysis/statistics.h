@@ -69,7 +69,6 @@ typedef struct Lighting_band {
 typedef struct Histogram_parameters {
     packed_float3 luminance;
     int32_t bins_per_stop;
-    int32_t top_stop;
     uint32_t bins;
 } Histogram_parameters;
 

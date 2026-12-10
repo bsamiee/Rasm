@@ -9,75 +9,42 @@
 using Read = metal::texture2d<float, metal::access::read>;
 using Write = metal::texture2d<float, metal::access::write>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-namespace {
-
-constexpr constant uint kuwahara_sector_count = 8U;
-
-static_assert(kuwahara_sector_count == 2U * 4U, "Kuwahara sector count must hold 4 mirrored pairs");
-
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-namespace {
-
-struct Structure_frame {
-    float2 axis;
-    float2 scale;
-    int2 reach;
-};
-
-struct Sector_weights {
-    float4 lower;
-    float4 higher;
-};
-
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> Structure_frame {
-    const float mean = (tensor.x + tensor.z) * 0.5F;
-    const float root = metal::length(float2(tensor.x - tensor.z, 2.0F * tensor.y)) * 0.5F;
-    const float angle = metal::atan2(-2.0F * tensor.y, tensor.z - tensor.x) * 0.5F;
-    float cosine = 0.0F;
-    const float sine = metal::sincos(angle, cosine);
-    const float2 axis = float2(cosine, sine);
-    const float stretch = 1.0F + eccentricity * (mean > 0.0F ? root / mean : 0.0F);
-    const float2 scale = float2(radius * stretch, radius / stretch);
-    const int2 reach = int2(metal::ceil(float2(metal::length(scale * axis), metal::length(scale * axis.yx))));
-    return Structure_frame{axis, scale, reach};
+inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
+    const float trace = tensor.x + tensor.z;
+    const float2 difference = float2(tensor.z - tensor.x, -2.0F * tensor.y);
+    const float angle = metal::atan2(difference.y, difference.x) * 0.5F;
+    const float stretch = 1.0F + eccentricity * metal::select(0.0F, metal::length(difference) / trace, trace > 0.0F);
+    return float4(metal::cos(angle), metal::sin(angle), radius * stretch, radius / stretch);
 }
 
-inline auto sector_weights(const float2 disk, const float overlap, const float envelope) -> Sector_weights {
-    const float distance = metal::dot(disk, disk);
-    const float4 projections = float4(disk.x, (disk.x - disk.y) / M_SQRT2_F, disk.y, (disk.x + disk.y) / M_SQRT2_F);
-    const float4 bend = overlap - envelope * projections * projections;
-    const float4 swing = float4(projections.z, projections.w, -projections.x, -projections.y);
-    const float4 low = metal::max(bend + swing, 0.0F);
-    const float4 high = metal::max(bend - swing, 0.0F);
-    const float norm = metal::max(metal::dot(low * low + high * high, float4(1.0F)), FLT_MIN);
-    const float radial = metal::exp(-M_PI_F * distance) / norm;
-    return Sector_weights{low * low * radial, high * high * radial};
+inline auto sector_weights(const float radius) {
+    constexpr float sector_count = 8.0F;
+    const float overlap = 2.0F / radius;
+    const float angle_step = 1.5F / sector_count;
+    const float envelope = (overlap + metal::cospi(angle_step)) / metal::pow(metal::sinpi(angle_step), 2.0F);
+    return [=](const float2 disk) -> metal::float2x4 {
+        const float4 projections = float4(disk.x, (disk.x - disk.y) / M_SQRT2_F, disk.y, (disk.x + disk.y) / M_SQRT2_F);
+        const float4 bend = overlap - envelope * projections * projections;
+        const float4 swing = float4(projections.zw, -projections.xy);
+        const float4 low = metal::max(bend + swing, 0.0F);
+        const float4 high = metal::max(bend - swing, 0.0F);
+        const float norm = metal::max(metal::length_squared(low) + metal::length_squared(high), FLT_MIN);
+        return metal::exp(-M_PI_F * metal::length_squared(disk)) / norm * metal::float2x4(low * low, high * high);
+    };
 }
 
-inline auto reduce_sectors(const thread metal::array<float4, kuwahara_sector_count>& sums, const thread metal::array<float4, kuwahara_sector_count>& squares, const float sharpness) -> float3 {
-    float3 total = float3(0.0F);
-    float total_weight = 0.0F;
-    for (uint sector = 0; sector < kuwahara_sector_count; ++sector) {
-        const float4 sum = sums[sector];
-        const float3 mean_color = sum.rgb / sum.w;
-        const float3 variance = metal::max(squares[sector].rgb / sum.w - mean_color * mean_color, 0.0F);
-        const float standard_deviation = metal::sqrt(variance.r + variance.g + variance.b);
-        const float weight = 1.0F / (1.0F + metal::powr(metal::max(standard_deviation, FLT_MIN), sharpness));
-        total += mean_color * weight;
-        total_weight += weight;
-    }
-    return total / total_weight;
+inline auto reduce_sectors(const metal::float4x4 sums, const metal::float4x4 squares, const float sharpness) -> float4 {
+    const auto variance = [&](const int channel) -> float4 {
+        const float4 mean = sums[channel] / sums[3];
+        return metal::max(squares[channel] / sums[3] - mean * mean, 0.0F);
+    };
+    const float4 deviation = metal::sqrt(variance(0) + variance(1) + variance(2));
+    const float4 weight = 1.0F / (1.0F + metal::powr(metal::max(deviation, FLT_MIN), float4(sharpness)));
+    return weight / sums[3] * sums;
 }
 
 }
@@ -89,17 +56,16 @@ inline auto reduce_sectors(const thread metal::array<float4, kuwahara_sector_cou
                                    Read squares [[texture(2)]],
                                    constant Kuwahara_quadrants_parameters& parameters [[buffer(0)]],
                                    const uint2 position [[thread_position_in_grid]]) {
-    float4 chosen = float4(0.0F);
-    float best = INFINITY;
-    for (uint quadrant = 0; quadrant < 4; ++quadrant) {
-        const int2 at = int2(position) + int2((quadrant & 1) != 0 ? parameters.reach : 0, quadrant < 2 ? parameters.reach : 0);
-        const float4 mean = clamped(means, at);
-        const float3 spread = (clamped(squares, at) - mean * mean).rgb;
-        const float sum = spread.r + spread.g + spread.b;
-        chosen = quadrant == 0 || sum < best ? mean : chosen;
-        best = quadrant == 0 ? sum : metal::min(sum, best);
-    }
-    output.write(chosen, position);
+    const auto corners = [at = int2(position), reach = parameters.reach](const Read image) -> metal::float4x4 {
+        return metal::float4x4(clamped(image, at + int2(0, reach)), clamped(image, at + reach), clamped(image, at), clamped(image, at + int2(reach, 0)));
+    };
+    const metal::float4x4 mean = corners(means);
+    const metal::float4x4 square = corners(squares);
+    const auto spread = [&](const int quadrant) -> float { return metal::dot((square[quadrant] - mean[quadrant] * mean[quadrant]).rgb, float3(1.0F)); };
+    const float4 spreads = float4(spread(0), spread(1), spread(2), spread(3));
+    const float least = metal::min(spreads.x, spreads.y);
+    const bool3 nearer = spreads.yzw < float3(spreads.x, least, metal::min(least, spreads.z));
+    output.write(metal::select(metal::select(metal::select(mean[0], mean[1], bool4(nearer.x)), mean[2], bool4(nearer.y)), mean[3], bool4(nearer.z)), position);
 }
 
 [[kernel]] void structure_tensor(Write output [[texture(0)]], Read horizontal [[texture(1)]], Read vertical [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
@@ -116,38 +82,25 @@ inline auto reduce_sectors(const thread metal::array<float4, kuwahara_sector_cou
                                  const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 pixel = source.read(position);
-    if (parameters.radius == 0.0F) {
-        output.write(pixel, position);
-        return;
-    }
-    const float overlap = 2.0F / parameters.radius;
-    const float angle_step = 1.5F / float(kuwahara_sector_count);
-    const float envelope = (overlap + metal::cospi(angle_step)) / metal::pow(metal::sinpi(angle_step), 2.0F);
-    const Structure_frame frame = structure_frame(structure.read(position), parameters.radius, parameters.eccentricity);
-    metal::array<float4, kuwahara_sector_count> sums;
-    metal::array<float4, kuwahara_sector_count> squares;
     const float4 center = float4(pixel.rgb, 1.0F);
-    for (uint sector = 0; sector < kuwahara_sector_count; ++sector) {
-        sums[sector] = center / float(kuwahara_sector_count);
-        squares[sector] = center * center / float(kuwahara_sector_count);
-    }
-    for (int down = 0; down <= frame.reach.y; ++down) {
-        for (int across = down == 0 ? 1 : -frame.reach.x; across <= frame.reach.x; ++across) {
-            const float2 disk = float2(frame.axis.x * float(across) + frame.axis.y * float(down), frame.axis.x * float(down) - frame.axis.y * float(across)) / frame.scale;
-            if (metal::dot(disk, disk) > 1.0F) {
-                continue;
-            }
-            const Sector_weights weights = sector_weights(disk, overlap, envelope);
-            const float4 upper = float4(clamped(source, int2(position) + int2(across, down)).rgb, 1.0F);
-            const float4 opposite = float4(clamped(source, int2(position) - int2(across, down)).rgb, 1.0F);
-            constexpr uint half_count = kuwahara_sector_count / 2U;
-            for (uint sector = 0; sector < half_count; ++sector) {
-                sums[sector] += weights.lower[sector] * upper + weights.higher[sector] * opposite;
-                squares[sector] += weights.lower[sector] * upper * upper + weights.higher[sector] * opposite * opposite;
-                sums[sector + half_count] += weights.higher[sector] * upper + weights.lower[sector] * opposite;
-                squares[sector + half_count] += weights.higher[sector] * upper * upper + weights.lower[sector] * opposite * opposite;
-            }
-        }
-    }
-    output.write(float4(reduce_sectors(sums, squares, parameters.sharpness), pixel.a), position);
+    const float4 frame = structure_frame(structure.read(position), parameters.radius, parameters.eccentricity);
+    const metal::float2x2 turn = metal::float2x2(frame.xy, float2(-frame.y, frame.x));
+    const int2 reach = int2(metal::ceil(float2(metal::length(frame.zw * frame.xy), metal::length(frame.zw * frame.yx))));
+    const auto weights = sector_weights(parameters.radius);
+    const auto tap = [&](const int2 offset) -> float4 { return float4(clamped(source, int2(position) + offset).rgb, 1.0F); };
+    const auto gathered = [](const metal::array<metal::float4x4, 4> held, const metal::float2x4 weight, const metal::float2x4 taps) -> metal::array<metal::float4x4, 4> {
+        const metal::float2x4 mirrored = metal::float2x4(weight[1], weight[0]);
+        const metal::float4x2 colors = metal::transpose(taps);
+        const metal::float4x2 squares = metal::transpose(metal::float2x4(taps[0] * taps[0], taps[1] * taps[1]));
+        return {{held[0] + weight * colors, held[1] + mirrored * colors, held[2] + weight * squares, held[3] + mirrored * squares}};
+    };
+    const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int2 at) -> float4 {
+        const float2 disk = float2(at) * turn / frame.zw;
+        const int2 next = metal::select(at + int2(1, 0), int2(-reach.x, at.y + 1), bool2(at.x >= reach.x));
+        return at.y <= reach.y ? self(self, metal::length_squared(disk) <= 1.0F ? gathered(state, weights(disk), metal::float2x4(tap(at), tap(-at))) : state, next)
+                               : reduce_sectors(state[0], state[2], parameters.sharpness) + reduce_sectors(state[1], state[3], parameters.sharpness);
+    };
+    // Center texel is its own mirror, so half its weight enters from each side
+    const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int2(1, 0));
+    output.write(metal::select(float4(total.rgb / total.w, pixel.a), pixel, bool4(parameters.radius == 0.0F)), position);
 }

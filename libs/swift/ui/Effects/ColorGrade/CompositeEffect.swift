@@ -8,15 +8,15 @@ public struct W3CCompositeAndBlend: ColorSurfaceEffect {
         case normal = 0
         case multiply = 1
         case screen = 2
-        case hardLight = 3
-        case softLight = 4
-        case colorDodge = 5
-        case colorBurn = 6
-        case darken = 7
-        case lighten = 8
-        case difference = 9
-        case saturation = 10
-        case luminosity = 11
+        case hardLight = 8
+        case softLight = 9
+        case colorDodge = 6
+        case colorBurn = 7
+        case darken = 4
+        case lighten = 5
+        case difference = 10
+        case saturation = 13
+        case luminosity = 15
     }
 
     public let color: Color

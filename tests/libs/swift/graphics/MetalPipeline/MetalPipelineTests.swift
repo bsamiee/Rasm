@@ -198,7 +198,6 @@ struct MetalPipelineHardwareTests {
             "vector_quad_vertex",
             "vector_resolve_compute",
             "vector_resolve_fragment",
-            "vector_resolve_vertex",
             "vector_tile_bin",
             "vector_winding_fragment",
             "window_proxy_fragment",

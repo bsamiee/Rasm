@@ -5,207 +5,104 @@
 #include "metal/shaders/shared/sampling.h"
 #include "metal/shaders/shared/shader_types.h"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Gradient_parameter {
-    float position;
-    float slope;
-};
-
-struct Brick_cell {
-    int2 cell;
-    int2 across;
-    float side;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SUMS]
 
-inline auto ramp_blocks(const rasm_metal_table_texture totals, const rasm_metal_table_texture groups, const uint first, const uint last) -> float4 {
-    const uint width = totals.get_width();
-    const uint lead = metal::min(last, (first / width + 1U) * width);
-    const uint tail = metal::max(lead, last / width * width);
-    float4 sum = float4(0.0F);
-    for (uint block = first; block < lead; ++block) {
-        sum += table_entry(totals, block);
-    }
-    for (uint group = lead / width; group < tail / width; ++group) {
-        sum += groups.read(uint2(width - 1U, group));
-    }
-    for (uint block = tail; block < last; ++block) {
-        sum += table_entry(totals, block);
-    }
-    return sum;
+inline auto ramp_segment(const rasm_metal_table_texture bins, const rasm_metal_table_texture within, const rasm_metal_table_texture totals, const rasm_metal_table_texture groups) {
+    const auto entry = [](const rasm_metal_table_texture table, const uint index) { return table_entry(table, index % table_size(table)); };
+    const auto blocks = [=](const auto& next, const uint at, const uint last, const float4 sum) -> float4 {
+        const uint end = metal::min(last, (at / groups.get_width() + 1U) * groups.get_width());
+        return at < last ? next(next, end, last, sum + (entry(groups, end - 1U) - entry(groups, at)) + entry(totals, at)) : sum;
+    };
+    return [=](const float low, const float high) -> float4 {
+        const uint first = uint(low);
+        const uint last = uint(high);
+        return blocks(blocks, first / bins.get_width(), last / bins.get_width(), entry(within, last) - entry(within, first)) + entry(bins, last) * (high - float(last))
+               - entry(bins, first) * (low - float(first));
+    };
 }
 
-inline auto
-ramp_span(const rasm_metal_table_texture bins, const rasm_metal_table_texture within, const rasm_metal_table_texture totals, const rasm_metal_table_texture groups, const uint first, const uint last)
-    -> float4 {
-    const uint2 start = uint2(first % bins.get_width(), first / bins.get_width());
-    const uint2 end = uint2(last % bins.get_width(), last / bins.get_width());
-    if (end.y == start.y) {
-        return within.read(end) - within.read(start);
-    }
-    const float4 tail = end.y < bins.get_height() ? within.read(end) : float4(0.0F);
-    return (table_entry(totals, start.y) - within.read(start)) + ramp_blocks(totals, groups, start.y + 1U, end.y) + tail;
-}
-
-inline auto ramp_segment(const rasm_metal_table_texture bins,
-                         const rasm_metal_table_texture within,
-                         const rasm_metal_table_texture totals,
-                         const rasm_metal_table_texture groups,
-                         const float low,
-                         const float high,
-                         const float total) -> float4 {
-    if (low >= high) {
-        return float4(0.0F);
-    }
-    const uint first = uint(metal::floor(low));
-    const uint last = uint(metal::floor(high));
-    const float4 lead = table_entry(bins, first) * ((metal::min(high, float(first + 1U)) - low) / total);
-    const float4 middle = last > first + 1U ? ramp_span(bins, within, totals, groups, first + 1U, last) / total : float4(0.0F);
-    const float4 tail = last > first && high > float(last) ? table_entry(bins, last) * ((high - float(last)) / total) : float4(0.0F);
-    return lead + middle + tail;
-}
-
-inline auto ramp_cell_mean(const rasm_metal_table_texture bins, const float position, const float footprint, const bool periodic) -> float4 {
-    const uint count = table_size(bins);
-    const uint last = count - 1U;
-    const float texel = (periodic ? position - metal::floor(position) : metal::saturate(position)) * float(count);
-    const uint at = metal::min(uint(texel), last);
+template <typename F>
+inline auto ramp_cell_mean(const F entry, const float texel, const float width) -> float4 {
+    const int at = int(texel);
     const float fraction = texel - float(at);
-    const float width = footprint * float(count);
-    if (width == 0.0F) {
-        return table_entry(bins, at);
-    }
-    const float before = metal::max(0.5F - fraction / width, 0.0F);
-    const float after = metal::max(0.5F - (1.0F - fraction) / width, 0.0F);
-    const uint previous = at == 0U ? (periodic ? last : 0U) : at - 1U;
-    const uint next = at == last ? (periodic ? 0U : last) : at + 1U;
-    return table_entry(bins, at) * (1.0F - before - after) + table_entry(bins, previous) * before + table_entry(bins, next) * after;
+    const float2 outside = metal::saturate(0.5F - float2(fraction, 1.0F - fraction) / width);
+    return entry(at) * (1.0F - outside.x - outside.y) + entry(at - 1) * outside.x + entry(at + 1) * outside.y;
 }
 
-inline auto ramp_mean(const rasm_metal_table_texture bins,
-                      const rasm_metal_table_texture within,
-                      const rasm_metal_table_texture totals,
-                      const rasm_metal_table_texture groups,
-                      const float position,
-                      const float footprint) -> float4 {
-    const uint count = table_size(bins);
-    if (footprint * float(count) <= 1.0F) {
-        return ramp_cell_mean(bins, position, footprint, false);
-    }
-    const float4 first = table_entry(bins, 0U);
-    const float4 last = table_entry(bins, count - 1U);
-    if (metal::isinf(footprint)) {
-        return (first + last) / 2.0F;
-    }
-    const float low = position - footprint / 2.0F;
-    const float high = position + footprint / 2.0F;
-    const float4 below = low < 0.0F ? first * ((metal::min(0.0F, high) - low) / footprint) : float4(0.0F);
-    const float4 above = high > 1.0F ? last * ((high - metal::max(low, 1.0F)) / footprint) : float4(0.0F);
-    return high <= 0.0F  ? first
-           : low >= 1.0F ? last
-                         : below + above + ramp_segment(bins, within, totals, groups, metal::max(low, 0.0F) * float(count), metal::min(high, 1.0F) * float(count), footprint * float(count));
-}
-
-inline auto ramp_periodic_mean(const rasm_metal_table_texture bins,
-                               const rasm_metal_table_texture within,
-                               const rasm_metal_table_texture totals,
-                               const rasm_metal_table_texture groups,
-                               const float position,
-                               const float footprint) -> float4 {
-    const uint count = table_size(bins);
-    if (footprint * float(count) <= 1.0F) {
-        return ramp_cell_mean(bins, position, footprint, true);
-    }
-    const float periods = metal::floor(footprint);
-    const float4 whole = periods >= 1.0F ? ramp_blocks(totals, groups, 0U, bins.get_height()) : float4(0.0F);
-    if (footprint == periods) {
-        return whole / float(count);
-    }
-    const float low = (position - metal::rint(position)) - metal::fract(footprint / 2.0F);
-    const float start = metal::fract(low);
-    const float end = start + (footprint - periods);
+template <typename F>
+inline auto ramp_mean(const rasm_metal_table_texture bins, const F segment, const float position, const float footprint) -> float4 {
+    const int count = int(table_size(bins));
     const float total = footprint * float(count);
-    const float4 wrapped = end > 1.0F ? ramp_segment(bins, within, totals, groups, 0.0F, (end - 1.0F) * float(count), total) : float4(0.0F);
-    return whole * (periods / footprint / float(count)) + ramp_segment(bins, within, totals, groups, start * float(count), metal::min(end, 1.0F) * float(count), total) + wrapped;
+    const auto entry = [=](const int index) { return table_entry(bins, uint(metal::clamp(index, 0, count - 1))); };
+    const float2 outside = metal::select(metal::saturate(0.5F - float2(position, 1.0F - position) / footprint), float2(0.5F), bool2(metal::isinf(footprint)));
+    const float2 window = metal::saturate(position + footprint * float2(-0.5F, 0.5F)) * float(count);
+    return total <= 1.0F ? ramp_cell_mean(entry, metal::saturate(position) * float(count), total) : entry(0) * outside.x + entry(count - 1) * outside.y + segment(window.x, window.y) / total;
+}
+
+template <typename F>
+inline auto ramp_periodic_mean(const rasm_metal_table_texture bins, const F segment, const float position, const float footprint) -> float4 {
+    const uint count = table_size(bins);
+    const float total = footprint * float(count);
+    const float periods = metal::floor(footprint);
+    const float start = metal::fract(position - metal::rint(position) - metal::fract(footprint / 2.0F));
+    const auto entry = [=](const int index) { return table_entry(bins, (uint(index) + count) % count); };
+    return total <= 1.0F          ? ramp_cell_mean(entry, metal::fract(position) * float(count), total)
+           : footprint == periods ? segment(0.0F, float(count)) / float(count)
+                                  : segment(0.0F, metal::min(periods, 1.0F) * float(count)) * (periods / total) + segment(start * float(count), (start + (footprint - periods)) * float(count)) / total;
 }
 
 // --- [GRADIENTS]
 
-inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> Gradient_parameter {
+inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float2 {
+    const float2 scaled = point / extent;
     switch (kind) {
     case gradient_kind_code_linear:
-        return {0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x)};
+        return float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x));
     case gradient_kind_code_radial: {
-        const float2 scaled = point / extent;
         const float level = metal::length(scaled);
-        return {level, level > 0.0F ? metal::length(scaled / (extent * level)) : 1.0F / extent.y};
+        return float2(level, metal::select(1.0F / extent.y, metal::length(scaled / (extent * level)), level > 0.0F));
     }
     case gradient_kind_code_angular:
-        return {metal::atan2(point.y, point.x) / (2.0F * M_PI_F) + 0.5F, 1.0F / (2.0F * M_PI_F * metal::length(point))};
+        return float2(metal::atan2(point.y, point.x) / (2.0F * M_PI_F) + 0.5F, 1.0F / (2.0F * M_PI_F * metal::length(point)));
     case gradient_kind_code_box: {
-        const float2 reach = metal::abs(point) / extent;
-        return reach.x >= reach.y ? Gradient_parameter{reach.x, 1.0F / extent.x} : Gradient_parameter{reach.y, 1.0F / extent.y};
+        const float2 reach = metal::abs(scaled);
+        return metal::select(float2(reach.y, 1.0F / extent.y), float2(reach.x, 1.0F / extent.x), bool2(reach.x >= reach.y));
     }
     }
 }
 
 // --- [GRID]
 
-inline auto brick_span(constant Grid_layer& parameters, const int row) -> float {
-    return parameters.squash_frequency > 0 && row % parameters.squash_frequency == 0 ? parameters.brick_width * parameters.squash : parameters.brick_width;
-}
-
-inline auto brick_along(constant Grid_layer& parameters, const float x, const int row, const float span) -> float {
-    const float shift = parameters.offset_frequency > 0 && row % parameters.offset_frequency == 0 ? parameters.offset : 0.0F;
-    return x / span + shift;
-}
-
-inline auto brick_cell(constant Grid_layer& parameters, const float2 point) -> Brick_cell {
+template <typename F>
+inline auto brick_cell(constant Grid_layer& parameters, const float2 point, const F shade) -> float4 {
+    const auto course = [&](const int row) {
+        const int2 frequency = int2(parameters.squash_frequency, parameters.offset_frequency);
+        const bool2 altered = frequency > 0 && row % metal::max(frequency, 1) == 0;
+        const float span = parameters.brick_width * metal::select(1.0F, parameters.squash, altered.x);
+        return float2(point.x / span + metal::select(0.0F, parameters.offset, altered.y), span);
+    };
     const float down = point.y / parameters.row_height;
-    const int row = int(metal::floor(down));
-    const float span = brick_span(parameters, row);
-    const float along = brick_along(parameters, point.x, row, span);
-    const int column = int(metal::floor(along));
-    const float horizontal = along - float(column);
-    const float vertical = down - float(row);
-    const float left = horizontal * span;
-    const float right = (1.0F - horizontal) * span;
-    const float top = vertical * parameters.row_height;
-    const float bottom = (1.0F - vertical) * parameters.row_height;
-    const float horizontal_gap = metal::min(left, right);
-    const float vertical_gap = metal::min(top, bottom);
-    const bool same_row = horizontal_gap <= vertical_gap;
-    const int across_row = same_row ? row : row + (top <= bottom ? -1 : 1);
-    const int across_column = same_row ? column + (left <= right ? -1 : 1) : int(metal::floor(brick_along(parameters, point.x, across_row, brick_span(parameters, across_row))));
-    return Brick_cell{int2(column, row), int2(across_column, across_row), metal::min(horizontal_gap, vertical_gap)};
+    const auto [along, span] = course(int(metal::floor(down)));
+    const int2 cell = int2(metal::floor(float2(along, down)));
+    const float2 local = float2(along, down) - float2(cell);
+    const float2 before = local * float2(span, parameters.row_height);
+    const float2 after = (1.0F - local) * float2(span, parameters.row_height);
+    const float2 gap = metal::min(before, after);
+    const int2 beside = cell + metal::select(int2(1), int2(-1), before <= after);
+    const int2 across = metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y));
+    const float side = metal::min(gap.x, gap.y);
+    return float4(metal::mix(shade(cell), shade(across), field_coverage(side, parameters.band)), side);
 }
 
 inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_texture colors, const float2 point) -> float4 {
-    const Brick_cell brick = brick_cell(parameters, point);
-    const float3 line = colors.read(uint2(0U, 0U)).rgb;
-    const float3 cell = colors.read(uint2(1U, 0U)).rgb;
-    const float3 alternate = colors.read(uint2(2U, 0U)).rgb;
-    const float mortar = field_stroke(brick.side, parameters.mortar_size, parameters.band);
-    const float joined = field_coverage(brick.side, parameters.band);
-    switch (parameters.pattern) {
-    case grid_pattern_code_lines:
-        return float4(line * mortar, mortar);
-    case grid_pattern_code_checker: {
-        const float3 own = ((brick.cell.x ^ brick.cell.y) & 1) == 0 ? cell : alternate;
-        const float3 across = ((brick.across.x ^ brick.across.y) & 1) == 0 ? cell : alternate;
-        return float4(metal::mix(metal::mix(own, across, joined), line, mortar), 1.0F);
-    }
-    case grid_pattern_code_brick: {
-        const uint field = seeded(parameters.seed);
-        const float3 own = metal::mix(cell, alternate, uniforms(int4(brick.cell, 0, 0), field).x);
-        const float3 across = metal::mix(cell, alternate, uniforms(int4(brick.across, 0, 0), field).x);
-        return float4(metal::mix(metal::mix(own, across, joined), line, mortar), 1.0F);
-    }
-    }
+    const float4 brick = brick_cell(parameters, point, [&, plain = colors.read(uint2(1U, 0U)).rgb, alternate = colors.read(uint2(2U, 0U)).rgb](const int2 cell) {
+        const float drawn = uniforms(int4(cell, 0, 0), seeded(parameters.seed)).x;
+        return metal::mix(plain, alternate, metal::select(drawn, float((cell.x ^ cell.y) & 1), parameters.pattern == grid_pattern_code_checker));
+    });
+    return metal::mix(
+        float4(brick.rgb, 1.0F) * float(parameters.pattern != grid_pattern_code_lines), float4(colors.read(uint2(0U, 0U)).rgb, 1.0F), field_stroke(brick.w, parameters.mortar_size, parameters.band));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -215,8 +112,8 @@ inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_t
                           constant Ramp_bins& parameters [[buffer(0)]],
                           const uint2 position [[thread_position_in_grid]]) {
     const float at = (float(position.y * output.get_width() + position.x) + 0.5F) / float(output.get_width() * output.get_height());
-    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, parameters.has_profile != 0 ? wave_level(parameters.profile, at) : at);
-    output.write(float4(color.rgb * color.a, color.a), position);
+    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, metal::select(at, wave_level(parameters.profile, at), parameters.has_profile != 0));
+    output.write(color * float4(color.aaa, 1.0F), position);
 }
 
 [[kernel]] void ramp_totals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -234,11 +131,10 @@ inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_t
                               metal::texture2d<float, metal::access::read> groups [[texture(4)]],
                               constant Ramp_gradient& parameters [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
-    const Gradient_parameter parameter = gradient_parameter(parameters.kind, transform(parameters.frame) * float3(float2(position), 1.0F), float2(parameters.extent));
-    const float footprint = parameter.slope / float(metal::min(output.get_width(), output.get_height()));
-    output.write(parameters.kind == gradient_kind_code_angular ? ramp_periodic_mean(bins, within, totals, groups, parameter.position, footprint)
-                                                               : ramp_mean(bins, within, totals, groups, parameter.position, footprint),
-                 position);
+    const auto [at, slope] = gradient_parameter(parameters.kind, transform(parameters.frame) * float3(float2(position), 1.0F), float2(parameters.extent));
+    const float footprint = slope / float(metal::min(output.get_width(), output.get_height()));
+    const auto segment = ramp_segment(bins, within, totals, groups);
+    output.write(parameters.kind == gradient_kind_code_angular ? ramp_periodic_mean(bins, segment, at, footprint) : ramp_mean(bins, segment, at, footprint), position);
 }
 
 [[kernel]] void stripe_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -249,21 +145,19 @@ inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_t
                              constant Stripe_layer& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
-    float cosine = 0.0F;
-    const float sine = metal::sincos(parameters.bend, cosine);
-    const float travel = point.y * cosine + metal::abs(point.x) * sine;
+    const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(metal::cos(parameters.bend), metal::sin(parameters.bend)));
     const float at = metal::fmod(travel, parameters.wavelength) / parameters.wavelength + parameters.start;
-    output.write(ramp_periodic_mean(bins, within, totals, groups, at, 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
+    output.write(ramp_periodic_mean(bins, ramp_segment(bins, within, totals, groups), at, 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }
 
 [[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                               metal::texture2d<float, metal::access::read> colors [[texture(1)]],
                               const uint2 position [[thread_position_in_grid]]) {
-    const float across = smootherstep(0.0F, float(output.get_width()), float(position.x) + 0.5F);
     const float down = smootherstep(0.0F, float(output.get_height()), float(position.y) + 0.5F);
-    const float3 top = metal::mix(colors.read(uint2(0U, 0U)).rgb, colors.read(uint2(1U, 0U)).rgb, across);
-    const float3 bottom = metal::mix(colors.read(uint2(3U, 0U)).rgb, colors.read(uint2(2U, 0U)).rgb, across);
-    output.write(float4(metal::mix(top, bottom, down), 1.0F), position);
+    const auto edge = [=, across = smootherstep(0.0F, float(output.get_width()), float(position.x) + 0.5F)](const uint left, const uint right) {
+        return metal::mix(colors.read(uint2(left, 0U)).rgb, colors.read(uint2(right, 0U)).rgb, across);
+    };
+    output.write(float4(metal::mix(edge(0U, 1U), edge(3U, 2U), down), 1.0F), position);
 }
 
 [[kernel]] void grid_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],

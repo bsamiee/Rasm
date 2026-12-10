@@ -23,28 +23,28 @@ inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
 inline auto flare_hotspot(constant Flare_layer& parameters, const float2 offset, const float side) -> float4 {
     const float reach = metal::length(offset);
     const Field_sample disc = {(reach - parameters.hotspot_size) * side, 2.0F * parameters.hotspot_size * side};
-    return float4(float3(field_coverage(disc, 0.0F, parameters.hotspot_band)), reach / parameters.hotspot_size);
+    return float4(float3(parameters.hotspot_gain * field_coverage(disc, 0.0F, parameters.hotspot_band)), reach / parameters.hotspot_size);
 }
 
 inline auto flare_starburst(constant Flare_layer& parameters, const float2 offset) -> float4 {
     const float reach = metal::length(offset);
     const float share = reach / parameters.starburst_length;
-    const float fade = metal::max(1.0F - share, 0.0F);
+    const float fade = metal::saturate(1.0F - share);
     const float2 streak = parameters.starburst_density / (2.0F * M_PI_F) * metal::select(float2(1.0F, 0.0F), offset / reach, bool2(reach > 0.0F));
-    const float level = fade > 0.0F ? basis_sample(parameters.streaks, float4(streak, parameters.shimmer, 0.0F), seeded(parameters.field)).value : 0.0F;
-    return float4(float3(metal::pow(metal::max(0.0F, 2.0F * level - 1.0F), parameters.starburst_sharpness) * fade * fade), share);
+    const float level = parameters.starburst_gain * fade > 0.0F ? basis_sample(parameters.streaks, float4(streak, parameters.shimmer, 0.0F), seeded(parameters.field)).value : 0.0F;
+    return float4(float3(parameters.starburst_gain * metal::pow(metal::max(0.0F, 2.0F * level - 1.0F), parameters.starburst_sharpness) * fade * fade), share);
 }
 
 inline auto flare_bar(constant Flare_layer& parameters, const float2 offset, const float side) -> float4 {
     const float2 turn = float2(metal::sin(parameters.bar_angle), metal::cos(parameters.bar_angle));
     const float share = metal::abs(wedge(offset, turn)) / parameters.bar_length;
-    const float fade = metal::max(1.0F - share, 0.0F);
-    return float4(float3(fade * fade * field_stroke(metal::dot(offset, turn) * side, parameters.bar_thickness, 1.0F)), share);
+    const float fade = metal::saturate(1.0F - share);
+    return float4(float3(parameters.bar_gain * fade * fade * field_stroke(metal::dot(offset, turn) * side, parameters.bar_thickness, 1.0F)), share);
 }
 
 inline auto flare_ring(constant Flare_layer& parameters, const float2 point, const float2 at, const float side) -> float4 {
     const float delta = metal::distance(point, parameters.ring_magnification * at) - parameters.ring_radius;
-    return float4(float3(field_stroke(delta * side, parameters.ring_width * side, parameters.ring_band)), delta / parameters.ring_width + 0.5F);
+    return float4(float3(parameters.ring_gain * field_stroke(delta * side, parameters.ring_width * side, parameters.ring_band)), delta / parameters.ring_width + 0.5F);
 }
 
 inline auto flare_ghost(constant Flare_layer& parameters, const float2 point, const float2 at, const float side, const int ghost) -> float4 {
@@ -57,7 +57,7 @@ inline auto flare_ghost(constant Flare_layer& parameters, const float2 point, co
     const float2 offset = (point - scale * at) * side;
     const float2 turned = metal::copysign(1.0F, scale) * offset * float2(1.0F, -1.0F);
     return metal::length(offset) <= (parameters.iris.circumradius * radius + ramp / 2.0F) / metal::min(parameters.iris.squeeze, 1.0F)
-               ? float4(iris_weights(parameters.iris, parameters.fringe, iris_outline(parameters.iris, turned), radius, ramp).rgb / (shrink * shrink), place)
+               ? float4(iris_weights(parameters.iris, parameters.fringe, iris_outline(parameters.iris, turned), radius, ramp).rgb * parameters.ghost_gain / (shrink * shrink), place)
                : float4(0.0F);
 }
 
@@ -69,14 +69,12 @@ inline auto flare_light(constant Flare_layer& parameters, const rasm_metal_table
         return metal::fmax(share.rgb, 0.0F) * (color.rgb * color.a);
     };
     const auto ghosts = [&](const thread auto& self, const int ghost, const float3 sum) -> float3 {
-        return ghost < parameters.ghost_count ? self(self, ghost + 1, sum + colored(4U, flare_ghost(parameters, point, at, side, ghost))) : sum;
+        return parameters.ghost_gain > 0.0F && ghost < parameters.ghost_count ? self(self, ghost + 1, sum + colored(4U, flare_ghost(parameters, point, at, side, ghost))) : sum;
     };
-    const auto gained = [](const float gain, const auto light) -> float3 { return gain > 0.0F ? gain * light() : float3(0.0F); };
-    return gained(parameters.hotspot_gain, [&] { return colored(0U, flare_hotspot(parameters, offset, side)); })
-           + gained(parameters.starburst_gain, [&] { return colored(1U, flare_starburst(parameters, offset)); })
-           + gained(parameters.bar_gain, [&] { return colored(2U, flare_bar(parameters, offset, side)); })
-           + gained(parameters.ring_gain, [&] { return colored(3U, flare_ring(parameters, point, at, side)); })
-           + gained(parameters.ghost_gain, [&] { return ghosts(ghosts, 0, float3(0.0F)); });
+    return ghosts(ghosts,
+                  0,
+                  colored(0U, flare_hotspot(parameters, offset, side)) + colored(1U, flare_starburst(parameters, offset)) + colored(2U, flare_bar(parameters, offset, side))
+                      + colored(3U, flare_ring(parameters, point, at, side)));
 }
 
 // --- [RAYS]
@@ -116,8 +114,7 @@ inline auto ray_marched(constant Ray_march& parameters, const metal::texture2d<f
     const bool present = !metal::isnan(source.z);
     const float side = float(metal::min(output.get_width(), output.get_height()));
     const metal::float3x2 frame = transform(parameters.frame);
-    const float3 light =
-        present && visible != 0.0F ? visible * flare_light(parameters, table, frame * float3(float2(position), 1.0F), frame * float3(source.xy - 0.5F, 1.0F), side) : float3(0.0F);
+    const float3 light = present && visible != 0.0F ? visible * flare_light(parameters, table, frame * float3(float2(position), 1.0F), frame * float3(source.xy - 0.5F, 1.0F), side) : float3(0.0F);
     output.write(float4(light, float(present)), position);
 }
 
