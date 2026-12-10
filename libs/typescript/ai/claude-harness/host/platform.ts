@@ -1,6 +1,6 @@
 import { Signal } from '@rasm/process/posix/signal';
-import type { ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, PluginOptions, ProcessSpawnResult } from 'claude-code';
-import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct } from 'effect';
+import type { ChildSignal, EngineInterface, FsBytes, FsReadBytesOptions, FsStat, FsStatOptions, HttpInit, HttpStreamChunk, PluginOptions, ProcessSpawnChunk, ProcessSpawnResult } from 'claude-code';
+import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Number, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
@@ -10,20 +10,19 @@ import { Mod } from '#/plugin/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type EncodedBody = { readonly body?: string | FsBytes | undefined; readonly contentType?: string | undefined };
+type EncodedBody = Pick<HttpInit, 'body' | 'headers'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CHUNK_LIMIT = Number(Mod.limits.transfer);
+const CHUNK_LIMIT = ByteSize.toNumberUnsafe(Mod.limits.transfer);
 const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
-const EMPTY_FILE_INFO = { atime: Option.none(), birthtime: Option.none(), dev: 0n, ino: Option.none(), mode: 0, nlink: Option.none(), uid: Option.none(), gid: Option.none(), rdev: Option.none(), blksize: Option.none(), blocks: Option.none() } as const;
+const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class TimeSlicedScheduler extends Scheduler.MixedScheduler {
-    static readonly #sliceNanos = 8_000_000n;
     #fiberId = -1;
     #ops = 0;
     #start = 0n;
@@ -33,7 +32,7 @@ class TimeSlicedScheduler extends Scheduler.MixedScheduler {
         const sampled = !continuing || (fiber.currentOpCount & 15) === 0;
         const now = sampled ? fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe() : this.#start;
         this.#start = continuing ? this.#start : now;
-        const due = super.shouldYield(fiber) || (continuing && sampled && now - this.#start >= TimeSlicedScheduler.#sliceNanos);
+        const due = super.shouldYield(fiber) || (continuing && sampled && now - this.#start >= 8_000_000n);
         this.#fiberId = due ? -1 : fiber.id;
         this.#ops = fiber.currentOpCount;
         return due;
@@ -46,10 +45,10 @@ const unsupportedOption = (module: string, method: string, option: string) => Pl
 const unsupportedFs = (name: string) => () => unsupportedOption('FileSystem', name, name);
 const revealWord = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 const joinPath = (folder: string, name: string) => (folder === '' ? name : `${folder.replace(/\/$/u, '')}/${name}`);
-const decodeBytesPiece = (piece: HttpStreamChunk | { readonly base64?: string; readonly text?: string }) => (piece.base64 === undefined ? ENCODER.encode(piece.text ?? '') : Uint8Array.fromBase64(piece.base64));
+const decodeBytesPiece = (piece: HttpStreamChunk | Partial<FsBytes & ProcessSpawnChunk>) => UndefinedOr.match(piece.base64, { onUndefined: () => ENCODER.encode(piece.text ?? ''), onDefined: Uint8Array.fromBase64 });
 const encodeBytes = (bytes: Uint8Array): EncodedBody => (bytes.byteLength === 0 ? {} : { body: { base64: bytes.toBase64() } });
 const notFound = (method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor });
-const tolerate = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) : effect);
+const tolerate = (effect: Effect.Effect<void, PlatformError.PlatformError>, force: boolean) => Boolean.match(force, { onFalse: () => effect, onTrue: () => Effect.catchReason(effect, 'PlatformError', 'NotFound', () => Effect.void) });
 const toFileInfo = ({ kind, mtimeMs, size, isLink }: FsStat, follow: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: !follow && isLink ? 'SymbolicLink' : KINDS[kind], mtime: DateTime.make(mtimeMs).pipe(Option.map(DateTime.toDateUtc)), size: ByteSize.bytes(size) });
 const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Effect<Option.Option<Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>>, PlatformError.PlatformError> => {
     const isDirect = output === undefined || Predicate.isString(output) || Predicate.isNumber(output) || Sink.isSink(output);
@@ -65,9 +64,9 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
 function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
     const stat = (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path));
-    const readChunk = (path: string, range: { readonly offset?: number; readonly length?: number }) => HostCall.platform('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
+    const readChunk = (path: string, range: Omit<FsReadBytesOptions, 'as'>) => HostCall.platform('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
     const storeCall = <A>({ method, operation = method, key, run }: { readonly method: keyof EngineInterface['store']; readonly operation?: string; readonly key?: string; readonly run: () => PromiseLike<A> }) =>
-        HostCall.platform(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: operation, ...(key === undefined ? {} : { key }), message: cause.message, cause })));
+        HostCall.platform(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: operation, ...UndefinedOr.map(key, (present) => ({ key: present })), message: cause.message, cause })));
     const keys = storeCall({ method: 'keys', run: () => $.store.keys() });
     const removeKey = (key: string) => storeCall({ method: 'delete', operation: 'remove', key, run: () => $.store.delete(key) });
     const walkDirectory = (folder: string, prefix: string): Effect.Effect<string[], PlatformError.PlatformError> =>
@@ -90,13 +89,9 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             HostCall.platform('fs.remove', target, () => $.fs.remove(target)),
             force,
         );
-    const removeDirectory = (folder: string, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
-        tolerate(
-            Effect.flatMap(list(folder), (entries) => Effect.forEach(entries, ({ name, kind, isLink }) => (!isLink && kind === 'dir' ? removeDirectory(joinPath(folder, name), force) : removeOne(joinPath(folder, name), force)), { discard: true }).pipe(Effect.andThen(removeOne(folder, force)))),
-            force,
-        );
-    const readFileBytes = (path: string, kind: FsStat['kind']) =>
-        kind === 'file' ? Stream.paginate(0, (offset) => Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), (piece) => [[piece], piece.byteLength < CHUNK_LIMIT ? Option.none<number>() : Option.some(offset + piece.byteLength)] as const)).pipe(Stream.runCollect, Effect.map(Bytes.concat)) : readChunk(path, {});
+    const removeTree = (target: string, { isLink, kind }: Pick<FsStat, 'isLink' | 'kind'>, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
+        !isLink && kind === 'dir' ? tolerate(list(target).pipe(Effect.flatMap(Effect.forEach((entry) => removeTree(joinPath(target, entry.name), entry, force), { discard: true })), Effect.andThen(removeOne(target, force))), force) : removeOne(target, force);
+    const readFileBytes = (path: string) => Stream.paginate(0, (offset) => Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), (piece) => [[piece], Option.liftPredicate(offset + piece.byteLength, Number.isGreaterThanOrEqualTo(offset + CHUNK_LIMIT))] as const)).pipe(Stream.mkUint8Array);
     const baseFs = FileSystem.make({
         chmod: unsupportedFs('chmod'),
         chown: unsupportedFs('chown'),
@@ -121,22 +116,27 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         copyFile: (fromPath, toPath) => HostCall.platform('fs.copy', fromPath, () => $.fs.copy(fromPath, toPath)),
         lstat: (path) => Effect.map(stat(path), (info) => toFileInfo(info, false)),
         open: () => unsupportedOption('FileSystem', 'open', 'file descriptor'),
-        readDirectory: (path, options) => (options?.recursive === true ? walkDirectory(path, '') : Effect.map(list(path), Array.map(Struct.get('name')))),
+        readDirectory: (path, options) => Boolean.match(options?.recursive === true, { onFalse: () => Effect.map(list(path), Array.map(Struct.get('name'))), onTrue: () => walkDirectory(path, '') }),
         readDirectoryEntries: (path) => Effect.map(list(path), (entries) => entries.map(({ name, kind, isLink }) => ({ name, type: isLink ? ('SymbolicLink' as const) : KINDS[kind] }))),
-        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => readFileBytes(path, kind)),
-        realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => (realPath === undefined ? notFound('realPath', path) : Effect.succeed(realPath))),
+        readFile: (path) => Effect.flatMap(stat(path), ({ kind }) => (kind === 'file' ? readFileBytes(path) : readChunk(path, {}))),
+        realPath: (path) => Effect.flatMap(stat(path, { resolve: true }), ({ realPath }) => UndefinedOr.match(realPath, { onUndefined: () => notFound('realPath', path), onDefined: Effect.succeed })),
         remove: (path, options) => {
             const target = path.replace(/(?<=.)\/+$/su, '');
             const force = options?.force === true;
-            return options?.recursive === true
-                ? tolerate(
-                      Effect.flatMap(stat(target), ({ isLink, kind }) => (!isLink && kind === 'dir' ? removeDirectory(target, force) : removeOne(target, force))),
-                      force,
-                  )
-                : removeOne(target, force);
+            return Boolean.match(options?.recursive === true, { onFalse: () => removeOne(target, force), onTrue: () => tolerate(stat(target).pipe(Effect.flatMap((info) => removeTree(target, info, force))), force) });
         },
         rename: (oldPath, newPath) => HostCall.platform('fs.rename', oldPath, () => $.fs.rename(oldPath, newPath)),
-        stat: (path) => Effect.flatMap(stat(path), (info) => (!info.isLink || info.kind !== 'other' ? Effect.succeed(toFileInfo(info, true)) : Effect.flatMap(stat(path, { resolve: true }), (resolved) => (resolved.realPath === undefined ? notFound('stat', path) : Effect.succeed(toFileInfo(resolved, true)))))),
+        stat: (path) =>
+            Effect.filterOrElse(
+                stat(path),
+                (info) => !info.isLink || info.kind !== 'other',
+                () =>
+                    Effect.filterOrFail(
+                        stat(path, { resolve: true }),
+                        (resolved) => resolved.realPath !== undefined,
+                        () => notFound('stat', path),
+                    ),
+            ).pipe(Effect.map((info) => toFileInfo(info, true))),
         watch: () => Stream.fail(unsupportedOption('FileSystem', 'watch', 'watch')),
         writeFile: (path, data, options) => writeData(path, { base64: data.toBase64() }, options),
     });
@@ -144,27 +144,21 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         Effect.fnUntraced(function* (request, url, signal) {
             const transportError = (cause: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) });
             const encodeError = (cause: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.EncodeError({ request, cause }) });
-            const { body, contentType } = yield* Match.value(request.body).pipe(
+            const stripped = Headers.remove(request.headers, 'content-length');
+            const encoded = yield* Match.value(request.body).pipe(
                 Match.tag('Empty', () => Effect.succeed<EncodedBody>({})),
-                Match.tag('Uint8Array', (part) => Effect.succeed<EncodedBody>(part.text === undefined ? encodeBytes(part.body) : { body: part.text })),
-                Match.tag('Stream', ({ stream }) =>
-                    Stream.mapError(stream, encodeError).pipe(
-                        Stream.mkArrayBuffer,
-                        Effect.map((buffer) => encodeBytes(new Uint8Array(buffer))),
-                    ),
-                ),
+                Match.tag('Uint8Array', (part) => Effect.succeed<EncodedBody>(UndefinedOr.match(part.text, { onUndefined: () => encodeBytes(part.body), onDefined: (body) => ({ body }) }))),
+                Match.tag('Stream', ({ stream }) => Stream.mapError(stream, encodeError).pipe(Stream.mkUint8Array, Effect.map(encodeBytes))),
                 Match.tag('FormData', ({ formData }) => {
                     const serialized = new Response(formData);
-                    return Effect.tryPromise({ try: () => serialized.arrayBuffer(), catch: encodeError }).pipe(Effect.map((buffer): EncodedBody => ({ ...encodeBytes(new Uint8Array(buffer)), contentType: serialized.headers.get('content-type') ?? undefined })));
+                    return Effect.tryPromise({ try: () => serialized.bytes(), catch: encodeError }).pipe(Effect.map((bytes): EncodedBody => ({ ...encodeBytes(bytes), headers: { ...Headers.setAll(stripped, serialized.headers) } })));
                 }),
                 Match.orElse(() => Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.EncodeError({ request, description: 'unsupported option: raw body' }) }))),
             );
-            const stripped = Headers.remove(request.headers, 'content-length');
-            const headers = { ...(contentType === undefined ? stripped : Headers.set(stripped, 'content-type', contentType)) };
             const feed = yield* Effect.acquireDisposable(
                 Effect.try({
                     try: () => {
-                        const opened = $.http.stream(url.href, { method: request.method, headers, ...(body === undefined ? {} : { body }) }, { as: 'bytes', signal });
+                        const opened = $.http.stream(url.href, { method: request.method, headers: { ...stripped }, ...encoded }, { as: 'bytes', signal });
                         opened.result.catch(Function.constVoid);
                         return opened;
                     },
@@ -172,9 +166,9 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 }),
             );
             const pieces = yield* Effect.tryPromise({ try: () => globalThis.Array.fromAsync(feed, decodeBytesPiece), catch: transportError });
-            const { status, headers: responseHeaders } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
+            const { status, headers } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
             const payload = NULL_BODY_STATUSES.has(status) ? null : Bytes.concat(pieces);
-            return HttpClientResponse.fromWeb(request, yield* Effect.try({ try: () => new Response(payload, { status, headers: responseHeaders }), catch: transportError }));
+            return HttpClientResponse.fromWeb(request, yield* Effect.try({ try: () => new Response(payload, { status, headers }), catch: transportError }));
         }, Effect.scoped),
     );
     const spawner = ChildProcessSpawner.make(
@@ -192,16 +186,15 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 resolveOutput(options.stderr),
             ]);
             const queues = { stdout, stderr };
-            const [set, unset] = Record.partition(options.env ?? {}, (value) => (value === undefined ? Result.failVoid : Result.succeed(revealWord(value))));
+            const [set, unset] = Record.partition(options.env ?? {}, (value) => Result.map(Result.fromNullishOr(value, Function.constVoid), revealWord));
             const unsetFlags = Record.keys(unset).flatMap((name) => ['-u', name]);
             const words = [program, ...args.map(revealWord)];
-            const request = Match.value({ clear: options.env !== undefined && options.extendEnv !== true, hasUnset: Array.isArrayNonEmpty(unsetFlags) }).pipe(
-                Match.when({ clear: true }, () => ({ argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] })),
-                Match.when({ hasUnset: true }, () => ({ argv: ['env', ...unsetFlags, '--', ...words], env: set })),
-                Match.orElse(() => ({ argv: words, env: set })),
-            );
+            const request = Boolean.match(options.env !== undefined && options.extendEnv !== true, {
+                onTrue: () => ({ argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }),
+                onFalse: () => Array.match(unsetFlags, { onEmpty: () => ({ argv: words, env: set }), onNonEmpty: (flags) => ({ argv: ['env', ...flags, '--', ...words], env: set }) }),
+            });
             const opened = yield* Effect.acquireRelease(
-                HostCall.platform('process.open', program, () => $.process.open({ ...request, ...(options.cwd === undefined ? {} : { cwd: options.cwd }) })),
+                HostCall.platform('process.open', program, () => $.process.open({ ...request, ...UndefinedOr.map(options.cwd, (cwd) => ({ cwd })) })),
                 ({ token }) => Effect.ignore(HostCall.platform('process.close', program, () => $.process.close({ token }))),
             );
             const { token } = opened;
@@ -213,15 +206,23 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 ).pipe(Effect.when(Effect.succeed(bytes.byteLength > 0)));
             const endInput = Effect.ignore(HostCall.platform('process.end', program, () => $.process.end({ token })));
             const endOnDone = Effect.when(endInput, Effect.succeed(direct || (options.stdin.endOnDone ?? true)));
-            const readNext = HostCall.platform('process.read', program, () => $.process.read({ token, as: 'bytes' }));
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
             const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
             const signalChild = (signal: ChildSignal['signal']) => HostCall.platform('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
-            const readPiece = Effect.flatMap(readNext, (piece) => ('exit' in piece ? exit.pipe(Deferred.succeed(piece.exit), Effect.as(true)) : Option.match(queues[piece.stream], { onNone: () => Effect.succeed(false), onSome: (queue) => Effect.as(Queue.offer(queue, decodeBytesPiece(piece)), false) })));
-            yield* readPiece.pipe(
-                Effect.repeat({ until: (ended) => ended }),
+            yield* HostCall.platform('process.read', program, () => $.process.read({ token, as: 'bytes' })).pipe(
+                Effect.tap((piece): Effect.Effect<unknown> =>
+                    'exit' in piece
+                        ? Deferred.succeed(exit, piece.exit)
+                        : queues[piece.stream].pipe(
+                              Option.map((queue) => Queue.offer(queue, decodeBytesPiece(piece))),
+                              Effect.transposeOption,
+                          ),
+                ),
+                Effect.repeat({ until: Predicate.hasProperty('exit') }),
                 Effect.onError((cause) => Deferred.failCause(exit, cause)),
-                Effect.onExit((done) => Effect.forEach(Array.getSomes(Record.values(queues)), (queue) => Exit.getCause(done).pipe(Option.filter(Predicate.not(Cause.hasInterruptsOnly)), Option.match({ onNone: () => Queue.end(queue), onSome: (cause) => Queue.failCause(queue, cause) })), { discard: true })),
+                Effect.onExit((done) =>
+                    Exit.getCause(done).pipe(Option.filter(Predicate.not(Cause.hasInterruptsOnly)), (failure) => Effect.forEach(Array.getSomes(Record.values(queues)), (queue) => Option.match(failure, { onNone: () => Queue.end(queue), onSome: (cause) => Queue.failCause(queue, cause) }), { discard: true })),
+                ),
                 Effect.forkScoped({ startImmediately: true }),
             );
             yield* Match.value(input).pipe(
@@ -242,10 +243,10 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(opened.pid ?? 0),
                 exitCode: Effect.flatMap(ended, (result) =>
-                    result.code === null ? PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: program, description: `ended by ${result.signal}`, cause: result }) : Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+                    Effect.fromOption(Option.fromNullOr(result.code), () => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: program, description: `ended by ${result.signal}`, cause: result })).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
                 ),
                 exitStatus: Effect.map(ended, ({ code, signal }): ChildProcessSpawner.ExitStatus =>
-                    code === null ? { _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(Signal.parse), Option.getOrElse(Function.constant('SIGTERM' as const))) } : { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) },
+                    Option.match(Option.fromNullOr(code), { onNone: () => ({ _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(Signal.parse), Option.getOrElse(Function.constant('SIGTERM' as const))) }), onSome: (exited) => ({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(exited) }) }),
                 ),
                 isRunning: running,
                 kill: (killOptions) =>
@@ -271,7 +272,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 ...baseFs,
                 readFileString: (path, encoding) =>
                     encoding === undefined || /^utf-?8$/iu.test(encoding)
-                        ? Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? HostCall.platform('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path, kind), (bytes) => new TextDecoder('utf-8').decode(bytes))))
+                        ? Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? HostCall.platform('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path), (bytes) => new TextDecoder('utf-8').decode(bytes))))
                         : baseFs.readFileString(path, encoding),
                 writeFileString: (path, data, options) => writeData(path, data, options),
             }),
@@ -279,7 +280,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner),
         Layer.succeed(KeyValueStore.KeyValueStore)(
             KeyValueStore.makeStringOnly({
-                get: (key) => Effect.map(storeCall({ method: 'get', key, run: () => $.store.get(key) }), (value) => (Predicate.isString(value) ? value : undefined)),
+                get: (key) => storeCall({ method: 'get', key, run: () => $.store.get(key) }).pipe(Effect.filterOrElse(Predicate.isString, () => Effect.undefined)),
                 set: (key, value) => storeCall({ method: 'set', key, run: () => $.store.set(key, value) }),
                 remove: removeKey,
                 clear: Effect.flatMap(keys, Effect.forEach(removeKey, { discard: true })),
@@ -291,10 +292,9 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             Effect.map(ConfigProvider.fromEnvRecord),
             Effect.catch((error) => Effect.logDebug('process.hookEnv unavailable', error).pipe(Effect.as(ConfigProvider.fromEnvRecord({})))),
             Effect.cached,
-            Effect.map((getHookEnv) => {
-                const lazyHookEnv = ConfigProvider.make((path) => Effect.flatMap(getHookEnv, (provider) => provider.load(path)));
-                return pluginOptions === undefined ? lazyHookEnv : ConfigProvider.orElse(lazyHookEnv, ConfigProvider.fromUnknown(pluginOptions));
-            }),
+            Effect.map((getHookEnv) =>
+                ConfigProvider.make((path) => Effect.flatMap(getHookEnv, (provider) => provider.load(path))).pipe((lazyHookEnv) => UndefinedOr.match(pluginOptions, { onUndefined: () => lazyHookEnv, onDefined: (options) => ConfigProvider.orElse(lazyHookEnv, ConfigProvider.fromUnknown(options)) })),
+            ),
             ConfigProvider.layer,
         ),
         Path.layer,
