@@ -128,7 +128,7 @@ const baseDialect: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'ful
     constraint: (_, __, text) => text,
     casefold: (sql, name) => sql`${sql(name)} COLLATE NOCASE`,
     methods: ['btree'],
-    covering: (sql, unique, include) => ({ keys: unique ? [] : include.map((name) => sql`${sql(name)}`), clause: [] }),
+    covering: (sql, { unique, include }) => ({ keys: unique ? [] : include.map((name) => sql`${sql(name)}`), clause: [] }),
     suffix: (sql, { withoutRowid }) => sql.literal(withoutRowid ? ' STRICT, WITHOUT ROWID' : ' STRICT'),
     rename: (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`,
     comment: inlineComment,

@@ -230,7 +230,7 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
     opclass: (method, kind) => opclasses[method][kind] ?? Option.none(),
     indexExpression: (sql, expression) => sql`(${expression})`,
     methods: Struct.keys(opclasses),
-    covering: (sql, _, include) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => sql`${sql(name)}`))})`] : [] }),
+    covering: (sql, { include }) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => sql`${sql(name)}`))})`] : [] }),
     rename: (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`,
     fulltext: (sql, tableName, search) => {
         const name = identifier([tableName, 'search']);
