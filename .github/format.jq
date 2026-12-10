@@ -22,7 +22,6 @@ def epoch: sub("\\.[0-9]+"; "") | fromdate;
 
 def duration:
     round
-    | first(([86400, 3600, "d", "h"], [3600, 60, "h", "m"], [60, 1, "m", "s"]) as [$whole, $part, $major, $minor]
-        | select(. >= $whole)
-        | (. % $whole / $part | floor | tostring) as $rest
-        | "\(. / $whole | floor)\($major) \("0" * (2 - ($rest | length)) + $rest)\($minor)") // "\(.)s";
+    | first(([86400, "d %Hh"], [3600, "h %Mm"], [60, "m %Ss"]) as [$unit, $format]
+        | select(. >= $unit)
+        | "\(. / $unit | floor)\(strftime($format))") // "\(.)s";

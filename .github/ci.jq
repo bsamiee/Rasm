@@ -114,7 +114,7 @@ def plan($base; $files; $uprojects):
         selected: [$selected[] | {row: .name, runner, mise, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
         skipped: [(rows - $selected)[].name],
         hits: [$hits | del(.any) | to_entries[] | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
-        engines: ([select($fired.unreal) | $uprojects[].EngineAssociation | strings | select(test("^[0-9.]+$"))] | unique)
+        engines: ([select($fired.unreal) | $uprojects[].EngineAssociation | select(tonumber?)] | unique)
       };
 
 def summary($repository; $head):
@@ -143,9 +143,8 @@ def members($group; $affected):
         apple: [{when: {technologies: ["swift", "xcode", "typescript", "vite", "vitest"], platforms: ["darwin"], host: [null]}}],
         unreal: [{when: {technologies: ["unreal"]}}]
       }[$group] // error({kind: "unknown_group", $group, $__loc__}) | map(.when.root[]? |= "tests/products/developer/nx/" + . | .when |= to_entries)) as $rules
-    | INDEX($affected[]; .) as $in
-    | reduce (.nodes[] | select($in[.name]).data | .metadata + {name, root}) as $node ({list: [], root: []};
-        (first((.root | select($node.root == ".")), (.list | select(first($rules[] | select(all(.when[]; .value - [$node[.key] | .[]? // .] != .value))).then != false))) | .[length]) = $node.name)
+    | reduce (.nodes[$affected[]].data | .metadata + {name, root}) as $node ({list: [], root: []};
+        (first((.root | select($node.root == ".")), (.list | select(first($rules[] | select(all(.when[]; IN($node[.key] | .[]? // .; .value[])))).then != false))) | .[length]) = $node.name)
     | map_values(join(","));
 
 def configurations($projects):

@@ -4,18 +4,18 @@ include "format";
 
 # --- [PLAN]
 
-def task(affected; unaffected): "@rasm/infra:deploy" as $id | {$id, reasons: .affected[$id]} | (select(.reasons) | affected) // unaffected;
+def task: "@rasm/infra:deploy";
 
-def verdict: "affected=\(. == null or task(true; false))";
+def verdict: "affected=\(. == null or .affected[task] != null)";
 
 def plan($base; $head; $repository):
     "### [DEPLOY_PLAN]", "",
     (nulls | "No green Deploy push run precedes `\($head[:7])`, and `deploy` runs.")
-    // (task("affect `\(.id)` (\([(.reasons | group_by(.kind)[] | "`\(.[0].kind)` \(length)") // "no recorded reason"] | join(", "))), and `deploy` runs."; "leave `\(.id)` unaffected, and `deploy` skips.")
+    // ((.affected[task] | values | [(group_by(.kind)[] | "`\(.[0].kind)` \(length)") // "no recorded reason"] | "affect `\(task)` (\(join(", "))), and `deploy` runs.") // "leave `\(task)` unaffected, and `deploy` skips."
         | "Changes in [`\($base[:7])...\($head[:7])`](\($repository)/compare/\($base)...\($head)) \(.)");
 
 def reason_lines:
-    task("::group::Nx reasons for \(.id) (\(.reasons | length))", (.reasons[] | "\(.kind): \([.file, .package, .ecosystem, .producer | strings] | join(", "))"), "::endgroup::"; empty);
+    .affected[task] | values | "::group::Nx reasons for \(task) (\(length))", (.[] | "\(.kind): \([.file, .package, .ecosystem, .producer | strings] | join(", "))"), "::endgroup::";
 
 # --- [UPDATES]
 

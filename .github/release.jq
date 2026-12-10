@@ -7,23 +7,21 @@ include "format";
 def classify($commit; $graph):
     $graph as {$nodes, $dependencies}
     | {attach: "attach", publish: "nx-release-publish"} as $targets
-    | map({tag: .} + capture("^(?<project>.+)@(?<version>[^@]+)$")
+    | map(capture("^(?<tag>(?<project>.+)@(?<version>[^@]+))$")
         | $nodes[.project].data as {metadata: {$technologies}, targets: $declared}
         | .targets = [$targets[] | select($declared[.])]
-        | .job = first((select(IN($technologies[]?; "unreal")) | "unreal"), (select(IN($technologies[]?; "chrome")) | "browser"), (select(.targets != []) | "deliver"), "version"))
+        | .job = first({unreal: "unreal", chrome: "browser"}[$technologies[]?] // (select(.targets != []) | "deliver") // "version"))
     | INDEX(group_by(.job)[]; .[0].job) as {$browser, $deliver, $unreal}
-    | {$commit, tags: map(.tag), browser: [$browser[]?.project]}
-        + ($targets | map_values(. as $target | [$deliver[]? | select(IN(.targets[]; $target)).project]))
-        + {publishers: [$nodes[$deliver[]?.project].data.targets[$targets.publish].metadata.technologies[]?] | unique}
+    | {$commit, tags: map(.tag), browser: [$browser[]?.project] | join(","), rows: .}
+        + ($targets | map_values(. as $target | [$deliver[]? | select(.targets[] == $target).project] | join(",")))
         + ([[], [$deliver[]?.project]]
             | until(last == []; [add, ([$dependencies[last[]][]?.target | select($nodes[.])] | unique) - add])
             | [$nodes[first[]].data.metadata.technologies[]?]
             | {cmake: IN(.[]; "cpp"), codesign: IN(.[]; "swift", "xcode")})
         + {
-            engines: [$unreal[]? | {engine: $nodes[.project].data.metadata.engines[]?, project}] | group_by(.engine) | map({engine: .[0].engine, projects: map(.project)}),
-            rows: .
-        }
-    | (.browser, .[$targets | keys[]], .engines[].projects) |= join(",");
+            publishers: [$nodes[$deliver[]?.project].data.targets[$targets.publish].metadata.technologies[]?] | unique,
+            engines: [$unreal[]? | {engine: $nodes[.project].data.metadata.engines[]?, project}] | group_by(.engine) | map({engine: .[0].engine, projects: map(.project) | join(",")})
+        };
 
 def outputs: del(.rows) | to_entries[] | "\(.key)=\(.value)";
 
