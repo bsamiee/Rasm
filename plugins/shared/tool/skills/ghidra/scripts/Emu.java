@@ -1,6 +1,14 @@
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableMultiset;
+import com.google.common.collect.Maps;
+import com.google.common.collect.Multiset;
+import com.google.common.collect.Sets;
+import com.google.common.collect.Streams;
+import com.google.common.collect.TreeMultiset;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 
+import ghidra.app.plugin.processors.sleigh.SleighLanguage;
 import ghidra.app.script.GhidraScript;
 import ghidra.pcode.emu.PcodeEmulationCallbacks;
 import ghidra.pcode.emu.PcodeEmulator;
@@ -8,6 +16,7 @@ import ghidra.pcode.emu.PcodeThread;
 import ghidra.pcode.exec.PcodeExecutionException;
 import ghidra.pcode.exec.PcodeExecutorStatePiece;
 import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
+import ghidra.pcode.exec.PcodeExpression;
 import ghidra.pcode.exec.PcodeFrame;
 import ghidra.pcode.exec.PcodeProgram;
 import ghidra.pcode.exec.PcodeStateCallbacks;
@@ -19,12 +28,10 @@ import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.data.DataType;
-import ghidra.program.model.data.PointerDataType;
 import ghidra.program.model.lang.CompilerSpec;
 import ghidra.program.model.lang.PrototypeModel;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Data;
-import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
@@ -46,17 +53,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.SequencedMap;
-import java.util.SortedMap;
-import java.util.TreeMap;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
+import java.util.stream.Gatherer;
+import java.util.stream.Gatherers;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -93,15 +102,14 @@ public class Emu extends GhidraScript {
             Run run,
             Address entry,
             long steps,
-            Map<Register, byte[]> registers,
+            Map<Register, BigInteger> registers,
             Map<Address, byte[]> memory,
             Map<Address, Integer> reads,
             List<Register> results) {}
 
     // --- [CONVENTION]
 
-    record Convention(
-            String target, boolean register, int size, String stack, int pop, Register result) {
+    record Convention(String target, int size, int push, String stack, int pop, Register result) {
         static Report.Result<Convention> of(Program program) {
             CompilerSpec spec = program.getCompilerSpec();
             PrototypeModel model = spec.getDefaultCallingConvention();
@@ -114,19 +122,17 @@ public class Emu extends GhidraScript {
                     model
                             .getStorageLocations(
                                     program,
-                                    new DataType[] {
-                                        new PointerDataType(program.getDataTypeManager())
-                                    },
+                                    new DataType[] {program.getDataTypeManager().getPointer(null)},
                                     false,
                                     false)[0]
                             .getRegister();
             return CollectionUtils.asStream(program.getListing().getInstructions(true))
                     .filter(instruction -> instruction.getFlowType().isCall())
-                    .map(instruction -> List.of(instruction.getPcode()))
-                    .flatMap(ops ->
-                            IntStream.range(1, ops.size())
-                                    .filter(index -> ops.get(index).getOpcode() == PcodeOp.CALL)
-                                    .mapToObj(index -> ops.get(index - 1))
+                    .flatMap(instruction ->
+                            Arrays.stream(instruction.getPcode())
+                                    .gather(Gatherers.windowSliding(2))
+                                    .filter(pair -> pair.getLast().getOpcode() == PcodeOp.CALL)
+                                    .map(List::getFirst)
                                     .filter(op ->
                                             op.getOpcode() == PcodeOp.STORE
                                                     || (op.getOutput() != null
@@ -145,8 +151,8 @@ public class Emu extends GhidraScript {
                                                         spec.getStackBaseSpace().getName(),
                                                         size,
                                                         stack),
-                                        register,
                                         size,
+                                        register ? 0 : size,
                                         stack,
                                         pop,
                                         result));
@@ -174,12 +180,11 @@ public class Emu extends GhidraScript {
         }
 
         String enter(Layout layout) {
-            long top = layout.top().getOffset() - (register ? 0 : size);
             return String.format(
                     Locale.ROOT,
                     "%s = 0x%x;\n%s = 0x%x;",
                     stack,
-                    top,
+                    layout.top().getOffset() - push,
                     target,
                     layout.sentinel().getOffset());
         }
@@ -226,40 +231,37 @@ public class Emu extends GhidraScript {
     private static Stream<Stub> stubs(Program program, Layout layout) {
         Stream<Stub> thunks =
                 Functions.internal(program)
-                        .filter(Function::isThunk)
-                        .filter(thunk -> thunk.getThunkedFunction(true).isExternal())
+                        .filter(function -> Functions.thunked(function).isExternal())
                         .map(thunk ->
                                 new Stub(
                                         thunk.getEntryPoint(),
-                                        thunk.getThunkedFunction(true).getName(),
+                                        Functions.thunked(thunk).getName(),
                                         List.of()));
-        List<Map.Entry<Function, List<Address>>> pointed =
-                CollectionUtils.asStream(program.getFunctionManager().getExternalFunctions())
-                        .map(external ->
-                                Map.entry(
-                                        external,
-                                        CollectionUtils.asStream(
-                                                        program.getReferenceManager()
-                                                                .getReferencesTo(
-                                                                        external.getEntryPoint()))
-                                                .map(Reference::getFromAddress)
-                                                .filter(from ->
-                                                        Optional.ofNullable(
-                                                                        program.getListing()
-                                                                                .getDataAt(from))
-                                                                .filter(Data::isPointer)
-                                                                .isPresent())
-                                                .toList()))
-                        .filter(entry -> !entry.getValue().isEmpty())
-                        .toList();
-        return Stream.concat(
-                thunks,
-                IntStream.range(0, pointed.size())
-                        .mapToObj(index ->
+        Stream<Stub> pointed =
+                Streams.mapWithIndex(
+                        CollectionUtils.asStream(
+                                        program.getFunctionManager().getExternalFunctions())
+                                .map(external ->
+                                        Map.entry(
+                                                external.getName(),
+                                                CollectionUtils.asStream(
+                                                                program.getReferenceManager()
+                                                                        .getReferencesTo(
+                                                                                external
+                                                                                        .getEntryPoint()))
+                                                        .map(Reference::getFromAddress)
+                                                        .map(program.getListing()::getDataAt)
+                                                        .filter(Objects::nonNull)
+                                                        .filter(Data::isPointer)
+                                                        .map(Data::getAddress)
+                                                        .toList()))
+                                .filter(entry -> !entry.getValue().isEmpty()),
+                        (entry, index) ->
                                 new Stub(
                                         layout.traps().add(index * 0x10L),
-                                        pointed.get(index).getKey().getName(),
-                                        pointed.get(index).getValue())));
+                                        entry.getKey(),
+                                        entry.getValue()));
+        return Stream.concat(thunks, pointed);
     }
 
     // --- [TRACE]
@@ -283,22 +285,32 @@ public class Emu extends GhidraScript {
         }
     }
 
+    record Trace(
+            String run,
+            List<String> calls,
+            List<String> reads,
+            List<String> executed,
+            List<String> uninitialized,
+            List<String> userops) {}
+
     static final class Recorder implements PcodeEmulationCallbacks<byte[]> {
         private final Memory memory;
         private final AddressSetView loaded;
         private final Map<Address, Stub> stubs;
-        private final Convention convention;
+        private final PcodeExpression target;
         private final List<String> calls = new ArrayList<>();
         private final AddressSet executed = new AddressSet();
         private final AddressSet uninitialized = new AddressSet();
-        private final SortedMap<String, Integer> userops = new TreeMap<>();
+        private final Multiset<String> userops = TreeMultiset.create();
         private long step;
 
         Recorder(Program program, Map<Address, Stub> stubs, Convention convention) {
             this.memory = program.getMemory();
             this.loaded = program.getMemory().getLoadedAndInitializedAddressSet();
             this.stubs = stubs;
-            this.convention = convention;
+            this.target =
+                    SleighProgramCompiler.compileExpression(
+                            (SleighLanguage) program.getLanguage(), convention.target());
         }
 
         Outcome execute(PcodeThread<byte[]> thread, long budget, Address sentinel) {
@@ -306,18 +318,21 @@ public class Emu extends GhidraScript {
             executed.clear();
             uninitialized.clear();
             userops.clear();
+            step = 0;
             try {
-                for (step = 0; step < budget && !thread.getCounter().equals(sentinel); step++) {
-                    thread.stepInstruction();
-                }
+                LongStream.range(0, budget)
+                        .takeWhile(_ -> !thread.getCounter().equals(sentinel))
+                        .forEach(_ -> {
+                            thread.stepInstruction();
+                            step++;
+                        });
             } catch (PcodeExecutionException exception) {
                 return new Outcome(
                         Stop.FAULTED,
                         step,
                         thread.getCounter(),
-                        Optional.of(
-                                Optional.ofNullable(exception.getMessage())
-                                        .orElseGet(exception::toString)));
+                        Optional.ofNullable(exception.getMessage())
+                                .or(() -> Optional.of(exception.toString())));
             }
             return new Outcome(
                     thread.getCounter().equals(sentinel) ? Stop.RETURNED : Stop.EXHAUSTED,
@@ -352,9 +367,9 @@ public class Emu extends GhidraScript {
                         buffer);
             });
             AddressSetView missing = image.isEmpty() ? set : set.subtract(image);
-            if (reason == Reason.EXECUTE_READ) {
-                uninitialized.add(missing);
-            }
+            Optional.of(missing)
+                    .filter(_ -> reason == Reason.EXECUTE_READ)
+                    .ifPresent(uninitialized::add);
             return missing;
         }
 
@@ -363,10 +378,7 @@ public class Emu extends GhidraScript {
                 PcodeThread<byte[]> thread, Address address, PcodeProgram program) {
             Optional.ofNullable(stubs.get(address))
                     .ifPresent(stub -> {
-                        byte[] value =
-                                SleighProgramCompiler.compileExpression(
-                                                thread.getLanguage(), convention.target())
-                                        .evaluate(thread.getExecutor());
+                        byte[] value = target.evaluate(thread.getExecutor());
                         calls.add(
                                 String.format(
                                         Locale.ROOT,
@@ -393,7 +405,7 @@ public class Emu extends GhidraScript {
                 PcodeFrame frame,
                 String opName,
                 PcodeUseropLibrary<byte[]> library) {
-            userops.merge(opName, 1, Integer::sum);
+            userops.add(opName);
             return true;
         }
     }
@@ -402,8 +414,8 @@ public class Emu extends GhidraScript {
 
     private static <K, V, R> Report.Result<Map<K, V>> entries(
             Map<String, R> raw,
-            java.util.function.Function<String, Report.Result<K>> key,
-            java.util.function.Function<R, Report.Result<V>> parse) {
+            Function<String, Report.Result<K>> key,
+            Function<R, Report.Result<V>> parse) {
         return Report.all(
                         raw.entrySet().stream()
                                 .map(each ->
@@ -412,11 +424,10 @@ public class Emu extends GhidraScript {
                 .map(pairs ->
                         pairs.stream()
                                 .collect(
-                                        Collectors.toMap(
+                                        ImmutableMap.toImmutableMap(
                                                 Map.Entry::getKey,
                                                 Map.Entry::getValue,
-                                                (first, _) -> first,
-                                                LinkedHashMap::new)));
+                                                (first, _) -> first)));
     }
 
     private Report.Result<Address> address(String text) {
@@ -428,40 +439,37 @@ public class Emu extends GhidraScript {
     private Report.Result<Address> entry(String text) {
         return text.startsWith("0x")
                 ? address(text)
-                : switch (Arguments.functions(text, currentProgram)) {
-                    case Report.Success<List<Function>>(List<Function> found)
-                            when found.size() == 1 ->
-                            new Report.Success<>(found.getFirst().getEntryPoint());
-                    case Report.Success<List<Function>>(List<Function> found) ->
-                            new Report.Failure<>(
-                                    String.format(
-                                            Locale.ROOT,
-                                            "Entry `%s` matches %d functions",
-                                            text,
-                                            found.size()));
-                    case Report.Failure<List<Function>>(String cause) ->
-                            new Report.Failure<>(cause);
-                };
+                : Arguments.functions(text, currentProgram)
+                        .flatMap(found ->
+                                found.size() == 1
+                                        ? new Report.Success<>(found.getFirst().getEntryPoint())
+                                        : new Report.Failure<>(
+                                                String.format(
+                                                        Locale.ROOT,
+                                                        "Entry `%s` matches %d functions",
+                                                        text,
+                                                        found.size())));
     }
 
     private Report.Result<Prepared> prepare(
-            int index, Run run, long steps, Convention convention, Map<String, Long> ids) {
+            long index, Run run, long steps, Convention convention, Multiset<String> ids) {
         Report.Result<String> id =
-                run.id() == null || run.id().isBlank()
-                        ? new Report.Failure<>("Id is absent")
-                        : ids.getOrDefault(run.id(), 0L) > 1
-                                ? new Report.Failure<>(
-                                        "Id `%s` repeats in another run".formatted(run.id()))
-                                : new Report.Success<>(run.id());
-        boolean bigEndian = currentProgram.getLanguage().isBigEndian();
-        java.util.function.Function<String, Report.Result<Register>> register =
+                Optional.ofNullable(run.id())
+                        .filter(Predicate.not(String::isBlank))
+                        .<Report.Result<String>>map(name ->
+                                ids.count(name) > 1
+                                        ? new Report.Failure<>(
+                                                "Id `%s` repeats in another run".formatted(name))
+                                        : new Report.Success<>(name))
+                        .orElseGet(() -> new Report.Failure<>("Id is absent"));
+        Function<String, Report.Result<Register>> register =
                 name ->
                         Optional.ofNullable(currentProgram.getLanguage().getRegister(name))
                                 .<Report.Result<Register>>map(Report.Success::new)
                                 .orElseGet(() ->
                                         new Report.Failure<>(
                                                 "`%s` names no register".formatted(name)));
-        java.util.function.Function<String, Report.Result<BigInteger>> number =
+        Function<String, Report.Result<BigInteger>> number =
                 text -> {
                     try {
                         return new Report.Success<>(NumericUtilities.decodeBigInteger(text));
@@ -469,7 +477,7 @@ public class Emu extends GhidraScript {
                         return new Report.Failure<>("`%s` is no number".formatted(text));
                     }
                 };
-        java.util.function.Function<String, Report.Result<byte[]>> bytes =
+        Function<String, Report.Result<byte[]>> bytes =
                 text ->
                         Optional.ofNullable(NumericUtilities.convertStringToBytes(text))
                                 .<Report.Result<byte[]>>map(Report.Success::new)
@@ -480,109 +488,85 @@ public class Emu extends GhidraScript {
                 Optional.ofNullable(run.entry())
                         .map(this::entry)
                         .orElseGet(() -> new Report.Failure<>("Entry is absent"));
-        Report.Result<Map<Register, byte[]>> registers =
-                Emu.<Register, BigInteger, String>entries(run.registers(), register, number)
-                        .map(values ->
-                                values.entrySet().stream()
-                                        .collect(
-                                                Collectors.toMap(
-                                                        Map.Entry::getKey,
-                                                        each ->
-                                                                Utils.bigIntegerToBytes(
-                                                                        each.getValue(),
-                                                                        each.getKey()
-                                                                                .getMinimumByteSize(),
-                                                                        bigEndian),
-                                                        (first, _) -> first,
-                                                        LinkedHashMap::new)));
+        Report.Result<Map<Register, BigInteger>> registers =
+                entries(run.registers(), register, number);
         Report.Result<Map<Address, byte[]>> memory = entries(run.memory(), this::address, bytes);
         Report.Result<Map<Address, Integer>> reads =
                 entries(
                         run.reads(),
                         this::address,
                         length ->
-                                length != null && length > 0
-                                        ? new Report.Success<>(length)
-                                        : new Report.Failure<>(
-                                                "Read length `%s` is no count".formatted(length)));
+                                Optional.ofNullable(length)
+                                        .filter(count -> count > 0)
+                                        .<Report.Result<Integer>>map(Report.Success::new)
+                                        .orElseGet(() ->
+                                                new Report.Failure<>(
+                                                        "Read length `%s` is no count"
+                                                                .formatted(length))));
         Report.Result<List<Register>> results =
-                Report.all(
-                        (run.results().isEmpty()
-                                        ? List.of(convention.result().getName())
-                                        : run.results())
-                                .stream().map(register));
-        return switch (id.zip(entry, (_, address) -> address)
-                .zip(
-                        registers
-                                .zip(memory, Map::entry)
-                                .zip(reads.zip(results, Map::entry), Map::entry),
-                        (address, inputs) ->
-                                new Prepared(
-                                        run,
-                                        address,
-                                        Objects.requireNonNullElse(run.steps(), steps),
-                                        inputs.getKey().getKey(),
-                                        inputs.getKey().getValue(),
-                                        inputs.getValue().getKey(),
-                                        inputs.getValue().getValue()))) {
-            case Report.Success<Prepared> prepared -> prepared;
-            case Report.Failure<Prepared>(String cause) ->
-                    new Report.Failure<>(
-                            cause.lines()
-                                    .map(line ->
-                                            String.format(Locale.ROOT, "Run %d: %s", index, line))
-                                    .collect(Collectors.joining("\n")));
-        };
+                run.results().isEmpty()
+                        ? new Report.Success<>(List.of(convention.result()))
+                        : Report.all(run.results().stream().map(register));
+        return id instanceof Report.Success(_)
+                        && entry instanceof Report.Success(var address)
+                        && registers instanceof Report.Success(var values)
+                        && memory instanceof Report.Success(var cells)
+                        && reads instanceof Report.Success(var lengths)
+                        && results instanceof Report.Success(var outputs)
+                ? new Report.Success<>(
+                        new Prepared(
+                                run,
+                                address,
+                                Objects.requireNonNullElse(run.steps(), steps),
+                                values,
+                                cells,
+                                lengths,
+                                outputs))
+                : new Report.Failure<>(
+                        Stream.of(id, entry, registers, memory, reads, results)
+                                .flatMap(Report.Result::failures)
+                                .flatMap(String::lines)
+                                .map(line -> String.format(Locale.ROOT, "Run %d: %s", index, line))
+                                .collect(Collectors.joining("\n")));
     }
 
     // --- [EXECUTION]
 
-    record Machine(PcodeEmulator emulator, Recorder recorder) {}
-
-    private Machine machine(
-            Map<Address, Stub> stubs, Map<String, String> effects, Convention convention) {
-        Recorder recorder = new Recorder(currentProgram, stubs, convention);
-        PcodeEmulator emulator = new PcodeEmulator(currentProgram.getLanguage(), recorder);
-        stubs.values()
-                .forEach(stub -> {
-                    emulator.inject(
-                            stub.address(),
-                            convention.stub(
-                                    effects.getOrDefault(stub.name(), convention.fallback())));
-                    stub.slots()
-                            .forEach(slot ->
-                                    emulator.getSharedState()
-                                            .setVar(
-                                                    slot,
-                                                    currentProgram.getDefaultPointerSize(),
-                                                    true,
-                                                    Utils.longToBytes(
-                                                            stub.address().getOffset(),
-                                                            currentProgram.getDefaultPointerSize(),
-                                                            currentProgram
-                                                                    .getLanguage()
-                                                                    .isBigEndian())));
-                });
-        return new Machine(emulator, recorder);
+    private PcodeEmulator machine(
+            Recorder recorder, Convention convention, Map<String, String> effects) {
+        var emulator = new PcodeEmulator(currentProgram.getLanguage(), recorder);
+        recorder.stubs.forEach((address, stub) -> {
+            emulator.inject(
+                    address,
+                    convention.stub(effects.getOrDefault(stub.name(), convention.fallback())));
+            stub.slots()
+                    .forEach(slot ->
+                            emulator.getSharedState()
+                                    .setBigInteger(
+                                            slot,
+                                            currentProgram.getDefaultPointerSize(),
+                                            address.getOffsetAsBigInteger()));
+        });
+        return emulator;
     }
 
     @Override
     public void run() throws Exception {
-        Arguments.Usage usage = new Arguments.Usage(getScriptName(), "<out> <plan>");
+        var usage = new Arguments.Usage(getScriptName(), "<out> <plan>");
         String[] args = getScriptArgs();
         Path out = usage.out(args);
         List<String> operands = usage.operands(args);
         Plan plan =
                 usage.values(
                                 Stream.concat(
-                                        operands.size() == 1
-                                                ? Stream.empty()
-                                                : Stream.<Report.Result<Plan>>of(
+                                        Stream.of(operands.size())
+                                                .filter(count -> count != 1)
+                                                .<Report.Result<Plan>>map(count ->
                                                         new Report.Failure<>(
                                                                 String.format(
                                                                         Locale.ROOT,
                                                                         "Arguments name %d plans",
-                                                                        operands.size()))),
+                                                                        count))),
                                         operands.stream()
                                                 .limit(1)
                                                 .<Report.Result<Plan>>map(file -> {
@@ -614,129 +598,145 @@ public class Emu extends GhidraScript {
                                                     }
                                                 })))
                         .getFirst();
-        Layout layout = Layout.of(currentProgram);
+        var layout = Layout.of(currentProgram);
         Convention convention = usage.values(Stream.of(Convention.of(currentProgram))).getFirst();
         List<Stub> stubs = stubs(currentProgram, layout).toList();
-        List<String> names = stubs.stream().map(Stub::name).toList();
-        Map<String, Long> ids =
+        Set<String> names = stubs.stream().map(Stub::name).collect(Collectors.toUnmodifiableSet());
+        Multiset<String> ids =
                 plan.runs().stream()
                         .map(Run::id)
                         .filter(Objects::nonNull)
-                        .collect(Collectors.groupingBy(id -> id, Collectors.counting()));
+                        .collect(ImmutableMultiset.toImmutableMultiset());
         List<Prepared> runs =
                 usage.values(
                         Stream.concat(
-                                plan.stubs().keySet().stream()
-                                        .filter(name -> !names.contains(name))
+                                Sets.difference(plan.stubs().keySet(), names).stream()
                                         .map(name ->
                                                 new Report.Failure<Prepared>(
                                                         "Stub `%s` names no external function"
                                                                 .formatted(name))),
-                                IntStream.range(0, plan.runs().size())
-                                        .mapToObj(index ->
+                                Streams.mapWithIndex(
+                                        plan.runs().stream(),
+                                        (run, index) ->
                                                 prepare(
                                                         index,
-                                                        plan.runs().get(index),
+                                                        run,
                                                         plan.steps(),
                                                         convention,
                                                         ids))));
-        SequencedMap<Address, Stub> byAddress =
-                stubs.stream()
-                        .collect(
-                                Collectors.toMap(
-                                        Stub::address,
-                                        stub -> stub,
-                                        (first, _) -> first,
-                                        LinkedHashMap::new));
-        Machine machine = machine(byAddress, plan.stubs(), convention);
-        List<String> outcomes = new ArrayList<>();
-        List<String> calls = new ArrayList<>();
-        List<String> reads = new ArrayList<>();
-        List<String> executed = new ArrayList<>();
-        List<String> uninitialized = new ArrayList<>();
-        List<String> userops = new ArrayList<>();
-        for (Prepared prepared : runs) {
-            monitor.checkCancelled();
-            machine =
-                    prepared.run().keep() ? machine : machine(byAddress, plan.stubs(), convention);
-            String id = prepared.run().id();
-            PcodeEmulator emulator = machine.emulator();
-            PcodeThread<byte[]> thread = emulator.newThread(id);
-            thread.getExecutor()
-                    .execute(
-                            emulator.compileSleigh("enter", convention.enter(layout)),
-                            thread.getUseropLibrary());
-            prepared.registers().forEach(thread.getState()::setVar);
-            prepared.memory()
-                    .forEach((address, data) ->
-                            emulator.getSharedState().setVar(address, data.length, true, data));
-            thread.overrideCounter(prepared.entry());
-            Optional.ofNullable(
-                            currentProgram
-                                    .getProgramContext()
-                                    .getDisassemblyContext(prepared.entry()))
-                    .ifPresentOrElse(thread::overrideContext, thread::overrideContextWithDefault);
-            Outcome outcome =
-                    machine.recorder().execute(thread, prepared.steps(), layout.sentinel());
-            outcomes.add(
-                    "%s %s%s"
-                            .formatted(
-                                    id,
-                                    outcome.text(),
-                                    prepared.results().stream()
-                                            .map(result ->
-                                                    " %s=0x%s"
-                                                            .formatted(
-                                                                    result.getName(),
-                                                                    Utils.bytesToBigInteger(
-                                                                                    thread.getState()
-                                                                                            .getVar(
-                                                                                                    result,
-                                                                                                    Reason
-                                                                                                            .INSPECT),
-                                                                                    result
-                                                                                            .getMinimumByteSize(),
-                                                                                    currentProgram
-                                                                                            .getLanguage()
-                                                                                            .isBigEndian(),
-                                                                                    false)
-                                                                            .toString(16)))
-                                            .collect(Collectors.joining())));
-            machine.recorder().calls.stream().map(call -> id + " " + call).forEach(calls::add);
-            prepared.reads()
-                    .forEach((address, length) ->
-                            reads.add(
-                                    "%s %s %s"
-                                            .formatted(
-                                                    id,
-                                                    address,
-                                                    NumericUtilities.convertBytesToString(
-                                                            emulator.getSharedState()
-                                                                    .getVar(
-                                                                            address,
-                                                                            length,
-                                                                            true,
-                                                                            Reason.INSPECT)))));
-            machine.recorder().executed.forEach(range -> executed.add(id + " " + range));
-            machine.recorder().uninitialized.forEach(range -> uninitialized.add(id + " " + range));
-            machine.recorder()
-                    .userops
-                    .forEach((name, count) ->
-                            userops.add(
-                                    String.format(Locale.ROOT, "%s %s count=%d", id, name, count)));
-        }
-        List<Report.Section> sections =
+        var recorder =
+                new Recorder(currentProgram, Maps.uniqueIndex(stubs, Stub::address), convention);
+        Gatherer.Integrator.Greedy<AtomicReference<PcodeEmulator>, Prepared, Trace> execute =
+                (current, prepared, downstream) -> {
+                    String id = prepared.run().id();
+                    PcodeEmulator emulator =
+                            current.updateAndGet(previous ->
+                                    Optional.ofNullable(previous)
+                                            .filter(_ -> prepared.run().keep())
+                                            .orElseGet(() ->
+                                                    machine(recorder, convention, plan.stubs())));
+                    PcodeThread<byte[]> thread = emulator.newThread(id);
+                    thread.getExecutor().executeSleigh(convention.enter(layout));
+                    prepared.registers()
+                            .forEach((register, value) ->
+                                    thread.getState()
+                                            .setBigInteger(
+                                                    register.getAddress(),
+                                                    register.getMinimumByteSize(),
+                                                    value));
+                    prepared.memory().forEach(emulator.getSharedState()::setConcrete);
+                    thread.overrideCounter(prepared.entry());
+                    Optional.ofNullable(
+                                    currentProgram
+                                            .getProgramContext()
+                                            .getDisassemblyContext(prepared.entry()))
+                            .ifPresentOrElse(
+                                    thread::overrideContext, thread::overrideContextWithDefault);
+                    Outcome outcome = recorder.execute(thread, prepared.steps(), layout.sentinel());
+                    String values =
+                            prepared.results().stream()
+                                    .map(result ->
+                                            String.format(
+                                                    Locale.ROOT,
+                                                    " %s=%#x",
+                                                    result.getName(),
+                                                    thread.getState()
+                                                            .inspectBigInteger(
+                                                                    result.getAddress(),
+                                                                    result.getMinimumByteSize())))
+                                    .collect(Collectors.joining());
+                    List<String> reads =
+                            prepared.reads().entrySet().stream()
+                                    .map(read ->
+                                            "%s %s %s"
+                                                    .formatted(
+                                                            id,
+                                                            read.getKey(),
+                                                            NumericUtilities.convertBytesToString(
+                                                                    emulator.getSharedState()
+                                                                            .inspectConcrete(
+                                                                                    read.getKey(),
+                                                                                    read
+                                                                                            .getValue()))))
+                                    .toList();
+                    return downstream.push(
+                            new Trace(
+                                    "%s %s%s".formatted(id, outcome.text(), values),
+                                    recorder.calls.stream().map(call -> id + " " + call).toList(),
+                                    reads,
+                                    Streams.stream(recorder.executed)
+                                            .map(range -> id + " " + range)
+                                            .toList(),
+                                    Streams.stream(recorder.uninitialized)
+                                            .map(range -> id + " " + range)
+                                            .toList(),
+                                    recorder.userops.entrySet().stream()
+                                            .map(userop ->
+                                                    String.format(
+                                                            Locale.ROOT,
+                                                            "%s %s count=%d",
+                                                            id,
+                                                            userop.getElement(),
+                                                            userop.getCount()))
+                                            .toList()));
+                };
+        List<Trace> traces =
+                runs.stream()
+                        .takeWhile(_ -> !monitor.isCancelled())
+                        .gather(Gatherer.ofSequential(AtomicReference::new, execute))
+                        .toList();
+        monitor.checkCancelled();
+        var sections =
                 List.of(
                         Report.Section.rows("LAYOUT", layout.rows()),
                         Report.Section.rows(
                                 "STUBS",
                                 stubs.stream().map(stub -> stub.row(plan.stubs())).toList()),
-                        Report.Section.rows("RUNS", outcomes),
-                        Report.Section.rows("CALLS", calls),
-                        Report.Section.rows("READS", reads),
-                        Report.Section.rows("EXECUTED", executed),
-                        Report.Section.rows("UNINITIALIZED", uninitialized),
-                        Report.Section.rows("USEROPS", userops));
-        println(Report.write(out, currentProgram, sections, usage.operands(args)));
+                        Report.Section.rows("RUNS", traces.stream().map(Trace::run).toList()),
+                        Report.Section.rows(
+                                "CALLS",
+                                traces.stream().map(Trace::calls).flatMap(List::stream).toList()),
+                        Report.Section.rows(
+                                "READS",
+                                traces.stream().map(Trace::reads).flatMap(List::stream).toList()),
+                        Report.Section.rows(
+                                "EXECUTED",
+                                traces.stream()
+                                        .map(Trace::executed)
+                                        .flatMap(List::stream)
+                                        .toList()),
+                        Report.Section.rows(
+                                "UNINITIALIZED",
+                                traces.stream()
+                                        .map(Trace::uninitialized)
+                                        .flatMap(List::stream)
+                                        .toList()),
+                        Report.Section.rows(
+                                "USEROPS",
+                                traces.stream()
+                                        .map(Trace::userops)
+                                        .flatMap(List::stream)
+                                        .toList()));
+        println(Report.write(out, currentProgram, sections, operands));
     }
 }

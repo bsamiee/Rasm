@@ -1,8 +1,14 @@
+import module java.base;
+
+import com.google.common.base.Preconditions;
+import com.google.common.collect.Iterables;
+
 import db.Transaction;
 
 import ghidra.app.script.GhidraScript;
 import ghidra.app.script.GhidraState;
 import ghidra.framework.model.DomainFile;
+import ghidra.framework.model.DomainFolder;
 import ghidra.framework.model.ProjectLocator;
 import ghidra.program.model.listing.Program;
 import ghidra.util.exception.CancelledException;
@@ -11,39 +17,12 @@ import ghidra.util.task.CancelledListener;
 
 import headless.Report;
 
+import org.apache.commons.io.IOUtils;
+import org.apache.commons.io.function.IOStream;
+import org.apache.commons.io.function.Uncheck;
 import org.apache.commons.io.input.BoundedInputStream;
-
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
-import java.nio.channels.Channels;
-import java.nio.channels.ServerSocketChannel;
-import java.nio.channels.SocketChannel;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
-import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -51,7 +30,6 @@ public class Serve extends GhidraScript {
 
     // --- [REQUESTS]
 
-    private static final Pattern CELL = Pattern.compile("\t");
     private static final int REQUEST_BYTES = 64 * 1024;
     private static final int CONNECTIONS = 32;
     private static final long TRANSFER_SECONDS = 5;
@@ -62,14 +40,18 @@ public class Serve extends GhidraScript {
 
     record Request(String program, String script, List<String> arguments) {
         static Report.Result<Request> of(String line) {
-            List<String> cells = CELL.splitAsStream(line).filter(cell -> !cell.isEmpty()).toList();
-            return cells.size() < 2
-                    ? new Report.Failure<>(
-                            "Request `%s` matches no form <program> <script> <argument>..."
-                                    .formatted(line))
-                    : new Report.Success<>(
-                            new Request(
-                                    cells.get(0), cells.get(1), cells.subList(2, cells.size())));
+            return switch (List.of(StringUtils.split(line, '\t'))) {
+                case List<String> cells when cells.size() > 1 ->
+                        new Report.Success<>(
+                                new Request(
+                                        cells.getFirst(),
+                                        cells.get(1),
+                                        cells.subList(2, cells.size())));
+                case List<String> _ ->
+                        new Report.Failure<>(
+                                "Request `%s` matches no form <program> <script> <argument>..."
+                                        .formatted(line));
+            };
         }
     }
 
@@ -77,56 +59,67 @@ public class Serve extends GhidraScript {
         long start = System.nanoTime();
         Function<String, Report.Result<Program>> open =
                 name -> {
-                    String path = name.startsWith("/") ? name : "/" + name;
-                    Program cached = programs.get(path);
-                    if (cached != null) {
-                        return new Report.Success<>(cached);
-                    }
-                    DomainFile file = state.getProject().getProjectData().getFile(path);
-                    if (file == null) {
-                        return new Report.Failure<>(
-                                "Project holds no program `%s`".formatted(path));
-                    }
-                    try {
-                        Program opened = (Program) file.getDomainObject(this, true, false, monitor);
-                        programs.put(path, opened);
-                        return new Report.Success<>(opened);
-                    } catch (VersionException | IOException | CancelledException exception) {
-                        return new Report.Failure<>(
-                                "Program `%s` did not open, %s".formatted(path, exception));
-                    }
+                    String path = Strings.CS.prependIfMissing(name, DomainFolder.SEPARATOR);
+                    return switch (programs.get(path)) {
+                        case Program cached -> new Report.Success<>(cached);
+                        case null ->
+                                switch (state.getProject().getProjectData().getFile(path)) {
+                                    case DomainFile file -> {
+                                        try {
+                                            var opened =
+                                                    (Program)
+                                                            file.getDomainObject(
+                                                                    this, true, false, monitor);
+                                            programs.put(path, opened);
+                                            yield new Report.Success<>(opened);
+                                        } catch (VersionException
+                                                | IOException
+                                                | CancelledException exception) {
+                                            yield new Report.Failure<>(
+                                                    "Program `%s` did not open, %s"
+                                                            .formatted(path, exception));
+                                        }
+                                    }
+                                    case null ->
+                                            new Report.Failure<>(
+                                                    "Project holds no program `%s`"
+                                                            .formatted(path));
+                                };
+                    };
                 };
         BiFunction<Request, Program, Report.Result<Optional<DomainFile>>> execute =
                 (request, program) -> {
-                    try {
-                        try (Transaction transaction = program.openTransaction(request.script())) {
-                            transaction.abortOnClose();
-                            runScript(
-                                    request.script(),
-                                    request.arguments().toArray(String[]::new),
-                                    new GhidraState(
-                                            state.getTool(),
-                                            state.getProject(),
-                                            program,
-                                            null,
-                                            null,
-                                            null));
-                            transaction.commit();
-                        }
-                        if (!program.isChanged()) {
-                            return new Report.Success<>(Optional.empty());
-                        }
-                        program.save(
-                                Stream.concat(
-                                                Stream.of(request.script()),
-                                                request.arguments().stream())
-                                        .collect(Collectors.joining(" ")),
-                                monitor);
-                        return new Report.Success<>(Optional.of(program.getDomainFile()));
+                    try (Transaction transaction = program.openTransaction(request.script())) {
+                        transaction.abortOnClose();
+                        runScript(
+                                request.script(),
+                                request.arguments().toArray(String[]::new),
+                                new GhidraState(
+                                        state.getTool(),
+                                        state.getProject(),
+                                        program,
+                                        null,
+                                        null,
+                                        null));
+                        transaction.commit();
+                        return new Report.Success<>(
+                                switch (program) {
+                                    case Program changed when changed.isChanged() -> {
+                                        changed.save(
+                                                String.join(
+                                                        " ",
+                                                        Iterables.concat(
+                                                                List.of(request.script()),
+                                                                request.arguments())),
+                                                monitor);
+                                        yield Optional.of(changed.getDomainFile());
+                                    }
+                                    case Program _ -> Optional.empty();
+                                });
                     } catch (Exception exception) {
                         return new Report.Failure<>(
-                                Optional.ofNullable(exception.getMessage())
-                                        .orElseGet(exception::toString));
+                                Objects.requireNonNullElseGet(
+                                        exception.getMessage(), exception::toString));
                     }
                 };
         Report.Result<Optional<DomainFile>> outcome =
@@ -136,17 +129,16 @@ public class Serve extends GhidraScript {
                                         .flatMap(program -> execute.apply(request, program)));
         String elapsed = String.format(Locale.ROOT, "%.1fs", (System.nanoTime() - start) / 1e9);
         return switch (outcome) {
-            case Report.Success<Optional<DomainFile>>(Optional<DomainFile> saved) ->
+            case Report.Success(var saved) ->
                     saved.map(file -> "ok %s saved %s\n".formatted(elapsed, file.getPathname()))
                             .orElseGet(() -> "ok %s\n".formatted(elapsed));
-            case Report.Failure<Optional<DomainFile>>(String cause) ->
-                    "failed %s %s\n".formatted(elapsed, cause);
+            case Report.Failure(var cause) -> "failed %s %s\n".formatted(elapsed, cause);
         };
     }
 
     // --- [CONNECTIONS]
 
-    private static Report.Result<String> read(SocketChannel channel) {
+    private static Report.Result<Connection> read(SocketChannel channel) {
         try (BoundedInputStream input =
                         BoundedInputStream.builder()
                                 .setInputStream(Channels.newInputStream(channel))
@@ -157,26 +149,24 @@ public class Serve extends GhidraScript {
                         new BufferedReader(
                                 Channels.newReader(
                                         Channels.newChannel(input), StandardCharsets.UTF_8))) {
-            Optional<String> line = Optional.ofNullable(reader.readLine());
-            return input.getCount() > REQUEST_BYTES
-                    ? new Report.Failure<>(
-                            String.format(Locale.ROOT, "Request exceeds %d bytes", REQUEST_BYTES))
-                    : line.map(String::strip)
-                            .<Report.Result<String>>map(Report.Success::new)
-                            .orElseGet(() -> new Report.Failure<>("Request closed before a line"));
+            return switch (reader.readLine()) {
+                case String _ when input.getCount() > REQUEST_BYTES ->
+                        new Report.Failure<>(
+                                String.format(
+                                        Locale.ROOT, "Request exceeds %d bytes", REQUEST_BYTES));
+                case String line -> new Report.Success<>(new Connection(channel, line.strip()));
+                case null -> new Report.Failure<>("Request closed before a line");
+            };
         } catch (IOException exception) {
             return new Report.Failure<>(exception.toString());
         }
     }
 
-    private void disconnect(SocketChannel channel, Set<SocketChannel> clients) {
-        try {
-            channel.close();
-        } catch (IOException exception) {
-            printerr("Request connection did not close, %s".formatted(exception));
-        } finally {
-            clients.remove(channel);
-        }
+    private void disconnect(Set<SocketChannel> clients, SocketChannel channel) {
+        IOUtils.closeQuietly(
+                channel,
+                exception -> printerr("Request connection did not close, %s".formatted(exception)));
+        clients.remove(channel);
     }
 
     private void receive(
@@ -185,58 +175,61 @@ public class Serve extends GhidraScript {
             Set<SocketChannel> clients,
             BlockingQueue<Report.Result<Connection>> pending) {
         try {
-            while (server.isOpen()) {
-                SocketChannel channel = server.accept();
-                if (clients.size() >= CONNECTIONS) {
-                    channel.close();
-                    continue;
-                }
-                clients.add(channel);
-                CompletableFuture<Report.Result<String>> _ =
-                        CompletableFuture.supplyAsync(() -> read(channel), transfers)
-                                .orTimeout(TRANSFER_SECONDS, TimeUnit.SECONDS)
-                                .whenComplete((result, failure) -> {
-                                    if (result instanceof Report.Success<String>(String line)) {
-                                        pending.add(
-                                                new Report.Success<>(
-                                                        new Connection(channel, line)));
-                                        return;
-                                    }
-                                    disconnect(channel, clients);
-                                    String cause =
-                                            result instanceof Report.Failure<String>(String message)
-                                                    ? message
-                                                    : String.valueOf(failure);
-                                    printerr("Request intake failed, %s".formatted(cause));
-                                });
-            }
+            IOStream.adapt(Stream.generate(() -> server))
+                    .map(ServerSocketChannel::accept)
+                    .forEach(accepted -> {
+                        switch (accepted) {
+                            case SocketChannel channel when clients.size() >= CONNECTIONS ->
+                                    channel.close();
+                            case SocketChannel channel -> {
+                                clients.add(channel);
+                                var _ =
+                                        CompletableFuture.supplyAsync(
+                                                        () -> read(channel), transfers)
+                                                .orTimeout(TRANSFER_SECONDS, TimeUnit.SECONDS)
+                                                .whenComplete((result, failure) -> {
+                                                    switch (Objects.requireNonNullElseGet(
+                                                            result,
+                                                            () ->
+                                                                    new Report.Failure<Connection>(
+                                                                            String.valueOf(
+                                                                                    failure)))) {
+                                                        case Report.Success<Connection> admitted ->
+                                                                pending.add(admitted);
+                                                        case Report.Failure(var cause) -> {
+                                                            disconnect(clients, channel);
+                                                            printerr(
+                                                                    "Request intake failed, %s"
+                                                                            .formatted(cause));
+                                                        }
+                                                    }
+                                                });
+                            }
+                        }
+                    });
         } catch (IOException exception) {
             pending.add(new Report.Failure<>(exception.toString()));
         } finally {
-            clients.forEach(channel -> disconnect(channel, clients));
+            clients.forEach(channel -> disconnect(clients, channel));
         }
     }
 
     private void respond(
-            Connection request, ExecutorService transfers, Set<SocketChannel> clients) {
+            ExecutorService transfers, Set<SocketChannel> clients, Connection request) {
         try {
             byte[] reply = answer(request.line()).getBytes(StandardCharsets.UTF_8);
             CompletableFuture.runAsync(
-                            () -> {
-                                try (OutputStream output =
-                                        Channels.newOutputStream(request.channel())) {
-                                    output.write(reply);
-                                } catch (IOException exception) {
-                                    throw new UncheckedIOException(exception);
-                                }
-                            },
+                            () ->
+                                    Uncheck.accept(
+                                            Channels.newOutputStream(request.channel())::write,
+                                            reply),
                             transfers)
                     .orTimeout(TRANSFER_SECONDS, TimeUnit.SECONDS)
                     .join();
         } catch (CompletionException exception) {
             printerr("Request reply failed, %s".formatted(exception.getCause()));
         } finally {
-            disconnect(request.channel(), clients);
+            disconnect(clients, request.channel());
         }
     }
 
@@ -245,11 +238,11 @@ public class Serve extends GhidraScript {
     @Override
     public void run() throws CancelledException, IOException, InterruptedException {
         String[] args = getScriptArgs();
-        if (args.length > 0) {
-            throw new IllegalArgumentException(
-                    "%s takes no arguments, got `%s`"
-                            .formatted(getScriptName(), String.join(" ", args)));
-        }
+        Preconditions.checkArgument(
+                args.length == 0,
+                "%s takes no arguments, got `%s`",
+                getScriptName(),
+                String.join(" ", args));
         ProjectLocator locator = state.getProject().getProjectLocator();
         Path socket = locator.getMarkerFile().toPath().resolveSibling(locator.getName() + ".sock");
         end(true);
@@ -277,14 +270,12 @@ public class Serve extends GhidraScript {
                     Report.Result<Connection> received = pending.take();
                     monitor.checkCancelled();
                     switch (received) {
-                        case Report.Success<Connection>(Connection request)
+                        case Report.Success(var request)
                                 when Objects.equals(request.line(), "stop") -> {
                             return;
                         }
-                        case Report.Success<Connection>(Connection request) ->
-                                respond(request, transfers, clients);
-                        case Report.Failure<Connection>(String cause) ->
-                                throw new IOException(cause);
+                        case Report.Success(var request) -> respond(transfers, clients, request);
+                        case Report.Failure(var cause) -> throw new IOException(cause);
                     }
                 }
             } finally {
@@ -293,7 +284,7 @@ public class Serve extends GhidraScript {
         } finally {
             Files.deleteIfExists(socket);
             programs.values().stream()
-                    .filter(program -> !program.equals(currentProgram))
+                    .filter(Predicate.not(currentProgram::equals))
                     .forEach(program -> program.release(this));
         }
     }
