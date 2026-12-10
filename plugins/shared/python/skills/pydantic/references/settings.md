@@ -64,5 +64,4 @@ Each construction builds fresh sources and rereads environment and files:
 `PydanticBaseSettingsSource` subclasses implement `get_field_value(field, field_name) -> (value, key, is_complex)` and `__call__() -> dict`. `settings_customise_sources` adds them to its tuple:
 - `self.current_state` holds the merged raw values of higher sources, environment strings unvalidated
 - `self.settings_sources_data` holds each higher source's mapping by source class name
-- Values a custom source supplies lose to every higher source supplying the same key
 - `EnvSettingsSource` subclasses overriding `prepare_field_value` reuse environment name resolution with their own value parser

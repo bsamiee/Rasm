@@ -2,7 +2,7 @@
 
 ## [01]-[TASKS]
 
-Synchronous steps chain on an awaited result through `bind` and `map`, awaited steps through `abind` and `amap`. `await (await loaded(index)).bind(named).abind(loaded)` reads an index file, decodes an `anyio.Path` through synchronous `named`, and reads it. A failed read or decode returns its faults with no later read. `await anyio.functools.reduce(lambda held, item: held.abind(lambda state: <step>(state, item)), items, initial=Ok(<seed>))` folds state through dependent awaited steps until the first fault. Independent awaits start together, and the anyio member follows the shape of the work:
+Dependent steps chain on one result: `await (await loaded(index)).bind(named).abind(loaded)` reads an index file, decodes an `anyio.Path` through synchronous `named`, and reads it, and a failed step returns its faults with no later read. `await anyio.functools.reduce(lambda held, item: held.abind(lambda state: <step>(state, item)), items, initial=Ok(<seed>))` folds state through dependent awaited steps until the first fault. Independent awaits start together, and the anyio member follows the shape of the work:
 - `anyio.gather` returns a typed tuple, and `paired(*await anyio.gather(loaded(left), loaded(right)))` keeps the faults of every failed read
 - `accumulated(await anyio.amap(loaded, paths))` combines a batch into one outcome holding every fault in input order
 - `async with anyio.as_completed(*coroutines) as done` yields handles as tasks finish, `await <handle>` reads each, and block exit cancels the rest
@@ -17,7 +17,7 @@ Each item holds one limiter token for its work, and a deadline inside `async wit
 ```python
 async def bounded[S, T](step: Callable[[S], Awaitable[Outcome[T]]], limiter: anyio.CapacityLimiter, limit: timedelta, subject: S, /) -> Outcome[T]:
     async with limiter:
-        with anyio.move_on_after(limit / timedelta(seconds=1)):
+        with anyio.move_on_after(limit.total_seconds()):
             return await step(subject)
     return Error(Fault.of(Reason.EXPIRED, subject, limit))
 ```
@@ -37,7 +37,7 @@ async def staged[T](step: Callable[[anyio.Path], Awaitable[Outcome[T]]], limit: 
     try:
         return await step(scratch)
     finally:
-        with anyio.move_on_after(limit / timedelta(seconds=1), shield=True):
+        with anyio.move_on_after(limit.total_seconds(), shield=True):
             await scratch.unlink(missing_ok=True)
 ```
 

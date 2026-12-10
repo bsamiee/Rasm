@@ -61,12 +61,12 @@ Scripts launch as `program`, package files as `module` with `cwd` at the project
 
 Where a call runs decides whether it stops:
 
-| [INDEX] | [CALL]                                               | [STOP]                                           |
-| :-----: | :--------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | `threading`, `ThreadPoolExecutor`, `anyio.to_thread` | Stops, `read` `threads` names the thread         |
-|  [02]   | `subprocess`, `anyio.to_process`                     | Stops under `children: true` as `child <n>`      |
-|  [03]   | `concurrent.interpreters`, `anyio.to_interpreter`    | Never stops, so call on main interpreter to stop |
-|  [04]   | `async def` under an event loop                      | Stops, tasks read below                          |
+| [INDEX] | [CALL]                                               | [STOP]                                        |
+| :-----: | :--------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `threading`, `ThreadPoolExecutor`, `anyio.to_thread` | Stops, `read` `threads` names the thread      |
+|  [02]   | `subprocess`, `anyio.to_process`                     | Stops under `children: true` as `child <n>`   |
+|  [03]   | `concurrent.interpreters`, `anyio.to_interpreter`    | Runs on, a call on the main interpreter stops |
+|  [04]   | `async def` under an event loop                      | Stops, tasks read below                       |
 
 Stop readings:
 - `evaluate` `[t.get_coro().__qualname__ for t in __import__('asyncio').all_tasks()]` lists tasks of the stopped event loop

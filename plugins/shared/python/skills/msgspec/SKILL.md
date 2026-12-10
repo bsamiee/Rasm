@@ -62,7 +62,7 @@ def patched[S: msgspec.Struct](record: S, raw: bytes, /) -> S:
 `caught` is the `python:coding` decorator returning a raised `DecodeError` as a fault. Over a `rename="camel"` record, `{"closingNote": null}` clears `closing_note`, absent keys keep their field, and `{"title": ""}` fails at `$.title`. Python name `closing_note` fails under `forbid_unknown_fields=True` and drops unread without it:
 - `structs.force_setattr(self, "<field>", <canonical>)` in frozen `__post_init__` gives decode, `convert`, `replace`, `==`, and `cache_hash` one form
 - `copy.deepcopy` runs `__post_init__`, `copy.copy` skips it, and `convert(record, T)` returns `record` unchecked
-- `copy.replace` runs `__post_init__` and stores a change of the wrong type unchecked
+- `copy.replace` stores a change of the wrong type unchecked
 - `__post_init__` errors besides `TypeError` and `ValueError` (`KeyError`) propagate raw from decode and `convert`
 - Constructors store arguments unconverted, an `int` passed to a `float` field encodes as `1` where a decoded record writes `1.0`
 - `T | UnsetType = UNSET` tells absence from `null`, encode and `to_builtins` drop it, `structs.asdict` keeps it, and `is UNSET` narrows its type

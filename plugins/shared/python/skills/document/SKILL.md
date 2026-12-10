@@ -150,7 +150,7 @@ def newest(runs: tuple[Run, ...], /) -> Run | None:
 
 ### [04.6]-[DECORATORS]
 
-Decorators document their effect on the wrapped function. Decorators that replace the function copy `__doc__` with `functools.wraps`.
+Decorators document their effect on the wrapped function.
 
 ## [05]-[CLASSES]
 

@@ -45,7 +45,7 @@ def faulted(error: ValueError, /) -> Faults:
 
 Class keywords (`class Wire(BaseModel, frozen=True, extra="forbid")`) set configuration that mypy and ty read and pydantic merges into `model_config`. Subclasses inherit configuration, a base class states it and each subclass declares its fields alone:
 - `frozen=True` hashes field values, a frozen model holding a `list` raises `TypeError` on `hash`
-- `extra="forbid"` reports an unknown key as `extra_forbidden`, the default `"ignore"` drops it, and `extra=` on one validate call overrides it
+- `extra="forbid"` reports an unknown key as `extra_forbidden`, and `extra=` on one validate call overrides it
 - `alias`, `default`, and `default_factory` take assignment form (`key: int = Field(alias="id")`), mypy reads an `Annotated` alias as the field name
 - Field metadata (`alias`, `exclude`, `deprecated`) sits on the whole annotation, inside a union arm it warns `UnsupportedFieldAttributeWarning`
 - `default_factory=lambda data: ...` receives earlier validated fields as a `dict`
@@ -106,14 +106,13 @@ class Span(BaseModel, frozen=True, extra="forbid"):
         return self
 ```
 
-- `@model_validator(mode="after")` is an instance method returning `Self`, a `@classmethod` form warns deprecation
 - Model `before` validators receive any input object, a `dict` or not
 - Field validators reading `info.data["lo"]` raise a raw `KeyError` once `lo` failed
 - `PydanticCustomError` templates format `{name}` from `ctx` and leave `{name!r}` literal, ruff `RUF027` reports a placeholder naming a local
 - `PydanticKnownError("greater_than", {"gt": 5})` raises a built-in error type with its default message
 - Wrap validators call `handler(value)`, raising `PydanticUseDefault` takes the field default
 - `PydanticOmit` from an item validator drops the item, `OnErrorOmit[T]` drops each invalid item
-- `Annotated[list[T], FailFast()]` stops at its first invalid item, and every item reports by default
+- `Annotated[list[T], FailFast()]` stops at its first invalid item
 - `validation_error_cause=True` sets `__cause__` to an `ExceptionGroup` of the raised Python errors
 - `hide_input_in_errors=True` drops input values from error text on models that read secrets, `errors()` keeps each `input`
 
@@ -253,7 +252,6 @@ Generic models take PEP 695 class parameters and parametrize at the boundary (`K
 - `json_schema_serialization_defaults_required=True` marks defaulted fields required in serialization mode
 - `models_json_schema([(Model, mode), ...], ref_template="#/components/schemas/{model}")` shares one `$defs` across models
 - `TypeAdapter.json_schemas([(key, mode, adapter), ...])` shares one `$defs` across adapters
-- One-value `Literal` fields emit `const`
 - `Field(description=, examples=, json_schema_extra=)`, configuration `json_schema_extra`, and `use_attribute_docstrings=True` add keys
 - Validators and model serializer logic stay out of the schema, `WithJsonSchema` and `__get_pydantic_json_schema__` replace a node
 - `alias_generator=to_camel` with `validate_by_name=True`, `validate_by_alias=True`, and `serialize_by_alias=True` maps both directions

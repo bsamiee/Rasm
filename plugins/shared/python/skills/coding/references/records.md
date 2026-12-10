@@ -82,7 +82,7 @@ def unmet(condition: Condition, facts: frozenset[str], /) -> tuple[Condition, ..
 Transitions are methods of the state record. `reduce(History.added, entries, start)` replays a history, and `accumulate(entries, History.added, initial=start)` yields `start` and each later state. `History` holds its merge interval beside its entries, newest first:
 
 ```python
-class History[T](msgspec.Struct, frozen=True, kw_only=True):
+class History[T](msgspec.Struct, frozen=True):
     interval: timedelta
     past: tuple[tuple[datetime, T], ...] = ()
 
@@ -90,8 +90,7 @@ class History[T](msgspec.Struct, frozen=True, kw_only=True):
         return copy.replace(self, past=(entry, *dropwhile(lambda held: timedelta() <= entry[0] - held[0] < self.interval, self.past)))
 ```
 
-New entries go first and replace the leading entries within `interval` before them. Entries at `0s`, `0.5s`, and `2s` under a `1s` interval leave `2s` and `0.5s`:
-- Generic records decode per parameterization, `type=History[str]` refuses an `int` entry at `$.past[0][1]`
+New entries go first and replace the leading entries within `interval` before them. Entries at `0s`, `0.5s`, and `2s` under a `1s` interval leave `2s` and `0.5s`. Generic records decode per parametrization, and `type=History[str]` refuses an `int` entry at `$.past[0][1]`.
 
 ## [06]-[ARRAY_FIELDS]
 

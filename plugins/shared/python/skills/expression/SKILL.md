@@ -5,7 +5,7 @@ description: "Use when calling an expression member, covering cases, results, op
 
 # [PYTHON_EXPRESSION]
 
-`Some`, `Nothing`, `NOTHING`, `Option`, `Ok`, `Error`, `Result`, `option`, `result`, `case`, `tag`, `TaggedUnion`, `effect`, `pipe`, `compose`, `pipeable`, and `apipe` import from `expression`, `Block`, `Map`, and `Seq` from `expression.collections`, and `catch`, `pipeline`, and `traverse` from `expression.extra.result`.
+`Some`, `Nothing`, `NOTHING`, `Option`, `Ok`, `Error`, `Result`, `option`, `result`, `case`, `tag`, `TaggedUnion`, `effect`, `pipe`, `compose`, `pipeable`, `identity`, and `apipe` import from `expression`, `Block`, `Map`, and `Seq` from `expression.collections`, and `catch`, `pipeline`, `sequence`, and `traverse` from `expression.extra.result`.
 
 ## [01]-[CASES]
 
@@ -39,7 +39,7 @@ def merged[T](join: Callable[[T, T], T], left: Option[T], right: Option[T], /) -
 - `map2` takes `other` first on `Result` and `mapper` first on `Option`, and a `Result` pair keeps the first error
 - `catch(f, exception=E)(arguments)` returns `Ok` or `Error[E]` for one raising call with `f`'s parameters, and `exception` takes one class
 - Steps returning `Result` catch their raising call inside, as ty types `catch` over such a step `Ok[Ok[T] | Error[F] | T]`
-- `catch` keeps `T` of a `Callable[[A], T]`, and ty types it over a `partial` `Ok[Unknown]`, so bound arguments go in the caught call
+- Bound arguments go in the caught call, as ty types `catch` over a `partial` as `Ok[Unknown]`
 - Decoders catch a typed `msgspec.json.Decoder(<type>).decode`, as `catch` over `msgspec.json.decode(raw, type=...)` types `Ok[Unknown]` under ty
 - `outcome.amap(f)` awaits `f` on `Ok` and wraps its value, and `outcome.abind(step)` returns the awaited `Result` under both error types
 
@@ -166,19 +166,15 @@ def versions[K: SupportsLessThanAndHash, V](start: Map[K, V], edits: Iterable[tu
 
 ## [07]-[COMPOSITION]
 
-Chains call fluent methods, and `pipe` and `compose` take non-generic one-argument functions, as ty infers `Unknown` for curried collection and option functions in `pipe`. `counts` chains each text's dependent steps, each text stops at its first error, and the batch reports every text's error:
+Chains call fluent methods, and `pipe` and `compose` take non-generic one-argument functions, as ty infers `Unknown` for curried collection and option functions in `pipe`. `counted` chains a raising call and a check, each failing with its own type:
 
 ```python
-def counts(texts: Block[str], /, *, limit: int) -> Result[Block[int], Block[str]]:
-    parsed = texts.map(
-        lambda text: catch(int, exception=ValueError)(text).map_error(lambda _: f"{text!r} is no count").filter_with(lambda count: count <= limit, lambda count: f"{count} exceeds {limit}")
-    )
-    errors = parsed.choose(lambda outcome: outcome.swap().to_option())
-    return Ok(parsed.choose(lambda outcome: outcome.to_option())) if errors.is_empty() else Error(errors)
+def counted(limit: int, text: str, /) -> Result[int, ValueError | int]:
+    return catch(int, exception=ValueError)(text).filter_with(lambda count: count <= limit, identity)
 ```
 
-`counts(Block.of("3", "x", "500"), limit=100)` fails with the errors for `"x"` and `500`:
-- `traverse(f, block)` calls `f` on every item from last to first and returns the first error in input order
+`counted(100, "500")` returns `Error(500)`, and `traverse(partial(counted, 100), Block.of("3", "500", "x"))` returns it for the batch:
+- `traverse(f, block)` calls `f` on every item from last to first and returns the first error in input order, and `sequence(block)` takes results
 - `pipeline(f, g)(x)` is `f(x).bind(g)` with overloads up to six steps, and `expression.extra.option.pipeline` composes option steps
 - `pipeable(f, *rest)` binds `rest` after the subject, and `compose(str.strip, pipeable(textwrap.shorten, width=width))` types each step
 

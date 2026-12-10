@@ -111,7 +111,6 @@ def locate(path: str, /, *, remote: Remote) -> Outcome[AnyUrl]:
 
 - Classes under `Parameter(name="*")` with every field defaulted need a default instance, and registration raises `ValueError` without one
 - Dataclass, `attrs`, and pydantic parameters bind `--<name>.<field>` keys or one JSON token (`--box '{"w": 3}'`)
-- Omitted `NotRequired` keys of a `TypedDict` stay absent
 
 ## [04]-[VALIDATION]
 
@@ -244,7 +243,7 @@ def remove(name: Annotated[str, Parameter(completer=entries)], /, *, root: Resol
 
 ## [08]-[ENTRY_POINT]
 
-Entry-point modules hold one `App`, one registration by import path per command with its `help=` summary, and one result action. `exited` maps help, a status, a value, and faults:
+Entry-point modules hold one `App`, one registration by import path per command with its `help=` summary, and one result action. `exited` maps help, a status, a value, and faults, through `status` from `python:coding`:
 
 ```python
 """Run host executables in prepared folders."""
@@ -256,21 +255,21 @@ from cyclopts import App, Parameter, config
 lazy from expression import Error, Ok
 lazy import msgspec
 
-lazy from hosts.faults import EXITS, Outcome
+lazy from hosts.faults import Outcome, status
 
 
 def exited(result: Outcome[object] | None, /) -> int:
     match result:
         case None:
             return 0
-        case Ok(int(status)):
-            return status
+        case Ok(int(code)):
+            return code
         case Ok(value):
-            sys.stdout.buffer.write(msgspec.json.encode(value, enc_hook=str) + b"\n")
+            sys.stdout.buffer.write(msgspec.json.Encoder(enc_hook=str).encode_lines((value,)))
             return 0
         case Error(faults):
             sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
-            return EXITS[faults[0].reason]
+            return status(faults)
 
 
 _PACKAGE: Final = __name__.partition(".")[0]

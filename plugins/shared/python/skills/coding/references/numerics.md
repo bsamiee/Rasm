@@ -27,7 +27,7 @@ Select members by each pass's operation and input domain:
 |  [19]   | Range or precision of a dtype               | `np.iinfo(<dtype>).max`, `np.finfo(<dtype>).eps`                                         |
 |  [20]   | Orientation per polygon of `(n, k, 2)`      | `shapely.is_ccw(shapely.linearrings(<coords>))`                                          |
 
-Bracketed residuals are continuous and change sign across endpoints, fitting intervals stay within the model's admissible domain. `roots` expands brackets for monotonic elementwise functions and refines them, one call each:
+Bracketed residuals are continuous and change sign across endpoints, and fitting intervals stay inside the model's domain. `roots` brackets and refines one root per element of a monotonic function, one call each:
 
 ```python
 type Samples = npt.NDArray[np.float64]
@@ -38,7 +38,7 @@ def roots[**P](curve: Callable[Concatenate[Samples, P], Samples], guess: Samples
     return Ok(found).filter_with(lambda result: bool(result.success.all()), partial(Fault.of, Reason.ABSENT, "curve", member="root")).map(lambda result: np.asarray(result.x))
 ```
 
-`roots(lambda x, level: x - level, np.zeros(3), levels)` solves each broadcast residual through a monotonic elementwise function:
+`roots(lambda x, level: x - level, np.zeros(3), levels)` solves one residual per level:
 - Per-element parameters enter through `args` and `kwargs`, broadcast against the guesses
 - Results hold per-element `success` and `status`, a failed element can retain a finite root estimate
 - Refused results stay the fault's cause
@@ -82,7 +82,7 @@ def kernel(offsets: Samples, width: float, /) -> Samples:
 
 ## [04]-[FLOATING_POINT]
 
-Global bounds cover declared input domains under execution dtype, conversions, operation order, rounding, subnormal modes, overflow, and finite sentinels. Ideal formulas and sampled extrema alone establish no enclosure. Unproved bounds return an `Error`, and domains requiring finite samples reject nonfinite values at their consuming boundary.
+Error bounds hold for the dtype, operation order, and rounding a pass runs, which an ideal formula or a sampled extreme leaves unproved. Passes requiring finite samples refuse `nan` and `inf` at their input boundary.
 
 NumPy defaults warn on division by zero, overflow, and invalid operations and ignore underflow. Scopes nest per call, and a helper ignoring one condition keeps ignoring it inside a caller raising every other one:
 

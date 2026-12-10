@@ -2,7 +2,7 @@
 
 ## [01]-[WRAPPERS]
 
-Package decorators apply each change around a call they cover, and a factory applies one no package covers. `caught` over `np.errstate` returns what the scope raises as faults naming the body:
+Decorator factories add one change around a call no package decorator covers. `caught` over `np.errstate` returns what the scope raises as faults naming the body:
 
 ```python
 def caught[**P, T](exception: type[Exception], /, *, reason: StrEnum = Reason.FAILED) -> Callable[[Callable[P, T]], Callable[P, Outcome[T]]]:
@@ -18,14 +18,13 @@ def caught[**P, T](exception: type[Exception], /, *, reason: StrEnum = Reason.FA
 
 @caught(FloatingPointError)
 @np.errstate(all="raise")
-def normalized(values: NDArray[np.float64], /) -> NDArray[np.float64]:
+def normalized(values: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
     return values / np.linalg.norm(values)
 ```
 
 `normalized(np.zeros(3))` fails with `normalized failed. invalid value encountered in divide`, and `normalized` keeps the body's parameter types:
 - `P` and `T` in a factory's return type alone bind once per decorated function
 - `Callable` declares no `__qualname__`, `call.__qualname__` names the subject, and a method fails as `<Owner>.<method>`
-- Bodies under `caught` return a plain value
 - Scopes around a call are `@contextmanager` and `@asynccontextmanager` generators applied as `@<scope>()`
 - Each call enters a fresh scope at its first step and leaves it when a decorated generator exhausts or a coroutine returns
 - `np.errstate` scopes a plain `def` alone, and a generator or `async def` body enters it through `with`

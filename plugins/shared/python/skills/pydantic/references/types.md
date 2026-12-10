@@ -40,7 +40,6 @@ JSON input `"1.x"` fails as `string_pattern_mismatch`, and the validation schema
 - `plain_serializer_function_ser_schema(fn, return_schema=)` writes `fn(value)` and types its serialization schema
 - `__get_pydantic_json_schema__` refines the node `handler(schema)` builds, a plain validator function has no JSON schema until it supplies one
 - `handler(source)` or `handler.generate_schema(inner)` delegates to the schema pydantic builds, a generic custom type reads its parameter there
-- `core_schema.no_info_after_validator_function`, `chain_schema`, `union_schema`, and `is_instance_schema` compose like `Annotated` modes
 - `SchemaValidator(core_schema.typed_dict_schema(...))` and `SchemaSerializer` validate and dump shapes no annotation spells
 
 ## [03]-[STRUCT_FIELDS]

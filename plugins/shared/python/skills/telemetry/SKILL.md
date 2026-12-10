@@ -48,8 +48,7 @@ def observed(distribution: str, /, *, level: int = logging.INFO, views: Sequence
 ```
 
 Roots run every handler inside `with observed(<distribution>):` with the level, views, and instrumentors they change. Providers, patches, and processor chains hold for the process:
-- Exporters read endpoint, headers, and timeout from `OTEL_EXPORTER_OTLP_*` variables
-- `TracerProvider` reads `OTEL_TRACES_SAMPLER` when no `sampler=` argument is passed
+- Exporters read endpoint, headers, and timeout from `OTEL_EXPORTER_OTLP_*` variables, and `TracerProvider` its sampler from `OTEL_TRACES_SAMPLER`
 - `Resource.create` merges `OTEL_RESOURCE_ATTRIBUTES` under its arguments
 - Second `set_tracer_provider` or `set_meter_provider` calls log a warning and keep the first provider
 - Tracers and instruments obtained before `observed` record once `observed` sets providers, and earlier measurements drop
@@ -64,7 +63,6 @@ Roots run every handler inside `with observed(<distribution>):` with the level, 
 - `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` names detector entry points to run, `*` every installed one
 - Forked children draw a new `service.instance.id` over any value a root set
 - Last processor encodes through one held `Encoder` to bytes `BytesLogger` writes, `enc_hook=repr` reprs types msgspec rejects (`Path`, exceptions)
-- `JSONRenderer` returns `str` and passes `default=` to its serializer
 - `add_logger_name` writes the name each `get_logger(<name>)` call hands its `BytesLogger`
 - `dict_tracebacks` writes every frame's locals as reprs, tokens included, and `ExceptionDictTransformer(show_locals=False)` keeps frames alone
 - `ExceptionRenderer` turns `exc_info` into an `exception` list, with `ExceptionGroup` members under `exceptions`
@@ -73,7 +71,7 @@ Roots run every handler inside `with observed(<distribution>):` with the level, 
 
 ## [02]-[SPANS]
 
-Steps returning an `Outcome` take span, status, duration, and log entry from one decorator that derives each name from the function. Tracer, meter, and logger take its module, span and event its `__qualname__`, and `step.duration`'s `code.function.name` both. ty finds no `__qualname__` on a `Callable`, and `traced` reads names from the `@wraps` result that declares it. Expected failures set `ERROR` status and the `error.type` attribute histogram and log entry share, and exceptions propagate through the span:
+Steps returning an `Outcome` take span, status, duration, and log entry from one decorator that derives each name from the function. Tracer, meter, and logger take its module, span and event its `__qualname__`, and `step.duration`'s `code.function.name` both. Expected failures set `ERROR` status and the `error.type` attribute histogram and log entry share, and exceptions propagate through the span:
 
 ```python
 def traced[**P, T](step: Callable[P, Outcome[T]], /) -> Callable[P, Outcome[T]]:
@@ -86,12 +84,11 @@ def traced[**P, T](step: Callable[P, Outcome[T]], /) -> Callable[P, Outcome[T]]:
             started = perf_counter()
             outcome = step(*args, **kwargs)
             elapsed = perf_counter() - started
-            match outcome:
-                case Error(faults):
-                    span.set_status(Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults)))
-                    span.set_attributes(attributes := {ERROR_TYPE: faults[0].reason.name})
-                case _:
-                    attributes = {}
+            faults = outcome.swap().default_value(())
+            attributes = {ERROR_TYPE: faults[0].reason.name} if faults else {}
+            if faults:
+                span.set_status(Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults)))
+                span.set_attributes(attributes)
             durations.record(elapsed, {CODE_FUNCTION_NAME: f"{run.__module__}.{run.__qualname__}"} | attributes)
             log.info(run.__qualname__, seconds=elapsed, **attributes)
             return outcome
@@ -131,7 +128,7 @@ Roots call `limited` once per resource, and each collection reads borrowed token
 - Repeated `create_observable_*` calls of one name drop their callbacks unreported
 - `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` fits buckets to each stream's measured scale
 - Default boundaries fit milliseconds, and a view aggregation overrides that variable and `explicit_bucket_boundaries_advisory`
-- SDK metric streams aggregate at most 2000 attribute sets per collection and fold further sets into one `otel.metric.overflow=true` point
+- Attribute sets past 2000, a view's `aggregation_cardinality_limit`, or a reader's `cardinality_limits` fold into one `otel.metric.overflow` point
 - Metric attributes hold low-cardinality values (an `error.type`, a state), and ids go on spans and log fields
 - Views with `attribute_keys` merge series over the keys they keep, and each view matching an instrument adds its own stream
 - `View(meter_name="<dependency>", aggregation=DropAggregation())` silences every instrument a dependency's meter creates
@@ -183,4 +180,4 @@ Ids and exemplars join each signal to its trace:
 - Unsampled spans keep a valid span context, and entries inside one hold ids that join a request's entries and match no exported trace
 - Processes without an SDK write a remote parent's ids from non-recording spans holding the parent's span context
 - Measurements in a sampled span hold its id as an exemplar, `record(..., context=<context>)` joins one taken outside, collections reset exemplars
-- Log entries reach a backend as structlog output joined to traces by ids, and the OpenTelemetry logs API is private `opentelemetry._logs`
+- Log entries reach a backend as structlog output joined to traces by ids, and `opentelemetry.logs` emits the records an SDK `LoggerProvider` exports

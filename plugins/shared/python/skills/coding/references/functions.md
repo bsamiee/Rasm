@@ -43,15 +43,14 @@ def graded(errors: Iterable[float], /, *, breaks: tuple[float, float]) -> Grade:
 
 Select the member by the operation:
 
-| [INDEX] | [OPERATION]               | [MEMBER]                                                           |
-| :-----: | :------------------------ | :----------------------------------------------------------------- |
-|  [01]   | Neighbor pairs with ends  | `pairwise((None, *items, None))`                                   |
-|  [02]   | Groups in one pass        | `more_itertools.map_reduce(items, key, value, reduce)`             |
-|  [03]   | Failing and passing items | `more_itertools.partition(predicate, items)`                       |
-|  [04]   | Sorted merge              | `heapq.merge(*runs, key=f)` over sorted inputs                     |
-|  [05]   | Chunked reads             | `iter(partial(stream.read, size), b"")`                            |
-|  [06]   | Fixed point               | `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`      |
-|  [07]   | Growth from a seed        | `Block.unfold(step, seed)` over an `S -> Option[tuple[T, S]]` step |
+| [INDEX] | [OPERATION]               | [MEMBER]                                                      |
+| :-----: | :------------------------ | :------------------------------------------------------------ |
+|  [01]   | Neighbor pairs with ends  | `pairwise((None, *items, None))`                              |
+|  [02]   | Groups in one pass        | `more_itertools.map_reduce(items, key, value, reduce)`        |
+|  [03]   | Failing and passing items | `more_itertools.partition(predicate, items)`                  |
+|  [04]   | Sorted merge              | `heapq.merge(*runs, key=f)` over sorted inputs                |
+|  [05]   | Chunked reads             | `iter(partial(stream.read, size), b"")`                       |
+|  [06]   | Fixed point               | `next(a for a, b in pairwise(iterate(step, seed)) if a == b)` |
 
 `filled` repeats each reading across the ticks before the next one, each adjacent pair bounding one `range`:
 
@@ -93,7 +92,6 @@ def tide(text: str, /) -> Outcome[Tide]:
 - Steps fixing a later argument bind a method of the fixed object, `partial(pattern.sub, "_")` leaves the text parameter open
 - `compose` types at most nine steps and `pipe` sixteen, and a longer chain splits into named compositions
 - `compose` returns a closure no worker pickles, and a step crossing `to_process` or `to_interpreter` is a top-level `def` or a `partial` over one
-- `Result` and `Option` chains stay fluent method calls
 
 ## [06]-[STRATEGIES]
 

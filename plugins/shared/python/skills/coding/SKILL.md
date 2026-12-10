@@ -8,7 +8,7 @@ description: "Use when writing or reviewing Python, covering functional design w
 Code targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release `requires-python` accepts where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
 
 [REFERENCES]:
-- [01]-[FUNCTIONS](references/functions.md): Functions as values, from partial application and dispatch to iteration, topological order, and pipelines
+- [01]-[FUNCTIONS](references/functions.md): Functions as values, from operators and dispatch to iteration, topological order, and pipelines
 - [02]-[DECORATORS](references/decorators.md): Decorator factories, stacks, and dispatch registries
 - [03]-[RECORDS](references/records.md): Record transitions, keyed diffs, dependency graphs, recursive unions, and array fields
 - [04]-[RESULTS](references/results.md): Result accumulation, recovery, option combinators, and status mapping
@@ -37,7 +37,7 @@ def smoothstep[V: (float, npt.NDArray[np.float64])](values: V, /) -> V:
 ### [01.1]-[TOTAL_FUNCTIONS]
 
 Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Outcome[T]`:
-- `int -> Tier` is incomplete when some integers fail validation, `Quantity -> Tier` over a record validating at construction covers every value
+- `int -> Tier` is incomplete when some integers fail validation, `Quantity -> Tier` over a validated record covers every value
 - `dict.get`, `next`, `min`, and `max` take the value for absence as an argument, and `x or default` replaces `0` and `""`
 - `TypeIs[T]` predicates narrow both branches and `filter`, and `tuple(filter(<predicate>, values))` types `tuple[T, ...]`
 - Behavior a caller selects enters as the function it applies, a `bool` parameter holds data
@@ -117,7 +117,7 @@ class Watch(msgspec.Struct, frozen=True):
 
 ## [03]-[RECORDS]
 
-Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds every decode enforces, a `type` alias names each bounded domain fields share, and behavior is a method or property. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
+Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds, a `type` alias names each bounded domain fields share, and behavior is a method or property. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
 
 ```python
 type Unit = Annotated[float, msgspec.Meta(ge=0.0, le=1.0)]
@@ -144,13 +144,12 @@ class Ramp(msgspec.Struct, frozen=True):
 - Methods returning `copy.replace(self, ...)` declare the class name, as ty types it apart from `Self`
 - Fields hold frozen typed values (`tuple[T, ...]`, `frozenset[T]`, `frozendict[K, V]`, a frozen record), hashing a record hashes every field
 - Fields no consumer reads apart from another merge into it, and optional fields set together are one optional record
-- `msgspec.inspect.type_info(<record>)` derives a table from wire names, defaults, and constraints
 - Keys that outlive a process hash a deterministic encoding, as `hash()` salts `str` and `bytes` per process
 - Use `python:msgspec` for msgspec records and codecs
 
 ### [03.1]-[UNIONS]
 
-Model each state a consumer inspects as its own case, states differing only by a value as one record of that value, and a two-case union with one payload case as a `T | None` field. One tagged base serves every record union in a package, and a callable `tag` derives each wire tag from its class name. Operations over every case are one function with one `match`:
+Model fields one status gates as one case per status, states differing only by a value as one record of that value, and a two-case union with one payload case as a `T | None` field. One tagged base serves every record union in a package, and a callable `tag` derives each wire tag from its class name. Operations over every case are one function with one `match`:
 
 ```python
 class Case(msgspec.Struct, frozen=True, tag_field="kind", tag=str.lower): ...
@@ -179,7 +178,6 @@ def area(shape: Shape, /) -> float:
 `msgspec.json.decode(raw, type=tuple[Shape, ...])` dispatches each element by `kind` in one pass, and `math.fsum(map(area, shapes))` sums them:
 - Consumers take the `Shape` alias, and a new case adds its arm to every `match` over it
 - Cases extend the tagged base directly and restate `frozen=True`, as ty and mypy read it per class
-- Fields that hold meaning under one value of a status field make one case per value, each holding its own fields
 
 ### [03.2]-[DERIVATION]
 
@@ -218,7 +216,6 @@ Fallible functions return a result type, one type per concern:
 Input boundaries select the result type and functions keep it. One boundary converts it through the member named for its target (`to_result_with`, `to_option`, `option.of_optional`, `to_optional`):
 - `default_value` and `default_with` supply a default the domain defines for absence or failure
 - Empty `tuple` is a result, `Option[tuple[T, ...]]` exists only where a consumer treats no collection and an empty one apart
-- Operational failures stay `Error` through every producer
 - Use `python:expression` for expression members
 
 ### [04.1]-[ERRORS]
@@ -227,7 +224,7 @@ Exceptions mark a violated precondition or a third-party raise a boundary conver
 
 ```python
 type Faults = tuple[Fault, *tuple[Fault, ...]]
-type Outcome[T] = Result[T, Faults]
+type Outcome[T, E = Faults] = Result[T, E]
 
 
 class Reason(StrEnum):
@@ -270,15 +267,14 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
 ```
 
 `reason` takes a member of any package's reason enum, with one member and its template per failure a consumer handles apart:
-- `subject` holds the refused value and `member` the member or bound it misses, each as its value, and a caught exception stays as `cause`
-- Call sites pass a path, an argument tuple, or a type as it is, a `str`, `repr`, or `shlex.join` around it restating `shown`
-- No call site spells a sentence: a failure a consumer handles apart is a reason member, and a fact it adds is a field its template prints
+- `subject` holds the refused value and `member` the member or bound it misses, each as the value `shown` prints, and `cause` a caught exception
+- `Outcome[T]` fails with `Faults`, and `Outcome[T, OSError]` with an exception its caller converts
 - Numbers print through a format spec (`{count:,}`, `{ratio:.2%}`), quantities through `pint`'s `~P`, and durations as their `timedelta`
 - `partial(Fault.of, <reason>, <subject>)` serves `map_error` and `filter_with` with the refused value as `cause`, and `to_result_with` with none
 - Consumers classify a fault by its `reason` member or by a class pattern on its `cause`
 - Suppressed or warned conditions become an `Error` or a `Result` holding the degraded value
 
-`catch(f, exception=E)(arguments)` from `expression.extra.result` covers one raising call and passes the callable itself. `ran` keeps native launch and exit exceptions as its fault cause:
+Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`, and calls raising unrelated classes take a `try`. `ran` keeps native launch and exit exceptions as its fault cause:
 
 ```python
 def ran(program: str, /, *args: str, stdout: int | None = None) -> Outcome[subprocess.CompletedProcess[bytes]]:
@@ -287,8 +283,6 @@ def ran(program: str, /, *args: str, stdout: int | None = None) -> Outcome[subpr
     except (OSError, subprocess.CalledProcessError) as error:
         return Error(Fault.of(Reason.FAILED, (program, *args), error))
 ```
-
-Overloaded calls take a typed `def` under `@catch`, and calls raising unrelated classes take a `try`.
 
 ### [04.2]-[COMPOSITION]
 
@@ -305,24 +299,21 @@ Give each step a function, and select its operator by signature and by whether s
 |  [07]   | `Option[T] -> Result[T, E]` | `.to_result_with(f)`    | Promotes absence where its reason is known           |
 |  [08]   | Independent results         | `paired`, `accumulated` | Keeps every value, or every fault in input order     |
 
-Checks reading a value alone are `Meta` bounds or `__post_init__` on its record, and chains hold checks reading a runtime value (a limit, a held set). Independent checks combine through `paired`:
+Checks reading a value alone are `Meta` bounds or `__post_init__` on its record, and chains hold checks reading a runtime value (a range, a held set). Independent checks combine through `paired`:
 
 ```python
-def accepted(limit: int, taken: frozenset[str], entry: Entry, /) -> Outcome[Entry]:
+def accepted(sizes: range, names: frozenset[str], entry: Entry, /) -> Outcome[Entry]:
     return paired(
-        Ok(entry.size).filter_with(lambda size: size <= limit, partial(Fault.of, Reason.OUTSIDE, "size", member=f"at most {limit}")),
-        Ok(entry.name).filter_with(lambda name: name not in taken, partial(Fault.of, Reason.OUTSIDE, "name", member="an unused name")),
+        Ok(entry.size).filter_with(sizes.__contains__, partial(Fault.of, Reason.OUTSIDE, "size", member=sizes)),
+        Ok(entry.name).filter_with(names.__contains__, partial(Fault.of, Reason.OUTSIDE, "name", member=names)),
     ).map(lambda _: entry)
 ```
 
-`Entry` is a record of `name` and `size`, and an entry over the limit with a taken name fails with both faults:
-- `reduce(lambda held, item: held.bind(lambda state: step(state, item)), items, Ok(seed))` folds dependent steps until the first refused item
-- Steps a chain binds are named functions declared `-> Outcome[T]`
-- Checks one member states run through it (`filter_with`, `to_result_with`, `Some(x).filter`)
+`Entry` is a record of `name` and `size`, and `accepted(range(5), frozenset({"a"}), Entry("b", 9))` fails with `size accepts range(0, 5), not 9` and a fault on `name`. `reduce(lambda held, item: held.bind(lambda state: step(state, item)), items, Ok(seed))` folds dependent steps until the first refused item.
 
 ### [04.3]-[MATCHING]
 
-Values stay inside a result through a pipeline, and the entry point reads it once through `match`. Unix commands map reasons to native `sysexits` statuses:
+Values stay inside a result through a pipeline, and the entry point reads it once. Unix commands map reasons to native `sysexits` statuses, `status` picks one for a command's faults, and `exited` writes their messages:
 
 ```python
 EXITS = frozendict[StrEnum, int]({
@@ -334,19 +325,20 @@ EXITS = frozendict[StrEnum, int]({
 })
 
 
+def status(faults: Faults, /) -> int:
+    match faults:
+        case (Fault(cause=subprocess.CalledProcessError(returncode=code)),):
+            return code
+        case (first, *_):
+            return EXITS[first.reason]
+
+
 def exited(outcome: Outcome[int], /) -> int:
-    match outcome:
-        case Ok(code):
-            return code
-        case Error((Fault(cause=subprocess.CalledProcessError(returncode=code)) as fault,)):
-            sys.stderr.write(f"{fault.message}\n")
-            return code
-        case Error(faults):
-            sys.stderr.writelines(f"{fault.message}\n" for fault in faults)
-            return EXITS[faults[0].reason]
+    sys.stderr.writelines(f"{fault.message}\n" for fault in outcome.swap().default_value(()))
+    return outcome.map_error(status).merge()
 ```
 
-`EXITS` maps every reason the command's packages raise to its `sysexits` status. A lone failed child exits with its own status, other faults with the first fault's reason status, and a reason with no row raises `KeyError` as a defect.
+Lone failed children exit with their own status, other faults with the status of the first fault's reason, and a reason with no row raises `KeyError` as a defect.
 
 ## [05]-[BOUNDARIES]
 
@@ -379,10 +371,8 @@ def opened(paths: Sequence[Path], /) -> Generator[Outcome[tuple[BufferedReader, 
 ```
 
 Failed opens release every stream opened before them at scope exit, and the body receives one fault in place of an exception:
-- `@contextmanager` and `@asynccontextmanager` return `Generator[T]` or `AsyncGenerator[T]`, and `ExitStack` owns every release
 - Commits are a step after the work, outside its release
 - Handle owners excluding fields from equality or `repr` are frozen `dataclass` records with `field(compare=False, repr=False)`
-- Custom `__init__` methods of a frozen dataclass assign each field through `object.__setattr__`
 - Use `python:telemetry` for logs, traces, and measurements
 
 ### [05.3]-[CONCURRENCY]
@@ -392,10 +382,9 @@ Concurrent regions are anyio task groups, tasks return results that cancel no si
 ```python
 async def loaded(path: anyio.Path, /) -> Outcome[bytes]:
     try:
-        data = await path.read_bytes()
+        return Ok(await path.read_bytes())
     except OSError as error:
         return Error(Fault.of(Reason.UNREADABLE, path, error))
-    return Ok(data)
 ```
 
 `await anyio.amap(loaded, paths)` returns each path's outcome in input order, a missing file's fault beside its siblings' bytes:
@@ -416,7 +405,7 @@ class Lease(msgspec.Struct, frozen=True):
 ```
 
 `Lease` decodes `lifetime` from an ISO 8601 duration (`PT1H`):
-- Fields and parameters hold a `timedelta` in place of a number with a unit suffix, `delta / timedelta(seconds=1)` hands a numeric API its `float`
+- Fields and parameters hold a `timedelta` in place of a number with a unit suffix, `delta.total_seconds()` hands a numeric API its `float`
 - `delta // step` counts whole steps and `delta % step` returns the rest, exact to the microsecond
 - Datetimes sharing one `ZoneInfo` subtract as wall clocks (`1 day` across a 23-hour DST day), elapsed spans subtract in UTC
 - Elapsed intervals read a monotonic clock (`time.monotonic_ns()`, `anyio.current_time()`) no wall clock adjustment moves
@@ -441,7 +430,6 @@ def smoothed(values: Samples, weights: Samples, /) -> Samples:
 - Sources take one statement, `import <module>` read through attributes or `from <module> import <names>`
 - Imports bind each name as its source declares it or as its import convention aliases it (`np`)
 - Names another import or definition holds read through their module (`msgspec.Struct`)
-- Names a module defines take no import of the same name
 - Each package's `__init__.py` is its entry: a docstring, one import per private module of its public names, and `__all__`
 - Private modules and internal subpackages take `_`, siblings import them by that path and re-export nothing
 - Consumers import entries alone, so a module or subpackage no consumer imports stays private
