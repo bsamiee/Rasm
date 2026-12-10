@@ -68,18 +68,17 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Process? _worker;
 
-    public async ValueTask InitializeAsync() {
-        string workspace = Workspace();
-        string python = await ResolvePythonAsync(workspace).ConfigureAwait(false);
-        ProcessStartInfo start = new(python) {
-            WorkingDirectory = workspace,
+    public ValueTask InitializeAsync() {
+        ProcessStartInfo start = new("uv") {
+            WorkingDirectory = Workspace(),
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            ArgumentList = { "-I", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve" },
+            ArgumentList = { "run", "--locked", "--only-group", "imaging", "python", "-I", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve" },
         };
-        _worker = Process.Start(start) ?? throw new InvalidOperationException($"Could not start image probe worker with {python}");
+        _worker = Process.Start(start) ?? throw new InvalidOperationException("Could not start the image probe worker");
+        return ValueTask.CompletedTask;
     }
 
     public async ValueTask DisposeAsync() {
@@ -137,26 +136,6 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
         } finally {
             _gate.Release();
         }
-    }
-
-    private static async Task<string> ResolvePythonAsync(string workspace) {
-        string venv = Path.Combine(workspace, ".venv", OperatingSystem.IsWindows() ? "Scripts" : "bin", OperatingSystem.IsWindows() ? "python.exe" : "python");
-        if (File.Exists(venv))
-            return venv;
-        ProcessStartInfo start = new("uv") {
-            WorkingDirectory = workspace,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            ArgumentList = { "run", "--locked", "--only-group", "imaging", "python", "-I", "-c", "import sys; print(sys.executable)" },
-        };
-        using Process probe = Process.Start(start) ?? throw new InvalidOperationException("Could not resolve Python interpreter via uv");
-        string output = await probe.StandardOutput.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
-        string errors = await probe.StandardError.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
-        await probe.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-        return probe.ExitCode is 0 && output.Trim() is { Length: > 0 } resolved
-            ? resolved
-            : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Could not resolve Python interpreter via uv (code {probe.ExitCode}): {errors}"));
     }
 
     private static string Workspace() =>
