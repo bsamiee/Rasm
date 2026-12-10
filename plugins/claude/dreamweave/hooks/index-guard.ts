@@ -67,34 +67,19 @@ const indexGuard = {
                           onNone: () => Effect.succeed<ToolCallResult>({ deny: 'memory_remove: memory directory is not resolved' }),
                           onSome: Effect.fnUntraced(function* (folder) {
                               const target = path.join(folder, `${stem}.md`);
-                              const exists = yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false));
+                              const exists = yield* fs.exists(target);
                               return yield* exists
                                   ? Effect.gen(function* () {
                                         const linkPattern = new RegExp(`\\[\\[${RegExp.escape(stem)}(?:[|#][^\\]]*)?\\]\\]`, 'u');
                                         const others = (yield* memories.listFiles(folder)).filter((file) => file.stem !== stem);
-                                        const linkers = yield* Effect.filter(
-                                            others,
-                                            ({ fullPath }) =>
-                                                fs.readFileString(fullPath).pipe(
-                                                    Effect.map((content) => linkPattern.test(content)),
-                                                    Effect.orElseSucceed(() => false),
-                                                ),
-                                            { concurrency: 'unbounded' },
-                                        );
+                                        const linkers = yield* Effect.filter(others, ({ fullPath }) => Effect.map(fs.readFileString(fullPath), (content) => linkPattern.test(content)), { concurrency: 'unbounded' });
                                         return yield* Array.match(linkers, {
                                             onNonEmpty: (refs) => Effect.succeed<ToolCallResult>({ deny: `memory_remove: ${stem} is still linked by ${refs.map(Struct.get('stem')).join(', ')}; update or remove those links first` }),
                                             onEmpty: Effect.fnUntraced(function* () {
-                                                const removed = yield* fs.remove(target).pipe(
-                                                    Effect.as(true),
-                                                    Effect.catch((error) => Effect.logWarning('memory_remove failed', error).pipe(Effect.annotateLogs({ stem }), Effect.as(false))),
-                                                );
-                                                return yield* removed
-                                                    ? Effect.gen(function* () {
-                                                          const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                                                          const { report } = yield* memories.reindex(folder, { source: Option.getOrElse(role, () => 'manual' as const) });
-                                                          return { result: report === '' ? `removed ${stem}.md` : `removed ${stem}.md\n${report}` };
-                                                      })
-                                                    : Effect.succeed<ToolCallResult>({ deny: `memory_remove: failed to delete ${stem}.md` });
+                                                const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
+                                                yield* fs.remove(target);
+                                                const { report } = yield* memories.reindex(folder, { source: Option.getOrElse(role, () => 'manual' as const) });
+                                                return { result: report === '' ? `removed ${stem}.md` : `removed ${stem}.md\n${report}` };
                                             }),
                                         });
                                     })

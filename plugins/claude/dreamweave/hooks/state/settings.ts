@@ -1,6 +1,6 @@
 import { Engine } from '@rasm/claude-harness/session/engine';
 import type { ModelEffort } from 'claude-code';
-import { Array, Config, ConfigProvider, Context, Effect, Layer, Option, Ref, Schema, Struct } from 'effect';
+import { Config, ConfigProvider, Context, Effect, Layer, Option, Ref, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,10 +33,8 @@ class Values extends Schema.Opaque<Values>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const applyEntry = (prefix: string, current: Values, entry: { readonly key: string; readonly value: unknown }) =>
-    Option.fromNullishOr(entry.key.startsWith(prefix) ? entry.key.slice(prefix.length) : undefined).pipe(
-        Option.filter((field) => field in Values.fields),
-        Option.flatMap((field) => Schema.decodeOption(Values)({ ...current, [field]: entry.value })),
-        Option.getOrElse(() => current),
+    Option.liftPredicate(entry.key.slice(prefix.length), (field) => entry.key.startsWith(prefix) && field in Values.fields).pipe(
+        Option.match({ onNone: () => Effect.succeed(current), onSome: (field) => Schema.decodeEffect(Values)({ ...current, [field]: entry.value }) }),
     );
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -46,20 +44,22 @@ class Settings extends Context.Service<Settings>()('@rasm/dreamweave/hooks/state
         const [engine, provider] = yield* Effect.all([Engine, ConfigProvider.ConfigProvider]);
         const prefix = `${engine.plugin.name}.`;
         const load = Effect.gen(function* () {
-            const fallback = yield* Config.schema(Values)
-                .parse(provider)
-                .pipe(
-                    Effect.catch(() => Schema.decodeEffect(Values)({})),
-                    Effect.orDie,
-                );
-            const rows = yield* engine.config.list.pipe(Effect.orElseSucceed(Array.empty));
-            return rows.reduce((acc, row) => applyEntry(prefix, acc, row), fallback);
+            const [configured, rows] = yield* Effect.all([Config.schema(Values).parse(provider), engine.config.list]);
+            return yield* Effect.reduce(
+                rows,
+                () => configured,
+                (held, row) => applyEntry(prefix, held, row),
+            );
         });
         const held = yield* Ref.make(yield* load);
         return {
             current: Ref.get(held),
             refresh: load.pipe(Effect.tap((next) => Ref.set(held, next))),
-            apply: (key: string, value: unknown) => Ref.update(held, (current) => applyEntry(prefix, current, { key, value })),
+            apply: (key: string, value: unknown) =>
+                Ref.get(held).pipe(
+                    Effect.flatMap((current) => applyEntry(prefix, current, { key, value })),
+                    Effect.flatMap((next) => Ref.set(held, next)),
+                ),
             resolveModel: (configured: string) => (configured === 'session' ? engine.model : Effect.succeed(configured)),
         };
     }),

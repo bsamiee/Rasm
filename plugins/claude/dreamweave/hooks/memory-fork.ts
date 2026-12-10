@@ -1,6 +1,7 @@
+import { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Model } from '@rasm/claude-harness/session/model';
-import { Array, Effect, Option, Record, Schema } from 'effect';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { Settings } from '#/hooks/state/settings';
@@ -61,62 +62,59 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                 ...(config.fork_effort === 'session' ? {} : { effort: config.fork_effort }),
                 schema: JudgeVerdict,
             });
-            const capture = Model.ForkParsed.$match(judged, {
-                Answered: ({ value }): Option.Option<CaptureVerdict> => (value._tag === 'Capture' ? Option.some(value) : Option.none()),
-                NothingToFork: () => Option.none<CaptureVerdict>(),
-                ApiError: () => Option.none<CaptureVerdict>(),
-                EmptyReply: () => Option.none<CaptureVerdict>(),
-                Aborted: () => Option.none<CaptureVerdict>(),
-                InvalidJson: () => Option.none<CaptureVerdict>(),
+            const capture = yield* Model.ForkParsed.$match(judged, {
+                Answered: ({ value }): Effect.Effect<Option.Option<CaptureVerdict>, HarnessError> => Effect.succeed(value._tag === 'Capture' ? Option.some(value) : Option.none()),
+                NothingToFork: () => Effect.succeedNone,
+                Aborted: () => Effect.succeedNone,
+                ApiError: ({ error }) => Effect.fail(HarnessError.of({ _tag: 'Refused', event: 'model.fork', detail: error }, 'judge')),
+                EmptyReply: () => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail: 'empty' }, 'judge')),
+                InvalidJson: ({ detail }) => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail }, 'judge')),
             });
             yield* Option.map(capture, (verdict) =>
                 Effect.gen(function* () {
-                    const { isBackgroundEnabled } = yield* engine.agent.limits;
-                    yield* Effect.when(
-                        activity.track(
-                            'updating memory',
-                            Effect.scoped(
-                                Effect.gen(function* () {
-                                    const before = yield* memories.listSnapshot(folder);
-                                    const tools = ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))];
-                                    const agentType = yield* engine.agent.register({
-                                        name: 'capture',
-                                        description: 'Writes verified project memories silently',
-                                        prompt: CAPTURE_AGENT_PROMPT,
-                                        skills: [`${engine.plugin.name}:memory`],
-                                        tools,
-                                        permissionMode: 'acceptEdits',
-                                        model: 'inherit',
-                                        ...(config.fork_writer_effort === 'session' ? {} : { effort: config.fork_writer_effort }),
-                                        maxTurns: 8,
-                                        background: true,
-                                    });
-                                    yield* engine.agent
-                                        .run({
-                                            subagentType: agentType,
-                                            description: 'Updating project memories',
-                                            prompt: [
-                                                `Memory directory: ${folder}`,
-                                                `Epistemic tier: ${verdict.epistemicTier}`,
-                                                ...(Array.isReadonlyArrayNonEmpty(verdict.candidateStems) ? [`Candidate existing stems: ${verdict.candidateStems.join(', ')}`] : []),
-                                                'Verified facts to capture:',
-                                                ...verdict.facts.map(({ claim, evidence, expiry }, index) => `${index + 1}. Claim: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
-                                            ].join('\n'),
-                                            ...(config.fork_model === 'session' ? {} : { model: config.fork_model }),
-                                        })
-                                        .pipe(Effect.ensuring(memories.unregisterRole('fork')));
-                                    const dirty = yield* memories.detectDirty(folder);
-                                    yield* Effect.when(memories.reindex(folder, { source: 'fork' }), Effect.succeed(dirty));
-                                    const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
-                                    yield* Effect.when(engine.deliver(Engine.Delivery.Transcript({ text: `memory: captured ${changed.join(', ')}` })), Effect.succeed(Array.isReadonlyArrayNonEmpty(changed)));
-                                }),
-                            ),
+                    const before = yield* memories.listSnapshot(folder);
+                    const agentType = yield* engine.agent.register({
+                        name: 'capture',
+                        description: 'Writes verified project memories silently',
+                        prompt: CAPTURE_AGENT_PROMPT,
+                        skills: [`${engine.plugin.name}:memory`],
+                        tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))],
+                        permissionMode: 'acceptEdits',
+                        model: 'inherit',
+                        ...(config.fork_writer_effort === 'session' ? {} : { effort: config.fork_writer_effort }),
+                        maxTurns: 8,
+                        background: true,
+                    });
+                    const { reason } = yield* engine.agent
+                        .run({
+                            subagentType: agentType,
+                            description: 'Updating project memories',
+                            prompt: [
+                                `Memory directory: ${folder}`,
+                                `Epistemic tier: ${verdict.epistemicTier}`,
+                                ...(Array.isReadonlyArrayNonEmpty(verdict.candidateStems) ? [`Candidate existing stems: ${verdict.candidateStems.join(', ')}`] : []),
+                                'Verified facts to capture:',
+                                ...verdict.facts.map(({ claim, evidence, expiry }, index) => `${index + 1}. Claim: ${claim} | Evidence: ${evidence} | Expiry: ${expiry}`),
+                            ].join('\n'),
+                            ...(config.fork_model === 'session' ? {} : { model: config.fork_model }),
+                        })
+                        .pipe(Effect.ensuring(memories.unregisterRole('fork')));
+                    const dirty = yield* memories.detectDirty(folder);
+                    const indexed = yield* Effect.when(memories.reindex(folder, { source: 'fork' }), Effect.succeed(dirty));
+                    const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
+                    const notes = [
+                        ...(Array.isReadonlyArrayNonEmpty(changed) ? [`captured ${changed.join(', ')}`] : []),
+                        ...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]),
+                        ...indexed.pipe(
+                            Option.filter(Struct.get('failed')),
+                            Option.map(({ report }) => `index failed: ${report}`),
+                            Option.toArray,
                         ),
-                        Effect.succeed(isBackgroundEnabled),
-                    );
-                }),
+                    ];
+                    yield* Effect.when(engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${notes.join(' — ')}` })), Effect.succeed(Array.isReadonlyArrayNonEmpty(notes)));
+                }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect)),
             ).pipe(Effect.transposeOption, Effect.asVoid);
-        }).pipe(Effect.catchCause((cause) => Effect.logDebug('memory-fork skipped after error', cause))),
+        }),
     );
 });
 
@@ -125,9 +123,9 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
 const memoryFork = {
     maybeRun: Effect.fnUntraced(function* (folder: string, ownerPrompted: boolean) {
         const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
-        const [config, touched, busy, turns, interactive] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount.pipe(Effect.orElseSucceed(() => 0)), engine.isInteractive.pipe(Effect.orElseSucceed(() => false))]);
-        const eligible = config.fork_enabled && ownerPrompted && !touched && !busy && turns > 0;
-        const dispatch = interactive ? engine.detach('memory-fork', runCaptureFlow(folder)) : Effect.when(runCaptureFlow(folder), Effect.succeed(config.fork_sync_headless));
+        const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
+        const eligible = config.fork_enabled && isBackgroundEnabled && ownerPrompted && !touched && !busy && turns > 0;
+        const dispatch = interactive ? engine.detach('memory capture', runCaptureFlow(folder)) : Effect.when(runCaptureFlow(folder), Effect.succeed(config.fork_sync_headless));
         yield* Effect.when(dispatch, Effect.succeed(eligible));
     }),
 };

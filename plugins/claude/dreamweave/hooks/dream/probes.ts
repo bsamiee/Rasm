@@ -46,14 +46,14 @@ const analyze = Effect.fnUntraced(function* (
     const [memories, fs, path, now] = yield* Effect.all([Memories, FileSystem.FileSystem, Path.Path, DateTime.now]);
     const files = yield* memories.listFiles(folder);
     const stems = new Set(files.map(Struct.get('stem')));
-    const indexText = yield* fs.readFileString(path.join(folder, Memories.indexName)).pipe(Effect.orElseSucceed(() => ''));
+    const indexText = yield* fs.readFileString(path.join(folder, Memories.indexName)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('')));
     const trimmedIndex = indexText.trim();
     const indexLines = trimmedIndex === '' ? 0 : trimmedIndex.split('\n').length;
     const indexChars = trimmedIndex.length;
     const scanned = yield* Effect.forEach(
         files,
         Effect.fnUntraced(function* ({ stem, fullPath }) {
-            const raw = yield* fs.readFileString(fullPath).pipe(Effect.orElseSucceed(() => ''));
+            const raw = yield* fs.readFileString(fullPath);
             const bytes = ENCODER.encode(raw).byteLength;
             const lines = raw.split(/\r?\n/u);
             const closing = lines[0] === '---' ? lines.slice(1, 30).indexOf('---') : -1;

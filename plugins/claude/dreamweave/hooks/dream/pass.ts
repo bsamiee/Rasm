@@ -40,114 +40,110 @@ class LeaseInfo extends Schema.Opaque<LeaseInfo>()(
 
 const emptyDreamState = () => DreamState.make({ lastDreamMs: 0, sessionIds: [] });
 
-const readDreamState = (folder: string) => Store.use((store) => store.get(`dream:${folder}`, DreamState)).pipe(Effect.map(Option.getOrElse(emptyDreamState)), Effect.orElseSucceed(emptyDreamState));
+const readDreamState = (folder: string) => Store.use((store) => store.get(`dream:${folder}`, DreamState)).pipe(Effect.map(Option.getOrElse(emptyDreamState)));
 
-const recordSession = Effect.fnUntraced(function* (folder: string) {
-    const [engine, store] = yield* Effect.all([Engine, Store]);
-    const sessionId = yield* engine.id.pipe(Effect.orElseSucceed(() => ''));
-    yield* Effect.when(
-        store
-            .update(`dream:${folder}`, DreamState, (current) => {
-                const base = Option.getOrElse(current, emptyDreamState);
-                return base.sessionIds.includes(sessionId) ? Option.none() : Option.some(DreamState.make({ lastDreamMs: base.lastDreamMs, sessionIds: Array.takeRight([...base.sessionIds, sessionId], 200) }));
-            })
-            .pipe(Effect.ignore),
-        Effect.succeed(sessionId !== ''),
-    );
-});
+const recordSession = Effect.fnUntraced(
+    function* (folder: string) {
+        const [engine, store] = yield* Effect.all([Engine, Store]);
+        const sessionId = yield* engine.id;
+        yield* store.update(`dream:${folder}`, DreamState, (current) => {
+            const base = Option.getOrElse(current, emptyDreamState);
+            return base.sessionIds.includes(sessionId) ? Option.none() : Option.some(DreamState.make({ lastDreamMs: base.lastDreamMs, sessionIds: Array.takeRight([...base.sessionIds, sessionId], 200) }));
+        });
+    },
+    Effect.ignore({ log: 'Warn', message: 'dream session not counted' }),
+);
 
-const shouldAutoDream = Effect.fnUntraced(function* (folder: string) {
-    const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
-    const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive.pipe(Effect.orElseSucceed(() => false)), memories.isInFlight('dream'), readDreamState(folder), engine.now.pipe(Effect.orElseSucceed(() => 0))]);
-    const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
-    return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
-});
+const shouldAutoDream = Effect.fnUntraced(
+    function* (folder: string) {
+        const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
+        const [config, interactive, busy, state, now] = yield* Effect.all([settings.current, engine.isInteractive, memories.isInFlight('dream'), readDreamState(folder), engine.now]);
+        const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
+        return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
+    },
+    Effect.tapError((error) => Effect.logWarning('dream eligibility unread', error)),
+    Effect.orElseSucceed(() => false),
+);
 
-const runConsolidation = Effect.fnUntraced(function* (folder: string, mode: 'auto' | 'manual') {
+const consolidate = Effect.fnUntraced(function* (folder: string) {
     const [engine, store, memories, settings, activity, path, spawner] = yield* Effect.all([Engine, Store, Memories, Settings, Activity, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const ran = yield* memories.withSingleFlight(
-        'dream',
-        activity.track(
-            'dreaming',
-            Effect.scoped(
-                Effect.gen(function* () {
-                    const [pid, sessionId] = yield* Effect.all([memories.hostPid, engine.id.pipe(Effect.orElseSucceed(() => 'session'))]);
-                    const acquired = yield* store
-                        .withLock(`lock:${folder}`, {
-                            owner: `${pid}:${sessionId}`,
-                            ttl: LOCK_TTL,
-                            isAlive: (owner) => DreamProbes.isPidAlive(owner).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+    const ran = yield* Effect.gen(function* () {
+        yield* store.set(`dream:${folder}`, DreamState, DreamState.make({ lastDreamMs: yield* engine.now, sessionIds: [] }));
+        const [config, repo, recallStats, { isBackgroundEnabled }] = yield* Effect.all([settings.current, engine.repo, memories.recallStats(folder), engine.agent.limits]);
+        const repoRoot = Option.map(repo, Struct.get('root'));
+        const probe = yield* DreamProbes.analyze(folder, { repoRoot, recallStats });
+        return yield* Match.value({ isBackgroundEnabled, files: probe.fileCount }).pipe(
+            Match.when({ files: 0 }, () => Effect.succeed({ text: 'dream: no topic memory files to consolidate', isNotable: false })),
+            Match.when({ isBackgroundEnabled: false }, () => Effect.succeed({ text: 'dream: background agents are disabled', isNotable: true })),
+            Match.orElse(
+                Effect.fnUntraced(function* () {
+                    const before = yield* memories.listSnapshot(folder);
+                    const agentType = yield* engine.agent.register({
+                        name: 'dream',
+                        description: 'Audits and consolidates auto-memory files silently',
+                        prompt: DREAM_AGENT_PROMPT,
+                        skills: [`${engine.plugin.name}:memory`],
+                        tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))],
+                        permissionMode: 'acceptEdits',
+                        model: 'inherit',
+                        ...(config.dream_effort === 'session' ? {} : { effort: config.dream_effort }),
+                        maxTurns: 24,
+                        background: true,
+                    });
+                    const { answer, reason } = yield* engine.agent
+                        .run({
+                            subagentType: agentType,
+                            description: 'Consolidating project memories',
+                            prompt: [
+                                `Memory directory: ${folder}`,
+                                ...repoRoot.pipe(
+                                    Option.map((root) => `Workspace root: ${root}`),
+                                    Option.toArray,
+                                ),
+                                `Read ${path.join(engine.plugin.root, 'skills', 'memory', 'references', 'consolidate.md')} first before making any edits.`,
+                                'Deterministic diagnostics:',
+                                DreamProbes.format(probe),
+                                'Consolidate in place and reply with ONE concise summary line naming changes and any graduation candidates.',
+                            ].join('\n'),
+                            ...(config.dream_model === 'session' ? {} : { model: config.dream_model }),
                         })
-                        .pipe(Effect.orElseSucceed(() => false));
-                    return yield* acquired
-                        ? Effect.gen(function* () {
-                              const [config, repo, recalls] = yield* Effect.all([settings.current, engine.repo.pipe(Effect.orElseSucceed(Option.none)), memories.recallStats(folder)]);
-                              const repoRoot = Option.map(repo, Struct.get('root'));
-                              const probe = yield* DreamProbes.analyze(folder, { repoRoot, recallStats: recalls });
-                              const { isBackgroundEnabled } = yield* engine.agent.limits.pipe(Effect.orElseSucceed(() => ({ isBackgroundEnabled: false })));
-                              return yield* Match.value({ files: probe.fileCount, background: isBackgroundEnabled }).pipe(
-                                  Match.when({ files: 0 }, () => Effect.flatMap(engine.now.pipe(Effect.orElseSucceed(() => 0)), (now) => store.set(`dream:${folder}`, DreamState, DreamState.make({ lastDreamMs: now, sessionIds: [] })).pipe(Effect.ignore)).pipe(Effect.as('dream: no topic memory files to consolidate'))),
-                                  Match.when({ background: false }, () => Effect.succeed('dream: background agents are disabled')),
-                                  Match.orElse(
-                                      Effect.fnUntraced(function* () {
-                                          const before = yield* memories.listSnapshot(folder);
-                                          const tools = ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))];
-                                          const agentType = yield* engine.agent.register({
-                                              name: 'dream',
-                                              description: 'Audits and consolidates auto-memory files silently',
-                                              prompt: DREAM_AGENT_PROMPT,
-                                              skills: [`${engine.plugin.name}:memory`],
-                                              tools,
-                                              permissionMode: 'acceptEdits',
-                                              model: 'inherit',
-                                              ...(config.dream_effort === 'session' ? {} : { effort: config.dream_effort }),
-                                              maxTurns: 24,
-                                              background: true,
-                                          });
-                                          const consolidatePath = path.join(engine.plugin.root, 'skills', 'memory', 'references', 'consolidate.md');
-                                          const outcome = yield* engine.agent
-                                              .run({
-                                                  subagentType: agentType,
-                                                  description: 'Consolidating project memories',
-                                                  prompt: [
-                                                      `Memory directory: ${folder}`,
-                                                      ...repoRoot.pipe(
-                                                          Option.map((root) => `Workspace root: ${root}`),
-                                                          Option.toArray,
-                                                      ),
-                                                      `Read ${consolidatePath} first before making any edits.`,
-                                                      'Deterministic diagnostics:',
-                                                      DreamProbes.format(probe),
-                                                      'Consolidate in place and reply with ONE concise summary line naming changes and any graduation candidates.',
-                                                  ].join('\n'),
-                                                  ...(config.dream_model === 'session' ? {} : { model: config.dream_model }),
-                                              })
-                                              .pipe(Effect.ensuring(memories.unregisterRole('dream')));
-                                          const dirty = yield* memories.detectDirty(folder);
-                                          yield* Effect.when(memories.reindex(folder, { source: 'dream' }), Effect.succeed(dirty));
-                                          const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
-                                          const now = yield* engine.now.pipe(Effect.orElseSucceed(() => 0));
-                                          yield* store.set(`dream:${folder}`, DreamState, DreamState.make({ lastDreamMs: now, sessionIds: [] })).pipe(Effect.ignore);
-                                          const note = outcome.answer.replaceAll(/\s+/gu, ' ').trim();
-                                          const hasGraduation = /graduat/iu.test(note);
-                                          const summary = Match.value({ hasChanges: Array.isReadonlyArrayNonEmpty(changed), hasNote: note !== '' }).pipe(
-                                              Match.when({ hasChanges: true, hasNote: true }, () => `dream: ${changed.length} changed (${changed.join(', ')}) — ${note}`),
-                                              Match.when({ hasChanges: true, hasNote: false }, () => `dream: ${changed.length} changed (${changed.join(', ')})`),
-                                              Match.when({ hasChanges: false, hasNote: true }, () => `dream: ${note}`),
-                                              Match.orElse(() => 'dream: corpus clean, no changes'),
-                                          );
-                                          yield* Effect.when(engine.deliver(Engine.Delivery.Transcript({ text: summary })), Effect.succeed(mode === 'auto' && (Array.isReadonlyArrayNonEmpty(changed) || hasGraduation)));
-                                          return summary;
-                                      }),
-                                  ),
-                              );
-                          })
-                        : Effect.succeed('dream: consolidation already locked by another session');
+                        .pipe(Effect.ensuring(memories.unregisterRole('dream')));
+                    const dirty = yield* memories.detectDirty(folder);
+                    const indexed = yield* Effect.when(memories.reindex(folder, { source: 'dream' }), Effect.succeed(dirty));
+                    const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
+                    const failures = [
+                        ...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]),
+                        ...indexed.pipe(
+                            Option.filter(Struct.get('failed')),
+                            Option.map(({ report }) => `index failed: ${report}`),
+                            Option.toArray,
+                        ),
+                    ];
+                    const summary = reason === 'answer' ? answer.replaceAll(/\s+/gu, ' ').trim() : '';
+                    const notes = [...(Array.isReadonlyArrayNonEmpty(changed) ? [`${changed.length} changed (${changed.join(', ')})`] : []), ...(summary === '' ? [] : [summary]), ...failures];
+                    return {
+                        text: `dream: ${Array.isReadonlyArrayNonEmpty(notes) ? notes.join(' — ') : 'corpus clean, no changes'}`,
+                        isNotable: Array.isReadonlyArrayNonEmpty(changed) || Array.isReadonlyArrayNonEmpty(failures) || /graduat/iu.test(summary),
+                    };
+                }),
+            ),
+        );
+    }).pipe(
+        Effect.when(
+            Effect.flatMap(Effect.all([memories.hostPid, engine.id]), ([pid, sessionId]) =>
+                store.withLock(`lock:${folder}`, {
+                    owner: `${pid}:${sessionId}`,
+                    ttl: LOCK_TTL,
+                    isAlive: (owner) => DreamProbes.isPidAlive(owner).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
                 }),
             ),
         ),
+        Effect.map(Option.getOrElse(() => ({ text: 'dream: consolidation already locked by another session', isNotable: false }))),
+        Effect.scoped,
+        (effect) => activity.track('dreaming', effect),
+        (effect) => memories.withSingleFlight('dream', effect),
     );
-    return Option.getOrElse(ran, () => 'dream: consolidation already running');
+    return Option.getOrElse(ran, () => ({ text: 'dream: consolidation already running', isNotable: false }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -155,7 +151,13 @@ const runConsolidation = Effect.fnUntraced(function* (folder: string, mode: 'aut
 const dreamPass = {
     recordSession,
     shouldAutoDream,
-    runAutoDream: (folder: string) => Engine.use((engine) => engine.detach('dream-pass', runConsolidation(folder, 'auto').pipe(Effect.catchCause((cause) => Effect.logDebug('auto-dream skipped after error', cause))))),
+    runAutoDream: (folder: string) =>
+        Engine.use((engine) =>
+            engine.detach(
+                'dream',
+                Effect.flatMap(consolidate(folder), ({ text, isNotable }) => Effect.when(engine.deliver(Engine.Delivery.Transcript({ text })), Effect.succeed(isNotable))),
+            ),
+        ),
     commands: {
         dream: {
             description: 'Consolidate, undo, locate, or inspect auto-memory',
@@ -172,27 +174,20 @@ const dreamPass = {
                                 'status',
                                 Effect.fnUntraced(function* () {
                                     const [engine, store, memories, settings] = yield* Effect.all([Engine, Store, Memories, Settings]);
-                                    const [config, repo, recalls, state, lease, now] = yield* Effect.all([
-                                        settings.current,
-                                        engine.repo.pipe(Effect.orElseSucceed(Option.none)),
-                                        memories.recallStats(dir),
-                                        readDreamState(dir),
-                                        store.get(`lock:${dir}`, LeaseInfo).pipe(Effect.orElseSucceed(Option.none)),
-                                        engine.now.pipe(Effect.orElseSucceed(() => 0)),
-                                    ]);
-                                    const probe = yield* DreamProbes.analyze(dir, { repoRoot: Option.map(repo, Struct.get('root')), recallStats: recalls });
-                                    const lastDream = state.lastDreamMs > 0 ? Option.match(DateTime.make(state.lastDreamMs), { onNone: () => 'unknown', onSome: DateTime.formatIso }) : 'never';
+                                    const [config, repo, recallStats, state, lease, { isBackgroundEnabled }, now] = yield* Effect.all([settings.current, engine.repo, memories.recallStats(dir), readDreamState(dir), store.get(`lock:${dir}`, LeaseInfo), engine.agent.limits, engine.now]);
+                                    const probe = yield* DreamProbes.analyze(dir, { repoRoot: Option.map(repo, Struct.get('root')), recallStats });
+                                    const lastRun = state.lastDreamMs > 0 ? Option.match(DateTime.make(state.lastDreamMs), { onNone: () => 'unknown', onSome: DateTime.formatIso }) : 'never';
                                     const locked = Option.exists(lease, ({ expiresAtMs }) => expiresAtMs > now);
                                     return [
                                         `memory dir: ${dir}`,
                                         `files: ${probe.fileCount} (${probe.totalBytes} B) | MEMORY.md: ${probe.indexLines}/200 lines, ${probe.indexChars}/25000 UTF-16 chars`,
-                                        `last dream: ${lastDream} | sessions: ${state.sessionIds.length}/${config.dream_min_sessions} | lock: ${locked ? 'active' : 'idle'}`,
+                                        `last run: ${lastRun} | sessions: ${state.sessionIds.length}/${config.dream_min_sessions} | lock: ${locked ? 'active' : 'idle'} | background agents: ${isBackgroundEnabled ? 'enabled' : 'disabled, so nothing is captured or consolidated'}`,
                                     ].join('\n');
                                 }),
                             ),
                             Match.when('where', () => Effect.succeed(dir)),
-                            Match.when('undo', () => Memories.use((m) => m.undoDream(dir)).pipe(Effect.map(({ report }) => (report === '' ? 'dream: nothing to undo' : report)))),
-                            Match.when('now', () => runConsolidation(dir, 'manual').pipe(Effect.catchCause((cause) => Effect.logWarning('/dream now failed', cause).pipe(Effect.as('dream: consolidation failed'))))),
+                            Match.when('undo', () => Memories.use((m) => m.undoDream(dir)).pipe(Effect.map(Struct.get('report')))),
+                            Match.when('now', () => Effect.map(consolidate(dir), Struct.get('text'))),
                             Match.orElse(() => Effect.succeed('usage: /dream [now|undo|where|status]')),
                         ),
                 });

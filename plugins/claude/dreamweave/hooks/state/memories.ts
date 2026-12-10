@@ -1,7 +1,8 @@
+import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
-import { Array, Context, Duration, Effect, Equivalence, FileSystem, HashMap, HashSet, Layer, Match, Option, Path, Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Equivalence, FileSystem, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,16 +42,16 @@ class Memories extends Context.Service<
         readonly realPath: (target: string) => Effect.Effect<string>;
         readonly resolveRoot: Effect.Effect<Option.Option<string>>;
         readonly setRoot: (folder: string) => Effect.Effect<void>;
-        readonly listFiles: (folder: string) => Effect.Effect<readonly TopicFile[]>;
-        readonly listSnapshot: (folder: string) => Effect.Effect<Record.ReadonlyRecord<string, string>>;
-        readonly seedSnapshot: (folder: string) => Effect.Effect<void>;
-        readonly detectDirty: (folder: string) => Effect.Effect<boolean>;
-        readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole }) => Effect.Effect<IndexOutcome>;
-        readonly undoDream: (folder: string) => Effect.Effect<IndexOutcome>;
+        readonly listFiles: (folder: string) => Effect.Effect<readonly TopicFile[], PlatformError.PlatformError>;
+        readonly listSnapshot: (folder: string) => Effect.Effect<Record.ReadonlyRecord<string, string>, PlatformError.PlatformError>;
+        readonly seedSnapshot: (folder: string) => Effect.Effect<void, PlatformError.PlatformError>;
+        readonly detectDirty: (folder: string) => Effect.Effect<boolean, PlatformError.PlatformError>;
+        readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole }) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
+        readonly undoDream: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
         readonly saveSkill: (name: string, text: string) => Effect.Effect<void>;
         readonly getSkills: (names: readonly string[]) => Effect.Effect<Record.ReadonlyRecord<string, string>>;
-        readonly recordRecalls: (folder: string, stems: readonly string[]) => Effect.Effect<void>;
-        readonly recallStats: (folder: string) => Effect.Effect<RecallStats>;
+        readonly recordRecalls: (folder: string, stems: readonly string[]) => Effect.Effect<void, PlatformError.PlatformError>;
+        readonly recallStats: (folder: string) => Effect.Effect<RecallStats, HarnessError>;
         readonly markLoadedFile: (folder: string, name: string) => Effect.Effect<void>;
         readonly canCue: Effect.Effect<(cue: RecallCue) => boolean>;
         readonly recordCues: (cues: readonly RecallCue[]) => Effect.Effect<void>;
@@ -58,7 +59,7 @@ class Memories extends Context.Service<
         readonly registerAgent: (agentId: string, role: AgentRole) => Effect.Effect<void>;
         readonly unregisterAgent: (agentId: string) => Effect.Effect<void>;
         readonly unregisterRole: (role: AgentRole) => Effect.Effect<void>;
-        readonly agentRole: (agentId: string) => Effect.Effect<Option.Option<AgentRole>>;
+        readonly agentRole: (agentId: string) => Effect.Effect<Option.Option<AgentRole>, HarnessError>;
         readonly withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E, R>;
         readonly isInFlight: (role: AgentRole) => Effect.Effect<boolean>;
         readonly markTouched: Effect.Effect<void>;
@@ -107,17 +108,15 @@ class Memories extends Context.Service<
                 );
             const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(
                 Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`),
-                Effect.orElseSucceed(() => 'root:default'),
             );
             const fallbackRoot = Effect.gen(function* () {
-                const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(Schema.decodeUnknownOption(Schema.NonEmptyString))), Effect.orElseSucceed(Option.none));
+                const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(Schema.decodeUnknownOption(Schema.NonEmptyString))));
                 const derived = yield* Option.match(configured, {
                     onSome: (dir) => realPath(dir).pipe(Effect.asSome),
                     onNone: () =>
                         engine.info.pipe(
                             Effect.map(({ transcriptPath }) => (transcriptPath === '' ? Option.none<string>() : Option.some(path.join(path.dirname(transcriptPath), 'memory')))),
                             Effect.flatMap((dir) => Option.map(dir, realPath).pipe(Effect.transposeOption)),
-                            Effect.orElseSucceed(Option.none),
                         ),
                 });
                 yield* Option.map(derived, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
@@ -129,14 +128,17 @@ class Memories extends Context.Service<
                     onSome: Effect.succeedSome,
                     onNone: Effect.fnUntraced(function* () {
                         const key = yield* projectRootKey;
-                        const stored = yield* store.get(key, Schema.NonEmptyString).pipe(Effect.orElseSucceed(Option.none));
+                        const stored = yield* store.get(key, Schema.NonEmptyString);
                         const normalized = yield* Option.map(stored, realPath).pipe(Effect.transposeOption);
                         yield* Option.map(normalized, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
                         return yield* Option.match(normalized, { onSome: Effect.succeedSome, onNone: () => fallbackRoot });
                     }),
                 });
-            });
-            const listSnapshot = (folder: string): Effect.Effect<Record.ReadonlyRecord<string, string>> =>
+            }).pipe(
+                Effect.tapError((error) => Effect.logWarning('memory directory unresolved', error)),
+                Effect.orElseSucceed(Option.none),
+            );
+            const listSnapshot = (folder: string) =>
                 engine.files.list(folder).pipe(
                     Effect.map((entries) => entries.filter(({ name, kind }) => !name.startsWith('.') && name.endsWith('.md') && kind !== 'dir')),
                     Effect.flatMap((entries) =>
@@ -145,15 +147,15 @@ class Memories extends Context.Service<
                             ({ name }) =>
                                 engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
                                     Effect.map(({ size, mtimeMs, version }) => Result.succeed([name, `${size}:${mtimeMs}:${version ?? 0}`] as const)),
-                                    Effect.orElseSucceed(() => Result.failVoid),
+                                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                                 ),
                             { concurrency: 'unbounded' },
                         ),
                     ),
                     Effect.map(Record.fromEntries),
-                    Effect.orElseSucceed(Record.empty),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())),
                 );
-            const listFiles = (folder: string): Effect.Effect<readonly TopicFile[]> =>
+            const listFiles = (folder: string) =>
                 engine.files.list(folder).pipe(
                     Effect.map((entries) => entries.filter(({ name, kind, isLink }) => Memories.isTopicFile(name) && (isLink || kind === 'file'))),
                     Effect.flatMap((entries) =>
@@ -165,14 +167,14 @@ class Memories extends Context.Service<
                                 return isLink
                                     ? engine.files.stat(fullPath, { resolve: true }).pipe(
                                           Effect.map((target) => (target.kind === 'file' ? Result.succeed<TopicFile>({ name, stem, fullPath, size: target.size, mtimeMs: target.mtimeMs }) : Result.failVoid)),
-                                          Effect.orElseSucceed(() => Result.failVoid),
+                                          Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                                       )
                                     : Effect.succeed(Result.succeed<TopicFile>({ name, stem, fullPath, size, mtimeMs }));
                             },
                             { concurrency: 'unbounded' },
                         ),
                     ),
-                    Effect.orElseSucceed(Array.empty),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
                 );
             const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
             const syncPython = Effect.gen(function* () {
@@ -185,10 +187,8 @@ class Memories extends Context.Service<
             const getPython = pythonRef.pipe(Ref.get, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => syncPython })));
             const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
                 const outcome = yield* Effect.gen(function* () {
-                    const sessionId = yield* engine.id.pipe(Effect.orElseSucceed(() => ''));
-                    const env = sessionId === '' ? undefined : { CLAUDE_CODE_SESSION_ID: sessionId };
-                    const invoke = (python: string) => run([python, '-X', 'lazy_imports=all', scriptPath, ...args], { ...(env === undefined ? {} : { env }), within: Duration.minutes(2) }).pipe(provideSpawner);
-                    const python = yield* getPython;
+                    const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
+                    const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
                     return yield* invoke(python).pipe(
                         Effect.catchIf(
                             (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
@@ -198,7 +198,7 @@ class Memories extends Context.Service<
                         Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed<IndexOutcome>({ failed: true, report: stdout.trim() === '' ? stderr.trim() : stdout.trim() })),
                     );
                 }).pipe(
-                    Effect.catchCause((cause) => Effect.logWarning('index.py failed', cause).pipe(Effect.as<IndexOutcome>({ failed: true, report: '' }))),
+                    Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as<IndexOutcome>({ failed: true, report: `index.py did not run: ${error.message}` }))),
                     Semaphore.withPermit(lock),
                 );
                 yield* listSnapshot(folder).pipe(
@@ -233,8 +233,10 @@ class Memories extends Context.Service<
                 setRoot: Effect.fnUntraced(function* (folder: string) {
                     const resolved = yield* realPath(folder);
                     yield* Ref.set(rootRef, Option.some(resolved));
-                    const key = yield* projectRootKey;
-                    yield* store.set(key, Schema.NonEmptyString, resolved).pipe(Effect.ignore);
+                    yield* projectRootKey.pipe(
+                        Effect.flatMap((key) => store.set(key, Schema.NonEmptyString, resolved)),
+                        Effect.ignore({ log: 'Warn', message: 'memory directory not stored' }),
+                    );
                 }),
                 listFiles,
                 listSnapshot,
@@ -276,17 +278,18 @@ class Memories extends Context.Service<
                                 );
                                 return Option.some(Array.getSomes(kept));
                             })
-                            .pipe(
-                                Effect.asVoid,
-                                Effect.catchCause((cause) => Effect.logWarning('skill cache save failed', cause).pipe(Effect.annotateLogs({ skill: name }))),
-                            ),
+                            .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name })),
                         Effect.succeed(name !== '' && byteLength(text) <= SKILL_LIMITS.bytes),
                     ).pipe(Effect.asVoid),
                 getSkills: (names) =>
-                    Effect.map(store.get(SKILL_CACHE_KEY, SkillCache).pipe(Effect.orElseSucceed(Option.none)), (cached) => {
-                        const wanted = new Set(names);
-                        return Record.fromEntries(Option.getOrElse(cached, Array.empty).flatMap(({ name, text }) => (wanted.has(name) ? ([[name, text]] as const) : [])));
-                    }),
+                    store.get(SKILL_CACHE_KEY, SkillCache).pipe(
+                        Effect.tapError((error) => Effect.logWarning('skill cache unread', error)),
+                        Effect.orElseSucceed(Option.none),
+                        Effect.map((cached) => {
+                            const wanted = new Set(names);
+                            return Record.fromEntries(Option.getOrElse(cached, Array.empty).flatMap(({ name, text }) => (wanted.has(name) ? ([[name, text]] as const) : [])));
+                        }),
+                    ),
                 recordRecalls: Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
                     const wanted = new Set(stems);
                     const matched = (yield* listFiles(folder)).filter(({ stem }) => wanted.has(stem));
@@ -300,18 +303,14 @@ class Memories extends Context.Service<
                                         const counts = matched.reduce<Record.ReadonlyRecord<string, number>>((acc, { stem }) => Record.set(acc, stem, (acc[stem] ?? 0) + 1), base.counts);
                                         return Option.some(RecallStats.make({ total: base.total + 1, counts }));
                                     })
-                                    .pipe(Effect.ignore),
+                                    .pipe(Effect.ignore({ log: 'Warn', message: 'memory recalls not counted' })),
                             ],
                             { discard: true },
                         ),
                         Effect.succeed(Array.isReadonlyArrayNonEmpty(matched)),
                     );
                 }),
-                recallStats: (folder) =>
-                    store.get(`recall:${folder}`, RecallStats).pipe(
-                        Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} }))),
-                        Effect.orElseSucceed(() => RecallStats.make({ total: 0, counts: {} })),
-                    ),
+                recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
                 markLoadedFile: (folder, name) =>
                     engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
                         Effect.flatMap((target) =>
@@ -320,7 +319,7 @@ class Memories extends Context.Service<
                                 Effect.when(Effect.succeed(target.kind === 'file')),
                             ),
                         ),
-                        Effect.ignore,
+                        Effect.ignore({ log: 'Warn', message: 'loaded memory not marked' }),
                     ),
                 canCue: surfacedRef.pipe(
                     Ref.get,
@@ -367,7 +366,6 @@ class Memories extends Context.Service<
                                                   ),
                                               ),
                                               Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(agentId, role))).pipe(Effect.transposeOption)),
-                                              Effect.orElseSucceed(Option.none),
                                           ),
                                 ),
                             ),

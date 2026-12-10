@@ -282,6 +282,7 @@ class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (fold
                               changed,
                               (file) =>
                                   fs.readFileString(file.fullPath).pipe(
+                                      Effect.tapError((error) => Effect.logWarning('memory file unread', error)),
                                       Effect.option,
                                       Effect.map((raw): IndexedFile => {
                                           const text = raw.pipe(
