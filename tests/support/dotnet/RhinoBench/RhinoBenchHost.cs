@@ -6,6 +6,7 @@ using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.ConsoleArguments;
 using BenchmarkDotNet.ConsoleArguments.ListBenchmarks;
 using BenchmarkDotNet.Diagnosers;
+using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Exporters.Json;
 using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Jobs;
@@ -15,7 +16,9 @@ using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains;
 using BenchmarkDotNet.Toolchains.InProcess;
 using BenchmarkDotNet.Toolchains.InProcess.Emit;
+using BenchmarkDotNet.Validators;
 using Microsoft.VisualStudio.Threading;
+using Perfolizer.Horology;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rhino;
@@ -40,8 +43,16 @@ public static class RhinoBenchHost {
     // --- [TOOLCHAIN]
 
     private const int DefaultMinIterationCount = 15;
+    private const int DefaultMaxIterationCount = 20;
+    private const int DefaultIterationMilliseconds = 250;
 
-    private static readonly Job s_defaultJob = Job.Default.WithMinIterationCount(DefaultMinIterationCount);
+    private static readonly Job s_defaultJob = Job.Default
+        .WithJitTieringMode(JitTieringMode.Force)
+        .WithWarmupCount(0)
+        .WithIterationTime(TimeInterval.FromMilliseconds(DefaultIterationMilliseconds))
+        .WithMinIterationCount(DefaultMinIterationCount)
+        .WithMaxIterationCount(DefaultMaxIterationCount)
+        .DontEnforcePowerPlan();
 
     private static readonly FrozenDictionary<string, Job> s_jobs = Seq<(string Name, Job Job)>(
             ("dry", Job.Dry),
@@ -62,8 +73,13 @@ public static class RhinoBenchHost {
             .WithOption(ConfigOptions.DontOverwriteResults, value: true)
             .AddJob(SelectBaseJob(options).WithToolchain(Toolchain).AsDefault())
             .AddDiagnoser(MemoryDiagnoser.Default)
+            .AddDiagnoser(ThreadingDiagnoser.Default)
+            .AddDiagnoser(ExceptionDiagnoser.Default)
             .AddExporter(JsonExporter.Full)
-            .AddValidator(InProcessValidator.FailOnError) switch {
+            .AddValidator(InProcessValidator.FailOnError)
+            .AddValidator(JitOptimizationsValidator.FailOnError)
+            .AddValidator(DeferredExecutionValidator.FailOnError)
+            .AddValidator(ReturnValueValidator.FailOnError) switch {
                 var config => RhinoBenchProcess.Mode is RhinoMode.Headless
                     ? config.AddFilter(new SimpleFilter(static benchmark => !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))))
                     : config,

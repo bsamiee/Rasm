@@ -13,6 +13,10 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll')">
+            <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
+            <Private>true</Private>
+        </Reference>
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

@@ -1,0 +1,30 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-bench-python-imaging"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = [
+    # --- [CORE]
+
+    "colour-science", # HSV conversion for temporal reconstruction kernel
+    "expression",     # Result and Option combinators
+    "flip-evaluator", # Perceptual FLIP comparison metrics
+    "msgspec",        # Queue and progress schema codecs
+    "numpy",          # Contiguous, strided, and HDR float32 image arrays
+    "opencolorio",    # ColorConfig, LUT baking, and display transforms
+    "openimageio",    # EXR and tiled image codecs
+    "pytest",         # Benchmark discovery, parametrization, and fixtures
+    "rasm-imaging",   # Image comparison, film, LUTs, calibration, metering, panoramas, sampling
+    "rasm-records",   # Fault and Outcome records
+    "rasm-rendering", # Render queues, progress tracking, and NREL SPA solar geometry
+    "rasm-testing",   # Outcome settlement helpers
+    "scipy",          # Bilinear subpixel resampling for temporal kernel
+]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"
+src    = ["."]

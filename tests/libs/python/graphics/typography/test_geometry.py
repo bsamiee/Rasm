@@ -1,10 +1,55 @@
-"""Outline geometry the rebuilds share: offsets of outlines the native boolean refused raw, and unions of near-coincident parts."""
+"""Outline geometry the rebuilds share: Mohreh Italic boolean regressions, affine area/winding equivariance, boolean inclusion-exclusion, and analytic mitered offset laws."""
 
+import math
+
+from fontTools.misc.transform import Transform
+from hypothesis import given, settings, strategies
+import pathops
 import pytest
 
-from rasm_typography import area, offset, Point, union
+from rasm_typography import area, offset, perimeter, Point, union
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_ELL = ((Point(x=0.0, y=0.0), Point(x=240.0, y=0.0), Point(x=240.0, y=80.0), Point(x=90.0, y=80.0), Point(x=90.0, y=320.0), Point(x=0.0, y=320.0)),)
+_ELL_AREA = 240.0 * 80.0 + 90.0 * 240.0
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SHAPES]
+
+
+def _rect(xmin: float, ymin: float, xmax: float, ymax: float, /) -> tuple[tuple[Point, ...], ...]:
+    return ((Point(x=xmin, y=ymin), Point(x=xmax, y=ymin), Point(x=xmax, y=ymax), Point(x=xmin, y=ymax)),)
+
+
+def _mapped(outline: tuple[tuple[Point, ...], ...], matrix: Transform, /) -> tuple[tuple[Point, ...], ...]:
+    return tuple(tuple(Point(x=x, y=y, on=point.on) for (x, y), point in zip(matrix.transformPoints(tuple((point.x, point.y) for point in contour)), contour, strict=True)) for contour in outline)
+
+
+def _path(outline: tuple[tuple[Point, ...], ...], /) -> pathops.Path:
+    built = pathops.Path()
+    for contour in outline:
+        built.moveTo(contour[0].x, contour[0].y)
+        for point in contour[1:]:
+            built.lineTo(point.x, point.y)
+        built.close()
+    return built
+
+
+def _overlap_area(first: tuple[tuple[Point, ...], ...], second: tuple[tuple[Point, ...], ...], /) -> float:
+    return float(
+        pathops.op(
+            pathops.simplify(_path(first), fix_winding=True, clockwise=False),
+            pathops.simplify(_path(second), fix_winding=True, clockwise=False),
+            pathops.PathOp.INTERSECTION,
+            fix_winding=True,
+            clockwise=False,
+        ).area
+    )
+
+
+# --- [REGRESSIONS]
 
 
 def test_offset_grows_an_outline_whose_raw_rim_refuses_the_boolean() -> None:
@@ -77,3 +122,83 @@ def test_union_of_near_coincident_seam_parts_keeps_both() -> None:
         ),
     )
     assert area(union(first, second)) == pytest.approx(area(first) + (9072.0 - 9066.6669921875) * (313.0 - 258.0), abs=2.0)
+
+
+# --- [INVARIANTS]
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    sx=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
+    sy=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
+    shear=strategies.floats(min_value=-1.0, max_value=1.0, allow_nan=False),
+    angle=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False),
+    reflect=strategies.sampled_from((-1.0, 1.0)),
+    dx=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
+    dy=strategies.floats(min_value=-500.0, max_value=500.0, allow_nan=False),
+)
+def test_area_scales_by_affine_determinant_and_union_normalizes_winding(sx: float, sy: float, shear: float, angle: float, reflect: float, dx: float, dy: float) -> None:
+    """Affine maps scale filled area by `|det(M)|` regardless of reflection, and `union` normalizes reflected contours to counter-clockwise winding."""
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    matrix = Transform(reflect * sx * cos_a, reflect * sx * sin_a, -sy * sin_a + shear * cos_a, sy * cos_a + shear * sin_a, dx, dy)
+    det = matrix.xx * matrix.yy - matrix.xy * matrix.yx
+    mapped = _mapped(_ELL, matrix)
+    assert area(mapped) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
+    normalized = union(mapped)
+    assert area(normalized) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
+    assert all(not contour.clockwise for contour in _path(normalized).contours)
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    ax=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
+    ay=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
+    aw=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
+    ah=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
+    bx=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
+    by=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
+    bw=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
+    bh=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
+)
+def test_union_satisfies_inclusion_exclusion_and_commutativity_against_pathops(ax: float, ay: float, aw: float, ah: float, bx: float, by: float, bw: float, bh: float) -> None:
+    """`union` is commutative, idempotent, and satisfies `A(a U b) + A(a & b) == A(a) + A(b)` against an independent `skia-pathops` intersection oracle."""
+    first, second = _rect(ax, ay, ax + aw, ay + ah), _rect(bx, by, bx + bw, by + bh)
+    overlap = _overlap_area(first, second)
+    joined = union(first, second)
+    assert area(joined) == pytest.approx(area(union(second, first)), abs=1.0)
+    assert area(union(joined, joined)) == pytest.approx(area(joined), abs=1.0)
+    assert area(joined) + overlap == pytest.approx(aw * ah + bw * bh, rel=1e-3, abs=2.0)
+
+
+@settings(max_examples=30, deadline=None)
+@given(
+    width=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),
+    height=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),
+    distance=strategies.floats(min_value=-20.0, max_value=40.0, allow_nan=False),
+    angle=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False),
+    reflect=strategies.sampled_from((-1.0, 1.0)),
+    dx=strategies.floats(min_value=-300.0, max_value=300.0, allow_nan=False),
+    dy=strategies.floats(min_value=-300.0, max_value=300.0, allow_nan=False),
+)
+def test_offset_matches_analytic_rectangle_growth_and_is_rigid_equivariant(width: float, height: float, distance: float, angle: float, reflect: float, dx: float, dy: float) -> None:
+    """Mitered offset grows or shrinks a rectangle to `(w + 2d)(h + 2d)` and commutes with rotations, translations, and reflections."""
+    rect = _rect(0.0, 0.0, width, height)
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    rigid = Transform(reflect * cos_a, reflect * sin_a, -sin_a, cos_a, dx, dy)
+    grown = offset(rect, distance)
+    moved = offset(_mapped(rect, rigid), distance)
+    assert area(grown) == pytest.approx((width + 2 * distance) * (height + 2 * distance), rel=1e-2, abs=4.0)
+    assert perimeter(grown) == pytest.approx(2 * (width + height + 4 * distance), rel=1e-2, abs=2.0)
+    assert area(moved) == pytest.approx(area(grown), rel=1e-2, abs=6.0)
+
+
+@pytest.mark.parametrize("distance", [0.0, -0.0, -1e-46, 1e-46])
+def test_offset_zero_and_float32_underflow_preserve_shape(distance: float) -> None:
+    """Zero and float32-subnormal offsets keep the rectangle's exact area rather than letting Skia's `0.0f` stroke erase it on `DIFFERENCE`."""
+    rect = _rect(10.0, 20.0, 90.0, 180.0)
+    assert area(offset(rect, distance)) == pytest.approx(80.0 * 160.0)
+
+
+def test_offset_full_erosion_empties_outline() -> None:
+    """Eroding past half the shorter side empties the rectangle."""
+    assert not offset(_rect(10.0, 20.0, 90.0, 180.0), -45.0)

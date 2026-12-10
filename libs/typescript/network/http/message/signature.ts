@@ -30,6 +30,7 @@ const asymmetricAlgorithms = {
     ed25519: Signature.ed25519,
     'ecdsa-p256-sha256': Signature.ecdsaP256,
     'ecdsa-p384-sha384': Signature.ecdsaP384,
+    'ml-dsa-44': Signature.mlDsa44,
     'rsa-pss-sha512': Signature.rsaPssSha512,
     'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256,
 } as const;

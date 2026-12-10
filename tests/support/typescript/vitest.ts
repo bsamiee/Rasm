@@ -18,14 +18,14 @@ const vitestConfig = {
             project,
         }) => {
             if (project.config.pool === 'forks' && inspector.enabled !== true && !inspector.openInMainProcess) {
-                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${30 * 60_000}ms`, '--process-timeout-worker-stacks'] });
+                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] });
             }
         },
     } satisfies Plugin,
     base: {
         allowOnly: false,
-        testTimeout: 15 * 60_000,
-        hookTimeout: 15 * 60_000,
+        testTimeout: 30_000,
+        hookTimeout: 30_000,
         restoreMocks: true,
         restoreRandom: true,
         unstubEnvs: true,
@@ -36,7 +36,11 @@ const vitestConfig = {
         silent: 'passed-only',
         env: { CI: 'false' },
         injectCjsGlobals: false,
-        benchmark: { include: ['**/*.bench.ts'] },
+        benchmark: { include: ['tests/benchmarks/typescript/**/*.bench.ts'] },
+    } satisfies TestUserConfig,
+    long: {
+        testTimeout: 5 * 60_000,
+        hookTimeout: 5 * 60_000,
     } satisfies TestUserConfig,
 } as const;
 

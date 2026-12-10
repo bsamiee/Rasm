@@ -61,7 +61,7 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
                 new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
                     new Invoke.Effect(held =>
                         from current in IO.lift(() => entry.Field.Text)
-                        from path in browse.Asked(label, current, first.Types, held.Document) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
+                        from path in browse.Asked(label, current, first.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
                         from committed in path.Traverse(commit).As()
                         select unit)),
                 IconSlot.Small, scope)

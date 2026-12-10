@@ -173,7 +173,7 @@ public sealed class PassEncoder : IDisposable {
 
     private static UInt128 Contents(ImageSource source) =>
         source.Switch(
-            frame: static held => TexturePool.Bounded(held.Data.Size).Map(_ => TexturePool.Digest(held.Data)).ThrowIfFail(),
+            frame: static held => TexturePool.Bounded(held.Data.Extent).Map(_ => TexturePool.Digest(held.Data)).ThrowIfFail(),
             file: static file => TexturePool.Digest(file, new FileInfo(file.Path)));
 
     private IO<HashMap<UInt128, UInt128>> Identified(Seq<Node> nodes, FrameTextures frame) =>

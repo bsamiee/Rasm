@@ -61,6 +61,44 @@ describe('workspace', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
+    it('accepts bench:headless and bench:host tags alongside project metadata', async () => {
+        await expect(
+            checked({
+                files: { 'nx.json': { release: { projects: ['tag:release'] } } },
+                projects: {
+                    lib: { tags: ['release'] },
+                    headlessBench: { tags: ['bench:headless'], metadata: { technologies: ['typescript'] } },
+                    hostBench: { tags: ['bench:host'], metadata: { platforms: ['darwin'], host: 'adobe' } },
+                },
+            }),
+        ).resolves.toStrictEqual([]);
+    });
+
+    it('rejects fabricated host, os, and technology tags as well as unapproved bench tags', async () => {
+        const expected = [
+            { sourceProject: 'bad', message: 'carries unapproved tag host:adobe, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag os:darwin, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag technology:dotnet, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag bench, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag bench:, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag bench:gpu, use an allowed tag or project metadata instead' },
+            { sourceProject: 'bad', message: 'carries unapproved tag bench:smoke, use an allowed tag or project metadata instead' },
+        ];
+
+        const violations = await checked({
+            files: { 'nx.json': { release: { projects: ['tag:release'] } } },
+            projects: {
+                lib: { tags: ['release'] },
+                headlessBench: { tags: ['bench:headless'], metadata: { technologies: ['rust'] } },
+                hostBench: { tags: ['bench:host'], metadata: { platforms: ['darwin'], host: 'rhino' } },
+                bad: { tags: ['host:adobe', 'os:darwin', 'technology:dotnet', 'bench', 'bench:', 'bench:gpu', 'bench:smoke'] },
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
+
     it('honors custom allowedTags ruleOptions over defaults', async () => {
         const expected = [{ sourceProject: 'lib', message: 'carries unapproved tag release, use an allowed tag or project metadata instead' }];
 

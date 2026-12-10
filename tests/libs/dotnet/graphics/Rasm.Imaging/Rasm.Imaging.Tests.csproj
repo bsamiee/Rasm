@@ -11,8 +11,25 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
     <ItemGroup Label="Imaging">
         <PackageReference Include="BitMiracle.LibTiff.NET" />
+        <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
     <ItemGroup Label="Testing">
@@ -23,5 +40,7 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

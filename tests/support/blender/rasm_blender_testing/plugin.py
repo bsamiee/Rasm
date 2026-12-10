@@ -11,11 +11,15 @@ from time import monotonic
 from types import MappingProxyType, ModuleType, TracebackType
 
 import bpy
+import psutil
 import pytest
 
 from rasm_blender_testing.archive import read_manifest
 from rasm_extension.data import Declarations, Identity, Registration
 from rasm_testing import settled
+
+if sys.platform != "win32":
+    import resource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -26,6 +30,25 @@ type Registered = Callable[[Declarations], Identity]
 _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PeakTelemetry:
+    """High-water memory, undo, and `bpy.data` ID counts captured before scene teardown."""
+
+    ru_maxrss_bytes: int = 0
+    undo_memory_bytes: int = 0
+    datablock_counts: Mapping[str, int] = MappingProxyType({})
+    phys_footprint_bytes: int | None = None
+    peak_nodeid: str = ""
+
+
+@dataclass(slots=True)
+class _PeakHolder:
+    snapshot: PeakTelemetry = PeakTelemetry()
+
+
+_PEAK = _PeakHolder()
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,14 +64,7 @@ class UiPump:
             yield interval
 
     @staticmethod
-    def until(
-        ready: Callable[[], bool],
-        /,
-        *,
-        timeout: float = 5.0,
-        interval: float = 0.0,
-        describe: Callable[[], object] | None = None,
-    ) -> Generator[float]:
+    def until(ready: Callable[[], bool], /, *, timeout: float = 5.0, interval: float = 0.0, describe: Callable[[], object] | None = None) -> Generator[float]:
         """Pumps Blender's main loop until `ready()` returns true or `timeout` seconds elapse."""
         deadline = monotonic() + timeout
         while not ready():
@@ -68,16 +84,48 @@ class UiPump:
             pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
         return area, region
 
+    def wait_shader_compilation(self, /, *, timeout: float = 30.0, interval: float = 0.01) -> Generator[float]:
+        """Pumps Blender's main loop until deferred EEVEE/viewport shader compilation finishes."""
+        yield from self.until(lambda: not bpy.app.is_job_running("SHADER_COMPILATION"), timeout=timeout, interval=interval, describe=lambda: "SHADER_COMPILATION still active")
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def peak_rss_bytes() -> int:
+    """Returns process peak resident set size in bytes via `resource.getrusage` (Darwin/Linux) or `psutil` fallback."""
+    if sys.platform == "darwin":
+        return max(int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), int(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))
+    if sys.platform == "linux":
+        return max(int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), int(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)) * 1024
+    return int(psutil.Process().memory_info().rss)
+
+
+def record_pre_teardown_peak(nodeid: str = "") -> PeakTelemetry:
+    """Samples peak `ru_maxrss`, `bpy.app.memory_usage_undo()`, and live `bpy.data` ID counts before teardown resets the scene."""
+    current_rss = peak_rss_bytes()
+    current_undo = int(bpy.app.memory_usage_undo())
+    current_counts = datablock_counts()
+    prior = _PEAK.snapshot
+    grew_rss = current_rss > prior.ru_maxrss_bytes
+    kept_counts = current_counts if sum(current_counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts
+    _PEAK.snapshot = PeakTelemetry(
+        ru_maxrss_bytes=max(prior.ru_maxrss_bytes, current_rss),
+        undo_memory_bytes=max(prior.undo_memory_bytes, current_undo),
+        datablock_counts=kept_counts,
+        phys_footprint_bytes=prior.phys_footprint_bytes,
+        peak_nodeid=nodeid if (grew_rss and nodeid) else prior.peak_nodeid,
+    )
+    return _PEAK.snapshot
+
+
+def peak_telemetry() -> PeakTelemetry:
+    """Returns the highest pre-teardown memory, undo, and `bpy.data` ID snapshot recorded in this session."""
+    return _PEAK.snapshot
+
+
 def _handler_lists() -> Mapping[str, list[object]]:
-    return {
-        name: value
-        for name in dir(bpy.app.handlers)
-        if not name.startswith("_") and isinstance(value := getattr(bpy.app.handlers, name), list)
-    }
+    return {name: value for name in dir(bpy.app.handlers) if not name.startswith("_") and isinstance(value := getattr(bpy.app.handlers, name), list)}
 
 
 def datablock_counts() -> Mapping[str, int]:
@@ -170,6 +218,17 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
 
 
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Resets the session-scoped pre-teardown peak memory accumulator."""
+    _PEAK.snapshot = PeakTelemetry(peak_nodeid=session.name)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """Captures peak RSS, undo memory, and live `bpy.data` ID counts before any fixture teardown runs."""
+    record_pre_teardown_peak(item.nodeid)
+
+
 @pytest.fixture(scope="session")
 def blender_archive(request: pytest.FixtureRequest) -> Path:
     """Returns the resolved path of the session's packed extension `.zip` archive."""
@@ -222,6 +281,7 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     try:
         yield
     finally:
+        record_pre_teardown_peak(request.node.nodeid)
         leaks.extend(_drain_leaked_handlers(baseline_handlers))
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
         if runtime_scenes:
@@ -257,6 +317,7 @@ def ui_pump() -> UiPump:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "PeakTelemetry",
     "Registered",
     "UiPump",
     "addon",
@@ -266,8 +327,13 @@ __all__ = [
     "datablock_counts",
     "identity",
     "no_datablock_leaks",
+    "peak_rss_bytes",
+    "peak_telemetry",
     "pytest_addoption",
     "pytest_configure",
+    "pytest_runtest_teardown",
+    "pytest_sessionstart",
+    "record_pre_teardown_peak",
     "registered",
     "ui_pump",
 ]

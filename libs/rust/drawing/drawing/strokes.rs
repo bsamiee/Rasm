@@ -48,8 +48,8 @@ pub fn dash(path: &BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFini
 pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance: StrictlyPositiveFinite) -> BezPath {
     let dotted = |pattern: &kurbo::Dashes| {
         let (pairs, _) = pattern.as_chunks::<2>();
-        let dot = pairs.iter().filter_map(|&[on, off]| (on <= 0.0_f64).then_some(off)).reduce(f64::min).map_or_default(|gap| gap.min(tolerance.get()));
-        (dot / 2.0_f64, pairs.iter().flat_map(|&[on, off]| if on <= 0.0_f64 { [dot, off - dot] } else { [on, off] }).collect::<kurbo::Dashes>())
+        let dot = pairs.iter().filter_map(|&[on, off]| (on <= 0.0_f64 && off > 0.0_f64).then_some(off)).reduce(f64::min).map_or_default(|gap| gap.min(tolerance.get()));
+        (dot / 2.0_f64, pairs.iter().flat_map(|&[on, off]| if on <= 0.0_f64 && off > 0.0_f64 { [dot, off - dot] } else { [on, off] }).collect::<kurbo::Dashes>())
     };
     let centerline = linetype.map_or(Cow::Borrowed(path), |linetype| {
         let pieces = phases(path, linetype, tolerance)

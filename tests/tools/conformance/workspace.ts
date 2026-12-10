@@ -3,7 +3,7 @@ import { conformanceRulesRunner } from '@nx/conformance/rules-runner';
 import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, ProjectGraphExternalNode, ProjectGraphProjectNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Effect, Formatter, Predicate, Record, UndefinedOr } from 'effect';
+import { Effect, Formatter, Predicate, Record, Struct, UndefinedOr } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ const reported =
                     loadedRules: [
                         {
                             ruleSpecifier: rule.name,
-                            ruleModule: { ...rule, implementation: (context) => rule.implementation({ ...context, ruleOptions }) },
+                            ruleModule: { ...Struct.pick(rule, ['name', 'category', 'description']), implementation: (context) => rule.implementation({ ...context, ruleOptions }) },
                         },
                     ],
                     applyFixGenerators: false,

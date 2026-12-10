@@ -77,7 +77,7 @@ internal abstract class LoadedMedia : IDisposable {
 
         internal override bool Animated => true;
 
-        internal override void Seek(Duration now) => motion.Seek(now / Duration.FromTimeSpan(motion.Duration) % 1d);
+        internal override void Seek(Duration now) => motion.Seek(Duration.FromTimeSpan(motion.Duration) switch { var length when length > Duration.Zero => now / length % 1d, _ => 0d });
 
         internal override void Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
             using SKAutoCanvasRestore restore = new(canvas);

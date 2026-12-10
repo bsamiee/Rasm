@@ -1,13 +1,14 @@
+use core::future::pending;
 use core::mem::{self, DropGuard};
-use core::pin::pin;
 use core::time::Duration;
 use std::error::Report;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
+use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{HubService, McpError, Progress, ToolError, fail, refuse, uses_legacy_lifecycle};
 use rmcp::handler::client::progress::ProgressDispatcher;
@@ -51,16 +52,12 @@ impl Relay {
                 taken = take(held);
                 taken.is_some()
             });
-            if let Some(taken) = taken {
-                return Ok(taken);
-            }
-            match &self.state.borrow().server {
-                Server::Down { cause } => {
-                    return Err(ToolError(ProxyError::Down { cause: cause.clone(), sent: false }).into());
-                }
-                Server::Stopped => return Err(McpError::Stopping.into()),
-                Server::Idle { .. } => self.demand.notify_one(),
-                Server::Starting | Server::Up { .. } => {}
+            match (taken, &self.state.borrow().server) {
+                (Some(taken), _) => return Ok(taken),
+                (None, Server::Down { cause }) => return Err(ToolError(ProxyError::Down { cause: cause.clone(), sent: false }).into()),
+                (None, Server::Stopped) => return Err(McpError::Stopping.into()),
+                (None, Server::Idle { .. }) => self.demand.notify_one(),
+                (None, Server::Starting | Server::Up { .. }) => {}
             }
             state.changed().await.map_err(|watch::error::RecvError { .. }| McpError::Stopping)?;
         }
@@ -84,13 +81,16 @@ impl Relay {
     }
 
     pub(super) fn follow(&self, filter: SubscriptionFilter) -> impl Future<Output = ()> + Send + 'static {
-        let (mut state, notifier) = (self.state.subscribe(), self.notifier.clone());
+        let notifier = self.notifier.clone();
+        let uplinks = stream::unfold((self.state.subscribe(), None), async |(mut state, kept)| {
+            let served = state.wait_for(|held| held.serving().is_some_and(|uplink| Some(uplink.start) != kept)).await;
+            let uplink = served.map_or_else(|watch::error::RecvError { .. }| None, |held| held.serving().cloned())?;
+            let start = uplink.start;
+            Some((uplink, (state, Some(start))))
+        });
         async move {
-            let mut kept = None;
-            while let Ok(Some(uplink)) = state.wait_for(|held| held.serving().is_some_and(|uplink| Some(uplink.start) != kept)).await.map(|held| held.serving().cloned()) {
-                kept = Some(uplink.start);
-                uplink.follow(&notifier, &filter).await.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server subscription failed"));
-            }
+            let followed = uplinks.then(async |uplink| uplink.follow(&notifier, &filter).await);
+            followed.for_each(async |ended| ended.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server subscription failed"))).await;
         }
     }
 
@@ -128,16 +128,14 @@ impl Relay {
                 ServerResult::InputRequiredResult(required) if uses_legacy_lifecycle(context) => required,
                 answered => return Ok(answered),
             };
-            let (input_responses, request_state) = match &mut request {
-                ClientRequest::CallToolRequest(call) => (&mut call.params.input_responses, &mut call.params.request_state),
-                ClientRequest::GetPromptRequest(prompt) => (&mut prompt.params.input_responses, &mut prompt.params.request_state),
-                ClientRequest::ReadResourceRequest(read) => (&mut read.params.input_responses, &mut read.params.request_state),
-                _ => return Err(refuse(ServiceError::UnexpectedResponse)),
+            let (ClientRequest::CallToolRequest(CallToolRequest { params: CallToolRequestParams { input_responses, request_state, .. }, .. })
+            | ClientRequest::GetPromptRequest(GetPromptRequest { params: GetPromptRequestParams { input_responses, request_state, .. }, .. })
+            | ClientRequest::ReadResourceRequest(ReadResourceRequest { params: ReadResourceRequestParams { input_responses, request_state, .. }, .. })) = &mut request
+            else {
+                return Err(refuse(ServiceError::UnexpectedResponse));
             };
             let inputs = required.input_requests.unwrap_or_default();
-            if inputs.is_empty() {
-                time::sleep(pause).await;
-            }
+            OptionFuture::from(inputs.is_empty().then(|| time::sleep(pause))).await;
             let answers = inputs.into_iter().map(async |(name, input)| {
                 let asked = match input {
                     InputRequest::CreateMessage(message) => ServerRequest::CreateMessageRequest(message),
@@ -158,24 +156,21 @@ impl Relay {
     async fn send(&self, uplink: &Uplink, request: ClientRequest, context: &RequestContext<RoleServer>, progress: &Progress) -> Result<ServerResult, ErrorData> {
         const SILENCE: Duration = Duration::from_secs(30);
         let stated = context.client_info().zip(context.client_capabilities());
-        let options = stated.map_or_else(PeerRequestOptions::no_options, |(client, capabilities)| {
-            PeerRequestOptions::no_options().with_meta(RequestMetaObject::with_client_context(uplink.info.protocol_version.clone(), client, capabilities))
-        });
-        let mut sent = false;
+        let meta = stated.map(|(client, capabilities)| RequestMetaObject::with_client_context(uplink.info.protocol_version.clone(), client, capabilities));
+        let options = meta.into_iter().fold(PeerRequestOptions::no_options(), PeerRequestOptions::with_meta);
+        let opened = uplink.peer.send_cancellable_request(request, options).await;
+        let sent = opened.is_ok();
         let received = try bikeshed Result<ServerResult, ServiceError> {
-            let mut handle = uplink.peer.send_cancellable_request(request, options).await?;
-            sent = true;
+            let mut handle = opened?;
             let updates = self.progress.subscribe(handle.progress_token.clone()).await.map(|update| (update.progress, update.total, update.message));
             let silent = stream::once(time::sleep(SILENCE)).map(|()| (0.0, None, None));
-            let mut reports = pin!(stream::select(updates, silent));
-            loop {
-                tokio::select! {
-                    biased;
-                    Some((value, total, message)) = reports.next() => progress.report(value, total, message),
-                    received = &mut handle.rx => break received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten()?,
-                    () = context.ct.cancelled() => break handle.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None }))?,
-                }
-            }
+            let reported = stream::select(updates, silent).for_each(async |(value, total, message)| progress.report(value, total, message));
+            tokio::select! {
+                biased;
+                unending = reported.then(|()| pending()) => unending,
+                received = &mut handle.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
+                () = context.ct.cancelled() => handle.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
+            }?
         };
         match received {
             Ok(mut answer) => {
@@ -184,7 +179,6 @@ impl Relay {
                     mem::take(&mut held.failures) > 0
                 });
                 if uplink.info.protocol_version.has_initialize()
-                    && !uses_legacy_lifecycle(context)
                     && let ServerResult::CallToolResult(CallToolResult { result_type, .. })
                     | ServerResult::CompleteResult(CompleteResult { result_type, .. })
                     | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
@@ -211,13 +205,14 @@ impl Relay {
 }
 
 macro_rules! forward {
-    (@new $request:ident, $params:ident) => { $request::new($params) };
     (@optional $request:ident, $params:ident) => { $request { params: $params, ..Default::default() } };
-    (@whole $request:ident, $params:ident) => { $params };
-    ($($method:ident($params:ty) $form:ident $request:ident -> $result:ty { $($variant:ident),+ };)*) => {$(
-        async fn $method(&self, request: $params, context: RequestContext<RoleServer>) -> Result<$result, ErrorData> {
-            match self.forward(ClientRequest::$request(forward!(@$form $request, request)), context).await? {
-                $(ServerResult::$variant(result) => Ok(result.into()),)+
+    (@$build:ident $request:ident, $params:ident) => { $request::$build($params) };
+    (@()) => { drop };
+    (@$answer:ident) => { Into::into };
+    ($($method:ident($params:ty) $build:ident $request:ident -> $answer:tt { $($variant:ident),+ };)*) => {$(
+        async fn $method(&self, request: $params, context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
+            match self.forward(ClientRequest::$request(forward!(@$build $request, request)), context).await? {
+                $(ServerResult::$variant(result) => Ok(result).map(forward!(@$answer)),)+
                 _ => Err(refuse(ServiceError::UnexpectedResponse)),
             }
         }
@@ -235,18 +230,12 @@ impl ServerHandler for Relay {
         call_tool(CallToolRequestParams) new CallToolRequest -> CallToolResponse { CallToolResult, CreateTaskResult, InputRequiredResult };
         list_tools(Option<PaginatedRequestParams>) optional ListToolsRequest -> ListToolsResult { ListToolsResult };
         get_task(GetTaskParams) new GetTaskRequest -> GetTaskResult { GetTaskResult };
+        update_task(UpdateTaskParams) new UpdateTaskRequest -> () { TaskAckResult, EmptyResult };
+        cancel_task(CancelTaskParams) new CancelTaskRequest -> () { TaskAckResult, EmptyResult };
         list_skills(Option<PaginatedRequestParams>) optional ListSkillsRequest -> ListSkillsResult { ListSkillsResult };
         get_skill(GetSkillRequestParams) new GetSkillRequest -> GetSkillResult { GetSkillResult };
         read_resource_directory(ReadResourceDirectoryRequestParams) new ReadResourceDirectoryRequest -> ReadResourceDirectoryResult { ListResourcesResult };
-        on_custom_request(CustomRequest) whole CustomRequest -> CustomResult { CustomResult };
-    }
-
-    async fn update_task(&self, request: UpdateTaskParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        acknowledge(&self.forward(ClientRequest::UpdateTaskRequest(UpdateTaskRequest::new(request)), context).await?)
-    }
-
-    async fn cancel_task(&self, request: CancelTaskParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        acknowledge(&self.forward(ClientRequest::CancelTaskRequest(CancelTaskRequest::new(request)), context).await?)
+        on_custom_request(CustomRequest) from CustomRequest -> CustomResult { CustomResult };
     }
 
     async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
@@ -261,29 +250,17 @@ impl ServerHandler for Relay {
     }
 
     fn get_info(&self) -> ServerConfig {
-        let held = self.state.borrow();
-        let Some(Uplink { info, .. }) = &held.uplink else {
-            return ServerConfig::default();
-        };
-        let mut capabilities = info.capabilities.clone();
-        capabilities.logging = None;
-        let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
-        let mut config = ServerConfig::new(capabilities).with_server_info(server);
-        config.instructions.clone_from(&info.instructions);
-        config.meta.clone_from(&info.meta);
-        config
+        self.state.borrow().uplink.as_ref().map_or_default(|Uplink { info, .. }| {
+            let server = info.server_info.clone().unwrap_or_else(|| rasm_mcp::implementation!());
+            let mut config = ServerConfig::new(info.capabilities.clone()).with_server_info(server);
+            config.capabilities.logging = None;
+            config.instructions.clone_from(&info.instructions);
+            config.meta.clone_from(&info.meta);
+            config
+        })
     }
 }
 
 impl HubService for Relay {
     fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(self.follow(SubscriptionFilter::builder().resource_subscription(uri).build())) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn acknowledge(result: &ServerResult) -> Result<(), ErrorData> {
-    match result {
-        ServerResult::TaskAckResult(_) | ServerResult::EmptyResult(_) => Ok(()),
-        _ => Err(refuse(ServiceError::UnexpectedResponse)),
-    }
 }

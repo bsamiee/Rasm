@@ -1,5 +1,7 @@
 """Apparent size: script glyphs scaled to the stem height within the marked span cap, every glyph moved onto the new units per em."""
 
+lazy import math
+
 import msgspec
 lazy from fontTools.misc import transform
 lazy from fontTools.misc.roundTools import otRound
@@ -40,7 +42,7 @@ class Scale(measures.Rule, frozen=True, kw_only=True):
                     source,
                     {
                         glyph.name.text: transform.Scale(factor * unit if glyph.name.codes and all(self.script.scripts & set(script_extension(chr(code))) for code in glyph.name.codes) else unit)
-                        for factor in (min(self.height * source.upm / held[1].ymax if self.height is not None else 1.0, self.cap * source.upm / (held[2].xx * span) if span else 1.0),)
+                        for factor in (min(self.height * source.upm / held[1].ymax if self.height is not None else 1.0, self.cap * source.upm / (held[2].xx * span) if span else math.inf),)
                         for glyph in source.glyphs
                     },
                 ).glyphs,

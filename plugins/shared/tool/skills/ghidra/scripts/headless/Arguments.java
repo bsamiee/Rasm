@@ -1,27 +1,20 @@
 package headless;
 
+import module java.base;
+
+import com.google.common.primitives.Ints;
+
 import ghidra.app.decompiler.DecompileOptions;
+import ghidra.program.model.address.Address;
 import ghidra.program.model.data.StringDataInstance;
-import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.FunctionTag;
 import ghidra.program.model.listing.Program;
 import ghidra.program.util.DefinedDataIterator;
 
-import util.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 
-import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.function.Predicate;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import util.CollectionUtils;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,15 +23,12 @@ public final class Arguments {
     // --- [USAGE]
 
     public record Usage(String script, String form) {
-        public String text() {
-            return "usage: %s %s".formatted(script, form);
-        }
-
         public <T> List<T> values(Stream<Report.Result<T>> results) {
             return switch (Report.all(results)) {
-                case Report.Success<List<T>>(List<T> values) -> values;
-                case Report.Failure<List<T>>(String cause) ->
-                        throw new IllegalArgumentException(cause + "\n" + text());
+                case Report.Success(var values) -> values;
+                case Report.Failure(var cause) ->
+                        throw new IllegalArgumentException(
+                                "%s\nusage: %s %s".formatted(cause, script, form));
             };
         }
 
@@ -53,22 +43,22 @@ public final class Arguments {
                             Stream.concat(
                                     Arrays.stream(args)
                                             .limit(1)
-                                            .<Report.Result<Path>>map(argument ->
-                                                    new Report.Success<>(Path.of(argument))),
+                                            .map(Path::of)
+                                            .map(Report.Success::new),
                                     require(args.length > 0, form.split(" ", 2)[0])))
                     .getFirst();
         }
 
         public Path only(String... args) {
-            Path out = out(args);
-            values(
-                    Arrays.stream(args)
-                            .skip(1)
-                            .<Report.Result<Path>>map(argument ->
-                                    new Report.Failure<>(
-                                            "Argument `%s` follows the output path"
-                                                    .formatted(argument))));
-            return out;
+            return values(
+                            Stream.concat(
+                                    Stream.of(new Report.Success<>(out(args))),
+                                    operands(args).stream()
+                                            .map(argument ->
+                                                    new Report.Failure<>(
+                                                            "Argument `%s` follows the output path"
+                                                                    .formatted(argument)))))
+                    .getFirst();
         }
 
         public List<String> operands(String... args) {
@@ -83,8 +73,6 @@ public final class Arguments {
         CALLEES("depth", 0, 0),
         TIMEOUT("seconds", DecompileOptions.SUGGESTED_DECOMPILE_TIMEOUT_SECS, 1),
         PAYLOAD("megabytes", DecompileOptions.SUGGESTED_MAX_PAYLOAD_BYTES, 1);
-
-        private static final Pattern COUNT = Pattern.compile("\\d{1,9}");
 
         final String unit;
         final int defaultValue;
@@ -112,16 +100,6 @@ public final class Arguments {
             return settings.getOrDefault(this, defaultValue);
         }
 
-        public static Map<Setting, Integer> defaults() {
-            return Arrays.stream(values())
-                    .collect(
-                            Collectors.toMap(
-                                    setting -> setting,
-                                    setting -> setting.defaultValue,
-                                    (first, _) -> first,
-                                    () -> new EnumMap<>(Setting.class)));
-        }
-
         static Optional<Setting> of(String argument) {
             return Arrays.stream(values())
                     .filter(setting -> argument.startsWith(setting.key()))
@@ -130,111 +108,84 @@ public final class Arguments {
 
         Report.Result<Operand> assign(String argument, String script, Set<Setting> accepted) {
             return accepted.contains(this)
-                    ? Optional.of(argument.substring(key().length()))
-                            .filter(COUNT.asMatchPredicate())
-                            .map(Integer::valueOf)
+                    ? Optional.ofNullable(Ints.tryParse(argument.substring(key().length())))
                             .filter(count -> count >= minimum)
-                            .<Report.Result<Operand>>map(
-                                    count -> new Report.Success<>(new SettingValue(this, count)))
+                            .map(count -> new Operand(List.of(), Map.of(this, count)))
+                            .<Report.Result<Operand>>map(Report.Success::new)
                             .orElseGet(() ->
                                     new Report.Failure<>(
-                                            String.format(
-                                                    Locale.ROOT,
-                                                    "Setting `%s` takes integer %d or more",
-                                                    argument,
-                                                    minimum)))
+                                            "Setting `%s` takes integer %s or more"
+                                                    .formatted(argument, minimum)))
                     : new Report.Failure<>(
                             "Script `%s` takes no setting `%s`".formatted(script, label()));
         }
     }
 
     enum Seed {
-        ADDRESS("<hex>", "0x") {
-            @Override
-            Report.Result<List<Function>> find(String hex, Program program) {
-                return Optional.ofNullable(program.getAddressFactory().getAddress(hex))
-                        .<Report.Result<List<Function>>>map(address ->
-                                new Report.Success<>(
-                                        Stream.ofNullable(
-                                                        program.getFunctionManager()
-                                                                .getFunctionContaining(address))
-                                                .toList()))
-                        .orElseGet(() -> new Report.Failure<>("names no address"));
-            }
-        },
-        REGEX("<regex>", "re:") {
-            @Override
-            Report.Result<List<Function>> find(String regex, Program program) {
-                try {
-                    return new Report.Success<>(
-                            named(Pattern.compile(regex).asPredicate(), program));
-                } catch (PatternSyntaxException exception) {
-                    return new Report.Failure<>(
-                            "did not parse (%s)".formatted(exception.getDescription()));
-                }
-            }
-        },
-        STRING("<needle>", "str:") {
-            @Override
-            Report.Result<List<Function>> find(String needle, Program program) {
-                String lowercase = needle.toLowerCase(Locale.ROOT);
-                Predicate<Data> holdsNeedle =
-                        data ->
-                                StringDataInstance.isString(data)
-                                        && data.getValue() instanceof String value
-                                        && value.toLowerCase(Locale.ROOT).contains(lowercase);
-                return new Report.Success<>(
-                        CollectionUtils.asStream(
-                                        DefinedDataIterator.byDataInstance(program, holdsNeedle))
-                                .flatMap(Functions::referrers)
-                                .distinct()
-                                .toList());
-            }
-        },
-        TAG("<tag>", "tag:") {
-            @Override
-            Report.Result<List<Function>> find(String name, Program program) {
-                return Optional.ofNullable(
-                                program.getFunctionManager()
-                                        .getFunctionTagManager()
-                                        .getFunctionTag(name))
-                        .<Report.Result<List<Function>>>map(tag ->
-                                new Report.Success<>(
-                                        Functions.internal(program)
-                                                .filter(function ->
-                                                        function.getTags().contains(tag))
-                                                .toList()))
-                        .orElseGet(() -> new Report.Failure<>("names no function tag"));
-            }
-        },
-        NAME("<name> | <namespace>::<name>") {
-            @Override
-            Report.Result<List<Function>> find(String name, Program program) {
-                return new Report.Success<>(named(name::equals, program));
-            }
-        };
+        ADDRESS("0x", "<hex>"),
+        REGEX("re:", "<regex>"),
+        STRING("str:", "<needle>"),
+        TAG("tag:", "<tag>"),
+        NAME("", "<name> | <namespace>::<name>");
 
-        final Optional<String> prefix;
+        final String prefix;
         final String placeholder;
 
-        Seed(String placeholder, String prefix) {
-            this.prefix = Optional.of(prefix);
+        Seed(String prefix, String placeholder) {
+            this.prefix = prefix;
             this.placeholder = placeholder;
         }
-
-        Seed(String placeholder) {
-            this.prefix = Optional.empty();
-            this.placeholder = placeholder;
-        }
-
-        abstract Report.Result<List<Function>> find(String text, Program program);
 
         String usage() {
-            return prefix.map(each -> each + placeholder).orElse(placeholder);
+            return prefix + placeholder;
         }
 
-        Optional<String> operand(String seed) {
-            return prefix.filter(seed::startsWith).map(each -> seed.substring(each.length()));
+        Report.Result<List<Function>> find(String text, Program program) {
+            return switch (this) {
+                case ADDRESS ->
+                        switch (program.getAddressFactory().getAddress(text)) {
+                            case null -> new Report.Failure<>("names no address");
+                            case Address address ->
+                                    new Report.Success<>(
+                                            Stream.ofNullable(
+                                                            program.getFunctionManager()
+                                                                    .getFunctionContaining(address))
+                                                    .toList());
+                        };
+                case REGEX -> {
+                    try {
+                        yield new Report.Success<>(
+                                named(Pattern.compile(text).asPredicate(), program));
+                    } catch (PatternSyntaxException exception) {
+                        yield new Report.Failure<>(
+                                "did not parse (%s)".formatted(exception.getDescription()));
+                    }
+                }
+                case STRING ->
+                        new Report.Success<>(
+                                CollectionUtils.asStream(
+                                                DefinedDataIterator.byDataInstance(
+                                                        program, StringDataInstance::isString))
+                                        .filter(data ->
+                                                data.getValue() instanceof String value
+                                                        && Strings.CI.contains(value, text))
+                                        .flatMap(Functions::referrers)
+                                        .distinct()
+                                        .toList());
+                case TAG ->
+                        switch (program.getFunctionManager()
+                                .getFunctionTagManager()
+                                .getFunctionTag(text)) {
+                            case null -> new Report.Failure<>("names no function tag");
+                            case FunctionTag tag ->
+                                    new Report.Success<>(
+                                            Functions.internal(program)
+                                                    .filter(function ->
+                                                            function.getTags().contains(tag))
+                                                    .toList());
+                        };
+                case NAME -> new Report.Success<>(named(text::equals, program));
+            };
         }
 
         private static List<Function> named(Predicate<String> test, Program program) {
@@ -245,25 +196,7 @@ public final class Arguments {
         }
     }
 
-    sealed interface Operand permits SeedMatch, SettingValue {
-        default Stream<Function> seeds() {
-            return switch (this) {
-                case SeedMatch(List<Function> functions) -> functions.stream();
-                case SettingValue _ -> Stream.empty();
-            };
-        }
-
-        default Stream<SettingValue> assignments() {
-            return switch (this) {
-                case SeedMatch _ -> Stream.empty();
-                case SettingValue value -> Stream.of(value);
-            };
-        }
-    }
-
-    record SeedMatch(List<Function> functions) implements Operand {}
-
-    record SettingValue(Setting setting, int value) implements Operand {}
+    record Operand(List<Function> seeds, Map<Setting, Integer> settings) {}
 
     public record Request(
             Path out,
@@ -276,14 +209,16 @@ public final class Arguments {
     // --- [PARSING]
 
     public static Report.Result<List<Function>> functions(String seed, Program program) {
-        return switch (Arrays.stream(Seed.values())
-                .flatMap(form -> form.operand(seed).map(text -> form.find(text, program)).stream())
-                .findFirst()
-                .orElseGet(() -> Seed.NAME.find(seed, program))) {
-            case Report.Success<List<Function>>(List<Function> found) when found.isEmpty() ->
+        Seed form =
+                Arrays.stream(Seed.values())
+                        .filter(each -> seed.startsWith(each.prefix))
+                        .findFirst()
+                        .orElseThrow();
+        return switch (form.find(seed.substring(form.prefix.length()), program)) {
+            case Report.Success(var found) when found.isEmpty() ->
                     new Report.Failure<>("Seed `%s` matches no function".formatted(seed));
             case Report.Success<List<Function>> found -> found;
-            case Report.Failure<List<Function>>(String cause) ->
+            case Report.Failure(var cause) ->
                     new Report.Failure<>("Seed `%s` %s".formatted(seed, cause));
         };
     }
@@ -303,37 +238,30 @@ public final class Arguments {
                                                 .collect(Collectors.joining(" | "))));
         Path out = usage.out(args);
         List<String> arguments = usage.operands(args);
+        Stream<Report.Result<Operand>> results =
+                arguments.stream()
+                        .map(argument ->
+                                Setting.of(argument)
+                                        .map(setting -> setting.assign(argument, script, accepted))
+                                        .orElseGet(() ->
+                                                functions(argument, program)
+                                                        .map(found ->
+                                                                new Operand(found, Map.of()))));
         List<Operand> operands =
                 usage.values(
                         Stream.concat(
-                                arguments.stream()
-                                        .map(argument ->
-                                                Setting.of(argument)
-                                                        .map(setting ->
-                                                                setting.assign(
-                                                                        argument, script, accepted))
-                                                        .orElseGet(() ->
-                                                                functions(argument, program)
-                                                                        .map(SeedMatch::new))),
+                                results,
                                 usage.require(
                                         arguments.stream()
                                                 .map(Setting::of)
                                                 .anyMatch(Optional::isEmpty),
                                         "seed")));
-        Map<Setting, Integer> settings =
-                Stream.concat(
-                                Setting.defaults().entrySet().stream()
-                                        .filter(entry -> accepted.contains(entry.getKey()))
-                                        .map(entry ->
-                                                new SettingValue(entry.getKey(), entry.getValue())),
-                                operands.stream().flatMap(Operand::assignments))
-                        .collect(
-                                Collectors.toMap(
-                                        SettingValue::setting,
-                                        SettingValue::value,
-                                        (_, last) -> last,
-                                        () -> new EnumMap<>(Setting.class)));
-        List<Function> seeds = operands.stream().flatMap(Operand::seeds).distinct().toList();
-        return new Request(out, seeds, settings, arguments);
+        return new Request(
+                out,
+                operands.stream().map(Operand::seeds).flatMap(List::stream).distinct().toList(),
+                operands.stream()
+                        .map(Operand::settings)
+                        .collect(() -> new EnumMap<>(Setting.class), Map::putAll, Map::putAll),
+                arguments);
     }
 }

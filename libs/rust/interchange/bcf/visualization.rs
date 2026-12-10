@@ -361,8 +361,11 @@ fn placement(reader: &Reader<'_>, node: Node, [location, direction, up]: [&'stat
         .map3(reader.element::<Vector3<f64>>(node, &[], direction), reader.element::<Vector3<f64>>(node, &[], up), |origin, toward, upward| (origin, toward, upward))
         .ok()
         .map_or_else(Validated::Fail, |(origin, toward, upward)| {
-            (upward.cross(&toward) != Vector3::zeros())
-                .then(|| Isometry3::from_parts(Translation3::from(origin.coords), UnitQuaternion::face_towards(&toward, &upward)))
+            Unit::try_new(toward, 0.0)
+                .and_then(|dir| Unit::try_new(upward, 0.0).map(|up_unit| (dir, up_unit)))
+                .filter(|(dir, up_unit)| Unit::try_new(up_unit.cross(dir), 0.0).is_some())
+                .map(|(dir, up_unit)| Isometry3::from_parts(Translation3::from(origin.coords), UnitQuaternion::face_towards(dir.as_ref(), up_unit.as_ref())))
+                .filter(|iso| iso.rotation.coords.iter().all(|c| c.is_finite()))
                 .map_or_else(|| Validated::fail(reader.refused(up, None)), Validated::Good)
         })
 }

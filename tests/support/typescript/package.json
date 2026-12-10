@@ -10,14 +10,13 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./adobe/uxp-host": "./adobe/uxp-host.ts",
         "./containers": "./containers.ts",
-        "./node/server": "./node/server.ts",
         "./nx/refused": "./nx/refused.ts",
         "./nx/windows-path": "./nx/windows-path.ts",
         "./nx/workspace": "./nx/workspace.ts",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/extension": "./playwright/extension.ts",
-        "./playwright/media": "./playwright/media.ts",
         "./vitest": "./vitest.ts",
         "./web/accessibility": "./web/accessibility.ts",
         "./web/html": "./web/html.ts",
@@ -29,7 +28,6 @@
         "@typescript/native": "catalog:"
     },
     "devDependencies": {
-        "@fontsource-variable/google-sans-flex": "catalog:",
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
         "@types/chrome": "catalog:",
@@ -43,7 +41,6 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "@fontsource-variable/google-sans-flex": "catalog:peers",
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
         "axe-core": "catalog:peers",
@@ -54,9 +51,6 @@
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@fontsource-variable/google-sans-flex": {
-            "optional": true
-        },
         "@nx/devkit": {
             "optional": true
         },

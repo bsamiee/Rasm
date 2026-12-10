@@ -3,8 +3,9 @@
 [package]
 name              = "rasm-mcp-tests"
 edition.workspace = true
-description       = "MCP suite: an everything server under the official conformance runner and raw line clients"
+description       = "MCP suite: protocol, handles, reports, resources, schemas, errors, shared hub, and conformance"
 publish           = false
+autotests         = false
 
 [package.metadata.nx.targets.test]
 inputs = ["...", "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"]
@@ -18,20 +19,27 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-futures             = { workspace = true }
-tokio               = { workspace = true, features = ["test-util"] }
-tokio-stream        = { workspace = true }
-tokio-util          = { workspace = true }
-serde               = { workspace = true }
-serde_json          = { workspace = true }
-serde_path_to_error = { workspace = true }
-schemars            = { workspace = true }
-axum                = { workspace = true }
-rmcp                = { workspace = true, features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }
-claims              = { workspace = true }
-rstest              = { workspace = true }
-rasm-mcp            = { workspace = true, features = ["app", "http"] }
-rasm-testing        = { workspace = true }
+axum                   = { workspace = true }
+bytes                  = { workspace = true }
+futures                = { workspace = true }
+jiff                   = { workspace = true }
+nonempty-collections   = { workspace = true }
+proptest               = { workspace = true }
+proptest-state-machine = { workspace = true }
+rasm-mcp               = { workspace = true, features = ["app", "http", "stdio"] }
+rasm-testing           = { workspace = true }
+rmcp                   = { workspace = true, features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }
+rstest                 = { workspace = true }
+schemars               = { workspace = true }
+serde                  = { workspace = true }
+serde_json             = { workspace = true }
+serde_path_to_error    = { workspace = true }
+sysexits               = { workspace = true }
+thiserror              = { workspace = true }
+tokio                  = { workspace = true, features = ["test-util"] }
+tokio-stream           = { workspace = true }
+tokio-util             = { workspace = true }
+uuid                   = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

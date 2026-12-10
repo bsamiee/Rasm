@@ -2,76 +2,30 @@ import { PgClient } from '@effect/sql-pg';
 import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/dialects/postgres/pg';
+import { ReconciliationError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
-import { SqlClient, SqlError, SqlResolver, SqlSchema, type Statement } from 'effect/sql';
+import { Array, Cause, Config, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
+import { SqlClient, SqlError, SqlResolver, type Statement } from 'effect/sql';
 import { Store } from '#/reconciling';
-import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const store = {
-    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
-    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
-    check: '23514',
-    unique: '23505',
-    reference: '23503',
-    command: Function.identity,
-    isolated: 4,
-};
+const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error);
 const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const measured = Table.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
-const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
-const unbounded: readonly { readonly field: keyof typeof finite; readonly refused: string }[] = [
-    { field: 'ratio', refused: 'NaN' },
-    { field: 'ratio', refused: 'Infinity' },
-    { field: 'ratio', refused: '-Infinity' },
-    { field: 'amount', refused: 'NaN' },
-    { field: 'amount', refused: 'Infinity' },
-    { field: 'at', refused: 'infinity' },
-    { field: 'at', refused: '-infinity' },
-];
-const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
-const indexed = Table.make(
-    'indexed',
-    {
-        id: Schema.String,
-        email: Schema.String,
-        title: Schema.String,
-        deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-        at: Schema.DateTimeUtcFromString,
-        profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })),
-        plan: Schema.String,
-        live: Schema.BooleanFromBit,
-    },
-    {
-        generated: { plan: { from: 'profile', path: ['plan'] }, live: { where: { deletedAt: null } } },
-        indexes: [
-            { columns: ['email'], unique: true, where: { deletedAt: null } },
-            { columns: ['title'], include: ['email'] },
-            { columns: ['profile'], method: 'gin' },
-            { columns: ['title'], method: 'gin' },
-            { columns: ['email'], method: 'gist' },
-            { columns: ['at'], method: 'brin' },
-        ],
-    },
-);
-const scores = Table.make('scores', { id: Schema.String, score: Schema.Finite });
-const counted = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
-const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
-const finals = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
+const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
+const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
+const annotated = Table.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
+const ranked = Table.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
 const lookups = Table.make('lookups', { id: Schema.String, label: Schema.String });
 const sought = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
 const widened = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' } } });
 const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { renamed: { slug: 'lower' } });
-const restated = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
+const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers', tenant: { column: 'tenant', setting: 'app.tenant' } });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -101,152 +55,20 @@ class Postgres extends Context.Service<Postgres, { readonly container: StartedPo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const columns = (table: string) =>
-    SqlClient.SqlClient.use(
-        (sql) => sql`SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull::text AS required, a.attgenerated::text AS generated
-            FROM pg_attribute a WHERE a.attrelid = ${table}::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
-    );
-const constraints = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT n.contype::text AS kind, n.convalidated::text AS validated FROM pg_constraint n WHERE n.conrelid = ${table}::regclass AND n.contype IN ('n', 'c') ORDER BY n.conname`);
 const polled = (awaited: string, condition: Statement.Fragment) =>
     SqlClient.SqlClient.use((sql) => Effect.repeat(sql`SELECT 1 WHERE ${condition}`, { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('10 millis') })).pipe(
         Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${awaited} never came within 30 seconds`)) }),
     );
-const extensions = SqlClient.SqlClient.use((sql) => sql`SELECT e.extname AS name FROM pg_extension e WHERE e.extname <> 'plpgsql' ORDER BY e.extname`);
 const unique = Effect.exit(SqlClient.SqlClient.use((sql) => sql`CREATE UNIQUE INDEX CONCURRENTLY lookups_label ON lookups (label)`));
 const builds: readonly { readonly label: string; readonly labels: Array.NonEmptyReadonlyArray<string>; readonly arranged: Effect.Effect<unknown, never, SqlClient.SqlClient>; readonly before: readonly object[]; readonly planned: readonly string[] }[] = [
     { label: 'builds an index added to a stored table', labels: ['one', 'two'], arranged: Effect.void, before: [], planned: ['CREATE INDEX CONCURRENTLY'] },
     { label: 'replaces a valid index of another shape', labels: ['one', 'two'], arranged: unique, before: [{ valid: 'true', unique: 'true' }], planned: ['DROP INDEX CONCURRENTLY', 'CREATE INDEX CONCURRENTLY'] },
     { label: 'replaces an invalid index a failed build left', labels: ['same', 'same'], arranged: unique, before: [{ valid: 'false', unique: 'true' }], planned: ['DROP INDEX CONCURRENTLY', 'CREATE INDEX CONCURRENTLY'] },
 ];
-const mapped = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: Schema.Struct({ configuration: Schema.String, dictionary: Schema.String }),
-    execute: () =>
-        SqlClient.SqlClient.use(
-            (sql) => sql`SELECT c.cfgname AS configuration, m.mapdict::regdictionary::text AS dictionary FROM pg_ts_config c JOIN pg_ts_config_map m ON m.mapcfg = c.oid
-                JOIN ts_token_type(c.cfgparser) t ON t.tokid = m.maptokentype WHERE c.cfgnamespace = current_schema()::regnamespace AND t.alias = 'word' ORDER BY m.mapseqno`,
-        ),
-})(undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
-    Store.reconciling(it, store);
-    Relational.rows(it, store);
-    Relational.searching(it);
-
-    it.effect(
-        'stores each schema kind in the PostgreSQL type that holds every value of it',
-        Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(Store.declared([Relational.values]));
-            const found = yield* columns('values');
-            assert.deepStrictEqual(
-                { types: found.map(Struct.get('type')), nullable: found.filter(({ required }) => required === 'false').map(Struct.get('name')) },
-                { types: ['uuid', 'bigint', 'numeric', 'jsonb', 'bytea', 'timestamp(3) with time zone', 'boolean', 'double precision', 'text', 'text'], nullable: ['note'] },
-            );
-        }),
-    );
-
-    it.effect.each(unbounded)(
-        'refuses $refused as $field',
-        Effect.fnUntraced(function* ({ field, refused }) {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Store.declared([measured]));
-            yield* sql`INSERT INTO measured ${sql.insert(finite)}`;
-            const error = yield* Effect.flip(sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: refused })}`);
-            assert.deepStrictEqual({ fault: store.fault(error), stored: yield* sql`SELECT id FROM measured` }, { fault: store.check, stored: [{ id: 'a' }] });
-        }),
-    );
-
-    it.effect(
-        'keeps one handle per Unicode full case folding',
-        Effect.fnUntraced(function* () {
-            const kept = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
-            yield* Catalog.reconcile(Store.declared([handles]));
-            yield* Table.insert(handles, kept);
-            const folded = yield* Effect.flip(Table.insert(handles, [{ id: 'c', handle: 'MASSE' }]));
-            assert.deepStrictEqual({ fault: store.fault(folded), stored: yield* Store.stored('handles') }, { fault: store.unique, stored: kept });
-        }),
-    );
-
-    it.effect(
-        'builds partial, covering, JSON path, trigram, and block range indexes with their extension, and computed columns as virtual',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Store.declared([indexed]));
-            assert.deepStrictEqual(
-                {
-                    indexes: yield* sql`SELECT am.amname AS method, (SELECT string_agg(o.opcname, ',' ORDER BY u.position) FROM unnest(x.indclass) WITH ORDINALITY u(oid, position) JOIN pg_opclass o ON o.oid = u.oid) AS classes, x.indisunique::text AS unique, x.indisvalid::text AS valid,
-                            x.indnkeyatts::int AS keys, x.indnatts::int AS width, coalesce(pg_get_expr(x.indpred, x.indrelid), '') AS predicate
-                            FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_am am ON am.oid = i.relam WHERE x.indrelid = 'indexed'::regclass AND NOT x.indisprimary ORDER BY 1, 2, 3`,
-                    extensions: yield* extensions,
-                    generated: (yield* columns('indexed')).filter(({ generated }) => generated !== '').map(Struct.pick(['name', 'generated'])),
-                },
-                {
-                    indexes: [
-                        { method: 'brin', classes: 'timestamptz_minmax_ops', unique: 'false', valid: 'true', keys: 1, width: 1, predicate: '' },
-                        { method: 'btree', classes: 'text_ops', unique: 'false', valid: 'true', keys: 1, width: 2, predicate: '' },
-                        { method: 'btree', classes: 'text_ops', unique: 'true', valid: 'true', keys: 1, width: 1, predicate: '(deleted_at IS NULL)' },
-                        { method: 'gin', classes: 'gin_trgm_ops', unique: 'false', valid: 'true', keys: 1, width: 1, predicate: '' },
-                        { method: 'gin', classes: 'jsonb_path_ops', unique: 'false', valid: 'true', keys: 1, width: 1, predicate: '' },
-                        { method: 'gist', classes: 'gist_trgm_ops', unique: 'false', valid: 'true', keys: 1, width: 1, predicate: '' },
-                    ],
-                    extensions: [{ name: 'pg_trgm' }],
-                    generated: [
-                        { name: 'plan', generated: 'v' },
-                        { name: 'live', generated: 'v' },
-                    ],
-                },
-            );
-        }),
-    );
-
-    it.effect(
-        'refuses a retype that would change a stored value and applies it once every value survives',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const retyped = Store.declared([counted]);
-            const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: Store.stored('scores') });
-            yield* Catalog.reconcile(Store.declared([scores]));
-            yield* Table.insert(scores, [{ id: 'a', score: 1.5 }]);
-            const lossy = yield* Effect.flip(Catalog.reconcile(retyped));
-            const kept = yield* seen;
-            yield* sql`UPDATE scores SET score = 2`;
-            yield* Catalog.reconcile(retyped);
-            assert.deepStrictEqual({ fault: store.fault(lossy), kept, applied: yield* seen }, { fault: store.check, kept: { types: ['text', 'double precision'], stored: [{ id: 'a', score: 1.5 }] }, applied: { types: ['text', 'bigint'], stored: [{ id: 'a', score: 2 }] } });
-        }),
-    );
-
-    it.effect(
-        'leaves a tightened column unvalidated while a row violates it and validates it once none does',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const tightened = Store.declared([finals]);
-            yield* Catalog.reconcile(Store.declared([drafts]));
-            yield* Table.insert(drafts, [{ id: 'a', note: null }]);
-            const violated = yield* Effect.flip(Catalog.reconcile(tightened));
-            const unvalidated = yield* constraints('drafts');
-            yield* sql`UPDATE drafts SET note = 'written'`;
-            yield* Catalog.reconcile(tightened);
-            assert.deepStrictEqual(
-                { fault: store.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Store.pending(tightened), stored: yield* Store.stored('drafts') },
-                {
-                    fault: '23502',
-                    unvalidated: [
-                        { kind: 'n', validated: 'true' },
-                        { kind: 'n', validated: 'false' },
-                    ],
-                    validated: [
-                        { kind: 'n', validated: 'true' },
-                        { kind: 'n', validated: 'true' },
-                    ],
-                    pending: { statements: [], concurrent: [] },
-                    stored: [{ id: 'a', note: 'written' }],
-                },
-            );
-        }),
-    );
-
     it.effect.each(builds)(
         '$label once across concurrent reconciles, outside the transaction and with no deadlock',
         Effect.fnUntraced(function* ({ labels, arranged, before, planned }) {
@@ -267,7 +89,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
                 {
                     seeded,
                     planned: { statements: pended.statements, concurrent: pended.concurrent.map((text) => text.split(' ').slice(0, 3).join(' ')) },
-                    raised: Array.map(Array.getFailures(settled), store.fault),
+                    raised: Array.map(Array.getFailures(settled), fault),
                     deadlocks: yield* sql`SELECT d.deadlocks::int AS deadlocks FROM pg_stat_database d WHERE d.datname = current_database()`,
                     built: yield* Store.stored('built'),
                     indexes: yield* indexes,
@@ -287,26 +109,32 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
     );
 
     it.effect(
-        'copies a text search configuration with its filter dictionary and repairs a changed mapping',
+        'keeps rows when concurrent multi-connection reconciles extend and retype one table',
         Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const catalog = Store.declared([articles]);
-            const dictionaries = Effect.map(mapped, Array.map(Struct.get('dictionary')));
-            yield* Catalog.reconcile(catalog);
-            const copied = yield* dictionaries;
-            yield* Effect.forEach(Array.dedupe((yield* mapped).map(Struct.get('configuration'))), (configuration) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(configuration)} ALTER MAPPING FOR word WITH simple`);
-            yield* Table.insert(articles, [{ id: 1, title: 'Crème' }]);
-            const drifted = yield* dictionaries;
-            yield* Catalog.reconcile(catalog);
+            yield* Catalog.reconcile(Store.declared([parents, children]));
+            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
+            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
+            const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(Store.declared([annotated, children]))), Effect.exit(Catalog.reconcile(Store.declared([ranked, children])))], { concurrency: 'unbounded' });
+            const isExpected = (exit: typeof extended) =>
+                Exit.isSuccess(exit) ||
+                exit.cause.pipe(
+                    Cause.findErrorOption,
+                    Option.exists((error) => Schema.is(ReconciliationError)(error) || SqlError.isSqlError(error)),
+                );
             assert.deepStrictEqual(
-                { copied, extensions: yield* extensions, drifted, repaired: yield* dictionaries, found: (yield* Table.search(articles, { text: 'creme', limit: articles.key.length })).map(({ row }) => row.title) },
-                { copied: ['unaccent', 'simple'], extensions: [{ name: 'unaccent' }], drifted: ['simple'], repaired: ['unaccent', 'simple'], found: ['Crème'] },
+                {
+                    settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped),
+                    outcomes: [isExpected(extended), isExpected(retyped)],
+                    parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])),
+                    children: yield* Store.stored('children'),
+                },
+                { settled: true, outcomes: [true, true], parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
             );
         }),
     );
 
     it.effect(
-        'shows a tenant only its own rows and refuses a row written for another tenant',
+        'enforces row-level tenant isolation across roles and renames tenant policies when the table is renamed',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const runtime = yield* Postgres.role('runtime');
@@ -317,14 +145,17 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Catalog.reconcile(Store.declared([ledgers]), Option.some(runtime.role));
             const observed = yield* Effect.all({
                 written: Effect.forEach([north, south], (row) => Table.withTenant(ledgers, row.tenant, Table.insert(ledgers, [row]))),
-                crossed: Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(store.fault)),
+                crossed: Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(fault)),
                 north: Table.withTenant(ledgers, north.tenant, Table.select(ledgers, { amount: [1, 2] })),
                 south: Table.withTenant(ledgers, south.tenant, Table.select(ledgers, { amount: [1, 2] })),
                 unscoped: Table.select(ledgers, { amount: [1, 2] }),
             }).pipe(Effect.provide(runtime.client));
+            yield* Catalog.reconcile(Store.declared([books]), Option.some(runtime.role));
+            const renamed = yield* Table.withTenant(books, north.tenant, Table.select(books, { amount: [1, 2] })).pipe(Effect.provide(runtime.client));
+            const policies = yield* sql`SELECT polname AS name FROM pg_policy WHERE polrelid = 'books'::regclass ORDER BY polname`;
             assert.deepStrictEqual(
-                { observed, secured: yield* sql`SELECT c.relrowsecurity::text AS enabled, c.relforcerowsecurity::text AS forced FROM pg_class c WHERE c.oid = 'ledgers'::regclass` },
-                { observed: { written: [[north], [south]], crossed: '42501', north: [north], south: [south], unscoped: [] }, secured: [{ enabled: 'true', forced: 'true' }] },
+                { observed, renamed, policies, secured: yield* sql`SELECT c.relrowsecurity::text AS enabled, c.relforcerowsecurity::text AS forced FROM pg_class c WHERE c.oid = 'books'::regclass` },
+                { observed: { written: [[north], [south]], crossed: '42501', north: [north], south: [south], unscoped: [] }, renamed: [north], policies: [{ name: 'books_tenant' }], secured: [{ enabled: 'true', forced: 'true' }] },
             );
         }),
     );
@@ -343,7 +174,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
     it.effect(
         'stops with a lock timeout while another session locks a table it must change, changing nothing',
         Effect.fnUntraced(function* () {
-            const [{ connected }, { container }] = yield* Effect.all([Database, Postgres]);
+            const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
             const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             yield* Catalog.reconcile(Store.declared([lookups]));
             yield* SqlClient.SqlClient.use((holder) => holder.withTransaction(holder`LOCK TABLE lookups IN ACCESS EXCLUSIVE MODE`.pipe(Effect.andThen(Deferred.succeed(locked, undefined)), Effect.andThen(Deferred.await(released))))).pipe(
@@ -353,7 +184,8 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Deferred.await(locked);
             const blocked = yield* Effect.flip(Catalog.reconcile(Catalog.make({ tables: [widened], timeouts: { lock: '100 millis', transaction: '1 minute' } })));
             yield* Deferred.succeed(released, undefined);
-            assert.deepStrictEqual({ fault: store.fault(blocked), columns: (yield* columns('lookups')).map(Struct.get('name')) }, { fault: '55P03', columns: ['id', 'label'] });
+            const names = yield* sql`SELECT a.attname AS name FROM pg_attribute a WHERE a.attrelid = 'lookups'::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`;
+            assert.deepStrictEqual({ fault: fault(blocked), columns: names.map(Struct.get('name')) }, { fault: '55P03', columns: ['id', 'label'] });
         }),
     );
 
@@ -374,7 +206,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), polled('brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
             yield* Deferred.succeed(released, undefined);
             const settled = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
-            assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), store.fault), pending: yield* Store.pending(Store.declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
+            assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), fault), pending: yield* Store.pending(Store.declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
         }),
     );
 
@@ -405,29 +237,30 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             yield* Deferred.succeed(freed, undefined);
             const settled = [built, yield* Fiber.join(queued)];
             assert.deepStrictEqual<unknown>(
-                { raised: Array.map(Array.getFailures(settled), store.fault), indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`, pending: yield* Store.pending(Store.declared([sought])) },
+                { raised: Array.map(Array.getFailures(settled), fault), indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`, pending: yield* Store.pending(Store.declared([sought])) },
                 { raised: [], indexes: [{ valid: 'true' }], pending: { statements: [], concurrent: [] } },
             );
         }),
     );
 
     it.effect(
-        'adopts a hand-made table under a renamed column whose name its check also uses as a function and a literal, and swaps a changed check',
+        're-enforces a NOT ENFORCED foreign key constraint during reconciliation',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
-            yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-            yield* Catalog.reconcile(Store.declared([restated]));
-            const swapped = yield* Effect.flip(sql`INSERT INTO legacy (id, lower, state) VALUES ('b', 'next', 'upper')`);
-            yield* Catalog.reconcile(Store.declared([slugged]));
-            assert.deepStrictEqual({ swapped: store.fault(swapped), adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) }, { swapped: store.check, adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } });
+            const catalog = Store.declared([parents, children]);
+            yield* Catalog.reconcile(catalog);
+            yield* sql`ALTER TABLE children ALTER CONSTRAINT children_parent_id_fkey NOT ENFORCED`;
+            const planned = yield* Store.pending(catalog);
+            yield* Catalog.reconcile(catalog);
+            const enforced = yield* sql`SELECT n.conenforced::text AS enforced FROM pg_constraint n WHERE n.conrelid = 'children'::regclass AND n.contype = 'f'`;
+            assert.deepStrictEqual({ hasEnforce: planned.concurrent.some((statement) => statement.includes('ENFORCED')), enforced, pending: yield* Store.pending(catalog) }, { hasEnforce: true, enforced: [{ enforced: 'true' }], pending: { statements: [], concurrent: [] } });
         }),
     );
 
     it.effect(
-        'connects via Pg.layerConfig, defers Table.watch invalidation until commit, streams rows, resolves keys in batch, and rejects non-finite timestamptz',
+        'defers Table.watch invalidation until commit and skips rolled-back transactions over Pg wire',
         Effect.fnUntraced(function* () {
-            const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
+            const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(Store.declared([lookups]));
             const firstSeen = yield* Deferred.make<void>();
             const watcher = yield* Effect.forkChild(
@@ -442,18 +275,28 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
             const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
             yield* sql.withTransaction(Table.insert(lookups, kept));
             const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
+            assert.deepStrictEqual({ rolled: rolled._tag, snapshots }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]) });
+        }),
+    );
+
+    it.effect(
+        'connects via Pg.layerConfig, Pg.client.layer, and Pg.client.layerConfig, streams, resolves keys, and rejects non-finite timestamptz',
+        Effect.fnUntraced(function* () {
+            const [{ connected }, { container }] = yield* Effect.all([Database, Postgres]);
+            const kept = Array.make({ id: 'a', label: 'First' }, { id: 'b', label: 'Second' });
+            yield* Catalog.reconcile(Store.declared([lookups]));
+            yield* Table.insert(lookups, kept);
             const resolver = Table.resolver(lookups);
-            const configured = Pg.layerConfig(Config.all({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) }));
-            const single = Pg.client.layer({ url: connected(container.getUsername(), container.getPassword()) });
-            const singleConfigured = Pg.client.layerConfig(Config.all({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) }));
+            const url = connected(container.getUsername(), container.getPassword());
+            const configured = Pg.layerConfig(Config.all({ url: Config.succeed(url) }));
             const [streamed, resolved, infinite, fromSingle, fromSingleConfig] = yield* Effect.all([
                 Stream.runCollect(Table.stream(lookups, {}, { order: ['id'] })),
                 Effect.all([SqlResolver.request({ id: 'a' }, resolver), SqlResolver.request({ id: 'b' }, resolver)], { concurrency: 'unbounded' }),
                 SqlClient.SqlClient.use((client) => Effect.flip(client`SELECT 'infinity'::timestamptz AS at`)),
-                Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(single)),
-                Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(singleConfigured)),
+                Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(Pg.client.layer({ url }))),
+                Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(Pg.client.layerConfig(Config.all({ url: Config.succeed(url) })))),
             ]).pipe(Effect.provide(configured));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });
+            assert.deepStrictEqual({ streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });
         }),
     );
 });

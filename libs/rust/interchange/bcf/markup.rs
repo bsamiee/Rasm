@@ -27,8 +27,8 @@ const VISUALIZATION_INFO: &str = "VisualizationInfo";
 pub struct Topic {
     pub files: Vec<File>,
     pub server_assigned_id: Option<Text>,
-    pub r#type: Text,
-    pub status: Text,
+    pub r#type: Option<Text>,
+    pub status: Option<Text>,
     pub reference_links: Vec<Text>,
     pub title: Text,
     pub priority: Option<Text>,
@@ -76,7 +76,7 @@ impl Codec for Resource {
         let holder = reader.xot.parent(node).unwrap_or(node);
         let stated_external = reader
             .attribute::<Option<bool>>(holder, &[], IS_EXTERNAL)
-            .map2(Text::read(reader, node), |external, reference| (external.unwrap_or_else(|| reader.xot.name(FILE).is_some_and(|file| reader.xot.node_name(holder) == Some(file))), reference));
+            .map2(Text::read(reader, node), |external, reference| (external.unwrap_or_else(|| reader.xot.node_name(holder).is_some_and(|name| reader.xot.local_name_str(name) == FILE)), reference));
         stated_external
             .ok()
             .map_or_else(Validated::Fail, |(external, reference)| Validated::from(if external { Ok(None) } else { reader.file(&reference).map(Some) }.map(|content| Self { reference, content })))
@@ -203,9 +203,9 @@ impl Keyed<ViewpointUuid> for Viewpoint {
             .element::<Option<Text>>(node, &[], VIEWPOINT)
             .ok()
             .map_or_else(Validated::Fail, |file| {
-                file.map_or(Validated::Good(None), |name| {
-                    let entry = resolve(reader.entry, &name);
-                    required(document(reader.open, reader.upgrade, (&entry, VISUALIZATION_INFO), Visualization::read), &entry).map(Some)
+                file.map_or(Validated::Good(None), |name| match resolve(reader.entry, &name) {
+                    Ok(entry) => required(document(reader.open, reader.upgrade, (&entry, VISUALIZATION_INFO), Visualization::read), &entry).map(Some),
+                    Err(error) => Validated::fail(error),
                 })
             })
             .map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
@@ -216,7 +216,7 @@ impl Keyed<ViewpointUuid> for Viewpoint {
         if let Some(shown) = visualization {
             let name = format!("{key}.bcfv");
             writer.text(node, VIEWPOINT, &name)?;
-            stored(writer.store, (&resolve(writer.entry, &name), VISUALIZATION_INFO), |nested, root| {
+            stored(writer.store, (&resolve(writer.entry, &name)?, VISUALIZATION_INFO), |nested, root| {
                 shown.write(nested, root)?;
                 nested.attribute(root, &[], GUID, &key)
             })?;

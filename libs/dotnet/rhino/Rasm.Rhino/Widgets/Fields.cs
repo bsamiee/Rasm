@@ -229,7 +229,7 @@ public static class Fields {
         };
 
     public static PanelRow File(WidgetState<string> path, LocalizeStringPair title, FileBrowse browse, Seq<FileTypeRow> types, Option<RhinoDoc> document) =>
-        path.Run(held => browse.Asked(title, held, types, document).Map(chosen => chosen.IfNone(held)) | @catch(static error => error.IsCancellation, IO.pure(held))) switch {
+        path.Run(held => browse.Asked(title, held, types, document) | @catch(static error => error.IsCancellation, IO.pure(held))) switch {
             var browsed => new(new PanelField.Entry(path.Value, path.Entry(static (_, text) => text)) { Placeholder = Some(title.Local) }, Action("…", new PartInput.Press(browsed))),
         };
 

@@ -3,6 +3,9 @@
     "private": true,
     "description": "Web Store screenshots of @rasm/varaq drawn in Chromium from its built extension",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@fontsource-variable/inter": "catalog:",
         "@playwright/test": "catalog:",

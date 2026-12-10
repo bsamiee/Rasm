@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class PlatformNameSetTests : CSharpCodeFixVerifier<PlatformMemberAnalyzer, EmptyCodeFixProvider> {
+public sealed class PlatformNameSetTests : CSharpAnalyzerVerifier<PlatformMemberAnalyzer> {
     [Fact]
     public Task ReportsTheRunningPlatformsInvalidCharSetsAndIgnoresOtherPathMembersAndSameNamedSetsElsewhere() => VerifyAnalyzerAsync(
         """

@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyzer, EmptyCodeFixProvider> {
+public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnalyzer> {
 
     // --- [STORAGE]
 
@@ -157,7 +156,7 @@ public sealed class TypeNameTextTests : CSharpCodeFixVerifier<TypeNameTextAnalyz
     // --- [FILES]
 
     [Fact]
-    public Task ReportsTypeNamePassedToARecordBuiltInAnotherFile() => new CSharpCodeFixTest<TypeNameTextAnalyzer, EmptyCodeFixProvider> {
+    public Task ReportsTypeNamePassedToARecordBuiltInAnotherFile() => new CSharpAnalyzerTest<TypeNameTextAnalyzer> {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;

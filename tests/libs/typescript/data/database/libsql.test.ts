@@ -38,4 +38,15 @@ layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestS
             );
         }),
     );
+
+    it.effect(
+        'ignores libsql_ and _litestream_ reserved tables during reconciliation',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`CREATE TABLE libsql_wasm_func_table (name text PRIMARY KEY)`;
+            yield* sql`CREATE TABLE _litestream_seq (id integer PRIMARY KEY)`;
+            const undeclared = yield* Catalog.reconcile(Store.declared([items]));
+            assert.deepStrictEqual(undeclared.tables, []);
+        }),
+    );
 });

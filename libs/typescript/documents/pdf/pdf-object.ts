@@ -44,8 +44,9 @@ const ensure = (owner: PDFObject, key: string, make: () => PDFObject): PDFObject
         }),
     );
 
-const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] =>
-    node.isDictionary()
+const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.empty()): readonly (readonly [number, PDFObject])[] => {
+    const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
+    return node.isDictionary()
         ? [
               ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, ...rest]) =>
                   Array.head(rest).pipe(
@@ -55,10 +56,11 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
                   ),
               ),
               ...elements(node.get('Kids'))
-                  .filter((kid) => !(kid.isIndirect() && HashSet.has(seen, kid.asIndirect())))
-                  .flatMap((kid) => numberTree(kid, kid.isIndirect() ? HashSet.add(seen, kid.asIndirect()) : seen)),
+                  .filter((kid) => !(kid.isIndirect() && HashSet.has(visited, kid.asIndirect())))
+                  .flatMap((kid) => numberTree(kid, visited)),
           ]
         : [];
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

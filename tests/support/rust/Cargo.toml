@@ -3,8 +3,9 @@
 [package]
 name              = "rasm-testing"
 edition.workspace = true
-description       = "Test fixtures kept after a failed test: folders"
+description       = "Test fixtures kept after a failed test: folders and isolated commands"
 publish           = false
+autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -21,13 +22,12 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures     = { workspace = true }
-derive_more = { workspace = true }
-assert_fs   = { workspace = true }
+futures   = { workspace = true }
+tempfile  = { workspace = true }
+thiserror = { workspace = true }
+tokio     = { workspace = true }
 
 [dev-dependencies]
-tokio  = { workspace = true }
-claims = { workspace = true }
 fs-err = { workspace = true, features = ["tokio"] }
 rstest = { workspace = true }
 

@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Effect, Equal, Exit, Filter, Formatter, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
 import { AutomationError } from '#/errors';
@@ -57,7 +57,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         Schema.makeFilter(
             ({ containers }) => {
                 const positions = HashMap.fromIterable(containers.map(({ locator }, at) => [locator, at] as const));
-                return containers.every(({ parent }, at) => parent === undefined || positions.pipe(HashMap.get(parent), Option.match({ onNone: Function.constTrue, onSome: (owner) => owner < at })));
+                return !containers.some(({ parent }, at) => parent !== undefined && Option.exists(positions.pipe(HashMap.get(parent)), (owner) => owner >= at));
             },
             { expected: 'each container after its parent' },
         ),
@@ -103,128 +103,121 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     }) => {
         const state = Effect.map(Effect.all([current, pointer], { concurrency: 'unbounded' }), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies Pointer }));
         const description = Effect.gen(function* () {
-            const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Option.fromUndefinedOr(canvas).pipe(Option.map(Struct.get('view')), Effect.transposeOption)], { concurrency: 'unbounded' });
-            const { tool } = now;
+            const [{ tool, pointer: read }, tools, view] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
             const settings = yield* options?.describe(toolAt(tool.id)) ?? Effect.succeed([]);
-            const listedTools = Option.getOrUndefined(tools);
             const choice = Control.make({
                 locator: CHOICE,
                 kind: 'choice',
                 label: { text: 'tool' },
-                value: { _tag: 'text', value: listedTools === undefined ? tool.id : tool.label },
                 selected: 'attribute',
-                ...(listedTools === undefined ? {} : { options: Array.map(listedTools, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }),
+                ...Option.match(tools, {
+                    onNone: () => ({ value: { _tag: 'text' as const, value: tool.id } }),
+                    onSome: (every) => ({ value: { _tag: 'text' as const, value: tool.label }, options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }),
+                }),
             });
-            const region = Option.flatMap(viewed, (view) => Option.map(view, ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame })));
-            return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: now.pointer });
+            const region = Option.map(view, ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
+            return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: read });
         });
-        const take = Effect.fnUntraced(function* (id: string) {
-            yield* select(id);
-            const taken = yield* current;
-            return yield* Effect.when(SearchError.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] }), Effect.succeed(taken.id !== id));
-        });
+        const take = (id: string) =>
+            Effect.andThen(select(id), current).pipe(
+                Effect.filterOrFail(
+                    (taken) => taken.id === id,
+                    (taken) => SearchError.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] }),
+                ),
+            );
         const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return {
             roots: Effect.succeed([TOOLBAR]),
-            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : SearchError.of({ subject: 'toolbar container', query: Option.some(formatLocator(within)), candidates: [formatLocator(TOOLBAR)] })),
+            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : SearchError.of({ subject: 'toolbar container', query: Option.some(Formatter.format(within)), candidates: [Formatter.format(TOOLBAR)] })),
             operate: Operation.match({
                 pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type) {
                     const active = yield* Effect.fromOption(
                         Option.filter(Option.fromUndefinedOr(canvas), () => Equal.equals(locator, CANVAS)),
-                        () => SearchError.of({ subject: 'canvas', query: Option.some(formatLocator(locator)), candidates: canvas === undefined ? [] : [formatLocator(CANVAS)] }),
+                        () => SearchError.of({ subject: 'canvas', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }),
                     );
-                    const held = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
-                    const [[left, top]] = held.frame;
-                    const [a, b, c, d, tx, ty] = held.transform;
+                    const {
+                        frame: [[left, top]],
+                        transform: [a, b, c, d, tx, ty],
+                    } = yield* Effect.fromOption(yield* active.view, () => new Cause.NoSuchElementError('no active document'));
                     const place = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
-                    return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...(input.path === undefined ? {} : { path: Array.map(input.path, place) }) }));
+                    return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, place) })) }));
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type) {
+                    const [root, control, ...below] = locator;
                     const [role, key] = yield* Effect.fromOption(
-                        Option.filter(Array.get(locator, 1), () => Equal.equals([Array.headNonEmpty(locator)], TOOLBAR)),
-                        () => SearchError.of({ subject: 'toolbar control', query: Option.some(formatLocator(locator)) }),
+                        Option.filter(Option.fromUndefinedOr(control), () => Equal.equals([root], TOOLBAR)),
+                        () => SearchError.of({ subject: 'toolbar control', query: Option.some(Formatter.format(locator)) }),
                     );
-                    const below = Array.map(Array.drop(locator, 2), Tuple.get(1));
-                    yield* Match.value({ role, path: Array.isReadonlyArrayNonEmpty(below) ? below : undefined, to }).pipe(
+                    yield* Match.value({ role, path: Array.map(below, Tuple.get(1)), to }).pipe(
                         Match.withReturnType<Effect.Effect<unknown, E | SearchError | Cause.IllegalArgumentError, R>>(),
-                        Match.when({ role: 'choice', path: Match.undefined, to: Match.string }, ({ to: named }) =>
+                        Match.when({ role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string }, ({ to: named }) =>
                             Effect.flatMap(
-                                listed === undefined
-                                    ? Effect.succeed(named)
-                                    : listed.pipe(
-                                          Effect.flatMap((tools) => SearchError.single(tools, { subject: 'tool', query: Option.some(named), names: ({ id, label }) => [label, id] })),
-                                          Effect.map(Struct.get('id')),
-                                      ),
+                                listed?.pipe(
+                                    Effect.flatMap((tools) => SearchError.single(tools, { subject: 'tool', query: Option.some(named), names: ({ id, label }) => [label, id] })),
+                                    Effect.map(Struct.get('id')),
+                                ) ?? Effect.succeed(named),
                                 take,
                             ),
                         ),
-                        Match.when({ role: 'tool', path: Match.undefined, to: Match.undefined }, () => take(key)),
-                        Match.when({ role: 'tool', path: Match.defined }, ({ path }) =>
+                        Match.when({ role: 'tool', path: Array.isReadonlyArrayEmpty, to: Match.undefined }, () => take(key)),
+                        Match.when({ role: 'tool', path: Array.isReadonlyArrayNonEmpty }, ({ path }) =>
                             Effect.fromOption(Option.fromUndefinedOr(options), () => SearchError.of({ subject: 'tool option', query: Option.some(key) })).pipe(
-                                Effect.flatMap((toolOptions) => Effect.flatMap(current, ({ id }): Effect.Effect<unknown, E | SearchError, R> => (id === key ? toolOptions.operate(key, path, to) : Effect.fail(SearchError.of({ subject: 'current tool option', query: Option.some(key), candidates: [id] }))))),
+                                Effect.tap(() =>
+                                    Effect.filterOrFail(
+                                        current,
+                                        ({ id }) => id === key,
+                                        ({ id }) => SearchError.of({ subject: 'current tool option', query: Option.some(key), candidates: [id] }),
+                                    ),
+                                ),
+                                Effect.flatMap((toolOptions) => toolOptions.operate(key, path, to)),
                             ),
                         ),
                         Match.orElse(() => new Cause.IllegalArgumentError(`${role} ${key}: expected tool name for choice, no value for tool, or option value, received ${typeof to}`)),
                     );
-                    return yield* Effect.void;
                 }),
             }),
-            ...(changes === undefined
-                ? {}
-                : {
-                      pointer: Effect.map(reading, (seed) =>
-                          changes.pipe(
-                              Stream.mapEffect(() => reading),
-                              Stream.prepend([seed]),
-                              Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
-                              Stream.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer read failed', Cause.fail(error)) })),
-                              Stream.filterMap(Function.identity),
-                              Stream.changes,
-                              Stream.drop(Result.isSuccess(seed) ? 1 : 0),
-                          ),
-                      ).pipe(Stream.unwrap),
-                  }),
+            ...UndefinedOr.map(changes, (noticed) => ({
+                pointer: Effect.map(reading, (seed) =>
+                    noticed.pipe(
+                        Stream.mapEffect(() => reading),
+                        Stream.prepend([seed]),
+                        Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
+                        Stream.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer read failed', Cause.fail(error)) })),
+                        Stream.filterMap(Function.identity),
+                        Stream.changes,
+                        Stream.drop(Result.isSuccess(seed) ? 1 : 0),
+                    ),
+                ).pipe(Stream.unwrap),
+            })),
         };
     };
     static readonly merge: {
         <E2 = never, R2 = never, EP2 = never, RP2 = never>(that: Source<E2, R2, EP2, RP2>): <E1 = never, R1 = never, EP1 = never, RP1 = never>(self: Source<E1, R1, EP1, RP1>) => Required<Source<E1 | E2 | SearchError, R1 | R2, never, RP1 | RP2>>;
         <E1 = never, R1 = never, EP1 = never, RP1 = never, E2 = never, R2 = never, EP2 = never, RP2 = never>(self: Source<E1, R1, EP1, RP1>, that: Source<E2, R2, EP2, RP2>): Required<Source<E1 | E2 | SearchError, R1 | R2, never, RP1 | RP2>>;
     } = Function.dual(2, <E1, R1, EP1, RP1, E2, R2, EP2, RP2>(self: Source<E1, R1, EP1, RP1>, that: Source<E2, R2, EP2, RP2>): Required<Source<E1 | E2 | SearchError, R1 | R2, never, RP1 | RP2>> => {
-        const [first, second]: readonly [Source<E1 | E2, R1 | R2, EP1 | EP2, RP1 | RP2>, Source<E1 | E2, R1 | R2, EP1 | EP2, RP1 | RP2>] = [self, that];
+        const sources: readonly Source<E1 | E2, R1 | R2, EP1 | EP2, RP1 | RP2>[] = [self, that];
         const owner = Effect.fnUntraced(function* (locator: typeof LocatorPath.Type) {
             const root: typeof LocatorPath.Type = [Array.headNonEmpty(locator)];
-            const [firstRoots, secondRoots] = yield* Effect.all([first.roots, second.roots], { concurrency: 'unbounded' });
-            return yield* Array.findFirst(
-                [
-                    [first, firstRoots],
-                    [second, secondRoots],
-                ] as const,
-                ([, roots]) => Array.contains(roots, root),
-            ).pipe(
+            const rooted = yield* Effect.forEach(sources, (source) => Effect.map(source.roots, (roots) => [source, roots] as const), { concurrency: 'unbounded' });
+            return yield* Array.findFirst(rooted, ([, roots]) => Array.contains(roots, root)).pipe(
                 Option.map(Tuple.get(0)),
-                Effect.fromOption(() => SearchError.of({ subject: 'interface source root', query: Option.some(formatLocator(root)), candidates: Array.map([...firstRoots, ...secondRoots], formatLocator) })),
+                Effect.fromOption(() => SearchError.of({ subject: 'interface source root', query: Option.some(Formatter.format(root)), candidates: rooted.flatMap(([, roots]) => roots.map((held) => Formatter.format(held))) })),
             );
         });
         return {
-            roots: Effect.all([first.roots, second.roots], { concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten)),
-            describe: Effect.fnUntraced(function* ({ within }) {
-                return yield* UndefinedOr.match(within, {
+            roots: Effect.map(Effect.forEach(sources, Struct.get('roots'), { concurrency: 'unbounded' }), Array.flatten),
+            describe: ({ within }) =>
+                UndefinedOr.match(within, {
                     onDefined: (locator) => Effect.flatMap(owner(locator), (source) => source.describe({ within: locator })),
                     onUndefined: Effect.fnUntraced(function* () {
-                        const exits = yield* Effect.all([Effect.exit(first.describe({})), Effect.exit(second.describe({}))], { concurrency: 'unbounded' });
+                        const exits = yield* Effect.forEach(sources, (source) => Effect.exit(source.describe({})), { concurrency: 'unbounded' });
                         yield* Exit.asVoidAll(exits);
-                        const described = Array.filterMap(exits, Exit.filterValue);
-                        const pointers = Array.flatMap(described, Function.flow(Struct.get('pointer'), Array.fromNullishOr));
-                        return InterfaceDescription.make({
-                            containers: Array.flatMap(described, Struct.get('containers')),
-                            ...(Array.isReadonlyArrayNonEmpty(pointers) ? { pointer: pointers.reduce(overlay) } : {}),
-                        });
+                        return InterfaceDescription.make(Struct.makeReducer<InterfaceDescription>({ containers: Array.getReadonlyReducerConcat(), pointer: overlay }, { omitKeyWhen: Predicate.isUndefined }).combineAll(Array.filterMap(exits, Exit.filterValue)));
                     }),
-                });
-            }),
+                }),
             operate: (payload) => Effect.flatMap(owner(payload.locator), (source) => source.operate(payload)),
             pointer: Stream.mergeAll(
-                Array.flatMap([first, second], ({ pointer }) => (pointer === undefined ? [] : [Stream.ignoreCause(pointer, { log: 'Error' })])),
+                Array.map(sources, ({ pointer = Stream.empty }) => Stream.ignoreCause(pointer, { log: 'Error' })),
                 { concurrency: 'unbounded' },
             ),
         };
@@ -233,35 +226,30 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     // --- [OPERATIONS]
 
     static readonly applyTools = (described: InterfaceDescription, { tools, toolbar = [] }: { readonly tools: HashMap.HashMap<string, Partial<Omit<Tool, 'id'>>>; readonly toolbar?: readonly string[] }): InterfaceDescription =>
-        Option.match(
-            Array.findFirst(Array.flatMap(described.containers, Struct.get('controls')), ({ locator }) => Equal.equals(locator, CHOICE)),
-            {
-                onNone: () => described,
-                onSome: ({ options = [], value }) => {
-                    const complete = (id: string, stated: Partial<Omit<Tool, 'id'>>) => {
-                        const declared = HashMap.get(tools, id).pipe(Option.getOrElse((): Partial<Omit<Tool, 'id'>> => ({})));
-                        return { ...declared, ...stated, label: stated.label === undefined || stated.label === id ? (declared.label ?? id) : stated.label };
-                    };
-                    const idOf = ({ locator }: (typeof options)[number]) => Array.lastNonEmpty(locator)[1];
-                    const byId = Record.fromIterableWith(options, (option) => [idOf(option), option] as const);
-                    const text = Option.fromUndefinedOr(value).pipe(Option.filterMap(Filter.tagged<NonNullable<Control['value']>>()('text')), Option.map(Struct.get('value')));
-                    const current = Option.flatMap(text, (label) => Array.findFirst(options, (option) => option.label === label));
-                    const declared = Array.map(Array.dedupe([...Array.map(options, idOf), ...toolbar]), (id) => ({ ...complete(id, byId[id] ?? {}), locator: toolAt(id) }));
-                    const read: Pointer = described.pointer ?? {};
-                    const activeId = current.pipe(Option.map(idOf), Option.orElse(Function.constant(text)), Option.getOrUndefined);
-                    const pointer = activeId === undefined ? described.pointer : { ...read, ...Struct.renameKeys(complete(activeId, Struct.renameKeys(Struct.pick(read, ['tool', 'shortcut', 'help']), { tool: 'label' })), { label: 'tool' }) };
-                    const choice = {
-                        ...Option.map(current, (option) => ({ value: { _tag: 'text' as const, value: complete(idOf(option), option).label } })).pipe(Option.getOrUndefined),
-                        ...(Array.isReadonlyArrayNonEmpty(declared) ? { options: declared } : {}),
-                    };
-                    const updated = containerControls.modifyAll(Array.map((control) => (Equal.equals(control.locator, CHOICE) ? { ...control, ...choice } : control)))(described);
-                    return InterfaceDescription.make({ containers: updated.containers, ...(pointer === undefined ? {} : { pointer }) });
-                },
+        Option.match(Array.head(Array.flatten(Optic.getAll(choices)(described))), {
+            onNone: () => described,
+            onSome: ({ options = [], value }) => {
+                const held = new Map(Array.map(options, (option) => [Array.lastNonEmpty(option.locator)[1], option] as const));
+                const complete = (id: string, stated: Partial<Omit<Tool, 'id'>> = {}) => {
+                    const declared = HashMap.get(tools, id).pipe(Option.getOrElse((): Partial<Omit<Tool, 'id'>> => ({})));
+                    return { ...declared, ...stated, label: [stated.label, declared.label].find((label) => label !== undefined && label !== id) ?? id };
+                };
+                const text = value?._tag === 'text' ? value.value : undefined;
+                const current = held.entries().find(([, option]) => option.label === text);
+                const declared = Array.map(Array.dedupe([...held.keys(), ...toolbar]), (id) => ({ ...complete(id, held.get(id)), locator: toolAt(id) }));
+                const choice = {
+                    ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: complete(id, option).label } })),
+                    ...Array.match(declared, { onEmpty: () => ({}), onNonEmpty: (known) => ({ options: known }) }),
+                };
+                const read: Pointer = described.pointer ?? {};
+                return InterfaceDescription.make({
+                    ...choices.modifyAll(Array.map((control) => ({ ...control, ...choice })))(described),
+                    ...UndefinedOr.map(current?.[0] ?? text, (id) => ({ pointer: { ...read, ...Struct.renameKeys(complete(id, Struct.renameKeys(Struct.pick(read, ['tool', 'shortcut', 'help']), { tool: 'label' })), { label: 'tool' }) } })),
+                });
             },
-        );
-    static readonly compose = Effect.fnUntraced(function* <E, R>(tree: typeof Element.InterfaceTree.Type, description: InterfaceDescription, intern: (locators: readonly (typeof Element.Locator.Type)[]) => Effect.Effect<readonly (typeof Element.Ref.Type)[], E, R>) {
-        const allControls = Array.flatMap(description.containers, Struct.get('controls'));
-        const paths = Array.dedupe([...locators(description.containers), ...Array.flatMap(description.containers, Function.flow(Struct.get('parent'), Array.fromNullishOr)), ...Array.flatMap(allControls, Function.flow(Struct.get('opens'), Array.fromNullishOr))]);
+        });
+    static readonly compose = Effect.fnUntraced(function* <E, R>(tree: typeof Element.InterfaceTree.Type, { containers, pointer }: InterfaceDescription, intern: (locators: readonly (typeof Element.Locator.Type)[]) => Effect.Effect<readonly (typeof Element.Ref.Type)[], E, R>) {
+        const paths = Array.dedupe([...locators(containers), ...Array.flatMapNullishOr(containers, Struct.get('parent')), ...Array.flatMapNullishOr(Array.flatMap(containers, Struct.get('controls')), Struct.get('opens'))]);
         const texts = yield* Effect.forEach(paths, (path) => Effect.orDie(Schema.encodeEffect(LocatorPath)(path)));
         const refs = yield* intern(texts).pipe(
             Effect.filterOrFail(
@@ -269,57 +257,36 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 (held) => new Cause.NoSuchElementError(`intern returned ${held.length} references for ${paths.length} locators`),
             ),
         );
-        const interned = HashMap.fromIterable(
-            Array.zip(
-                paths,
-                Array.zipWith(texts, refs, (locator, ref) => ({ locator, ref })),
-            ),
-        );
-        const at = (path: typeof LocatorPath.Type) => interned.pipe(HashMap.get(path), Option.getOrThrow);
-        const paired = Record.intersection(singles(Array.filter(description.containers, ({ parent }) => parent === undefined)), singles(containersIn(tree.elements)), ([stated], [held]) => [stated.locator, held] as const);
-        const replaced = HashMap.fromIterable(Record.values(paired));
-        const levels = HashSet.fromIterable(Array.map(description.containers, Struct.get('locator')));
-        const placed = Array.map(description.containers, ({ locator, parent, controls, ...stated }) => {
-            const swap = replaced.pipe(HashMap.get(locator), Option.getOrUndefined);
-            const nest = parent !== undefined && HashSet.has(levels, parent) ? at(parent).ref : undefined;
-            const node: typeof Element.cases.container.Type = {
-                ...at(locator),
-                ...stated,
-                _tag: 'container',
-                closed: false,
-                modal: false,
-                prompting: false,
-                ...(swap === undefined ? {} : Struct.pick(swap, ['window', 'frame', 'layer', 'focused', 'modal', 'prompting'])),
-                text: [],
-                truncated: false,
-                opaque: false,
+        const interned = HashMap.fromIterable(Array.zipWith(paths, Array.zip(texts, refs), (path, [locator, ref]) => [path, { locator, ref }] as const));
+        const at = (path: typeof LocatorPath.Type) => HashMap.getUnsafe(interned, path);
+        const levels: HashMap.HashMap<typeof LocatorPath.Type | undefined, typeof Element.Ref.Type> = HashMap.fromIterable(Array.map(containers, ({ locator }) => [locator, at(locator).ref] as const));
+        const replaced = new Map(Record.values(Record.intersection(singles(Array.filter(containers, ({ parent }) => parent === undefined)), singles(containersIn(tree.elements)), ([stated], [held]) => [stated, held] as const)));
+        const sites = Map.groupBy(containers, (container) => replaced.get(container) ?? levels.pipe(HashMap.get(container.parent), Option.getOrUndefined));
+        const place =
+            (held?: typeof Element.cases.container.Type) =>
+            ({ locator, controls, ...container }: Container) => ({
+                ...Element.cases.container.make({ ...at(locator), ...Struct.omit(container, ['parent']) }),
+                ...UndefinedOr.map(held, Struct.pick(['window', 'frame', 'layer', 'focused', 'modal', 'prompting'])),
                 children: [
-                    ...Array.map(controls, ({ locator: control, opens, options = [], ...facts }: Control): typeof Element.cases.control.Type => ({
-                        ...facts,
-                        ...at(control),
-                        _tag: 'control',
-                        positional: false,
-                        ...(opens === undefined ? {} : { opens: at(opens).ref }),
-                        children: Array.map(options, ({ locator: option, ...listed }) => ({ ...listed, ref: at(option).ref, _tag: 'option', children: [] })),
-                    })),
-                    ...(swap === undefined ? [] : Array.filter(swap.children, Element.isAnyOf(['container']))),
+                    ...Array.map(controls, ({ locator: control, opens, options = [], ...facts }: Control) =>
+                        Element.cases.control.make({
+                            ...facts,
+                            ...at(control),
+                            ...UndefinedOr.map(opens, (opened) => ({ opens: at(opened).ref })),
+                            children: Array.map(options, ({ locator: option, ...listed }) => Element.cases.option.make({ ...listed, ref: at(option).ref })),
+                        }),
+                    ),
+                    ...Array.filter(held?.children ?? [], Element.isAnyOf(['container'])),
                 ],
-            };
-            return { node, swap, nest };
-        });
-        const swaps = new Map(Array.flatMap(placed, ({ node, swap }) => (swap === undefined ? [] : [[swap, node] as const])));
-        const nests = Map.groupBy(
-            Array.filterMap(placed, ({ node, nest }) => (nest === undefined ? Result.failVoid : Result.succeed({ node, nest }))),
-            Struct.get('nest'),
-        );
-        const graft = (elements: (typeof Element.InterfaceTree.Type)['elements']): (typeof Element.InterfaceTree.Type)['elements'] =>
+            });
+        const graft = (elements: readonly Element[]): readonly Element[] =>
             Array.map(
                 elements,
                 Element.matchOrElse(
                     {
                         container: (held) => {
-                            const now = swaps.get(held) ?? held;
-                            return { ...now, children: graft([...now.children, ...(nests.get(now.ref) ?? []).map(Struct.get('node'))]) };
+                            const [now = held] = (sites.get(held) ?? []).map(place(held));
+                            return { ...now, children: graft([...now.children, ...(sites.get(now.ref) ?? []).map(place())]) };
                         },
                     },
                     Function.identity,
@@ -328,8 +295,8 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         return {
             model: {
                 ...tree,
-                elements: graft([...tree.elements, ...Array.flatMap(placed, ({ node, swap, nest }) => (swap === undefined && nest === undefined ? [node] : []))]),
-                ...(description.pointer === undefined ? {} : { pointer: overlay<NonNullable<(typeof Element.InterfaceTree.Type)['pointer']>>(tree.pointer ?? description.pointer, description.pointer) }),
+                elements: graft([...tree.elements, ...(sites.get(undefined) ?? []).map(place())]),
+                ...UndefinedOr.map(overlay.combine(tree.pointer, pointer), (merged) => ({ pointer: merged })),
             } satisfies typeof Element.InterfaceTree.Type,
             routes: HashMap.fromIterable(Array.zip(refs, paths)),
         };
@@ -338,12 +305,11 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatLocator = (locator: typeof LocatorPath.Type) => Formatter.format(locator);
-const containersIn = (elements: (typeof Element.InterfaceTree.Type)['elements']): readonly (typeof Element.cases.container.Type)[] => Array.filter(elements, Element.isAnyOf(['container'])).flatMap((container) => [container, ...containersIn(container.children)]);
-const containerControls = Optic.id<InterfaceDescription>()
+const containersIn = (elements: readonly Element[]): readonly (typeof Element.cases.container.Type)[] => Array.flatMap(elements, Element.matchOrElse({ container: (held) => [held, ...containersIn(held.children)] }, Array.empty));
+const choices = Optic.id<InterfaceDescription>()
     .key('containers')
-    .forEach((container) => container.key('controls'));
-const overlay = <A extends Pointer>(under: A, over: Pointer) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over });
+    .forEach((container) => container.key('controls').forEach((control) => control.check(Schema.makeFilter(({ locator }) => Equal.equals(locator, CHOICE)))));
+const overlay = UndefinedOr.makeReducer(Combiner.make<typeof Element.Pointer.Type>((under, over) => ({ ...(over.tool === undefined ? under : Struct.omit(under, ['tool', 'shortcut', 'help'])), ...over })));
 const toolAt = (id: string) => Array.append(TOOLBAR, ['tool', id] as const);
 const singles = <A extends { readonly kind: string }>(held: readonly A[]) =>
     Record.filter(

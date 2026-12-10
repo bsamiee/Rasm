@@ -1,10 +1,10 @@
 """Scene-linear OpenImageIO EXR readback and diagnostic pixel closeness assertions with `.npz` failure dumps."""
 
-from contextlib import closing
 from pathlib import Path
 import re
 
 import numpy as np
+import numpy.typing as npt
 import OpenImageIO
 import pytest
 
@@ -15,39 +15,31 @@ _SAFE_LABEL = re.compile(r"[^A-Za-z0-9_.-]+")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def read_exr(path: Path, /, *, subimage: int = 0) -> np.ndarray:
+def read_exr(path: Path, /, *, subimage: int = 0) -> npt.NDArray[np.float32]:
     """Reads a float32 image array from an OpenEXR file via OpenImageIO.
 
     Returns:
         Array of shape `(height, width, channels)` in top-first row order.
 
     Raises:
-        FileNotFoundError: When `path` does not exist on disk.
-        IndexError: When `subimage` is not present in the EXR file.
-        OSError: When OpenImageIO cannot open or read float pixels from `path`.
+        OSError: When OpenImageIO cannot read `subimage` of `path`.
     """
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    opened = OpenImageIO.ImageInput.open(str(path))
-    if opened is None:
-        raise OSError(f"OpenImageIO failed to open {path}: {OpenImageIO.geterror()}")
-    with closing(opened) as image:
-        if subimage != 0 and not image.seek_subimage(subimage, 0):
-            raise IndexError(f"{path} has no subimage {subimage}")
-        pixels = image.read_image(format=OpenImageIO.FLOAT)
-    if not isinstance(pixels, np.ndarray):
-        raise OSError(f"OpenImageIO returned no pixel array for {path}")
-    return pixels
+    image = OpenImageIO.ImageBuf(str(path))
+    if not image.read(subimage, 0, force=True, convert=OpenImageIO.FLOAT):
+        raise OSError(image.geterror())
+    return np.asarray(image.get_pixels(OpenImageIO.FLOAT), dtype=np.float32)
 
 
-def pixel_at(image: np.ndarray, x: int, y: int, /) -> tuple[float, ...]:
+def pixel_at(image: npt.NDArray[np.float32], x: int, y: int, /) -> tuple[float, ...]:
     """Reads one pixel at bottom-left Blender coordinate `(x, y)` from a top-first image array."""
     height = int(image.shape[0])
     row = height - 1 - y
     return tuple(map(float, np.atleast_1d(image[row, x])))
 
 
-def assert_pixels_close(actual: np.ndarray, expected: np.ndarray, /, *, rtol: float = 0.0, atol: float = 1e-4, artifacts: Path | None = None, label: str = "pixels") -> None:
+def assert_pixels_close(
+    actual: npt.NDArray[np.floating], expected: npt.NDArray[np.floating], /, *, rtol: float = 0.0, atol: float = 1e-4, artifacts: Path | None = None, label: str = "pixels"
+) -> None:
     """Asserts that `actual` matches `expected` within `(rtol, atol)`, writing a `.npz` evidence dump on mismatch."""
     if actual is expected:
         pytest.fail(f"{label}: actual and expected reference the same array object", pytrace=False)

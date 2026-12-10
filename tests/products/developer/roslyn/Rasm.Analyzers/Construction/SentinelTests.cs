@@ -7,7 +7,7 @@ namespace Rasm.Analyzers.Tests.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, EmptyCodeFixProvider> {
+public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
 
     // --- [EXPECTED]
 
@@ -16,7 +16,7 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
     // --- [RECORDS]
 
     [Fact]
-    public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpCodeFixTest<SentinelAnalyzer, EmptyCodeFixProvider> {
+    public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpAnalyzerTest<SentinelAnalyzer> {
         TestCode = """
             using System;
             using LanguageExt;
@@ -62,10 +62,10 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
                 }
             }
             """,
-        TestState = { AnalyzerConfigFiles = { ("/.globalconfig", """
+        GlobalConfig = """
             is_global = true
             RASM3102.sentinels = RhinoCommon:Unset
-            """), }, },
+            """,
         ExpectedDiagnostics = {
             s_reported.WithLocation(0).WithArguments("Entry", "Guid.Empty"),
             s_reported.WithLocation(1).WithArguments("Entry", "default"),
@@ -80,7 +80,7 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpCodeFixTest<SentinelAnalyzer, EmptyCodeFixProvider> {
+    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpAnalyzerTest<SentinelAnalyzer> {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;

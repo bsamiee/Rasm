@@ -22,7 +22,7 @@ Extension code shares `@rasm/web-extension`:
 - `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `media(color, scenes)` of `@rasm/testing/playwright/media` takes 1 to 5 scenes and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
+- `media(color, scenes)` of `#/media` takes 1 to 5 scenes and captures one 1280x800 `screenshot-<n>-<scene>.png` per scene
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
 - Scenes with `shows` wait for the extension's transitions to finish, then pause its animations before capture
 

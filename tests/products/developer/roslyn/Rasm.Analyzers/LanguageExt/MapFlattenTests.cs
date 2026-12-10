@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class MapFlattenTests : CSharpCodeFixVerifier<MapFlattenAnalyzer, EmptyCodeFixProvider> {
+public sealed class MapFlattenTests : CSharpAnalyzerVerifier<MapFlattenAnalyzer> {
     [Fact]
     public Task ReportsOneArgumentMapThenFlattenAndIgnoresIndexedMap() => VerifyAnalyzerAsync(
         """

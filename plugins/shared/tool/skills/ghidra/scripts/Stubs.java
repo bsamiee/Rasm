@@ -1,3 +1,7 @@
+import module java.base;
+
+import com.google.common.collect.ImmutableListMultimap;
+
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.bin.format.objc.objc1.Objc1Constants;
 import ghidra.app.util.sourcelanguage.ObjcSourceLanguageSpecExtension;
@@ -5,7 +9,6 @@ import ghidra.program.model.data.PointerDataType;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Function.FunctionUpdateType;
 import ghidra.program.model.listing.ParameterImpl;
-import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.ReturnParameterImpl;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.DuplicateNameException;
@@ -15,76 +18,46 @@ import headless.Arguments;
 import headless.Functions;
 import headless.Report;
 
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.stream.Stream;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public class Stubs extends GhidraScript {
 
     // --- [RENAMES]
 
-    sealed interface Rename permits Renamed, Unchanged, Unresolved, Rejected {
-        Function stub();
-
-        static Rename of(Function stub) {
-            return Functions.selector(stub)
-                    .map(selector -> Objc1Constants.OBJC_MSG_SEND + "$" + selector)
-                    .map(name ->
-                            name.equals(stub.getName())
-                                            && Objects.equals(
-                                                    stub.getCallingConventionName(),
-                                                    ObjcSourceLanguageSpecExtension
-                                                            .OBJC_MSGSEND_STUBS)
-                                    ? new Unchanged(stub)
-                                    : apply(stub, name))
-                    .orElseGet(() -> new Unresolved(stub));
-        }
-
-        default String row() {
-            return stub().getEntryPoint()
-                    + " "
-                    + switch (this) {
-                        case Renamed(Function stub, String previous) ->
-                                previous + " -> " + stub.getName(true);
-                        case Unchanged(Function stub) -> stub.getName(true);
-                        case Unresolved(Function stub) -> stub.getName(true);
-                        case Rejected(Function stub, String message) ->
-                                stub.getName(true) + ": " + message;
-                    };
-        }
+    enum Status {
+        RENAMED,
+        UNCHANGED,
+        UNRESOLVED,
+        REJECTED
     }
 
-    record Renamed(Function stub, String previous) implements Rename {}
-
-    record Unchanged(Function stub) implements Rename {}
-
-    record Unresolved(Function stub) implements Rename {}
-
-    record Rejected(Function stub, String message) implements Rename {}
-
-    private static Rename apply(Function stub, String name) {
-        Program program = stub.getProgram();
-        String previous = stub.getName();
+    private Map.Entry<Status, String> rename(Function stub, String selector) {
+        String name = Objc1Constants.OBJC_MSG_SEND + "$" + selector;
+        String row = stub.getEntryPoint() + " " + stub.getName(true);
+        if (name.equals(stub.getName())
+                && Objects.equals(
+                        stub.getCallingConventionName(),
+                        ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS)) {
+            return Map.entry(Status.UNCHANGED, row);
+        }
         try {
             stub.updateFunction(
                     ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS,
-                    new ReturnParameterImpl(PointerDataType.dataType, program),
-                    List.of(new ParameterImpl("self", PointerDataType.dataType, program)),
+                    new ReturnParameterImpl(PointerDataType.dataType, currentProgram),
+                    List.of(new ParameterImpl("self", PointerDataType.dataType, currentProgram)),
                     FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS,
                     true,
                     SourceType.ANALYSIS);
             stub.setVarArgs(true);
             stub.setName(name, SourceType.ANALYSIS);
-            return new Renamed(stub, previous);
+            return Map.entry(Status.RENAMED, row + " -> " + stub.getName(true));
         } catch (DuplicateNameException | InvalidInputException exception) {
-            return new Rejected(
-                    stub,
-                    Optional.ofNullable(exception.getMessage()).orElseGet(exception::toString));
+            return Map.entry(
+                    Status.REJECTED,
+                    row
+                            + ": "
+                            + Objects.requireNonNullElseGet(
+                                    exception.getMessage(), exception::toString));
         }
     }
 
@@ -93,21 +66,24 @@ public class Stubs extends GhidraScript {
     @Override
     public void run() throws Exception {
         Path out = new Arguments.Usage(getScriptName(), "<out>").only(getScriptArgs());
-        List<Rename> renames =
+        ImmutableListMultimap<Status, String> outcomes =
                 Functions.internal(currentProgram)
                         .filter(Functions::isStub)
-                        .sorted(Functions.BY_ENTRY)
-                        .map(Rename::of)
-                        .toList();
+                        .map(stub ->
+                                Functions.selector(stub)
+                                        .map(selector -> rename(stub, selector))
+                                        .orElseGet(() ->
+                                                Map.entry(
+                                                        Status.UNRESOLVED,
+                                                        stub.getEntryPoint()
+                                                                + " "
+                                                                + stub.getName(true))))
+                        .collect(
+                                ImmutableListMultimap.toImmutableListMultimap(
+                                        Map.Entry::getKey, Map.Entry::getValue));
         List<Report.Section> sections =
-                Stream.of(Renamed.class, Unchanged.class, Unresolved.class, Rejected.class)
-                        .map(outcome ->
-                                Report.Section.rows(
-                                        outcome.getSimpleName().toUpperCase(Locale.ROOT),
-                                        renames.stream()
-                                                .filter(outcome::isInstance)
-                                                .map(Rename::row)
-                                                .toList()))
+                Arrays.stream(Status.values())
+                        .map(status -> Report.Section.rows(status.name(), outcomes.get(status)))
                         .toList();
         println(Report.write(out, currentProgram, sections, List.of()));
     }

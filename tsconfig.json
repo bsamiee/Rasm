@@ -294,9 +294,6 @@
             "path": "./tests/libs/typescript/adobe/applications/illustrator"
         },
         {
-            "path": "./plugins/claude/risman"
-        },
-        {
             "path": "./products/apps/adobe/premierepro/atelier"
         },
         {
@@ -400,6 +397,27 @@
         },
         {
             "path": "./tests/libs/typescript/macos/darwin"
+        },
+        {
+            "path": "./tests/libs/typescript/typography/typesetting"
+        },
+        {
+            "path": "./tests/libs/typescript/typography/harfbuzz"
+        },
+        {
+            "path": "./tests/libs/typescript/typography/icu"
+        },
+        {
+            "path": "./tests/libs/typescript/documents/pdf"
+        },
+        {
+            "path": "./tests/libs/typescript/data/errors"
+        },
+        {
+            "path": "./tests/libs/typescript/data/search"
+        },
+        {
+            "path": "./tests/libs/typescript/adobe/applications/acrobat"
         }
     ]
 }

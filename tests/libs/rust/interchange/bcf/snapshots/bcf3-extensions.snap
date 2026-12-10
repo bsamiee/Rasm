@@ -1,0 +1,6 @@
+---
+source: tests/libs/rust/interchange/bcf/archive.rs
+expression: extensions
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<Extensions><TopicTypes><TopicType>Clash</TopicType></TopicTypes><TopicStatuses><TopicStatus>Open</TopicStatus></TopicStatuses><Users><User>architect@example.com</User></Users></Extensions>

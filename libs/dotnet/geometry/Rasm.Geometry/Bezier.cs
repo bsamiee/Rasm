@@ -47,8 +47,13 @@ public sealed record RationalQuadratic {
     public static RationalQuadratic Rho(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, ConicRho rho) => new(start, apex, end, (double)rho / (1d - (double)rho));
 
     public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u) =>
-        Fault.Unless(double.IsFinite(a) && double.IsFinite(b) && a > 0d && b > 0d, GeometryRule.Range, (a, b))
-            .Map(_ => double.Cosh(u.Length / 2d) switch { var weight => new RationalQuadratic(Branch(a, b, u.Start), Branch(a, b, (u.Start + u.End) / 2d) / weight, Branch(a, b, u.End), weight) });
+        from valid in Fault.Unless(double.IsFinite(a) && double.IsFinite(b) && a > 0d && b > 0d, GeometryRule.Range, (a, b))
+        let weight = double.Cosh(u.Length / 2d)
+        let start = Branch(a, b, u.Start)
+        let apex = Branch(a, b, u.Start + (u.Length / 2d)) / weight
+        let end = Branch(a, b, u.End)
+        from finite in Fault.Unless(double.IsFinite(weight) && start.IsFinite && apex.IsFinite && end.IsFinite, GeometryRule.Range, (a, b, u))
+        select new RationalQuadratic(start, apex, end, weight);
 
     private static Vector3D<double> Branch(double a, double b, double t) => new(a * double.Cosh(t), b * double.Sinh(t), 0d);
 }

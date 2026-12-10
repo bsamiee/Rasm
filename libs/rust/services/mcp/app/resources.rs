@@ -8,7 +8,7 @@ use derive_where::derive_where;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, Stream, StreamExt as _, TryFuture, TryFutureExt as _};
-use itertools::Itertools as _;
+use itertools::{Itertools as _, chain};
 use percent_encoding::percent_decode_str;
 use rmcp::model::{ArgumentInfo, CompletionContext, Resource, ResourceContents, ResourceTemplate};
 use rmcp::transport::common::http_header::JSON_MIME_TYPE;
@@ -71,12 +71,6 @@ pub(super) struct Route<A> {
     pub(super) subscribe: Handler<A, BoxStream<'static, ()>>,
 }
 
-#[derive(Default)]
-struct Query {
-    variables: Vec<String>,
-    literals: Vec<(String, String)>,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive_where(Debug, Default)]
@@ -129,7 +123,7 @@ where A: 'static
 }
 
 pub(super) struct Resources<A> {
-    patterns: matchit::Router<(Route<A>, Query)>,
+    patterns: matchit::Router<(Route<A>, Vec<(String, Option<String>)>)>,
     pub(super) lists: Vec<List<A>>,
     pub(super) declared: HashMap<String, (Resource, Route<A>)>,
     pub(super) templates: HashMap<String, (ResourceTemplate, Completer<A>)>,
@@ -167,17 +161,17 @@ impl<A> Resources<A> {
         let (route, variables) = if let Some((_, route)) = self.declared.get(uri) {
             (route, String::new())
         } else {
-            let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
-            let matchit::Match { value: (route, Query { variables: names, literals }), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
-            let pairs = query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes()).into_owned()).collect_vec();
-            literals.iter().all(|literal| pairs.contains(literal)).ok_or_else(refuse)?;
-            let path_variables = params
+            let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+            let matchit::Match { value: (route, parts), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
+            let pairs = form_urlencoded::parse(query.as_bytes()).collect_vec();
+            parts.iter().all(|(name, literal)| literal.as_ref().is_none_or(|literal| pairs.contains(&(name.into(), literal.into())))).ok_or_else(refuse)?;
+            let query_variables = pairs.iter().filter(|(key, _)| parts.iter().any(|(name, literal)| literal.is_none() && key == name));
+            let variables = params
                 .iter()
                 .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
-                .collect::<Result<Vec<_>, _>>()
+                .process_results(|path_variables| form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
                 .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
-            let query_variables = pairs.iter().filter(|(name, _)| names.contains(name));
-            (route, form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
+            (route, variables)
         };
         Ok(handler(route)(app, uri, &variables)?)
     }
@@ -196,58 +190,42 @@ where
     };
     Route {
         read: Box::new(move |app, uri, variables| {
+            let params = decode(uri, variables)?;
             let (uri, mime) = (uri.to_owned(), mime.clone());
-            decode(&uri, variables).map(|params| read(app, params).map(move |contents| contents.into_resource_contents(uri, mime)).boxed())
+            Ok(read(app, params).map(move |contents| contents.into_resource_contents(uri, mime)).boxed())
         }),
         subscribe: Box::new(move |app, uri, variables| decode(uri, variables).map(|params| subscribe(app, params).boxed())),
     }
 }
 
-fn translate(template: &str) -> Result<(String, Query), DeclarationError> {
+fn translate(template: &str) -> Result<(String, Vec<(String, Option<String>)>), DeclarationError> {
     let refuse = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
+    let operators = ['+', '#', '.', '/', ';', '?', '&'];
     let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
     let is_single = |names: &str| is_list(names) && !names.contains(',');
     let mut pieces = template.split('{');
     let head = pieces.next().map(|literal| Ok((None, literal)));
-    let mut tokens = iter::chain(head, pieces.map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece))));
-    let (pattern, query, _) = tokens.try_fold((String::new(), None::<Query>, None::<&str>), |(mut pattern, mut query, open), token| {
+    let tokens = iter::chain(head, pieces.map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece))));
+    let (mut pattern, mut query, mut previous) = (String::new(), Vec::new(), None);
+    for token in tokens {
         let (braced, literal) = token?;
-        let parts = braced.map(|expression| match expression.strip_prefix(['+', '#', '.', '/', ';', '?', '&']) {
-            Some(names) => (expression, expression.chars().next(), names),
-            None => (expression, None, expression),
-        });
-        let open = match (parts, &mut query, open) {
-            (None, _, open) => open,
-            (Some((_, operator @ (None | Some('/' | '.')), names)), None, None) if is_single(names) => {
-                pattern.extend(operator);
-                pattern.extend(["{", names, "}"]);
-                None
-            }
-            (Some((expression, Some('+'), names)), None, None) if is_single(names) => {
-                pattern.extend(["{*", names, "}"]);
-                Some(expression)
-            }
-            (Some((_, Some('?'), names)), None, open) if is_list(names) => {
-                query = Some(Query { variables: names.split(',').map(str::to_owned).collect(), literals: Vec::new() });
-                open
-            }
-            (Some((_, Some('&'), names)), Some(Query { variables, .. }), open) if is_list(names) => {
-                variables.extend(names.split(',').map(str::to_owned));
-                open
-            }
-            (Some((expression, _, _)), _, _) => return Err(refuse(expression)),
-        };
-        match (&mut query, open, literal.split_once('?')) {
-            (Some(Query { literals, .. }), _, _) => literals.extend(form_urlencoded::parse(literal.as_bytes()).into_owned()),
-            (None, _, _) if literal.is_empty() => {}
-            (None, Some(open), _) => return Err(refuse(open)),
-            (None, None, Some((path, pairs))) => {
-                pattern.push_str(&path.replace('}', "}}"));
-                query = Some(Query { variables: Vec::new(), literals: form_urlencoded::parse(pairs.as_bytes()).into_owned().collect() });
-            }
-            (None, None, None) => pattern.push_str(&literal.replace('}', "}}")),
+        let operator = braced.and_then(|expression| expression.chars().next()).filter(|first| operators.contains(first));
+        match (braced.map(|expression| (expression, expression.trim_prefix(operators))), operator, previous) {
+            (None, _, _) => {}
+            (Some((_, name)), None | Some('/' | '.'), None | Some('/' | '.')) if is_single(name) => pattern.extend(chain!(operator, ['{'], name.chars(), ['}'])),
+            (Some((_, name)), Some('+'), None | Some('/' | '.')) if is_single(name) && literal.is_empty() => pattern.extend(["{*", name, "}"]),
+            (Some((_, names)), Some('?'), None | Some('/' | '.' | '+')) | (Some((_, names)), Some('&'), Some('?')) if is_list(names) =>
+                query.extend(names.split(',').map(|name| (name.to_owned(), None))),
+            (Some((expression, _)), _, _) => return Err(refuse(expression)),
         }
-        Ok((pattern, query, open))
-    })?;
-    Ok((pattern, query.unwrap_or_default()))
+        let (path, pairs) = match (operator, literal.split_once('?')) {
+            (Some('?' | '&'), _) => ("", Some(literal)),
+            (_, Some((path, pairs))) => (path, Some(pairs)),
+            (_, None) => (literal, None),
+        };
+        pattern.push_str(&path.replace('}', "}}"));
+        query.extend(pairs.into_iter().flat_map(|pairs| form_urlencoded::parse(pairs.as_bytes()).into_owned()).map(|(name, value)| (name, Some(value))));
+        previous = pairs.and(Some('?')).or(operator);
+    }
+    Ok((pattern, query))
 }

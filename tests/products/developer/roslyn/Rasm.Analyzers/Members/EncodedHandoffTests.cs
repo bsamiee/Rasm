@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EncodedHandoffTests : CSharpCodeFixVerifier<EncodedHandoffAnalyzer, EmptyCodeFixProvider> {
+public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffAnalyzer> {
     [Fact]
     public Task ReportsDecodeOfPixelsTheSameCodeEncodedAndIgnoresAnUnrelatedEncode() => VerifyAnalyzerAsync(
         """

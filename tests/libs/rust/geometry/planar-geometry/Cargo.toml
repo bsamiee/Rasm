@@ -1,0 +1,33 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-planar-geometry-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "planar-geometry"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx               = { workspace = true }
+cavalier_contours    = { workspace = true }
+geo-types            = { workspace = true }
+itertools            = { workspace = true }
+nalgebra             = { workspace = true }
+proptest             = { workspace = true }
+rasm-planar-geometry = { workspace = true }
+rstest               = { workspace = true }
+spade                = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

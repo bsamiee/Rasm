@@ -11,6 +11,7 @@ from rasm_refurb.faults import ErrorMisusedExpressionError
 RULES = (ErrorMisusedExpressionError,)
 CASES = frozendict(
     error_types=dedent("""\
+        from collections.abc import AsyncGenerator
         from typing import overload
         import msgspec
         from expression import Error, Result
@@ -39,6 +40,9 @@ CASES = frozendict(
 
         async def awaited(text: str) -> Generic[str]:  # expect: RASM101 `awaited` `str`
             return Error(text)
+
+        async def streamed(text: str) -> AsyncGenerator[int, str]:
+            yield len(text)
 
         def fixed(text: str) -> Fixed:
             return Error(Exception(text))
@@ -70,6 +74,9 @@ CASES = frozendict(
             print(str(found), repr(outcome))
             print(sum(found))  # expect: RASM101 `found` `Nothing`
             print(total(found))  # expect: RASM101 `found` `Nothing`
+            print(1 in found, 2 not in outcome)  # expect: RASM101 `found` `Nothing`; RASM101 `outcome` `Error`
+            first, second = found  # expect: RASM101 `found` `Nothing`
+            print(first, second)
             match found:
                 case Some() as held:
                     print(*held, *found.to_list())

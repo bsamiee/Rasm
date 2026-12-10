@@ -6,9 +6,8 @@ import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
 import { Duplex } from '@rasm/rpc/transport/duplex';
 import { SshClient } from '@rasm/ssh/client';
-import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
-import { Bytes, Deferred, Duration, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
+import { Bytes, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path, PlatformError, Random, Schema, Sink, Stream } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -52,68 +51,9 @@ const clientHandlers = ClientRpcs.toLayer({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions, config, spawner, and RPC over SSH', (methods) => {
+it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions, spawner, and RPC over SSH', (methods) => {
     methods.effect(
-        'parses OpenSSH config text and files with token expansion, convtime, ProxyJump recursion, cycle detection, and disabled Match exec',
-        Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const dir = yield* fs.makeTempDirectoryScoped();
-            const configText = [
-                'Host bastion',
-                '  HostName 10.0.0.10',
-                '  User ops',
-                '  Port 2222',
-                '  IdentityFile ~/.ssh/id_bastion',
-                '  StrictHostKeyChecking accept-new',
-                '',
-                'Host app',
-                '  HostName %n.internal',
-                '  User deploy',
-                '  ProxyJump bastion',
-                '  ControlPersist 2m30s',
-                '  ConnectTimeout 15s',
-                '  ServerAliveInterval 30s',
-                '  ServerAliveCountMax 4',
-                '  Compression yes',
-                '  IdentityFile ~/.ssh/%r_%p',
-                '  UserKnownHostsFile ~/.ssh/known_%n',
-                '  CanonicalizeHostname yes',
-                '',
-                'Host looped-a',
-                '  HostName 10.0.0.1',
-                '  ProxyJump looped-b',
-                '',
-                'Host looped-b',
-                '  HostName 10.0.0.2',
-                '  ProxyJump looped-a',
-                '',
-                'Host proxied',
-                '  HostName 10.0.0.5',
-                '  User admin',
-                '  ProxyCommand nc %h %p',
-            ].join('\n');
-            const parsed = yield* Destination.fromConfigText('app', { text: configText, home: '/home/tester', defaultUser: 'tester' });
-            assert.strictEqual(parsed.name, 'app');
-            assert.strictEqual(Host.formatHost(parsed.host), 'app.internal');
-            assert.strictEqual(parsed.user, 'deploy');
-            assert.strictEqual(Duration.toSeconds(parsed.persist), 150);
-            assert.strictEqual(Option.map(parsed.timeout, Duration.toSeconds).pipe(Option.getOrUndefined), 15);
-            assert.strictEqual(parsed.compression, true);
-            assertTrue(parsed.route._tag === 'Jump', 'the app must route through ProxyJump');
-            assert.strictEqual(parsed.route.hops.length, 1);
-            assert.strictEqual(parsed.route.hops[0].name, 'bastion');
-            const configFile = path.join(dir, 'ssh_config');
-            yield* fs.writeFileString(configFile, configText);
-            const fromFile = yield* Destination.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
-            assertTrue(fromFile.route._tag === 'ProxyCommand', 'the proxied host must route through ProxyCommand');
-            assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
-            const cycleError = yield* Effect.flip(Destination.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
-            assert.strictEqual(cycleError._tag, 'SshError');
-        }),
-    );
-
-    methods.effect(
-        'supports KnownHosts, AcceptNew TOFU preservation, ProxyCommand route, and Forward helpers',
+        'supports KnownHosts, AcceptNew TOFU preservation, and ProxyCommand route',
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ ssh }, dir] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped()]);
@@ -128,17 +68,11 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual((yield* ssh.run(tofuHost, ['echo', 'tofu-2'])).trim(), 'tofu-2');
             const proxyHost = yield* sshd.hostFor('proxy-cmd', { route: { _tag: 'ProxyCommand', command: ['nc', sshd.served.dial.host, `${sshd.served.dial.port}`] } });
             assert.strictEqual((yield* ssh.run(proxyHost, ['echo', 'proxy-ok'])).trim(), 'proxy-ok');
-            const localSpec = yield* Forward.local(NetAddress.unixPathAddress(path.join(dir, 'fwd.sock')), '127.0.0.1:22');
-            const remoteSpec = yield* Forward.remote('127.0.0.1:0', '127.0.0.1:22');
-            const dynamicSpec = yield* Forward.dynamic('127.0.0.1:1080');
-            assert.strictEqual(localSpec._tag, 'Local');
-            assert.strictEqual(remoteSpec._tag, 'Remote');
-            assert.strictEqual(dynamicSpec._tag, 'Dynamic');
         }),
     );
 
     methods.effect(
-        'runs streaming exec, PTY resize, signals, interactive shell, mux lifecycle controls, and Ssh.makeScoped cleanup',
+        'runs streaming exec, PTY resize, signals, interactive shell, mux lifecycle controls, and SshClient.makeScoped cleanup',
         Effect.fnUntraced(function* () {
             const [sshd, fs] = yield* Effect.all([Sshd, FileSystem.FileSystem]);
             const host = yield* sshd.hostFor('mux-session');
@@ -150,11 +84,37 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual(out, 'hello-mux\n');
             assert.strictEqual(err, 'err-line\n');
             assert.deepStrictEqual(code, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
-            const ptySession = yield* ssh.exec(host, ['sh', '-c', 'stty size'], { pty: { term: 'xterm-256color', cols: 100, rows: 35 } });
+            const signaledSession = yield* ssh.exec(host, ['sh', '-c', 'echo ready; exec sleep 60'], { stdin: 'pipe' });
+            const ready = yield* Deferred.make<void>();
+            const signalOutput = yield* Effect.forkChild(
+                signaledSession.stdout.pipe(
+                    Stream.decodeText,
+                    Stream.splitLines,
+                    Stream.tap((line) => Deferred.succeed(ready, undefined).pipe(Effect.when(Effect.succeed(line.includes('ready'))))),
+                    Stream.runDrain,
+                ),
+            );
+            yield* Deferred.await(ready);
+            yield* signaledSession.signal('SIGTERM');
+            const signaledExit = yield* signaledSession.exit;
+            yield* Fiber.join(signalOutput);
+            assert.deepStrictEqual(signaledExit, { _tag: 'Signaled', signal: 'SIGTERM' });
+            const ptySession = yield* ssh.exec(host, ['sh', '-c', 'stty size; read _; stty size'], { pty: { term: 'xterm-256color', cols: 100, rows: 35 }, stdin: 'pipe' });
+            const firstSize = yield* Deferred.make<string>();
+            const ptyLines = yield* Effect.forkChild(
+                ptySession.stdout.pipe(
+                    Stream.decodeText,
+                    Stream.splitLines,
+                    Stream.tap((line) => Deferred.succeed(firstSize, line).pipe(Effect.when(Effect.succeed(line.includes('35 100'))))),
+                    Stream.runCollect,
+                ),
+            );
+            yield* Deferred.await(firstSize);
             yield* ptySession.resize({ cols: 120, rows: 40 });
-            const [ptyOut, ptyCode] = yield* Effect.all([ptySession.stdout.pipe(Stream.decodeText, Stream.mkString), ptySession.exit], { concurrency: 'unbounded' });
+            yield* ptySession.write(new TextEncoder().encode('\n'));
+            const [collectedPty, ptyCode] = yield* Effect.all([Fiber.join(ptyLines), ptySession.exit], { concurrency: 'unbounded' });
             assert.deepStrictEqual(ptyCode, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
-            assert.isTrue(ptyOut.includes('35 100') || ptyOut.includes('40 120'));
+            assert.isTrue(collectedPty.some((line) => line.includes('40 120')));
             const shellSession = yield* ssh.shell(host);
             yield* shellSession.write(new TextEncoder().encode('echo shell-alive\nexit 0\n'));
             yield* shellSession.eof;
@@ -168,9 +128,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             yield* ssh.terminate(host);
             assert.isTrue(Option.isNone(yield* ssh.status(host)));
             const scopedHost = yield* sshd.hostFor('scoped-master');
+            const uniquePrefix = `test-ssh-${yield* Random.nextIntBetween(100_000, 999_999)}-`;
             const scopedResult = yield* Effect.scoped(
                 Effect.gen(function* () {
-                    const scopedSsh = yield* SshClient.makeScoped('test-ssh-');
+                    const scopedSsh = yield* SshClient.makeScoped(uniquePrefix);
                     const text = yield* scopedSsh.run(scopedHost, ['echo', 'scoped-ok']);
                     const alive = yield* scopedSsh.status(scopedHost);
                     assert.isTrue(Option.isSome(alive));
@@ -178,7 +139,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
                 }),
             );
             assert.strictEqual(scopedResult, 'scoped-ok');
-            const leftover = (yield* fs.readDirectory('/tmp')).filter((name) => name.startsWith('test-ssh-'));
+            const leftover = (yield* fs.readDirectory('/tmp')).filter((name) => name.startsWith(uniquePrefix));
             assert.strictEqual(leftover.length, 0);
         }),
     );

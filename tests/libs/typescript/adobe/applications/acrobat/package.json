@@ -1,0 +1,15 @@
+{
+    "name": "@rasm/test-acrobat",
+    "private": true,
+    "description": "@rasm/acrobat suites over dialog suppression membrane rules and ES5 envelope execution",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/acrobat": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

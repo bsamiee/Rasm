@@ -83,21 +83,21 @@ public sealed partial class MetalTests {
         AssertOpaqueFrame(source, rendered, extent);
     }
 
-    private static void AssertOpaqueFrame(Vector4[] expected, PixelFrame frame, PixelExtent extent) {
+    internal static void AssertOpaqueFrame(Vector4[] expected, PixelFrame frame, PixelExtent extent) {
         Assert.AreEqual(extent, frame.Extent);
         Assert.AreSequenceEqual(expected.Select(static pixel => pixel with { W = 1f }), MemoryMarshal.Cast<float, Vector4>(frame.Block).ToArray());
     }
 
     // --- [PIXELS]
 
-    private static Vector4[] Samples(PixelExtent extent, float scale) =>
+    internal static Vector4[] Samples(PixelExtent extent, float scale) =>
         [.. Enumerable.Range(0, extent.Width * extent.Height)
             .Select(index => new Vector4(scale * (1 << (index % 5)), index % extent.Width * 0.25f, index / extent.Width * 0.5f, 0.25f))];
 
-    private static PixelPass.Data Data(Vector4[] pixels, PixelExtent extent) =>
+    internal static PixelPass.Data Data(Vector4[] pixels, PixelExtent extent) =>
         new(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
 
-    private static IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
+    internal static IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite;
@@ -108,7 +108,7 @@ public sealed partial class MetalTests {
         return texture;
     }
 
-    private static Vector4[] Read(IMTLTexture texture, PixelExtent extent) {
+    internal static Vector4[] Read(IMTLTexture texture, PixelExtent extent) {
         Vector4[] pixels = new Vector4[extent.Width * extent.Height];
         fixed (Vector4* start = pixels)
             texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);

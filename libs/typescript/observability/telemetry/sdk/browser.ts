@@ -38,7 +38,7 @@ class BrowserTelemetry extends Context.Service<
     }
 >()('@rasm/telemetry/sdk/browser/BrowserTelemetry') {
     static readonly layer = (
-        options: Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig'> &
+        options: Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig' | 'resourceDetectors'> &
             Partial<Parameters<typeof LogRecord.layer>[1]> & {
                 readonly resource: Parameters<typeof Resource.configToAttributes>[0];
                 readonly baseUrl?: string | undefined;
@@ -167,7 +167,8 @@ class BrowserTelemetry extends Context.Service<
                         processors: { logs: [mod.createSessionLogRecordProcessor(provider)], traces: [mod.createSessionSpanProcessor(provider)] },
                     };
                 });
-                const resource = { ...options.resource, attributes: { ...Option.match(detector, { onNone: Record.empty, onSome: ({ browserDetector }) => browserDetector.detect().attributes }), ...options.resource.attributes } };
+                const detected = Record.fromEntries([...detector.pipe(Option.map(Struct.get('browserDetector')), Option.toArray), ...(options.resourceDetectors ?? [])].flatMap((source) => Record.toEntries(source.detect().attributes ?? {})));
+                const resource = { ...options.resource, attributes: { ...detected, ...options.resource.attributes } };
                 const contexts = [...session.pipe(Option.map(Struct.get('processors')), Option.toArray), ...Option.toArray(documents)];
                 const sdkConfig = <Processor, Config extends NonNullable<RootConfig['exportConfig']> & { readonly processors?: Processor[] | undefined }>(config: Config, url: Option.Option<string>, shared: readonly Processor[]) => ({
                     resourceAttributes: Resource.configToAttributes(resource),

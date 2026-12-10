@@ -1,1 +1,0 @@
-typedef int rasm_darwin_exports_abi_anchor;

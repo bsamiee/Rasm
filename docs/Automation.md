@@ -1,17 +1,16 @@
 # [AUTOMATION]
 
-Rasad, Atelier, and risman let agents drive Mac applications in the background, without taking focus from the person.
+Rasad and Atelier let agents drive Mac applications in the background, without taking focus from the person.
 
 ## [01]-[PARTS]
 
 Products sit on one set of libraries:
 
-| [INDEX] | [PART]   | [WHAT_IT_IS]                                                            | [FOLDER]                                |
-| :-----: | :------- | :---------------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | Rasad    | MCP server driving every Mac application no other server claims         | `products/macos/rasad`                  |
-|  [02]   | Atelier  | Same MCP server for Adobe applications, with Adobe tools added          | `products/apps/adobe/atelier`           |
-|  [03]   | `risman` | Claude Code plug-in delivering server events to the agent between calls | `plugins/claude/risman`                 |
-|  [04]   | Libs     | Every piece of logic the products share                                 | `libs/swift/macos`, `libs/typescript/…` |
+| [INDEX] | [PART]  | [WHAT_IT_IS]                                                    | [FOLDER]                                |
+| :-----: | :------ | :-------------------------------------------------------------- | :-------------------------------------- |
+|  [01]   | Rasad   | MCP server driving every Mac application no other server claims | `products/macos/rasad`                  |
+|  [02]   | Atelier | Same MCP server for Adobe applications, with Adobe tools added  | `products/apps/adobe/atelier`           |
+|  [03]   | Libs    | Every piece of logic the products share                         | `libs/swift/macos`, `libs/typescript/…` |
 
 Rasad and Atelier are one program built twice: each product supplies its entry point, name, claimed applications, and extras, and the libraries do the rest. A fix in a library reaches both products at their next install.
 
@@ -22,13 +21,11 @@ Each product runs as a Node process and a Swift process:
 ```mermaid
 flowchart LR
     agent(["Claude Code agent"])
-    risman["risman hooks"]
     node["Node server<br/>launchd agent, localhost port"]
     swift["Swift automation server<br/>the app's own executable"]
     apps(["Mac applications"])
 
     agent -->|MCP over HTTP| node
-    risman -->|handles API over HTTP| node
     node -->|JSON lines on stdin and stdout| swift
     swift -->|Accessibility, Apple Events, window server, screen capture| apps
 ```
@@ -107,7 +104,6 @@ Key files in `libs/typescript/macos/automation`:
 Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
 - `handle-store.node.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
-- `protocol/handles-api.ts` (`HandlesApi`) declares the HTTP API risman calls
 - `protocol/tool-call.ts` (`ToolCall`) registers toolkits with validation, structured results, parameter paths, progress, and content blocks
 - `protocol/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
 - `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
@@ -147,10 +143,10 @@ Claims decide which server drives an application:
 
 Handles keep each agent's state apart:
 - First call without a `handle` gets a new one, and later calls pass it back
-- Handles hold the target, the attached applications, interface reads, waiting notices, and band rows
-- Server restarts keep the target, the attached applications, waiting notices, and band rows, and drop interface reads
+- Handles hold the target, the attached applications, interface reads, and waiting notices
+- Server restarts keep the target, the attached applications, and waiting notices, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back
-- Handles live while a poll or tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
+- Handles live while a tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
 - Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice
 - Results lead with the notices that arrived since the last call
 
@@ -184,26 +180,10 @@ Dialogs in an attached application other than the target name `applications open
 Events travel four steps:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
 2. Swift pushes the event, and `client.node.ts` publishes it as `changes`
-3. `handle/notices.ts` decides for each handle whether the event becomes a notice, and whether it interrupts a running agent
-4. `server.ts` stores the notice on the handle, for the next result and for risman
+3. `handle/notices.ts` decides for each handle whether the event becomes a notice
+4. `server.ts` stores the notice on the handle for its next result
 
-## [09]-[RISMAN]
-
-risman is one hooks module, `plugins/claude/risman/hooks/register.ts`, running inside Claude Code:
-- Serves every local MCP server built on `@rasm/mcp`, Rasad and Atelier alike, and names no application or product
-- Finds those servers by their tools: any tool served over HTTP from a loopback address
-- Binds a handle for each agent on its first call to such a server (`POST /handles`) and adds it to every later call
-- Waits on `GET /handles/<handle>/notices` and hands each notice to its agent between tool calls
-- Shows rows the person acts on (a password prompt, a consent wait) in a band, and pressing a row brings that application forward
-- Approves calls to every loopback HTTP MCP server, while a deny rule of the session still wins
-- Keeps each handle until its agent ends, then releases it
-
-risman adds delivery and nothing else:
-- Without risman, notices still lead the next result of the same handle
-- Server and library defects are fixed in the server or library, never covered in risman
-- Server and risman both import the handles API from `libs/typescript/ai/mcp/protocol/handles-api.ts`
-
-## [10]-[CHANGES]
+## [09]-[CHANGES]
 
 Each kind of change has one place:
 - Behavior both products need -> `libs/`, never a product folder
@@ -212,7 +192,6 @@ Each kind of change has one place:
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
-- Delivery into Claude Code -> `plugins/claude/risman`
 
 Builds and installs:
 - `nx install Rasad` and `nx install Atelier` rebuild the app and re-register its server; Claude Code reconnects, keeping handles in `handles.sqlite`

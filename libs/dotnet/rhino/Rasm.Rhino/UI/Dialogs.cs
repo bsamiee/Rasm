@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Document.Units;
@@ -16,31 +15,26 @@ namespace Rasm.Rhino.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MenuChoice<T>(ChoiceItem<T> Item) where T : notnull {
-    public bool Enabled { get; init; } = true;
-    public bool Checked { get; init; }
-
-    internal int Mode => (Checked ? 2 : 0) + (Enabled ? 0 : 1);
-}
-
 [SmartEnum]
 public sealed partial class FileBrowse {
     public static readonly FileBrowse OpenFile = new(static (title, current, types, _) =>
-        HostDialogs.ShowOpenFileDialog(dialog => (dialog.Title, dialog.FileName, dialog.Filter) = (title.Local, current, Filter(types))).Map(static paths => paths.Head));
+        HostDialogs.Ask(() => new OpenFileDialog { Title = title.Local, FileName = current, Filter = Filter(types) } switch {
+            var dialog => (dialog.ShowOpenDialog(), dialog.FileName),
+        }));
 
     public static readonly FileBrowse SaveFile = new(static (title, current, types, _) =>
         HostDialogs.Ask(() => new SaveFileDialog { Title = title.Local, FileName = current, Filter = Filter(types), DefaultExt = Conversions.Unset(types.Head.Bind(static row => row.Extensions.Head)) } switch {
-            var dialog => (dialog.ShowSaveDialog(), Some(dialog.FileName)),
+            var dialog => (dialog.ShowSaveDialog(), dialog.FileName),
         }));
 
     public static readonly FileBrowse SelectFolder = new(static (title, current, _, document) =>
         (from dialog in use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local })
          from seeded in IO.lift(() => Conversions.Present(current).Iter(path => dialog.Directory = path))
-         from chosen in HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, Some(dialog.Directory)))
+         from chosen in HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, dialog.Directory))
          select chosen).Bracket());
 
     [UseDelegateFromConstructor]
-    public partial IO<Option<string>> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, Option<RhinoDoc> document);
+    public partial IO<string> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, Option<RhinoDoc> document);
 
     private static string Filter(Seq<FileTypeRow> types) => HostDialogs.Filter(types.Map(static row => (row.Description, row.Extensions)));
 }
@@ -54,7 +48,7 @@ public static class HostDialogs {
     internal static readonly IO<Unit> s_attended =
         IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
 
-    public static IO<T> Ask<T>(Func<Option<T>> show) => s_attended.Bind(_ => IO.lift(show().ToFin(Errors.Cancelled)));
+    public static IO<T> Ask<T>(Func<Option<T>> show) => s_attended >> IO.lift(() => show().ToFin(Errors.Cancelled));
 
     public static IO<T> Ask<T>(Func<(bool Accepted, T Answer)> show) => Ask(() => show() switch { var (accepted, answer) => Conversions.Present(accepted, answer) });
 
@@ -66,7 +60,7 @@ public static class HostDialogs {
     public static IO<ShowMessageResult> ShowMessage(
         Option<RhinoDoc> doc, LocalizeStringPair message, LocalizeStringPair title, ShowMessageButton buttons = ShowMessageButton.OK, ShowMessageIcon icon = ShowMessageIcon.None,
         ShowMessageDefaultButton defaultButton = ShowMessageDefaultButton.Button1, ShowMessageOptions options = ShowMessageOptions.None, ShowMessageMode mode = ShowMessageMode.ApplicationModal) =>
-        Ask(() => (true, Dialogs.ShowMessage(Parent(doc), message.Local, title.Local, buttons, icon, defaultButton, options, mode)));
+        Ask(() => Some(Dialogs.ShowMessage(Parent(doc), message.Local, title.Local, buttons, icon, defaultButton, options, mode)));
 
     // --- [LISTS]
 
@@ -78,15 +72,19 @@ public static class HostDialogs {
             .Map(states => rows.Zip(toSeq(states), static (row, state) => (Item: row.Row.Value, Checked: state)).Strict());
 
     public static IO<Seq<(LocalizeStringPair Name, string Value)>> ShowPropertyListBox(LocalizeStringPair title, LocalizeStringPair message, Seq<(LocalizeStringPair Name, string Value)> rows) =>
-        Ask(() => Optional(Dialogs.ShowPropertyListBox(title.Local, message.Local, [.. rows.Map(static row => new KeyValuePair<string, string>(row.Name.Local, row.Value))])))
+        Ask(() => Optional(Dialogs.ShowPropertyListBox(title.Local, message.Local, rows.Map(static row => row.Name.Local).ToArray(), [.. rows.Map(static row => row.Value)])))
             .Map(values => rows.Zip(toSeq(values), static (row, value) => (row.Name, Value: value)).Strict());
 
-    public static IO<T> ShowContextMenu<T>(Seq<Seq<MenuChoice<T>>> groups, System.Drawing.Point screen) where T : notnull =>
-        groups.Map(static group => group.Map(static choice => Some(choice))).Intersperse(Seq(Option<MenuChoice<T>>.None)).Flatten() switch {
-            var listed => Ask(() => listed.At(Dialogs.ShowContextMenu(listed.Map(static held => Conversions.Unset(held.Map(static choice => choice.Item.ToString()))), screen, listed.Map(static held => held.Map(static choice => choice.Mode).IfNone(0))))
-                .Flatten()
-                .Map(static choice => choice.Item.Value)),
-        };
+    public static IO<T> ShowContextMenu<T>(Seq<Seq<(ChoiceItem<T> Item, bool Enabled, bool Checked)>> groups, System.Drawing.Point screen) where T : notnull =>
+        Ask(() => groups
+            .Map(static group => group.Map(static choice => (
+                Text: choice.Item.ToString(),
+                Mode: (choice.Enabled, choice.Checked) switch { (true, false) => 0, (false, false) => 1, (true, true) => 2, (false, true) => 3 },
+                Value: Some(choice.Item.Value))))
+            .Intersperse(Seq((Text: Conversions.Unset(Option<string>.None), Mode: 0, Value: Option<T>.None)))
+            .Flatten() switch {
+                var rows => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), screen, rows.Map(static row => row.Mode))).Bind(index => rows[index].Value),
+            });
 
     // --- [VALUES]
 
@@ -96,9 +94,8 @@ public static class HostDialogs {
         select (Quantities.From(chosen.Min, units.LengthUnit), Quantities.From(chosen.Max, units.LengthUnit));
 
     public static IO<(double Min, double Max)> ShowRangeDialog(RhinoDoc doc, LocalizeStringPair title, (double Min, double Max) range, (bool Min, bool Max) editable, int decimals) =>
-        (from dialog in use(() => new RangeDialog(range.Min, range.Max, decimals, decimals, editable.Min, editable.Max) { Title = title.Local })
-         from chosen in Ask(() => (dialog.ShowSemiModal(doc, RhinoEtoApp.MainWindowForDocument(doc)), (dialog.Min, dialog.Max)))
-         select chosen).Bracket();
+        use(() => new RangeDialog(range.Min, range.Max, decimals, decimals, editable.Min, editable.Max) { Title = title.Local })
+            .Bind(dialog => Ask(() => (dialog.ShowSemiModal(doc, RhinoEtoApp.MainWindowForDocument(doc)), (dialog.Min, dialog.Max)))).Bracket();
 
     public static IO<string> ShowEditBox(LocalizeStringPair title, LocalizeStringPair message, string text, bool multiline) =>
         Ask(() => (Dialogs.ShowEditBox(title.Local, message.Local, text, multiline, out string edited), edited));
@@ -109,44 +106,32 @@ public static class HostDialogs {
     // --- [COLORS]
 
     public static IO<Color4f> ShowColorDialog(RhinoDoc doc, Color4f initial, bool allowAlpha, Option<NamedColorList> palette, Option<Func<Color4f, IO<Unit>>> preview) =>
-        Ask(() => {
-            Color4f color = initial;
-            return (Dialogs.ShowColorDialog(RhinoEtoApp.MainWindowForDocument(doc), ref color, allowAlpha, palette.ValueUnsafe(), preview.Map(static deliver => (Dialogs.OnColorChangedEvent)(shown => Session.Start(deliver(shown)))).ValueUnsafe()), color);
+        Ask(() => initial switch {
+            var color => (Dialogs.ShowColorDialog(RhinoEtoApp.MainWindowForDocument(doc), ref color, allowAlpha, palette.ValueUnsafe(), preview.Map(static deliver => (Dialogs.OnColorChangedEvent)(shown => Session.Start(deliver(shown)))).ValueUnsafe()), color),
         });
 
     public static IO<ColorListEntry> ShowColorList(Option<RhinoDoc> doc, ColorList colors, Color initial, bool allowAlpha) =>
-        (from dialog in use(() => new ColorListDialog { ColorList = colors, Color = initial, AllowAlpha = allowAlpha })
-         from chosen in Ask(() => Conversions.Present(dialog.ShowDialog(Parent(doc)) is Eto.Forms.DialogResult.Ok, dialog.SelectedEntry).Bind(static entry => Optional(entry)))
-         select chosen).Bracket();
+        use(() => new ColorListDialog { ColorList = colors, Color = initial, AllowAlpha = allowAlpha })
+            .Bind(dialog => Ask(() => dialog.ShowDialog(Parent(doc)) switch { Eto.Forms.DialogResult.Ok => Optional(dialog.SelectedEntry), _ => None })).Bracket();
 
     // --- [TABLES]
 
-    public static IO<(ComponentRef<Layer> Layer, bool MadeCurrent)> ShowSelectLayerDialog(RhinoDoc doc, ComponentRef<Layer> initial, LocalizeStringPair title, bool showNewLayerButton, bool showSetCurrentButton, bool initialSetCurrentState) =>
-        from start in Document.Tables.Rows.Find(doc.Layers, initial)
-        from chosen in Ask(() => {
-            int index = start.Index;
-            bool current = initialSetCurrentState;
-            return (Dialogs.ShowSelectLayerDialog(ref index, title.Local, showNewLayerButton, showSetCurrentButton, ref current), (Layer: (ComponentRef<Layer>)new ComponentRef<Layer>.ByIndex(index), MadeCurrent: current));
-        })
-        select chosen;
+    public static IO<(ComponentRef<Layer> Layer, bool MadeCurrent)> ShowSelectLayerDialog(RhinoDoc doc, ComponentRef<Layer> initial, LocalizeStringPair title, bool showNewLayerButton, Option<bool> setCurrent) =>
+        Document.Tables.Rows.Find(doc.Layers, initial).Bind(start => Ask(() => (start.Index, setCurrent.IfNone(false)) switch {
+            var (index, current) => (Dialogs.ShowSelectLayerDialog(ref index, title.Local, showNewLayerButton, setCurrent.IsSome, ref current), (Layer: (ComponentRef<Layer>)index, MadeCurrent: current)),
+        }));
 
     public static IO<Seq<ComponentRef<Layer>>> ShowSelectMultipleLayersDialog(RhinoDoc doc, Seq<ComponentRef<Layer>> defaults, LocalizeStringPair title, bool showNewLayerButton) =>
-        from indices in Indices(doc, defaults)
-        from chosen in Ask(() => (Dialogs.ShowSelectMultipleLayersDialog(indices, title.Local, showNewLayerButton, out int[] layerIndices),
-            toSeq(layerIndices).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict()))
-        select chosen;
+        Indices(doc, defaults).Bind(indices => Ask(() => (
+            Dialogs.ShowSelectMultipleLayersDialog(indices, title.Local, showNewLayerButton, out int[] layerIndices),
+            toSeq(layerIndices).Map<ComponentRef<Layer>>(static index => index).Strict())));
 
     public static IO<Unit> ShowLayerMaterialDialog(RhinoDoc doc, Seq<ComponentRef<Layer>> layers) =>
-        from indices in Indices(doc, layers)
-        from shown in Ask(() => (Dialogs.ShowLayerMaterialDialog(doc, indices), unit))
-        select shown;
+        Indices(doc, layers).Bind(indices => Ask(() => (Dialogs.ShowLayerMaterialDialog(doc, indices), unit)));
 
     public static IO<LinetypeRef> ShowSelectLinetypeDialog(RhinoDoc doc, LinetypeRef initial, bool displayByLayer) =>
-        from index in initial.Resolve(doc)
-        from chosen in Ask(() => {
-            int selected = index;
-            return (Dialogs.ShowSelectLinetypeDialog(ref selected, displayByLayer), selected);
-        })
+        from start in initial.Resolve(doc)
+        from chosen in Ask(() => start switch { var index => (Dialogs.ShowSelectLinetypeDialog(ref index, displayByLayer), index) })
         from linetype in IO.lift(Conversions.Required(LinetypeRef.FromHost(chosen)))
         select linetype;
 
@@ -155,26 +140,20 @@ public static class HostDialogs {
 
     // --- [FILES]
 
-    public static IO<Seq<string>> ShowOpenFileDialog(Action<OpenFileDialog> configure) =>
-        Ask(() => {
-            OpenFileDialog dialog = new();
-            configure(dialog);
-            return (dialog.ShowOpenDialog(), toSeq(dialog.FileNames));
-        });
+    public static IO<Seq<string>> ShowOpenFileDialog(Func<OpenFileDialog> make) =>
+        Ask(() => make() switch { var dialog => (dialog.ShowOpenDialog(), toSeq(dialog.FileNames)) });
 
     internal static string Filter(Seq<(string Description, Seq<string> Extensions)> rows) =>
-        string.Join('|', rows.Map(static row => row.Description + "|" + string.Join(';', row.Extensions.Map(static extension => "*" + extension))));
+        string.Join('|', rows.Map(static row => $"{row.Description}|{string.Join(';', row.Extensions.Map(static extension => $"*{extension}"))}"));
 
     // --- [SUPPRESSION]
 
     public static IO<Option<T>> Suppressing<T>(Preference<bool> shows, Func<Eto.Forms.CheckBox, IO<T>> show) =>
-        shows.Read.Bind(showing => showing
-            ? (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
-               from answer in show(box)
-               let suppressed = box.Checked is true
-               from kept in when(suppressed, shows.Write(value: false)).As()
-               select Some(answer)).Bracket()
-            : IO.pure(Option<T>.None));
+        shows.Read.Bind(showing => Conversions.Present(showing, show).Traverse(ask =>
+            (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
+             from answer in ask(box)
+             from kept in when(box.Checked is true, shows.Write(value: false)).As()
+             select answer).Bracket()).As());
 
     public static IO<Unit> ResetMessageBoxes(ViewCatalog views) =>
         Products.Each(views.Listed<View.Dialog>().Choose(static dialog => dialog.Suppression).Map(static shows => shows.Write(value: true))).Map(unit);

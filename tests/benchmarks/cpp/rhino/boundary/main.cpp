@@ -11,149 +11,266 @@
 #include <expected>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <vector>
 
+#include "bench/barriers.hpp"
+#include "bench/deterministic_lcg.hpp"
+#include "bench/oracle.hpp"
+#include "bench/pmu_counters.hpp"
+#include "bench/runner.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
-#include "runner.hpp"
 
 namespace {
 
+using rasm::bench::Cache_evictor;
+using rasm::bench::Deterministic_lcg;
+using rasm::bench::digest_seed;
+using rasm::bench::make_unpredictable;
+using rasm::bench::mix_u64;
+using rasm::bench::Pmu_scope;
+using rasm::bench::shuffled_indices;
+using rasm::bench::verify_oracle;
 using rasm::rhino::outcome_of;
 using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
 using rasm::rhino::status_of;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::uint32_t boundary_seed = 0xB004'2026U;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto slot_payload(std::size_t index) noexcept -> std::uint64_t { return (static_cast<std::uint64_t>(index) * 31U) + 7U; }
 
 auto populate_pool(Pool<std::uint64_t>& pool, std::size_t count) -> std::vector<rasm_rhino_handle> {
     return std::views::indices(count)
            | std::views::transform([&pool](std::size_t index) {
-                 const std::expected<rasm_rhino_handle, Refusal> added =
-                     pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return (static_cast<std::uint64_t>(index) * 31U) + 7U; });
+                 const std::expected<rasm_rhino_handle, Refusal> added = pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return slot_payload(index); });
                  return added.value_or(rasm_rhino_handle{});
              })
            | std::ranges::to<std::vector>();
 }
 
-auto pool_find_hit(benchmark::State& state) -> void {
+auto pool_find_hit_order(benchmark::State& state, bool shuffled) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Pool<std::uint64_t> pool{1U};
-    const std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
-    while (state.KeepRunning()) {
-        std::uint64_t digest = std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
-            std::uint64_t* out_value = nullptr;
-            rasm_rhino_status status = status_of(pool.find(handle), out_value);
-            benchmark::DoNotOptimize(status);
-            benchmark::DoNotOptimize(out_value);
-            return acc ^ (out_value != nullptr ? *out_value : static_cast<std::uint64_t>(status));
-        });
-        benchmark::DoNotOptimize(digest);
-        benchmark::ClobberMemory();
+    Pool<std::uint64_t> pool{shuffled ? 2U : 1U};
+    std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
+    if (shuffled) {
+        Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
+        rasm::bench::shuffle(handles, lcg);
     }
+    const std::uint64_t expected_sum =
+        std::ranges::fold_left(std::views::indices(count), std::uint64_t{0U}, [](std::uint64_t acc, std::size_t index) static noexcept { return acc + slot_payload(index); });
+    std::uint64_t last_sum = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            std::uint64_t sum = std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
+                std::uint64_t* out_value = nullptr;
+                rasm_rhino_status status = status_of(pool.find(handle), out_value);
+                benchmark::DoNotOptimize(status);
+                return acc + (out_value != nullptr ? *out_value : 0U);
+            });
+            benchmark::DoNotOptimize(sum);
+            benchmark::ClobberMemory();
+            last_sum = sum;
+        }
+    }
+    verify_oracle(state, last_sum == expected_sum, "PoolFindHit oracle sum mismatch");
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+    state.SetComplexityN(state.range(0));
+}
+
+auto pool_find_hit_sequential(benchmark::State& state) -> void { pool_find_hit_order(state, false); }
+
+auto pool_find_hit_shuffled(benchmark::State& state) -> void { pool_find_hit_order(state, true); }
+
+auto pool_find_cold_llc(benchmark::State& state) -> void {
+    const auto count = static_cast<std::size_t>(state.range(0));
+    Pool<std::uint64_t> pool{3U};
+    std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
+    Deterministic_lcg lcg{boundary_seed ^ 0xC01DU};
+    rasm::bench::shuffle(handles, lcg);
+    Cache_evictor evictor{};
+    const std::uint64_t expected_sum =
+        std::ranges::fold_left(std::views::indices(count), std::uint64_t{0U}, [](std::uint64_t acc, std::size_t index) static noexcept { return acc + slot_payload(index); });
+    std::uint64_t last_sum = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            {
+                const benchmark::ScopedPauseTiming pause{state};
+                evictor.evict();
+            }
+            std::uint64_t sum = std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
+                std::uint64_t* out_value = nullptr;
+                rasm_rhino_status status = status_of(pool.find(handle), out_value);
+                benchmark::DoNotOptimize(status);
+                return acc + (out_value != nullptr ? *out_value : 0U);
+            });
+            benchmark::DoNotOptimize(sum);
+            benchmark::ClobberMemory();
+            last_sum = sum;
+        }
+    }
+    verify_oracle(state, last_sum == expected_sum, "PoolFindColdLlc oracle sum mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
     state.SetComplexityN(state.range(0));
 }
 
 auto pool_find_stale(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Pool<std::uint64_t> pool{2U};
-    const std::vector<rasm_rhino_handle> stale = populate_pool(pool, count);
+    Pool<std::uint64_t> pool{4U};
+    std::vector<rasm_rhino_handle> stale = populate_pool(pool, count);
     std::ranges::for_each(stale, [&pool](rasm_rhino_handle handle) noexcept {
         rasm_rhino_status removed = status_of(pool.remove(handle));
         benchmark::DoNotOptimize(removed);
     });
+    Deterministic_lcg lcg{boundary_seed ^ 0x57A1U};
+    rasm::bench::shuffle(stale, lcg);
     const std::vector<rasm_rhino_handle> mismatched =
         stale
         | std::views::transform([](rasm_rhino_handle handle) static noexcept { return rasm_rhino_handle{.index = handle.index, .generation = handle.generation, .pool = 99U}; })
         | std::ranges::to<std::vector>();
-    while (state.KeepRunning()) {
-        std::uint32_t digest = std::ranges::fold_left(std::views::zip(stale, mismatched), std::uint32_t{0U}, [&pool](std::uint32_t acc, auto pair) noexcept {
-            const auto [expired, foreign] = pair;
-            std::uint64_t* out_expired = nullptr;
-            std::uint64_t* out_foreign = nullptr;
-            rasm_rhino_status first = status_of(pool.find(expired), out_expired);
-            rasm_rhino_status second = status_of(pool.find(foreign), out_foreign);
-            benchmark::DoNotOptimize(first);
-            benchmark::DoNotOptimize(second);
-            return acc ^ static_cast<std::uint32_t>(first) ^ static_cast<std::uint32_t>(second);
-        });
-        benchmark::DoNotOptimize(digest);
-        benchmark::ClobberMemory();
+    const std::uint64_t expected_rejects = static_cast<std::uint64_t>(count) * 2U;
+    std::uint64_t last_rejects = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            std::uint64_t rejects = std::ranges::fold_left(std::views::zip(stale, mismatched), std::uint64_t{0U}, [&pool](std::uint64_t acc, auto pair) noexcept {
+                const auto [expired, foreign] = pair;
+                std::uint64_t* out_expired = nullptr;
+                std::uint64_t* out_foreign = nullptr;
+                rasm_rhino_status first = status_of(pool.find(expired), out_expired);
+                rasm_rhino_status second = status_of(pool.find(foreign), out_foreign);
+                benchmark::DoNotOptimize(first);
+                benchmark::DoNotOptimize(second);
+                return acc + static_cast<std::uint64_t>(first == rasm_rhino_status_missing) + static_cast<std::uint64_t>(second == rasm_rhino_status_mismatched);
+            });
+            benchmark::DoNotOptimize(rejects);
+            benchmark::ClobberMemory();
+            last_rejects = rejects;
+        }
     }
+    verify_oracle(state, last_rejects == expected_rejects, "PoolFindStale rejection count mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count) * 2);
     state.SetComplexityN(state.range(0));
 }
 
+auto churn_round(Pool<std::uint64_t>& pool, std::vector<rasm_rhino_handle>& batch, std::size_t count) -> std::uint64_t {
+    const auto written = std::ranges::transform(std::views::indices(count), batch.begin(), [&pool](std::size_t index) {
+        const std::expected<rasm_rhino_handle, Refusal> added =
+            pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return static_cast<std::uint64_t>(index) + 1U; });
+        return added.value_or(rasm_rhino_handle{});
+    });
+    std::ptrdiff_t filled = std::ranges::distance(batch.begin(), written.out);
+    benchmark::DoNotOptimize(filled);
+    return std::ranges::fold_left(batch, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
+        std::uint64_t taken = pool.take(handle).value_or(0U);
+        benchmark::DoNotOptimize(taken);
+        return acc + taken;
+    });
+}
+
 auto pool_add_remove_churn(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Pool<std::uint64_t> pool{3U};
+    Pool<std::uint64_t> pool{5U};
     const std::vector<rasm_rhino_handle> warmup = populate_pool(pool, count);
     std::ranges::for_each(warmup, [&pool](rasm_rhino_handle handle) noexcept {
         rasm_rhino_status removed = status_of(pool.remove(handle));
         benchmark::DoNotOptimize(removed);
     });
     std::vector<rasm_rhino_handle> batch(count);
-    while (state.KeepRunning()) {
-        const auto written = std::ranges::transform(std::views::indices(count), batch.begin(), [&pool](std::size_t index) {
-            const std::expected<rasm_rhino_handle, Refusal> added =
-                pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return static_cast<std::uint64_t>(index) + 1U; });
-            return added.value_or(rasm_rhino_handle{});
-        });
-        std::ptrdiff_t filled = std::ranges::distance(batch.begin(), written.out);
-        benchmark::DoNotOptimize(filled);
-        std::uint64_t digest = std::ranges::fold_left(batch, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
-            std::uint64_t taken = pool.take(handle).value_or(0U);
-            benchmark::DoNotOptimize(taken);
-            return acc + taken;
-        });
-        benchmark::DoNotOptimize(digest);
-        benchmark::ClobberMemory();
+    const std::uint64_t expected_sum = (static_cast<std::uint64_t>(count) * (static_cast<std::uint64_t>(count) + 1U)) / 2U;
+    std::uint64_t last_sum = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            std::uint64_t sum = churn_round(pool, batch, count);
+            benchmark::DoNotOptimize(sum);
+            benchmark::ClobberMemory();
+            last_sum = sum;
+        }
     }
+    verify_oracle(state, last_sum == expected_sum, "PoolAddRemoveChurn oracle sum mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
     state.SetComplexityN(state.range(0));
 }
 
-auto pool_entries_iteration(benchmark::State& state) -> void {
+auto pool_entries_sparse_iteration(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Pool<std::uint64_t> pool{4U};
+    Pool<std::uint64_t> pool{6U};
     const std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
     std::ranges::for_each(std::views::indices(count) | std::views::filter([](std::size_t index) static noexcept { return (index % 2U) == 0U; }), [&pool, &handles](std::size_t index) noexcept {
         rasm_rhino_status removed = status_of(pool.remove(handles[index]));
         benchmark::DoNotOptimize(removed);
     });
-    while (state.KeepRunning()) {
-        std::uint64_t total =
-            std::ranges::fold_left(pool.entries(), std::uint64_t{0U}, [](std::uint64_t acc, const auto entry) static noexcept { return acc + entry.value.get() + entry.handle.generation; });
-        benchmark::DoNotOptimize(total);
-        benchmark::ClobberMemory();
+    const std::uint64_t expected_total = std::ranges::fold_left(std::views::indices(count) | std::views::filter([](std::size_t index) static noexcept { return (index % 2U) != 0U; }),
+                                                                std::uint64_t{0U},
+                                                                [](std::uint64_t acc, std::size_t index) static noexcept { return acc + slot_payload(index) + 1U; });
+    std::uint64_t last_total = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            std::uint64_t total =
+                std::ranges::fold_left(pool.entries(), std::uint64_t{0U}, [](std::uint64_t acc, const auto entry) static noexcept { return acc + entry.value.get() + entry.handle.generation; });
+            benchmark::DoNotOptimize(total);
+            benchmark::ClobberMemory();
+            last_total = total;
+        }
     }
+    verify_oracle(state, last_total == expected_total, "PoolEntriesSparseIteration oracle total mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count / 2U));
     state.SetComplexityN(state.range(0));
 }
 
-auto status_boundary_marshal(benchmark::State& state) -> void {
-    constexpr std::array<rasm_rhino_status, 4> statuses{
+auto marshal_status_batch(std::span<const rasm_rhino_status> codes, rasm_rhino_point sample) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(codes, digest_seed, [sample](std::uint64_t acc, rasm_rhino_status code) noexcept {
+        rasm_rhino_status unpred_code = code;
+        make_unpredictable(unpred_code);
+        rasm_rhino_point out_point{};
+        const std::expected<rasm_rhino_point, Refusal> mapped = outcome_of(unpred_code).transform([sample] noexcept { return sample; });
+        const rasm_rhino_status marshaled = status_of(mapped, out_point);
+        benchmark::DoNotOptimize(out_point);
+        return mix_u64(acc, static_cast<std::uint64_t>(marshaled));
+    });
+}
+
+auto status_boundary_marshal_batch(benchmark::State& state) -> void {
+    const auto count = static_cast<std::size_t>(state.range(0));
+    constexpr std::array<rasm_rhino_status, 8> palette{
         rasm_rhino_status_done,
+        rasm_rhino_status_declined,
         rasm_rhino_status_missing,
         rasm_rhino_status_invalid,
+        rasm_rhino_status_out_of_range,
         rasm_rhino_status_mismatched,
+        rasm_rhino_status_unsupported,
+        rasm_rhino_status_failed,
     };
+    Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
+    const std::vector<std::size_t> order = shuffled_indices(count, lcg);
+    const std::vector<rasm_rhino_status> codes = order | std::views::transform([palette](std::size_t index) noexcept { return palette[index % palette.size()]; }) | std::ranges::to<std::vector>();
+    const std::uint64_t expected_digest =
+        std::ranges::fold_left(codes, digest_seed, [](std::uint64_t acc, rasm_rhino_status code) static noexcept { return mix_u64(acc, static_cast<std::uint64_t>(code)); });
     const rasm_rhino_point sample{.x = 1.25, .y = -2.5, .z = 3.75};
-    while (state.KeepRunning()) {
-        std::uint32_t digest = std::ranges::fold_left(statuses, std::uint32_t{0U}, [sample](std::uint32_t acc, rasm_rhino_status code) noexcept {
-            rasm_rhino_point out_point{};
-            const std::expected<rasm_rhino_point, Refusal> mapped = outcome_of(code).transform([sample] noexcept { return sample; });
-            rasm_rhino_status marshaled = status_of(mapped, out_point);
-            benchmark::DoNotOptimize(out_point);
-            benchmark::DoNotOptimize(marshaled);
-            return acc ^ static_cast<std::uint32_t>(marshaled);
-        });
-        benchmark::DoNotOptimize(digest);
-        benchmark::ClobberMemory();
+    std::uint64_t last_digest = 0U;
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            std::uint64_t digest = marshal_status_batch(codes, sample);
+            benchmark::DoNotOptimize(digest);
+            benchmark::ClobberMemory();
+            last_digest = digest;
+        }
     }
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(statuses.size()));
+    verify_oracle(state, last_digest == expected_digest, "StatusBoundaryMarshalBatch digest mismatch");
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+    state.SetComplexityN(state.range(0));
 }
 
 }
@@ -161,23 +278,15 @@ auto status_boundary_marshal(benchmark::State& state) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
-    const rasm::bench::Allocation_scope allocation_scope{};
-    const std::array<const benchmark::Benchmark*, 5> registered{
-        benchmark::RegisterBenchmark("Rhino/PoolFindHit", pool_find_hit)->RangeMultiplier(4)->Range(64, 4096)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-        benchmark::RegisterBenchmark("Rhino/PoolFindStale", pool_find_stale)->RangeMultiplier(4)->Range(64, 4096)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-        benchmark::RegisterBenchmark("Rhino/PoolAddRemoveChurn", pool_add_remove_churn)->RangeMultiplier(4)->Range(64, 1024)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-        benchmark::RegisterBenchmark("Rhino/PoolEntriesIteration", pool_entries_iteration)->RangeMultiplier(4)->Range(64, 4096)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-        benchmark::RegisterBenchmark("Rhino/StatusBoundaryMarshal", status_boundary_marshal)->Unit(benchmark::kNanosecond),
-    };
-    if (std::ranges::any_of(registered, [](const benchmark::Benchmark* entry) static noexcept { return entry == nullptr; })) {
-        return 1;
-    }
-    benchmark::Initialize(&argc, argv);
-    if (benchmark::ReportUnrecognizedArguments(argc, argv)) {
-        return 1;
-    }
-    std::size_t ran = benchmark::RunSpecifiedBenchmarks();
-    benchmark::DoNotOptimize(ran);
-    benchmark::Shutdown();
-    return 0;
+    return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
+        return std::array<const benchmark::Benchmark*, 7>{
+            benchmark::RegisterBenchmark("Rhino/PoolFindHitSequential", pool_find_hit_sequential)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolFindHitShuffled", pool_find_hit_shuffled)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolFindColdLlc", pool_find_cold_llc)->Arg(16384)->Unit(benchmark::kMicrosecond),
+            benchmark::RegisterBenchmark("Rhino/PoolFindStale", pool_find_stale)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolAddRemoveChurn", pool_add_remove_churn)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolEntriesSparseIteration", pool_entries_sparse_iteration)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/StatusBoundaryMarshalBatch", status_boundary_marshal_batch)->Arg(256)->Arg(4096)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+        };
+    });
 }

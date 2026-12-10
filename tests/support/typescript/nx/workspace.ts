@@ -5,7 +5,7 @@ import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
+import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { VersionActions } from 'nx/release';
@@ -35,7 +35,7 @@ type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; read
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REPORTING = Duration.seconds(5);
-const FILE_HOOK_TIMEOUT = Duration.minutes(15);
+const FILE_HOOK_TIMEOUT = Duration.minutes(2);
 const TEMP_ROOT = realpathSync(tmpdir());
 const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJsonProjectsPlugin].map((plugin) => new LoadedNxPlugin(plugin, plugin.name));
 
@@ -204,6 +204,22 @@ class Workspace {
 
     static outputPath(plugin: string, projectName: string) {
         return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(workspaceRoot, interpolate(options.outputPath, { projectName }))));
+    }
+    static graphOf(projects: (ProjectConfiguration & { readonly name: string }) | Record.ReadonlyRecord<string, ProjectConfiguration>, dependencies: ProjectGraph['dependencies'] = {}): ProjectGraph {
+        const entries: readonly (readonly [string, ProjectConfiguration])[] = Predicate.hasProperty(projects, 'name') && Predicate.isString(projects.name) && Predicate.hasProperty(projects, 'root') && Predicate.isString(projects.root) ? [[projects.name, projects]] : Record.toEntries(projects);
+        return {
+            nodes: Record.fromEntries(
+                entries.map(([name, data]) => [
+                    name,
+                    {
+                        name,
+                        type: data.projectType === 'application' ? 'app' : 'lib',
+                        data: { name, ...data },
+                    },
+                ]),
+            ),
+            dependencies: { ...Record.fromEntries(entries.map(([name]) => [name, []])), ...dependencies },
+        };
     }
     static taskGraph({ graph, projects, targets, configuration, overrides = {} }: { readonly graph: ProjectGraph; readonly projects: readonly string[]; readonly targets: readonly string[]; readonly configuration?: string | undefined; readonly overrides?: Record.ReadonlyRecord<string, unknown> }) {
         return createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });

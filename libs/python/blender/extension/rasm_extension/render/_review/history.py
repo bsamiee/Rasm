@@ -240,7 +240,8 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         retention = RENDER_HISTORY.read(identity).map(lambda held: held.retention)
         content = completed.file.fingerprint(
             lambda name: (
-                name not in {"Date", "RenderTime", "Memory", "Hostname"} and not (name.startswith("cycles.") and name.rpartition(".")[2] in {"total_time", "render_time", "synchronization_time"})
+                name not in {"Date", "DateTime", "RenderTime", "Memory", "Hostname"}
+                and not (name.startswith("cycles.") and name.rpartition(".")[2] in {"total_time", "render_time", "synchronization_time"})
             )
         )
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, path, member="captured output encoding"))

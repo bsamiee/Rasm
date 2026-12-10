@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis.Testing;
+using Microsoft.CodeAnalysis;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,82 +6,112 @@ namespace Rasm.Analyzers.Tests.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class AssemblyReaderTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, EmptyCodeFixProvider> {
+public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderAnalyzer> {
 
     // --- [GRAPH]
 
     [Fact]
-    public Task ReportsMemberWithOneReaderAcrossTheFilesButNotOneReadTwicePublicOrInACycle() => new CSharpCodeFixTest<SingleReaderAnalyzer, EmptyCodeFixProvider> {
-        TestState = { Sources = {
-            ("/Graph.cs", """
-            public static class Api {
-                public static int Exposed() => 1;
-            }
+    public Task ReportsMemberWithOneReaderAcrossTheFilesButNotOneReadTwicePublicOrInACycle() => VerifyAsync(
+        new() {
+            TestState = {
+                Sources = {
+                    ("/Graph.cs", """
+                    public static class Api {
+                        public static int Exposed() => 1;
+                    }
 
-            internal static class Graph {
-                internal static int {|#0:Once|}() => 1;
+                    internal static class Graph {
+                        internal static int {|#0:Once|}() => 1;
 
-                internal static int Twice() => 2;
+                        internal static int Twice() => 2;
 
-                internal static int Reader() => {|#2:Once()|} + Twice() + Api.Exposed() + First();
+                        internal static int Reader() => {|#2:Once()|} + Twice() + Api.Exposed() + First();
 
-                internal static int First() => {|#3:Second()|};
+                        internal static int First() => {|#3:Second()|};
 
-                internal static int {|#1:Second|}() => First();
+                        internal static int {|#1:Second|}() => First();
 
-                internal static int Ping() => Pong();
+                        internal static int Ping() => Pong();
 
-                internal static int Pong() => Ping();
-            }
-            """),
-            ("/Other.cs", """
-            internal static class Other {
-                internal static int Again() => Graph.Twice();
-            }
-            """),
-        }, },
-        ExpectedDiagnostics = {
-            Diagnostic("RASM3015").WithLocation(0).WithLocation(2).WithArguments("Graph.Once", "Graph.Reader"),
-            Diagnostic("RASM3015").WithLocation(1).WithLocation(3).WithArguments("Graph.Second", "Graph.First"),
+                        internal static int Pong() => Ping();
+                    }
+                    """),
+                    ("/Other.cs", """
+                    internal static class Other {
+                        internal static int Again() => Graph.Twice();
+                    }
+                    """),
+                },
+            },
         },
-    }.RunAsync(TestContext.Current.CancellationToken);
+        Diagnostic("RASM3015").WithLocation(0).WithLocation(2).WithArguments("Graph.Once", "Graph.Reader"),
+        Diagnostic("RASM3015").WithLocation(1).WithLocation(3).WithArguments("Graph.Second", "Graph.First"));
 
     [Fact]
-    public Task KeepsMemberAlsoReadByGeneratedCodeOrImplementingAnInterface() => new CSharpCodeFixTest<SingleReaderAnalyzer, EmptyCodeFixProvider> {
-        TestState = { Sources = {
-            ("/Seeds.cs", """
-            internal static class Seeds {
-                internal static int {|#0:Plain|}() => 1;
+    public Task KeepsMemberAlsoReadByGeneratedCodeOrImplementingAnInterface() => VerifyAsync(
+        new() {
+            TestState = {
+                Sources = {
+                    ("/Seeds.cs", """
+                    internal static class Seeds {
+                        internal static int {|#0:Plain|}() => 1;
 
-                internal static int Shared() => 2;
+                        internal static int Shared() => 2;
 
-                internal static int Use() => {|#2:Plain()|} + Shared();
-            }
+                        internal static int Use() => {|#2:Plain()|} + Shared();
+                    }
 
-            internal interface IShape {
-                string Describe();
-            }
+                    internal interface IShape {
+                        string Describe();
+                    }
 
-            internal sealed class Square : IShape {
-                public string Describe() => "square";
+                    internal sealed class Square : IShape {
+                        public string Describe() => "square";
 
-                public new string {|#1:ToString|}() => "square";
+                        public new string {|#1:ToString|}() => "square";
 
-                internal static string Shown(Square square) => square.Describe() + {|#3:square.ToString()|};
-            }
-            """),
-            ("/Seeds.g.cs", """
-            // <auto-generated/>
-            internal static class GeneratedReader {
-                internal static int Read() => Seeds.Shared();
-            }
-            """),
-        }, },
-        ExpectedDiagnostics = {
-            Diagnostic("RASM3015").WithLocation(0).WithLocation(2).WithArguments("Seeds.Plain", "Seeds.Use"),
-            Diagnostic("RASM3015").WithLocation(1).WithLocation(3).WithArguments("Square.ToString", "Square.Shown"),
+                        internal static string Shown(Square square) => square.Describe() + {|#3:square.ToString()|};
+                    }
+                    """),
+                    ("/Seeds.g.cs", """
+                    // <auto-generated/>
+                    internal static class GeneratedReader {
+                        internal static int Read() => Seeds.Shared();
+                    }
+                    """),
+                },
+            },
         },
-    }.RunAsync(TestContext.Current.CancellationToken);
+        Diagnostic("RASM3015").WithLocation(0).WithLocation(2).WithArguments("Seeds.Plain", "Seeds.Use"),
+        Diagnostic("RASM3015").WithLocation(1).WithLocation(3).WithArguments("Square.ToString", "Square.Shown"));
+
+    // --- [MEMBERS]
+
+    [Fact]
+    public Task ReportsConstStaticReadOnlyOnceAndComputedPropertyButKeepsAutoPropertyAndRepeatedStaticField() => VerifyAnalyzerAsync(
+        """
+        internal static class Constants {
+            internal const int {|#0:Limit|} = 42;
+
+            internal static readonly int {|#1:Fixed|} = 7;
+
+            internal static readonly object {|#2:InitOnce|} = new();
+
+            internal static readonly object PerCall = new();
+
+            internal static int {|#3:Computed|} => 3 + 4;
+
+            internal static int Auto { get; } = 9;
+
+            internal static readonly object Captured = {|#6:InitOnce|};
+
+            internal static int Read() => {|#4:Limit|} + {|#5:Fixed|} + {|#7:Computed|} + Auto + PerCall.GetHashCode();
+        }
+        """,
+        Diagnostic("RASM3015").WithLocation(0).WithLocation(4).WithArguments("Constants.Limit", "Constants.Read"),
+        Diagnostic("RASM3015").WithLocation(1).WithLocation(5).WithArguments("Constants.Fixed", "Constants.Read"),
+        Diagnostic("RASM3015").WithLocation(2).WithLocation(6).WithArguments("Constants.InitOnce", "Constants.Captured"),
+        Diagnostic("RASM3015").WithLocation(3).WithLocation(7).WithArguments("Constants.Computed", "Constants.Read"));
 
     // --- [FOLDING]
 
@@ -107,6 +137,50 @@ public sealed class AssemblyReaderTests : CSharpCodeFixVerifier<SingleReaderAnal
         }
         """,
         Diagnostic("RASM3015").WithLocation(0).WithLocation(1).WithArguments("Steps.Increased", "Steps.Run"));
+
+    [Fact]
+    public Task KeepsCallerArgumentExpressionWhenArgumentTextDiffersAndKeepsBodyExceedingNestingDepthThree() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        internal static class Captures {
+            internal static string Label(int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
+
+            internal static string Renamed(int item) => Label(item);
+
+            internal static string {|#0:SameName|}(int value) => Label(value);
+
+            internal static string Read(int value) => Renamed(value) + {|#1:SameName(value)|};
+        }
+
+        internal static class Nesting {
+            internal static int Deep(bool a, bool b, bool c, bool d) =>
+                a ? (b ? (c ? (d ? 1 : 2) : 3) : 4) : 5;
+
+            internal static int {|#2:Shallow|}(bool a, bool b) => a ? (b ? 1 : 2) : 3;
+
+            internal static int Run(bool a, bool b, bool c, bool d) =>
+                a ? Deep(a, b, c, d) + {|#3:Shallow(a, b)|} : 0;
+        }
+        """,
+        Diagnostic("RASM3015").WithLocation(0).WithLocation(1).WithArguments("Captures.SameName", "Captures.Read"),
+        Diagnostic("RASM3015").WithLocation(2).WithLocation(3).WithArguments("Nesting.Shallow", "Nesting.Run"));
+
+    [Fact]
+    public Task KeepsEntryPointMainEvenWhenReadOnceInCompilation() => VerifyAsync(
+        new() {
+            OutputKind = OutputKind.ConsoleApplication,
+            TestCode = """
+                internal static class Program {
+                    internal static int Main() => Helper();
+
+                    internal static int CallMain() => Main();
+
+                    internal static int {|#0:Helper|}() => 0;
+                }
+                """,
+        },
+        Diagnostic("RASM3015").WithLocation(0).WithLocation(2, 35).WithArguments("Program.Helper", "Program.Main"));
 
     [Fact]
     public Task KeepsEveryMemberWhenInternalsAreVisibleToAnotherAssembly() => VerifyAnalyzerAsync(

@@ -1,0 +1,154 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Metal;
+using MetalPerformanceShaders;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
+using TinyEXR;
+using UnitsNet;
+
+namespace Rasm.Metal.Tests;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[TestClass]
+[OSCondition(OperatingSystems.OSX)]
+public sealed class PipelineAndShaderAbiTests(TestContext context) {
+
+    // --- [COLOR_TRANSFORMS]
+
+    [TestMethod]
+    public void StitchedColorTransformsMatchExactAnalyticOraclesAndRoundTripInverses() {
+        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
+        Vector4[] input = [
+            new(0.18f, 0.36f, 0.72f, 1f),
+            new(0.5f, 0.25f, 0.125f, 1f),
+            new(0.8f, 0.6f, 0.4f, 1f),
+            new(0.02f, 0.05f, 0.1f, 1f),
+        ];
+
+        ColorTransform[] invertible = [
+            new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f, 0.75f, 2f) with { Translation = new(0.1f, -0.05f, 0.02f) }),
+            new ColorTransform.Range(Some((0f, 0.1f)), Some((1f, 0.9f)), Clamps: false),
+            new ColorTransform.Log(LogCurve.Allocation(-6f, 6f, 0.01f)),
+            new ColorTransform.Exponent(ExponentStyle.MonCurveFwd, new(2.4f), new(0.055f)),
+            new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.2f, 0.9f, 1.1f), new(0.02f, -0.01f, 0.01f), new(1.1f), 0.9f),
+            new ColorTransform.Transfer(Transfer.Gamma.Srgb),
+            new ColorTransform.Transfer(Transfer.Pq.High),
+            new ColorTransform.Transfer(Transfer.Hlg.High),
+            new ColorTransform.Transfer(new Transfer.AcesCc()),
+            new ColorTransform.Transfer(Transfer.Read("acescct").ThrowIfFail()),
+            new ColorTransform.GamutCompression(GamutCompression.Reference),
+        ];
+
+        foreach (ColorTransform forward in invertible) {
+            ColorTransform roundTrip = ColorTransform.Of([forward, forward.Inverse().ThrowIfFail()]);
+            PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, roundTrip), extent).Run();
+            Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
+            for (int i = 0; i < input.Length; i++) {
+                Assert.AreEqual(input[i].X, actual[i].X, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} R[{i}]");
+                Assert.AreEqual(input[i].Y, actual[i].Y, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} G[{i}]");
+                Assert.AreEqual(input[i].Z, actual[i].Z, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} B[{i}]");
+            }
+        }
+
+        Lut1D curve1d = Lut1D.From((float[])[0f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f, 1f, 1f], Vector3.Zero, Vector3.One).ThrowIfFail();
+        ColorTransform.ChannelCurve forwardCurve = new(curve1d);
+        PixelFrame curveRt = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, ColorTransform.Of([forwardCurve, forwardCurve.Inverse().ThrowIfFail()])), extent).Run();
+        Assert.AreEqual(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
+
+        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { i & 1, (i >> 1) & 1, (i >> 2) & 1 })];
+        Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
+        foreach (LutInterpolation interp in new[] { LutInterpolation.Trilinear, LutInterpolation.Tetrahedral }) {
+            PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
+            Assert.AreEqual(input[0].X, lutOut.View.Span[0, 0].X, 1e-4f);
+            Assert.AreEqual(input[0].Y, lutOut.View.Span[0, 0].Y, 1e-4f);
+            Assert.AreEqual(input[0].Z, lutOut.View.Span[0, 0].Z, 1e-4f);
+        }
+    }
+
+    [TestMethod]
+    public void GradeToneCompositeWarpAndProceduralPassesExecuteCleanlyOnGpu() {
+        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
+        Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + (i % 16 * 0.05f), 0.2f + (i / 16 * 0.04f), 0.3f, 1f))];
+        PixelPass data = MetalTests.Data(input, extent).Opaque;
+
+        ColorTransform[] looks = [
+            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).Match(Some: identity, None: static () => ColorTransform.Of([])),
+            new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0.5f),
+            new ColorTransform.PbrNeutral(),
+            new ColorTransform.NegativeDesaturation(),
+            new ColorTransform.Eetf(Luminance.FromNits(4000d), Luminance.FromNits(1000d), 0f, 0.5f, Transfer.Pq.High),
+            FilmStock.Default.Developed().ThrowIfFail().Formed(new(Gamut.StandardRgb, new Transfer.Linear()), new(Gamut.StandardRgb, new Transfer.Linear())),
+            new ColorTransform.Photoreceptor(0f, None, 0.5f, 0.5f, Gamut.StandardRgb),
+        ];
+
+        foreach (ColorTransform step in looks) {
+            PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(data, step), extent).Run();
+            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
+        }
+
+        PixelPass composited = BlendingMode.Multiply.Composite(data, data, 1f, []);
+        PixelFrame mulOut = PassEncoder.Rendered(composited, extent).Run();
+        Assert.AreEqual(input[0].X * input[0].X, mulOut.View.Span[0, 0].X, 1e-4f);
+
+        PixelPass warped = new PixelPass.Warped(data, [new WarpSample(new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]);
+        PixelFrame warpOut = PassEncoder.Rendered(warped, extent).Run();
+        Assert.AreEqual(input[17].X, warpOut.View.Span[1, 1].X, 1e-3f);
+
+        PixelPass noise = new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, 1.5d, new HashSeed(42, 0, 0)));
+        PixelFrame noiseOut = PassEncoder.Rendered(noise, extent).Run();
+        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(noiseOut.View.Span[4, 4])));
+    }
+
+    // --- [SDF_OVERFLOW_AND_PROGRESS]
+
+    [TestMethod]
+    public void DeepDistanceFieldPostfixReturnsMetalReasonOverflowInsteadOfCrashingGpu() {
+        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+        DistanceField leaf = new DistanceField.Box(new(0.25f, 0.25f), 0f);
+        DistanceField commutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Union(leaf, current, 0.01f));
+        Assert.IsTrue(PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Distance(commutative, Matrix3x2.Identity)), extent).RunSafe().IsSucc);
+
+        DistanceField nonCommutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
+        PixelPass sdf = new PixelPass.Generated(extent, new ProceduralField.Distance(nonCommutative, Matrix3x2.Identity));
+
+        MetalTests.AssertFailedReason(PassEncoder.Rendered(sdf, extent).RunSafe(), MetalReason.Overflow);
+    }
+
+    [TestMethod]
+    public void EncodeReportsMonotonicSharedEventProgressThroughFinalStage() {
+        IMTLDevice? device = MTLDevice.SystemDefault;
+        Assert.IsNotNull(device);
+        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
+        Vector4[] source = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), 256)];
+        using PassEncoder encoder = PassEncoder.For(device).Run();
+        using IMTLTexture input = MetalTests.Texture(device, extent, source);
+        using IMTLTexture output = MetalTests.Texture(device, extent, new Vector4[256]);
+        PixelPass pass = new PixelPass.Filtered(
+            new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateScale(2f))),
+            new ImageFilter.Gaussian(2d, WrapMode.Clamp));
+
+        Atom<Seq<double>> reports = Atom(Seq<double>());
+        using ManualResetEventSlim done = new(initialState: false);
+        Progress<double> progress = new(value => {
+            _ = reports.Swap(held => held.Add(value));
+            if (value >= 1d - 1e-9d)
+                done.Set();
+        });
+
+        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some<IProgress<double>>(progress)).Run();
+        command.Commit();
+        command.WaitUntilCompleted();
+        Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+        Assert.IsTrue(done.Wait(TimeSpan.FromSeconds(5), context.CancellationToken), "Expected MTLSharedEvent progress to reach 1.0");
+        Seq<double> snapshot = reports.Value;
+        Assert.IsFalse(snapshot.IsEmpty);
+        Assert.AreEqual(1d, snapshot[^1], 1e-6d);
+    }
+}

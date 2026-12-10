@@ -1,4 +1,4 @@
-internal import DarwinMacros
+internal import DarwinC.IOMessage
 import Dispatch
 import Errors
 package import Foundation
@@ -19,14 +19,15 @@ package struct SystemSleep: Equatable, Sendable {
         case hasPoweredOn
 
         fileprivate init?(rawValue: IOMessage) {
-            switch rawValue {
-                case rasm_io_system_power_message_can_sleep.rawValue: self = .canSleep
-                case rasm_io_system_power_message_will_not_sleep.rawValue: self = .willNotSleep
-                case rasm_io_system_power_message_will_sleep.rawValue: self = .willSleep
-                case rasm_io_system_power_message_will_power_on.rawValue: self = .willPowerOn
-                case rasm_io_system_power_message_has_powered_on.rawValue: self = .hasPoweredOn
-                default: return nil
-            }
+            guard let message = IOSystemPowerMessage(rawValue: rawValue) else { return nil }
+            self =
+                switch message {
+                    case .canSleep: .canSleep
+                    case .willNotSleep: .willNotSleep
+                    case .willSleep: .willSleep
+                    case .willPowerOn: .willPowerOn
+                    case .hasPoweredOn: .hasPoweredOn
+                }
         }
     }
 

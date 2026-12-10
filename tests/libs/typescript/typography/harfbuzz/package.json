@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/test-harfbuzz",
+    "private": true,
+    "description": "@rasm/harfbuzz WebAssembly shaping, constants, custom AAT and name bindings, and subsetter memory suites",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@fontsource-variable/inter": "catalog:",
+        "@types/node": "catalog:",
+        "@types/opentype.js": "catalog:",
+        "effect": "catalog:",
+        "harfbuzzjs": "catalog:",
+        "opentype.js": "catalog:",
+        "vitest": "catalog:",
+        "woff-lib": "catalog:"
+    }
+}

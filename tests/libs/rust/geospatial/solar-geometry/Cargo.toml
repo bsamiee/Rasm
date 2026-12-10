@@ -4,6 +4,7 @@
 name              = "rasm-solar-geometry-tests"
 edition.workspace = true
 publish           = false
+autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -14,20 +15,23 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx              = { workspace = true }
-claims              = { workspace = true }
-jiff                = { workspace = true }
-nalgebra            = { workspace = true }
-parry3d-f64         = { workspace = true }
-proptest            = { workspace = true }
-rasm-proximity      = { workspace = true }
-rasm-site           = { workspace = true }
-rasm-solar-geometry = { workspace = true, features = ["proximity"] }
-rstest              = { workspace = true }
-solar-positioning   = { workspace = true }
-strict-num          = { workspace = true }
-typed_floats        = { workspace = true }
-uom                 = { workspace = true }
+approx               = { workspace = true }
+gauss-quad           = { workspace = true }
+jiff                 = { workspace = true }
+nalgebra             = { workspace = true }
+ndarray              = { workspace = true }
+nonempty-collections = { workspace = true }
+parry3d-f64          = { workspace = true }
+proptest             = { workspace = true }
+rasm-proximity       = { workspace = true }
+rasm-site            = { workspace = true }
+rasm-solar-geometry  = { workspace = true, features = ["proximity"] }
+rstest               = { workspace = true }
+solar-positioning    = { workspace = true }
+strict-num           = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

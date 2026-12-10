@@ -324,7 +324,6 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
         route: ({ label, event }) =>
             Option.some({
                 notice: {
-                    push: false,
                     event: {
                         upstream: label,
                         ...Result.match(event, {

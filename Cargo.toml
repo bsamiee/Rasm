@@ -5,7 +5,7 @@
 [workspace]
 resolver = "3"
 exclude  = [".cache"]                                                                                                                                          # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
-members  = ["libs/rust/*/*", "products/ai/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
+members  = ["libs/rust/*/*", "products/ai/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/support/rust", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
 
 # --- [IDENTITY]
 
@@ -676,8 +676,6 @@ dylint_linting = "6.4.0"                                                        
 # --- [TESTING]
 
 approx                 = { version = "0.7.0", features = ["vec_impl", "derive"] }                                                                                                                                          # Tolerance comparisons in float assertions
-assert_fs              = "1.1.4"                                                                                                                                                                                           # Temporary directory fixtures with path predicates
-claims                 = "0.8.0"                                                                                                                                                                                           # Typed values from outcome assertions
 escargot               = "1.0.1"                                                                                                                                                                                           # Workspace binaries built and located from tests through Cargo messages
 hdrhistogram           = "7.6.0"                                                                                                                                                                                           # Latency histograms with percentile queries at fixed relative error
 criterion              = { version = "0.8.2", features = ["async_tokio"] }                                                                                                                                                 # Statistical benchmarks with saved baselines
@@ -694,9 +692,9 @@ proptest-derive        = "0.9.0"                                                
 proptest-state-machine = "0.9.0"                                                                                                                                                                                           # Model-based tests over operation sequences
 rstest                 = "0.29.1"                                                                                                                                                                                          # Fixtures, parameterized cases, and per-test timeouts
 similar-asserts        = "2.0.0"                                                                                                                                                                                           # Diffed assertion failures over large values
-test-context           = "0.5.8"                                                                                                                                                                                           # Setup and teardown around each test through a context type, teardown running after a panic
 testcontainers         = { version = ">=0.27.3, <0.28", default-features = false, features = ["aws-lc-rs", "http_wait_plain", "watchdog"] }                                                                                # Disposable service containers with HTTP readiness waits and removal on termination signals, at the release testcontainers-modules links, default `ring` adds ring beside aws-lc-rs
 testcontainers-modules = { version = "0.15.0", default-features = false, features = ["aws-lc-rs", "clickhouse", "kafka", "localstack", "minio", "mosquitto", "hashicorp_vault", "postgres", "redis", "rustfs", "valkey"] } # Prebuilt service definitions that integration tests start, default `ring` adds ring beside aws-lc-rs
+tokio-test             = "0.4.6"                                                                                                                                                                                           # Scripted async byte peers and future polling utilities in tests
 tracing-test           = "0.2.6"                                                                                                                                                                                           # Captured spans and events asserted in tests
 wiremock               = "0.6.5"                                                                                                                                                                                           # HTTP doubles on loopback server
 
@@ -738,7 +736,6 @@ rasm-dynamic-simulation = { path = "libs/rust/numerics/dynamic-simulation", vers
 rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
 rasm-lints-auxiliary    = { path = "tests/tools/dylint/auxiliary" }
 rasm-testing            = { path = "tests/support/rust" }
-rasm-mcp-tests          = { path = "tests/libs/rust/services/mcp", artifact = "bin", lib = true }
 mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
 derang                  = { path = "products/ai/derang", artifact = "bin" }
 

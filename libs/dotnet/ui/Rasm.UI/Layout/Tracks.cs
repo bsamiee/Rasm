@@ -77,7 +77,11 @@ internal static partial class Layouts {
 
         internal Option<Seq<(float Start, float Extent)>> Definite(LayoutNode layout) => Tracks.Traverse(static size => size.Definite).As().Map(extents => Started(layout, extents));
 
-        internal int LineAt(LayoutNode layout, float extent, float at) => (int)float.Clamp(MathF.Floor(at / (extent + Gap(layout))), 0f, float.Max(0f, Count - 1));
+        internal int LineAt(LayoutNode layout, float extent, float at) =>
+            (extent + Gap(layout)) switch {
+                var step when step > 0f && float.IsFinite(at) => (int)float.Clamp(MathF.Floor(at / step), 0f, float.Max(0f, Count - 1)),
+                _ => at > 0f ? int.Max(0, Count - 1) : 0,
+            };
 
         private static Seq<(int Line, int Track)> Covered(int line, int track, int down, int across) =>
             toSeq(from row in Enumerable.Range(line, down) from column in Enumerable.Range(track, across) select (row, column));

@@ -1,0 +1,35 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-form-finding-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "form-finding"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx               = { workspace = true }
+bounded-integer      = { workspace = true }
+itertools            = { workspace = true }
+nalgebra             = { workspace = true }
+nlopt                = { workspace = true }
+nonempty-collections = { workspace = true }
+proptest             = { workspace = true }
+rasm-form-finding    = { workspace = true }
+rasm-optimization    = { workspace = true }
+rasm-stats           = { workspace = true }
+rstest               = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

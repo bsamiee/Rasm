@@ -5,7 +5,7 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 
 # [TOOL_GHIDRA]
 
-`analyzeHeadless` imports each binary once into one Ghidra project under `$GHIDRA_PROJECT_DIR` named after the binary's file name, with its architecture slices and earlier releases as programs named after their files. Every question on one binary runs bundle scripts on that project's saved programs, run after run or through its one `Serve.java` process.
+`analyzeHeadless` imports each binary once into one Ghidra project under `$GHIDRA_PROJECT_DIR` named after the binary's file name, with its architecture slices and earlier releases as programs named after their files. Every question on one binary runs bundle scripts on that project's saved programs.
 
 [SCRIPTS]:
 - [01]-[SERVE](scripts/Serve.java): Postscript running bundle scripts on request against programs of its project
@@ -20,23 +20,20 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - [10]-[APPLY](scripts/Apply.java): Postscript applying names, labels, comments, prototypes, and locals from row files
 - [11]-[HEADERS](scripts/Headers.java): Postscript applying C header types and prototypes
 - [12]-[DROP](scripts/Drop.java): Postscript removing data types by path
-- [13]-[ARGUMENTS](scripts/headless/Arguments.java): Usage text, seeds, and settings every postscript shares
-- [14]-[FUNCTIONS](scripts/headless/Functions.java): Call graph and decompile operations every postscript shares
-- [15]-[REPORT](scripts/headless/Report.java): Result type, sections, and file writer every postscript shares
+- [13]-[ARGUMENTS](scripts/headless/Arguments.java): Usage text, seeds, and settings scripts share
+- [14]-[FUNCTIONS](scripts/headless/Functions.java): Call graph and decompile operations scripts share
+- [15]-[REPORT](scripts/headless/Report.java): Result type, sections, and file writer scripts share
 
 [FACTS]:
 - Run: Postscripts take the output path as their first argument, `Serve.java` none
 - Run: Runs name one program, as every program of a run writes the same `<out>`
-- Run: Runs exit 0 after a refused import or a script error, and later postscripts run on
-- Run: `REPORT: Import failed` or `REPORT SCRIPT ERROR` in output marks failure
-- Run: Decompilers that cannot open the program fail the script with their message, one function's failure stays a row
+- Run: Refused imports exit 0 with `REPORT: Import failed`, script exceptions with `REPORT SCRIPT ERROR` as later postscripts run on
 - Install: Releases omit the decompiler of some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
 - Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile`
-- Install: Ghidra reads `<platform>` as `mac_arm_64`, `mac_x86_64`, or `linux_x86_64`
+- Install: `<platform>` is `<os>_<arch>` (`mac_arm_64`, `linux_x86_64`)
 - Help: `$GHIDRA_INSTALL_DIR/support/analyzeHeadlessREADME.md` lists every headless flag
-- Project: `$GHIDRA_PROJECT_DIR` names a folder in the platform's per-user cache, imports abort on a missing folder or a dot-prefixed path component
+- Project: `$GHIDRA_PROJECT_DIR` names a folder in the platform's per-user cache, as imports abort on a path component opening with a dot
 - Project: `<name>/<folder>` as the project argument imports to `/<folder>` and processes programs there, one folder per slice or release
-- Project: `-deleteProject` on an `-import` deletes the project that run created with its analysis
 - Program: Folders refuse a second import of one file name, `-overwrite` replaces the program and its edits
 - Lock: One JVM opens a project, `-readOnly` included, a second run aborts with `LockException` while that JVM lives
 - Lock: `lsof -t "$GHIDRA_PROJECT_DIR/<name>.lock~"` prints the holding JVM's pid, empty output means lock files a dead run left block nothing
@@ -52,8 +49,7 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Time: Imports and `Serve.java` run as background commands and end with a completion notice, `-process` script runs take the foreground
 - Bundle: `-scriptPath` compiles each listed directory as one bundle at the JDK `JAVA_HOME` names, subdirectories become packages
 - Bundle: Compile failures drop the failing file and every file referencing it
-- Parallel: Every process pays a JVM start, bundle load, and project open, a worker runs its whole share of a project through one `Serve.java`
-- Files: `<out>`, `<stubs>`, `<catalog>`, and `<report>` go under `<subject>/decompiled/<program>/` of the folder the caller names alone
+- Files: `<out>`, `<stubs>`, `<catalog>`, and `<report>` go under `<subject>/decompiled/<program>/` of a folder the caller names
 - Files: `<macros>`, `<plan>`, and `<rows>` go under `<work>/<name>/`, `<work>` and `<logs>` being ignored folders of the working repository
 - Files: Scripts and `-log` create their file's folder, `lipo` and redirects need `mkdir -p`
 - Logs: `<logs>/<name>.log` appends each run's messages and printed lines, `<logs>/<name>-script.log` the printed lines alone
@@ -74,7 +70,7 @@ Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project answers from its sa
 analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <logs>/<name>.log -scriptlog <logs>/<name>-script.log
 ```
 
-Program paths of project `<name>`, index files under `<name>.rep` belong to Ghidra alone:
+Program paths of project `<name>`:
 
 ```bash
 <headless> -process -recursive -readOnly -noanalysis 2>/dev/null | rg -or '$1' 'project file: (.+) \('
@@ -83,7 +79,7 @@ Program paths of project `<name>`, index files under `<name>.rep` belong to Ghid
 Imports:
 - Analysis with the Objective-C message analyzer off, stubs, then catalog
 - One architecture of a universal Mach-O, named by `lipo -archs <binary>`, as the file the first line imports
-- Headerless bytes, loader, base address without `0x`, and language named, then catalog
+- Headerless bytes with loader, base address without `0x`, and language named, then catalog
 
 ```bash
 <headless> -import <binary> -preScript Analyzers.java 'Objective-C Message Analyzer' -postScript Stubs.java <stubs> -postScript Catalog.java <catalog>
@@ -132,13 +128,13 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `<name>` or `<namespace>::<name>` names functions by plain or qualified name, `re:<regex>` those with a matching plain or qualified name
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
-- Setting: Both raise `timeout=<seconds>` from 30 and `payload=<megabytes>` from 50, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
+- Setting: Both take `timeout=<seconds>` and `payload=<megabytes>`, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
 
 ## [02]-[SERVE]
 
-Repeated reads and edits on one project run through one `Serve.java` process listening on `$GHIDRA_PROJECT_DIR/<name>.sock`:
+Repeated reads and edits on one project run through one `Serve.java` process, as each headless run pays a JVM start, bundle load, and project open:
 1. Process in the background on any program of the project
 2. One request per connection, the reply printing `ok <seconds>s[ saved <program>]` or `failed <seconds>s <cause>`
 3. Stop, then the headless run saves and releases the project
@@ -150,19 +146,17 @@ echo stop | nc -U "$GHIDRA_PROJECT_DIR/<name>.sock"
 ```
 
 - Requests: `<program>` is a project path (`<file>` or `/<folder>/<file>`), `<script>` any script on `-scriptPath`, tab-split cells keep spaces
-- Requests: Run complete lines one at a time, a script edited between requests rebuilds before its next run
+- Requests: Run one at a time, a script edited between requests rebuilds before its next run
 - Socket: Intake and reply each allow five seconds, a request line holds at most 64 KiB
 - Socket: `nc` exits 1 with no reply when no `Serve.java` runs on the project
+- Socket: Paths over 102 bytes on macOS fail `Serve.java` with `Unix domain path too long`, import under a shorter `<name>`
 
 ## [03]-[LOCATE]
 
-Seeds below the catalog's top rows:
-- Defined strings holding a needle case-insensitively
-- Imports and functions with a name matching a regex
+Strings, imports, and functions below the catalog's top rows, by text or name:
 
 ```bash
-rg -n -i '<needle>' <catalog>
-rg -n '<regex>' <catalog>
+rg -n -i '<regex>' <catalog>
 ```
 
 ## [04]-[ANNOTATE]
@@ -282,6 +276,7 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 ## [08]-[EXTEND]
 
 Each new postscript is one `GhidraScript` file in the bundle, arguments through `Arguments.Usage` or `Arguments.parse`, lines through `Report.write`:
+- Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Checks: Every script compiles under `javac` against the jars under `$GHIDRA_INSTALL_DIR/Ghidra` and passes the project's Java checkers
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
 - Carriers: `Report.Result` holds expected failures, `Report.all` collects every one

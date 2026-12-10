@@ -4,7 +4,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.Random;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Operation.Linemerge;
+using NetTopologySuite.Operation.Polygonize;
 using NetTopologySuite.Triangulate;
 using QuikGraph;
 using QuikGraph.Algorithms;
@@ -252,7 +252,7 @@ public static class Arrangements {
         float Height(int column, int row) => column < 0 || row < 0 || column >= columns || row >= rows ? float.NegativeInfinity : field.Values.Values.Span[(row * columns) + column];
         long Node(int column, int row) => ((row + 1L) * (columns + 2L)) + column + 1L;
         Vector2 Center(long node) => new(((int)(node % (columns + 2)) - 0.5f) / columns, ((int)(node / (columns + 2)) - 0.5f) / rows);
-        return thresholds.Map((threshold, level) => {
+        return thresholds.Bind(Seq<(Seq<Vector2> Outer, Seq<Seq<Vector2>> Holes, float Threshold)> (threshold) => {
             Coordinate Crossed(long edge) {
                 long low = edge / 2;
                 long high = edge % 2 is 0 ? low + 1 : low + columns + 2;
@@ -265,18 +265,21 @@ public static class Arrangements {
                 Vector2 at = Vector2.Lerp(Center(low), Center(high), along);
                 return new Coordinate(at.X, at.Y);
             }
-            LineMerger merger = new();
-            merger.Add(from row in toSeq(Range(-1, rows + 1))
-                       from column in toSeq(Range(-1, columns + 1))
-                       let corners = Seq(Height(column, row), Height(column + 1, row), Height(column + 1, row + 1), Height(column, row + 1))
-                       let shape = corners.Map((height, bit) => height >= threshold ? 1 << bit : 0).Fold(0, static (mask, bit) => mask | bit)
-                       let origin = Node(column, row)
-                       let edges = Seq(2 * origin, (2 * Node(column + 1, row)) + 1, 2 * Node(column, row + 1), (2 * origin) + 1)
-                       from cut in (TensorPrimitives.Sum<float>([.. corners]) / 4f >= threshold ? s_joined.Find(shape) : None).IfNone(() => s_cuts[shape])
-                       select (Geometry)GeometryFactory.Default.CreateLineString([Crossed(edges[cut.From]), Crossed(edges[cut.To])]));
-            Seq<Seq<Vector2>> rings = toSeq(merger.GetMergedLineStrings()).Map(ring => ((LineString)ring).Vertices.Map(plane.Valued));
-            return rings.Head.Map(outer => new Arranged(new Key.Ordinal((uint)level), outer[0], threshold, new Figure.Path(outer) { Closed = true, Holes = rings.Tail }));
-        }).Somes();
+            Polygonizer polygonizer = new(extractOnlyPolygonal: true);
+            polygonizer.Add([.. from row in toSeq(Range(-1, rows + 1))
+                                from column in toSeq(Range(-1, columns + 1))
+                                let corners = Seq(Height(column, row), Height(column + 1, row), Height(column + 1, row + 1), Height(column, row + 1))
+                                let shape = corners.Map((height, bit) => height >= threshold ? 1 << bit : 0).Fold(0, static (mask, bit) => mask | bit)
+                                let origin = Node(column, row)
+                                let edges = Seq(2 * origin, (2 * Node(column + 1, row)) + 1, 2 * Node(column, row + 1), (2 * origin) + 1)
+                                from cut in (TensorPrimitives.Sum<float>([.. corners]) / 4f >= threshold ? s_joined.Find(shape) : None).IfNone(() => s_cuts[shape])
+                                select (Geometry)GeometryFactory.Default.CreateLineString([Crossed(edges[cut.From]), Crossed(edges[cut.To])])]);
+            return toSeq(polygonizer.GetPolygons()).Choose(static geometry => geometry is Polygon polygon ? Some(polygon) : None)
+                .Map(polygon => (
+                    Outer: polygon.ExteriorRing.Vertices.Map(plane.Valued).Strict(),
+                    Holes: toSeq(polygon.InteriorRings).Map(ring => ring.Vertices.Map(plane.Valued).Strict()),
+                    Threshold: threshold));
+        }).Map(static (ring, index) => new Arranged(new Key.Ordinal((uint)index), ring.Outer[0], ring.Threshold, new Figure.Path(ring.Outer) { Closed = true, Holes = ring.Holes }));
     }
 
     public static Seq<Arranged> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {

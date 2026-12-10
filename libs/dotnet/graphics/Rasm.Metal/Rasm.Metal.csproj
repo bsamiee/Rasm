@@ -62,6 +62,7 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
+        <InternalsVisibleTo Include="Rasm.Metal.Tests" />
     </ItemGroup>
 
     <ItemGroup Label="Global Usings">

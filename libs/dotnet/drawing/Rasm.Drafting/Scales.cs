@@ -49,7 +49,9 @@ public sealed record ScaleSeries {
         text.Trim() switch { var notation => Members.Find(member => Notation(member).Exists(value => string.Equals(value, notation, StringComparison.OrdinalIgnoreCase))) };
 
     public Option<DrawingScale> Nearest(double ratio, double tolerance) =>
-        Some(Members.Map(member => (Member: member, Error: double.Abs(double.Log(((QuantityValue)member).ToDouble() / ratio)))).MinBy(static entry => entry.Error))
+        Some(ratio)
+            .Filter(_ => double.IsFinite(ratio) && ratio > 0d && double.IsFinite(tolerance) && tolerance >= 0d)
+            .Map(valid => Members.Map(member => (Member: member, Error: double.Abs(double.Log(((QuantityValue)member).ToDouble() / valid)))).MinBy(static entry => entry.Error))
             .Filter(best => best.Error <= double.LogP1(tolerance))
             .Map(static best => best.Member);
 

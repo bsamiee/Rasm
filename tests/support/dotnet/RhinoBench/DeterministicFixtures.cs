@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Globalization;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 
 namespace Rasm.Benchmarks.Rhino;
 
@@ -98,6 +99,22 @@ public sealed record SceneSpec(
     uint Seed = DeterministicFixtures.DefaultSeed);
 
 public sealed record SceneSummary(int LayerCount, int ObjectCount, int BlockDefinitionCount, BoundingBox Bounds);
+
+public sealed record File3dmSpec(
+    int LayerCount,
+    int MeshCount,
+    int MeshResolution,
+    int CurveCount,
+    int BrepCount,
+    int PointCount,
+    double Perturbation = 0.25d,
+    uint Seed = DeterministicFixtures.DefaultSeed) {
+    public static File3dmSpec Small { get; } = new(LayerCount: 100, MeshCount: 60, MeshResolution: 100, CurveCount: 2_000, BrepCount: 200, PointCount: 1_000);
+
+    public static File3dmSpec Full { get; } = new(LayerCount: 500, MeshCount: 300, MeshResolution: 100, CurveCount: 10_000, BrepCount: 1_000, PointCount: 5_000);
+
+    public static File3dmSpec RegularGridPathology { get; } = new(LayerCount: 16, MeshCount: 50, MeshResolution: 100, CurveCount: 0, BrepCount: 0, PointCount: 0, Perturbation: 0d);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -275,6 +292,46 @@ public static class DeterministicFixtures {
                 return (new BoundingBox(center - half, center + half), s4);
             })
             .Items;
+    }
+
+    // --- [ARCHIVES]
+
+    public static File3dm CreateFile3dmCorpus(File3dmSpec spec) {
+        File3dm archive = new();
+        DeterministicLcg rng = new(spec.Seed);
+        for (int index = 0; index < spec.LayerCount; index++) {
+            (Color color, rng) = rng.NextColor();
+            Layer layer = new() { Name = string.Create(CultureInfo.InvariantCulture, $"CorpusLayer_{index:D4}"), Color = color };
+            archive.AllLayers.Add(layer);
+        }
+        int layerCount = int.Max(1, archive.AllLayers.Count);
+        for (int index = 0; index < spec.MeshCount; index++) {
+            using Mesh mesh = CreateGridMesh(spec.MeshResolution, spec.MeshResolution, extent: 100d, spec.Perturbation, unchecked(spec.Seed + (uint)(index * 17)));
+            using ObjectAttributes attributes = new() { LayerIndex = index % layerCount };
+            if (archive.Objects.AddMesh(mesh, attributes) == Guid.Empty)
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus mesh {index}."));
+        }
+        foreach ((int index, NurbsCurve curve) in CreateNurbsCurves(spec.CurveCount, controlPointCount: 32, degree: 3, span: 80d, unchecked(spec.Seed + 1_000u)).Index()) {
+            using (curve) {
+                using ObjectAttributes attributes = new() { LayerIndex = index % layerCount };
+                if (archive.Objects.AddCurve(curve, attributes) == Guid.Empty)
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus curve {index}."));
+            }
+        }
+        foreach ((int index, Brep brep) in CreateBrepBoxes(spec.BrepCount, cellSize: 8d, jitter: 2d, unchecked(spec.Seed + 2_000u)).Index()) {
+            using (brep) {
+                using ObjectAttributes attributes = new() { LayerIndex = index % layerCount };
+                if (archive.Objects.AddBrep(brep, attributes) == Guid.Empty)
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus Brep {index}."));
+            }
+        }
+        for (int index = 0; index < spec.PointCount; index++) {
+            (Point3d point, rng) = rng.NextPoint(250d);
+            using ObjectAttributes attributes = new() { LayerIndex = index % layerCount };
+            if (archive.Objects.AddPoint(point, attributes) == Guid.Empty)
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus point {index}."));
+        }
+        return archive;
     }
 
     // --- [DOCUMENT]

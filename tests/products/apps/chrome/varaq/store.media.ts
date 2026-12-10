@@ -1,8 +1,8 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import type { Extension } from '@rasm/testing/playwright/extension';
-import { media } from '@rasm/testing/playwright/media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
+import { media } from '#/media';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

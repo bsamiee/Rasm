@@ -8,13 +8,18 @@ requires-python = ">=3.15"
 dependencies = [
     # --- [CORE]
 
+    "expression",      # Options and results returned by typography boundaries
+    "httpx2",          # Transport error type for offline Unicode table fetch tests
+    "hypothesis",      # Property-based geometry and glyph-name roundtrip suites
     "msgspec",         # Probe glyphs given anchors through `structs.replace`
     "pytest",          # Parameters and assertions over each original face
+    "rasm-records",    # Reason enum matched on boundary refusals
     "rasm-testing",    # Outcome unwrapping that fails a test with its faults' text
     "rasm-typography", # Library under test: outlines, rules, and requirements over the set's originals
 
     # --- [FONTS]
 
-    "fonttools",       # Statistics pen measuring a piece's elongation
+    "fonttools",       # Statistics pen measuring a piece's elongation and binary table checks
     "skia-pathops",    # Outer contours of a rebuilt glyph, read apart from the library under test
+    "ufolib2",         # UFO objects inspected after FeatureWriter and construction passes
 ]

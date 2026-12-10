@@ -24,6 +24,7 @@ import headless.Report;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.lang3.reflect.FieldUtils;
+import org.apache.commons.lang3.stream.Streams;
 
 import util.CollectionUtils;
 
@@ -189,10 +190,6 @@ public class Headers extends GhidraScript {
                                         pending.stream().map(Argument::of).forEach(sink::push)));
     }
 
-    private static <T extends Argument> Stream<T> select(List<Argument> arguments, Class<T> type) {
-        return arguments.stream().filter(type::isInstance).map(type::cast);
-    }
-
     // --- [PREPROCESSOR]
 
     static final class Defines extends DefineTable {
@@ -297,7 +294,7 @@ public class Headers extends GhidraScript {
         Path overlay =
                 Files.createTempDirectory(Application.getUserTempDirectory().toPath(), "headers");
         try {
-            List<Include> includes = select(arguments, Include.class).toList();
+            List<Include> includes = Streams.instancesOf(Include.class, arguments).toList();
             List<Path> directories = includes.stream().map(Include::directory).toList();
             List<Path> overlays =
                     IntStream.range(0, includes.size())
@@ -305,7 +302,10 @@ public class Headers extends GhidraScript {
                             .toList();
             var cpp = new PreProcessor(InputStream.nullInputStream());
             FieldUtils.writeField(cpp, "defs", new Defines(), true);
-            cpp.setArgs(select(arguments, Define.class).map(Define::option).toArray(String[]::new));
+            cpp.setArgs(
+                    Streams.instancesOf(Define.class, arguments)
+                            .map(Define::option)
+                            .toArray(String[]::new));
             for (int index = 0; index < includes.size(); index++) {
                 includes.get(index)
                         .patch(
@@ -319,7 +319,8 @@ public class Headers extends GhidraScript {
             cpp.setOutputStream(OutputStream.nullOutputStream());
             String prelude =
                     Stream.concat(
-                                    select(arguments, Macros.class).map(Macros::defines),
+                                    Streams.instancesOf(Macros.class, arguments)
+                                            .map(Macros::defines),
                                     Stream.of(
                                                     "__has_cpp_attribute(x) 0",
                                                     "__has_builtin(x) 0",
@@ -341,7 +342,7 @@ public class Headers extends GhidraScript {
             var parser = new CParser(currentProgram.getDataTypeManager(), true, null);
             parser.setMonitor(monitor);
             List<Report.Result<String>> parsed =
-                    select(arguments, Header.class)
+                    Streams.instancesOf(Header.class, arguments)
                             .map(header ->
                                     header.parse(
                                             IntStream.range(0, includes.size())

@@ -8,7 +8,6 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server } from '@rasm/mcp/server';
 import { Array, Data, Effect, Equal, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
@@ -74,8 +73,7 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
             hold: (held) => Effect.succeed([entry(held)]),
             key: ({ at, ...keyed }) => UndefinedOr.match(at, { onUndefined: () => Effect.succeed([entry(keyed)]), onDefined: (aim) => Effect.map(prepareTarget(aim), ({ ref, opening }) => [...opening, entry({ ...keyed, at: ref })]) }),
             pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }: Extract<typeof Step.Type, { readonly _tag: 'pointer' }>) {
-                const [viewed, found] = yield* Effect.all([Server.Handle.use((handle) => handle.get(View.FrameStore)), Option.map(Option.fromUndefinedOr(within), (at) => InterfaceIndex.reach(target, at)).pipe(Effect.transposeOption)]);
-                const point = View.point(viewed, { instance, state, window: found });
+                const point = yield* View.point(target, { state, within });
                 const [first, ...rest] = yield* Effect.forEach(
                     Array.prepend(pointing.path ?? [], pointing.pointer),
                     (at) =>

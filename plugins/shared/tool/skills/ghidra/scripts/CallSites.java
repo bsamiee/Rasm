@@ -1,8 +1,14 @@
+import module java.base;
+
+import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.ImmutableSetMultimap;
+import com.google.common.collect.Iterators;
+import com.google.common.collect.Streams;
+
 import ghidra.app.decompiler.ClangBreak;
 import ghidra.app.decompiler.ClangFuncNameToken;
 import ghidra.app.decompiler.ClangSyntaxToken;
 import ghidra.app.decompiler.ClangToken;
-import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
@@ -11,85 +17,23 @@ import headless.Arguments;
 import headless.Functions;
 import headless.Report;
 
-import util.CollectionUtils;
-
-import java.util.Comparator;
-import java.util.EnumSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.SequencedMap;
-import java.util.Set;
-import java.util.stream.Collector;
-import java.util.stream.Collectors;
-import java.util.stream.Gatherers;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public class CallSites extends GhidraScript {
 
-    // --- [CALLEES]
-
-    sealed interface Callee permits Direct, Stub {
-        Function function();
-
-        Function target();
-    }
-
-    record Direct(Function function, Function target) implements Callee {}
-
-    record Stub(Function function, Function target, Optional<String> selector) implements Callee {}
-
     // --- [CALLS]
 
-    record Call(Callee callee, Function caller, Address address, List<String> arguments) {
+    record Callee(Function function, Function target, Optional<String> selector) {}
+
+    record Call(Callee callee, Function caller, Address address, String arguments) {
         static Report.Result<Call> of(Callee callee, Function caller, ClangFuncNameToken name) {
             Address address = name.getPcodeOp().getSeqnum().getTarget();
-            Optional<ClangSyntaxToken> open =
-                    CollectionUtils.asStream(name.iterator(true))
-                            .filter(ClangSyntaxToken.class::isInstance)
-                            .map(ClangSyntaxToken.class::cast)
-                            .filter(token -> token.getOpen() >= 0)
-                            .findFirst();
-            List<ClangToken> tokens =
-                    open.stream()
-                            .flatMap(paren ->
-                                    CollectionUtils.asStream(paren.iterator(true))
-                                            .skip(1)
-                                            .takeWhile(token ->
-                                                    !(token instanceof ClangSyntaxToken close
-                                                            && close.getClose()
-                                                                    == paren.getOpen())))
-                            .toList();
-            List<String> texts =
-                    tokens.stream()
-                            .map(token -> token instanceof ClangBreak ? " " : token.getText())
-                            .toList();
-            IntStream commas =
-                    IntStream.range(0, tokens.size())
-                            .filter(index -> Objects.equals(tokens.get(index).getText(), ","))
-                            .filter(index -> name.Parent().equals(tokens.get(index).Parent()));
-            List<String> arguments =
-                    IntStream.concat(
-                                    IntStream.of(-1),
-                                    IntStream.concat(commas, IntStream.of(tokens.size())))
-                            .boxed()
-                            .gather(Gatherers.windowSliding(2))
-                            .map(cut ->
-                                    String.join(
-                                                    "",
-                                                    texts.subList(
-                                                            cut.getFirst() + 1, cut.getLast()))
-                                            .strip())
-                            .toList();
-            return open.<Report.Result<Call>>map(
-                            _ -> new Report.Success<>(new Call(callee, caller, address, arguments)))
+            return Streams.stream(Iterators.filter(name.iterator(true), ClangSyntaxToken.class))
+                    .filter(token -> token.getOpen() >= 0)
+                    .findFirst()
+                    .<Report.Result<Call>>map(open ->
+                            new Report.Success<>(
+                                    new Call(callee, caller, address, arguments(name, open))))
                     .orElseGet(() ->
                             new Report.Failure<>(
                                     "%s at %s: call to `%s` holds no argument list"
@@ -99,31 +43,38 @@ public class CallSites extends GhidraScript {
                                                     callee.function().getName(true))));
         }
 
-        static Stream<Report.Result<Call>> read(
-                Map<Address, List<Callee>> callees, Function caller, DecompileResults decompiled) {
-            return CollectionUtils.asStream(decompiled.getCCodeMarkup().tokenIterator(true))
-                    .filter(ClangFuncNameToken.class::isInstance)
-                    .map(ClangFuncNameToken.class::cast)
-                    .filter(name -> name.getPcodeOp() != null)
-                    .flatMap(name ->
-                            callees
-                                    .getOrDefault(
-                                            name.getPcodeOp().getInput(0).getAddress(), List.of())
-                                    .stream()
-                                    .map(callee -> of(callee, caller, name)));
+        private static String arguments(ClangFuncNameToken name, ClangSyntaxToken open) {
+            List<ClangToken> tokens =
+                    Streams.stream(open.iterator(true))
+                            .skip(1)
+                            .takeWhile(token ->
+                                    !(token instanceof ClangSyntaxToken close
+                                            && close.getClose() == open.getOpen()))
+                            .toList();
+            IntStream commas =
+                    IntStream.range(0, tokens.size())
+                            .filter(index -> Objects.equals(tokens.get(index).getText(), ","))
+                            .filter(index -> name.Parent().equals(tokens.get(index).Parent()));
+            return Streams.concat(IntStream.of(-1), commas, IntStream.of(tokens.size()))
+                    .boxed()
+                    .gather(Gatherers.windowSliding(2))
+                    .map(cut ->
+                            tokens.subList(cut.getFirst() + 1, cut.getLast()).stream()
+                                    .map(token ->
+                                            token instanceof ClangBreak ? " " : token.getText())
+                                    .collect(Collectors.joining())
+                                    .strip())
+                    .collect(Collectors.joining(","));
         }
 
         String row() {
-            String passed = String.join(",", arguments);
             return "%s %s: %s"
                     .formatted(
                             address,
                             caller.getName(true),
-                            switch (callee) {
-                                case Direct _ -> passed;
-                                case Stub(_, _, Optional<String> name) ->
-                                        "$%s %s".formatted(name.orElse("?"), passed);
-                            });
+                            callee.selector()
+                                    .map(selector -> "$%s %s".formatted(selector, arguments))
+                                    .orElse(arguments));
         }
     }
 
@@ -137,93 +88,108 @@ public class CallSites extends GhidraScript {
                         EnumSet.of(Arguments.Setting.TIMEOUT, Arguments.Setting.PAYLOAD),
                         currentProgram,
                         getScriptArgs());
-        List<Callee> reached =
-                request.seeds().stream()
-                        .map(Functions::thunked)
-                        .distinct()
+        List<Function> targets =
+                request.seeds().stream().map(Functions::thunked).distinct().toList();
+        ImmutableListMultimap<Address, Callee> callees =
+                targets.stream()
                         .flatMap(target -> {
                             List<Function> direct =
                                     Stream.concat(Stream.of(target), Functions.thunks(target))
                                             .toList();
-                            return Stream.<Callee>concat(
-                                    direct.stream().map(function -> new Direct(function, target)),
+                            return Stream.concat(
                                     direct.stream()
-                                            .flatMap(function ->
-                                                    function.getCallingFunctions(monitor).stream())
+                                            .map(function ->
+                                                    new Callee(function, target, Optional.empty())),
+                                    direct.stream()
+                                            .map(function -> function.getCallingFunctions(monitor))
+                                            .flatMap(Set::stream)
                                             .filter(Functions::isStub)
                                             .distinct()
                                             .map(stub ->
-                                                    new Stub(
+                                                    new Callee(
                                                             stub,
                                                             target,
-                                                            Functions.selector(stub))));
+                                                            Functions.selector(stub)
+                                                                    .or(() -> Optional.of("?")))));
                         })
-                        .toList();
-        Map<Address, List<Callee>> callees =
-                reached.stream()
                         .collect(
-                                Collectors.groupingBy(callee -> callee.function().getEntryPoint()));
-        Collector<Callee, ?, Set<Function>> union =
-                Collectors.flatMapping(
-                        callee -> Functions.callers(callee.function(), monitor),
-                        Collectors.toCollection(LinkedHashSet::new));
-        SequencedMap<Function, Set<Function>> callersByTarget =
-                reached.stream()
-                        .collect(Collectors.groupingBy(Callee::target, LinkedHashMap::new, union));
-        List<Function> callers =
-                callersByTarget.values().stream().flatMap(Set::stream).distinct().toList();
+                                ImmutableListMultimap.toImmutableListMultimap(
+                                        callee -> callee.function().getEntryPoint(),
+                                        callee -> callee));
+        ImmutableSetMultimap<Function, Function> callers =
+                targets.stream()
+                        .collect(
+                                ImmutableSetMultimap.flatteningToImmutableSetMultimap(
+                                        target -> target,
+                                        target -> Functions.callers(target, monitor)));
         List<Report.Result<Call>> results =
-                Functions.decompile(currentProgram, callers, request.settings(), monitor)
+                Functions.decompile(
+                                currentProgram,
+                                callers.values().stream().distinct().toList(),
+                                request.settings(),
+                                monitor)
                         .entrySet()
                         .stream()
-                        .<Report.Result<Call>>flatMap(entry ->
-                                switch (entry.getValue()) {
-                                    case Report.Success<DecompileResults>(
-                                                    DecompileResults decompiled) ->
-                                            Call.read(callees, entry.getKey(), decompiled);
-                                    case Report.Failure<DecompileResults>(String cause) ->
-                                            Stream.of(
-                                                    new Report.Failure<>(
-                                                            "%s at %s: %s"
-                                                                    .formatted(
-                                                                            entry.getKey()
-                                                                                    .getName(true),
-                                                                            entry.getKey()
-                                                                                    .getEntryPoint(),
-                                                                            cause)));
-                                })
+                        .<Report.Result<Call>>flatMap(entry -> {
+                            Function caller = entry.getKey();
+                            return switch (entry.getValue()) {
+                                case Report.Success(var decompiled) ->
+                                        Streams.stream(
+                                                        Iterators.filter(
+                                                                decompiled
+                                                                        .getCCodeMarkup()
+                                                                        .tokenIterator(true),
+                                                                ClangFuncNameToken.class))
+                                                .flatMap(name ->
+                                                        Stream.ofNullable(name.getPcodeOp())
+                                                                .map(op ->
+                                                                        op.getInput(0).getAddress())
+                                                                .map(callees::get)
+                                                                .flatMap(List::stream)
+                                                                .map(callee ->
+                                                                        Call.of(
+                                                                                callee, caller,
+                                                                                name)));
+                                case Report.Failure(var cause) ->
+                                        Stream.of(
+                                                new Report.Failure<>(
+                                                        "%s at %s: %s"
+                                                                .formatted(
+                                                                        caller.getName(true),
+                                                                        caller.getEntryPoint(),
+                                                                        cause)));
+                            };
+                        })
                         .toList();
-        List<Call> sorted =
+        ImmutableListMultimap<Function, Call> calls =
                 results.stream()
                         .flatMap(Report.Result::values)
                         .sorted(
-                                Comparator.comparing((Call call) -> call.caller().getEntryPoint())
+                                Comparator.comparing(Call::caller, Functions.BY_ENTRY)
                                         .thenComparing(Call::address))
-                        .toList();
-        Map<Function, List<Call>> calls =
-                sorted.stream().collect(Collectors.groupingBy(call -> call.callee().target()));
+                        .collect(
+                                ImmutableListMultimap.toImmutableListMultimap(
+                                        call -> call.callee().target(), call -> call));
         var sections =
                 List.of(
                         new Report.Section(
                                 "CALLS",
-                                sorted.size(),
-                                callersByTarget.entrySet().stream()
-                                        .flatMap(entry -> {
-                                            Function target = entry.getKey();
-                                            List<Call> targetCalls =
-                                                    calls.getOrDefault(target, List.of());
+                                calls.size(),
+                                targets.stream()
+                                        .flatMap(target -> {
+                                            String name = target.getName(true);
                                             return Stream.concat(
                                                     Stream.of(
-                                                            Report.subdivider(target.getName(true)),
-                                                            String.format(
-                                                                    Locale.ROOT,
-                                                                    "// %s @ %s callers=%d"
-                                                                            + " calls=%d",
-                                                                    target.getName(true),
-                                                                    target.getEntryPoint(),
-                                                                    entry.getValue().size(),
-                                                                    targetCalls.size())),
-                                                    targetCalls.stream().map(Call::row));
+                                                            Report.subdivider(name),
+                                                            "// %s @ %s callers=%s calls=%s"
+                                                                    .formatted(
+                                                                            name,
+                                                                            target.getEntryPoint(),
+                                                                            callers.get(target)
+                                                                                    .size(),
+                                                                            calls.get(target)
+                                                                                    .size())),
+                                                    calls.get(target).stream().map(Call::row));
                                         })
                                         .toList()),
                         Report.Section.comments(

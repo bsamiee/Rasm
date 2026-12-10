@@ -8,6 +8,12 @@
         "resolved": "2.4.660",
         "contentHash": "Drd0fDFVrR3v19IJtqiDVnjgcVZoGlzFw/CYni1OQ5/xVYvjPNp18E9eu+dH/RmpIUw6Pn/JhE/H+Yc3kHI89A=="
       },
+      "CommunityToolkit.HighPerformance": {
+        "type": "Direct",
+        "requested": "[8.4.2, )",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
       "CsCheck": {
         "type": "Direct",
         "requested": "[5.0.2, )",
@@ -25,6 +31,12 @@
         "requested": "[5.0.0-beta-78, )",
         "resolved": "5.0.0-beta-78",
         "contentHash": "amBmQqt8sHehM1IVPZQuM1W/uFhQh3cTHkHCAk3pZzZ1nBZ48fs8nyh1URHRj5d3eIwNr8htKg3BcFD26KA9xw=="
+      },
+      "MathNet.Numerics": {
+        "type": "Direct",
+        "requested": "[6.0.0-beta2, )",
+        "resolved": "6.0.0-beta2",
+        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN+BBo75yrdKOrQ=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
@@ -85,6 +97,24 @@
         "requested": "[5.0.1, )",
         "resolved": "5.0.1",
         "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
+      },
+      "TinyEXR.NET": {
+        "type": "Direct",
+        "requested": "[1.3.0, )",
+        "resolved": "1.3.0",
+        "contentHash": "KJmq4e9B+Z7qOdj/L3i37XE0cxhiJ5WMBweb7/0s7YoGwDr3WZWa7Y0hj4dmyM6dsiYhKxP/f0hi20sqKgwtrg=="
+      },
+      "UnitsNet": {
+        "type": "Direct",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
+      "Wacton.Unicolour": {
+        "type": "Direct",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e+jX0iSujgqHuByOudIrXiHMgQabWA=="
       },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
@@ -200,17 +230,14 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
-      "CommunityToolkit.HighPerformance": {
-        "type": "CentralTransitive",
-        "requested": "[8.4.2, )",
-        "resolved": "8.4.2",
-        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
-      },
-      "MathNet.Numerics": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0-beta2, )",
-        "resolved": "6.0.0-beta2",
-        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN+BBo75yrdKOrQ=="
+      "rasm.testing": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "xunit.v3.assert": "[4.0.4, )",
+          "xunit.v3.extensibility.core": "[4.0.4, )"
+        }
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
@@ -307,24 +334,6 @@
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
         "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
-      },
-      "TinyEXR.NET": {
-        "type": "CentralTransitive",
-        "requested": "[1.3.0, )",
-        "resolved": "1.3.0",
-        "contentHash": "KJmq4e9B+Z7qOdj/L3i37XE0cxhiJ5WMBweb7/0s7YoGwDr3WZWa7Y0hj4dmyM6dsiYhKxP/f0hi20sqKgwtrg=="
-      },
-      "UnitsNet": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0-pre021, )",
-        "resolved": "6.0.0-pre021",
-        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
-      },
-      "Wacton.Unicolour": {
-        "type": "CentralTransitive",
-        "requested": "[8.0.0, )",
-        "resolved": "8.0.0",
-        "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e+jX0iSujgqHuByOudIrXiHMgQabWA=="
       },
       "xunit.analyzers": {
         "type": "CentralTransitive",

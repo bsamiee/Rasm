@@ -1,8 +1,9 @@
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { env } from 'node:process';
 import plugin from '@rasm/nx-vitest';
-import { listen } from '@rasm/testing/node/server';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
@@ -101,10 +102,17 @@ describe('test mode', () => {
         onTestFinished(() => {
             applyDaemonEnvFromClient(previous);
         });
-        const { port } = await listen(0, (_request, response) => {
+        const server = createServer((_request, response) => {
             applyDaemonEnvFromClient({ ...previous, NODE_ENV: 'test' });
             response.end();
+        }).listen(0, '127.0.0.1');
+        onTestFinished(() => {
+            const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
+            server.closeAllConnections();
+            return closed;
         });
+        await once(server, 'listening');
+        const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
         workspace.write({
             ...ROOT,
             'libs/a/package.json': '{"name":"a"}',

@@ -1,4 +1,0 @@
-module DarwinExportsABI {
-    header "rasm_darwin_exports.h"
-    export *
-}

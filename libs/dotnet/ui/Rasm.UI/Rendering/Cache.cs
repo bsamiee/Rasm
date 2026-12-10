@@ -67,6 +67,7 @@ internal sealed class PaintCache : IDisposable {
     // --- [STATE]
 
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
+    private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
     private readonly SKImageInfo _target;
     private readonly SKSurfaceProperties _raster;
     private readonly Option<GRRecordingContext> _context;
@@ -78,8 +79,7 @@ internal sealed class PaintCache : IDisposable {
     internal PaintCache(SKImageInfo target, SKSurfaceProperties raster, Shaping shaping, Option<GRRecordingContext> context) {
         (_target, _raster, _context) = (target, raster, context);
         _media = new Decoding(target, shaping, Offscreen);
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        Space = target.ColorSpace ?? srgb;
+        Space = target.ColorSpace ?? s_srgb;
         Raster = new TextPaintOptions {
             Edging = raster.PixelGeometry is SKPixelGeometry.Unknown ? SKFontEdging.Antialias : SKFontEdging.SubpixelAntialias,
             Hinting = raster.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
@@ -225,10 +225,10 @@ internal sealed class PaintCache : IDisposable {
         _sceneSlots.Add(scene.Outlines).Iter(static slot => slot.Evict());
         Seq<((LayoutNode Layout, GlyphSource Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
-            from source in (layout.View is View.Glyph glyph ? Seq(glyph.Art) : [])
+            from source in ((layout.View is View.Glyph glyph ? Seq(glyph.Art) : [])
                 + layout.Style.Fills.Bind(static fill => fill.Arts)
                 + layout.Style.Filters.Bind(static filter => filter.Arts)
-                + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Art)
+                + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Art)).Distinct()
             let under = layout.Inner.Background
             let theme = layout.Cascade.Theme
             let key = source.Animated

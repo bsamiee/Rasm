@@ -95,7 +95,10 @@ public abstract partial record Transfer : IConvertible<string> {
         public override ColorTransform Encode => new ColorTransform.Exponent(Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(Exponent), new(Offset));
 
         public static Fin<Gamma> Of(float exponent, float offset = 0f) =>
-            Fault.Unless(float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f && (offset is 0f || exponent > 1f), ImagingReason.Range, (exponent, offset))
+            Fault.Unless(
+                    float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f
+                    && (offset is 0f || (exponent > 1f && ExponentStyle.Joint(new(exponent), new(offset)) is var (knee, slope) && float.IsFinite(knee.X) && float.IsFinite(slope.X))),
+                    ImagingReason.Range, (exponent, offset))
                 .Map(_ => Seq(Srgb, Rec709).Find(known => (known.Exponent, known.Offset) == (exponent, offset)).IfNone(() => new Gamma(exponent, offset)));
     }
 
@@ -217,11 +220,14 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             hlg: static _ => None,
             acesCc: static _ => None,
             log: static _ => None)
-        .Map(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
+        .Bind(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
 
-    private IccProfile Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
-        static uint S15Fixed16(float value) => unchecked((uint)(int)double.Round(value * 65536d, MidpointRounding.ToEven));
-        static Seq<uint> XyzNumber(Vector3 xyz) => [S15Fixed16(xyz.X), S15Fixed16(xyz.Y), S15Fixed16(xyz.Z)];
+    private Option<IccProfile> Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
+        static Option<uint> S15Fixed16(float value) =>
+            double.IsFinite(value) && double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled
+                ? Some(unchecked((uint)(int)scaled))
+                : None;
+        static Option<Seq<uint>> XyzNumber(Vector3 xyz) => Seq(xyz.X, xyz.Y, xyz.Z).Traverse(static component => S15Fixed16(component)).As();
         static byte[] BigEndian(Seq<uint> words) {
             uint[] ordered = [.. words];
             if (BitConverter.IsLittleEndian)
@@ -235,37 +241,45 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
         Matrix4x4 colorants = Gamut.Columns(Gamut.Configuration, ColourSpace.RgbLinear, s_pcs, ColourSpace.Xyz);
         Matrix4x4 adaptation = Matrix4x4.Transpose(Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(Gamut.Configuration.Rgb.WhitePoint)), ColourSpace.Xyz, s_pcs, ColourSpace.Xyz));
-        Seq<uint> illuminant = XyzNumber(new Vector3(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z));
-        Seq<(Seq<IccProfileTag> Tags, byte[] Data)> elements = [
-            ([IccProfileTag.ProfileDescription], MultiLocalizedUnicode(string.Join(' ', Gamut.Configuration.Rgb.Name, Transfer.ToValue()))),
-            ([IccProfileTag.Copyright], MultiLocalizedUnicode("No copyright")),
-            ([IccProfileTag.MediaWhitePoint], Element(IccTypeSignature.Xyz, illuminant)),
-            ([IccProfileTag.ChromaticAdaptation], Element(IccTypeSignature.S15Fixed16Array, [.. XyzNumber(adaptation.X.AsVector3()), .. XyzNumber(adaptation.Y.AsVector3()), .. XyzNumber(adaptation.Z.AsVector3())])),
-            ([IccProfileTag.RedMatrixColumn], Element(IccTypeSignature.Xyz, XyzNumber(colorants.X.AsVector3()))),
-            ([IccProfileTag.GreenMatrixColumn], Element(IccTypeSignature.Xyz, XyzNumber(colorants.Y.AsVector3()))),
-            ([IccProfileTag.BlueMatrixColumn], Element(IccTypeSignature.Xyz, XyzNumber(colorants.Z.AsVector3()))),
-            ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], Element(IccTypeSignature.ParametricCurve, [function << 16, .. parameters.Map(S15Fixed16)])),
-        ];
-        int count = elements.Bind(static element => element.Tags).Count;
-        int start = 128 + (sizeof(uint) * (1 + (3 * count)));
-        (Seq<uint> table, byte[] body) = elements.Fold(
-            (Table: Seq<uint>(), Body: (byte[])[]),
-            (layout, element) => (
-                layout.Table.Concat(element.Tags.Bind(tag => Seq((uint)tag, (uint)(start + layout.Body.Length), (uint)element.Data.Length))),
-                [.. layout.Body, .. element.Data, .. new byte[-element.Data.Length & 3]]));
-        byte[] profile = [
-            .. BigEndian([
-                (uint)(start + body.Length), 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)IccColorSpaceType.Rgb, (uint)IccColorSpaceType.CieXyz,
-                .. created.Match(
-                    Some: static at => Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second)),
-                    None: static () => Seq(0u, 0u, 0u)),
-                BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
-                .. new uint[6], (uint)IccRenderingIntent.Perceptual, .. illuminant, .. new uint[12], (uint)count, .. table,
-            ]),
-            .. body,
-        ];
-        IccProfileId id = IccProfile.CalculateHash(profile);
-        BigEndian([id.Part1, id.Part2, id.Part3, id.Part4]).CopyTo(profile, 84);
-        return new IccProfile(profile);
+        return (
+                XyzNumber(new Vector3(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)),
+                Seq(adaptation.X.AsVector3(), adaptation.Y.AsVector3(), adaptation.Z.AsVector3()).Traverse(static row => XyzNumber(row)).As().Map(static rows => rows.Flatten()),
+                XyzNumber(colorants.X.AsVector3()),
+                XyzNumber(colorants.Y.AsVector3()),
+                XyzNumber(colorants.Z.AsVector3()),
+                parameters.Traverse(static parameter => S15Fixed16(parameter)).As())
+            .Apply((illuminant, chad, red, green, blue, curve) => {
+                Seq<(Seq<IccProfileTag> Tags, byte[] Data)> elements = [
+                    ([IccProfileTag.ProfileDescription], MultiLocalizedUnicode(string.Join(' ', Gamut.Configuration.Rgb.Name, Transfer.ToValue()))),
+                    ([IccProfileTag.Copyright], MultiLocalizedUnicode("No copyright")),
+                    ([IccProfileTag.MediaWhitePoint], Element(IccTypeSignature.Xyz, illuminant)),
+                    ([IccProfileTag.ChromaticAdaptation], Element(IccTypeSignature.S15Fixed16Array, chad)),
+                    ([IccProfileTag.RedMatrixColumn], Element(IccTypeSignature.Xyz, red)),
+                    ([IccProfileTag.GreenMatrixColumn], Element(IccTypeSignature.Xyz, green)),
+                    ([IccProfileTag.BlueMatrixColumn], Element(IccTypeSignature.Xyz, blue)),
+                    ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], Element(IccTypeSignature.ParametricCurve, [function << 16, .. curve])),
+                ];
+                int count = elements.Bind(static element => element.Tags).Count;
+                int start = 128 + (sizeof(uint) * (1 + (3 * count)));
+                (Seq<uint> table, byte[] body) = elements.Fold(
+                    (Table: Seq<uint>(), Body: (byte[])[]),
+                    (layout, element) => (
+                        layout.Table.Concat(element.Tags.Bind(tag => Seq((uint)tag, (uint)(start + layout.Body.Length), (uint)element.Data.Length))),
+                        [.. layout.Body, .. element.Data, .. new byte[-element.Data.Length & 3]]));
+                byte[] profile = [
+                    .. BigEndian([
+                        (uint)(start + body.Length), 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)IccColorSpaceType.Rgb, (uint)IccColorSpaceType.CieXyz,
+                        .. created.Match(
+                            Some: static at => Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second)),
+                            None: static () => Seq(0u, 0u, 0u)),
+                        BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
+                        .. new uint[6], (uint)IccRenderingIntent.Perceptual, .. illuminant, .. new uint[12], (uint)count, .. table,
+                    ]),
+                    .. body,
+                ];
+                IccProfileId id = IccProfile.CalculateHash(profile);
+                BigEndian([id.Part1, id.Part2, id.Part3, id.Part4]).CopyTo(profile, 84);
+                return new IccProfile(profile);
+            }).As();
     }
 }

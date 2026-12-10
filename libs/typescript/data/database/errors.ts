@@ -26,6 +26,7 @@ const Reason = Schema.TaggedUnion({
             'duplicateColumn',
             'duplicateIndex',
             'referenceArity',
+            'identifier',
         ]),
     },
     Required: {},

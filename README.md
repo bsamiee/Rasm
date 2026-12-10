@@ -226,4 +226,4 @@ Products deliver locally through `install` and publicly through `nx release`, `a
 - `docker:clean` prunes images and cache, and `nx clean -c cache` deletes the Colima VM
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
-- Use `docs/Automation.md` for Rasad, Atelier, and risman architecture, and `docs/Icons.md` for iconography standards
+- Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

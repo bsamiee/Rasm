@@ -1,0 +1,6 @@
+---
+source: tests/libs/rust/interchange/bcf/archive.rs
+expression: viewpoint
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<VisualizationInfo Guid="00000000-0000-0000-0000-000000000002"><PerspectiveCamera><CameraViewPoint><X>1</X><Y>2</Y><Z>3</Z></CameraViewPoint><CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection><CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector><FieldOfView>59.99999999999999</FieldOfView><AspectRatio>1.7777777777777777</AspectRatio></PerspectiveCamera></VisualizationInfo>

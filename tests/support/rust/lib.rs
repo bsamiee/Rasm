@@ -1,31 +1,50 @@
 use core::panic::AssertUnwindSafe;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
+use std::{env, io, panic};
 
-use assert_fs::TempDir;
-use assert_fs::fixture::FixtureError;
-use derive_more::Deref;
 use futures::FutureExt as _;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Deref)]
-pub struct Folder(TempDir);
-
-impl Folder {
-    pub async fn scoped<T>(within: &Path, test: impl AsyncFnOnce(&Self) -> T) -> Result<(), Failure>
-    where T: Termination {
-        let folder = TempDir::new_in(within).map(Self).map_err(Failure::Uncreated)?;
-        let passed = AssertUnwindSafe(test(&folder)).catch_unwind().await.is_ok_and(|outcome| outcome.report() == ExitCode::SUCCESS);
-        if passed { folder.0.close().map_err(Failure::Undropped) } else { Err(Failure::Kept(folder.0.into_persistent().to_path_buf())) }
-    }
-}
+use tempfile::TempDir;
+use tokio::process::Command;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-#[derive(Debug)]
-pub enum Failure {
-    Uncreated(FixtureError),
-    Undropped(FixtureError),
-    Kept(PathBuf),
+#[derive(Debug, thiserror::Error)]
+pub enum Scope {
+    #[error(transparent)]
+    Folder(#[from] io::Error),
+    #[error("test failed, its folder kept at {}", kept.display())]
+    Kept { kept: PathBuf },
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub async fn scoped<T>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope>
+where T: Termination {
+    let folder = TempDir::new_in(within)?;
+    match AssertUnwindSafe(test(folder.path())).catch_unwind().await.map(Termination::report) {
+        Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
+        Ok(_) | Err(_) => Err(Scope::Kept { kept: folder.keep() }),
+    }
+}
+
+pub fn scoped_sync<T>(within: &Path, test: impl FnOnce(&Path) -> T) -> Result<(), Scope>
+where T: Termination {
+    let folder = TempDir::new_in(within)?;
+    match panic::catch_unwind(AssertUnwindSafe(|| test(folder.path()))).map(Termination::report) {
+        Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
+        Ok(_) | Err(_) => Err(Scope::Kept { kept: folder.keep() }),
+    }
+}
+
+#[must_use]
+pub fn isolated(program: impl AsRef<OsStr>, dir: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().current_dir(dir).env("HOME", dir).env("TMPDIR", dir).kill_on_drop(true);
+    #[expect(clippy::disallowed_methods, reason = "isolated forwards host PATH so child executables resolve after env_clear")]
+    if let Some(path) = env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    command
 }

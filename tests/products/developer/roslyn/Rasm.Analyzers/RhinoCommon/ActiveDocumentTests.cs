@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,23 +5,46 @@ namespace Rasm.Analyzers.Tests.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentAnalyzer, EmptyCodeFixProvider> {
+public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentAnalyzer> {
     [Fact]
-    public Task ReportsActiveDocReadInAnOverrideRhinoPassesADocumentAndIgnoresComparedDeferredAndOwnMemberReads() => VerifyAnalyzerAsync(
+    public Task ReportsActiveDocInDirectAndInheritedRhinoOverridesAndIgnoresComparisonsNameofDeferredAndProjectBaseOverrides() => VerifyAnalyzerAsync(
         """
         using System;
         using Rhino;
         using Rhino.Commands;
 
-        internal sealed class Counted : Command {
-            public override string EnglishName => "Counted";
+        internal abstract class CustomCommand : Command {
+            public override string EnglishName => "Custom";
+        }
+
+        internal sealed class DirectCommand : Command {
+            public override string EnglishName => "Direct";
 
             protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
-                Func<uint> later = () => RhinoDoc.ActiveDoc.RuntimeSerialNumber;
-                return doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber && {|RASM2004:RhinoDoc.ActiveDoc|}.Objects.Count > later() ? Result.Success : Result.Failure;
+                Func<uint> lambda = () => RhinoDoc.ActiveDoc.RuntimeSerialNumber;
+                int Local() => RhinoDoc.ActiveDoc.Objects.Count;
+                string label = nameof(RhinoDoc.ActiveDoc);
+                bool same = doc == RhinoDoc.ActiveDoc || doc != RhinoDoc.ActiveDoc;
+                bool serial = doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
+                return same && serial && label.Length > 0 && ({|#0:RhinoDoc.ActiveDoc|}?.Objects.Count ?? 0) > lambda() + Local()
+                    ? Result.Success
+                    : Result.Failure;
             }
-
-            private static int Objects(RhinoDoc doc) => doc == RhinoDoc.ActiveDoc ? 0 : RhinoDoc.ActiveDoc.Objects.Count;
         }
-        """);
+
+        internal sealed class InheritedCommand : CustomCommand {
+            protected override Result RunCommand(RhinoDoc currentDoc, RunMode mode) =>
+                {|#1:RhinoDoc.ActiveDoc|}.Objects.Count > 0 ? Result.Success : Result.Failure;
+        }
+
+        internal abstract class ProjectBase {
+            protected abstract int Count(RhinoDoc doc);
+        }
+
+        internal sealed class ProjectDerived : ProjectBase {
+            protected override int Count(RhinoDoc doc) => doc == RhinoDoc.ActiveDoc ? 0 : RhinoDoc.ActiveDoc.Objects.Count;
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("doc"),
+        Diagnostic().WithLocation(1).WithArguments("currentDoc"));
 }

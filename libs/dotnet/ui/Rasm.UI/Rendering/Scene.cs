@@ -57,7 +57,7 @@ internal sealed record Scene {
         _sampling = Order.Choose(layout =>
             from glass in layout.Style.Glass.Filter(_ => layout.View.Role.IsSome && !Backdrops.Contains(layout.Path))
             from bounds in Bounds(layout.Path)
-            let reach = Filter.s_outset(glass.Backdrop) + glass.Refraction.IfNone(0f)
+            let reach = Filter.Outset(glass.Backdrop) + glass.Refraction.IfNone(0f)
             select (SKRect.Inflate(bounds, reach, reach), bounds));
         Extended = (float)host.Headroom > 1f
             || ((host.Theme.Configuration.Rgb, RgbConfiguration.StandardRgb) is var (gamut, standard)

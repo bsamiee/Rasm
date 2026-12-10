@@ -127,12 +127,11 @@ public class Emu extends GhidraScript {
                                 new Convention(
                                         register
                                                 ? program.getRegister(op.getOutput()).getName()
-                                                : String.format(
-                                                        Locale.ROOT,
-                                                        "*[%s]:%d %s",
-                                                        spec.getStackBaseSpace().getName(),
-                                                        size,
-                                                        stack),
+                                                : "*[%s]:%s %s"
+                                                        .formatted(
+                                                                spec.getStackBaseSpace().getName(),
+                                                                size,
+                                                                stack),
                                         size,
                                         register ? 0 : size,
                                         stack,
@@ -146,15 +145,8 @@ public class Emu extends GhidraScript {
         }
 
         String stub(String effect) {
-            return String.format(
-                    Locale.ROOT,
-                    "%s\nlocal target:%d = %s;\n%s = %s + %d;\nreturn [target];",
-                    effect,
-                    size,
-                    target,
-                    stack,
-                    stack,
-                    pop);
+            return "%s\nlocal target:%s = %s;\n%s = %s + %s;\nreturn [target];"
+                    .formatted(effect, size, target, stack, stack, pop);
         }
 
         String fallback() {
@@ -257,12 +249,8 @@ public class Emu extends GhidraScript {
     record Outcome(Stop stop, long steps, Address counter, Optional<String> cause) {
         String text() {
             String state =
-                    String.format(
-                            Locale.ROOT,
-                            "%s steps=%d pc=%s",
-                            stop.name().toLowerCase(Locale.ROOT),
-                            steps,
-                            counter);
+                    "%s steps=%s pc=%s"
+                            .formatted(stop.name().toLowerCase(Locale.ROOT), steps, counter);
             return cause.map(text -> state + ": " + text).orElse(state);
         }
     }
@@ -309,8 +297,9 @@ public class Emu extends GhidraScript {
                         Stop.FAULTED,
                         step,
                         thread.getCounter(),
-                        Optional.ofNullable(exception.getMessage())
-                                .or(() -> Optional.of(exception.toString())));
+                        Optional.of(
+                                Objects.requireNonNullElseGet(
+                                        exception.getMessage(), exception::toString)));
             }
             return new Outcome(
                     thread.getCounter().equals(sentinel) ? Stop.RETURNED : Stop.EXHAUSTED,
@@ -357,16 +346,16 @@ public class Emu extends GhidraScript {
             Optional.ofNullable(stubs.get(address))
                     .ifPresent(stub ->
                             calls.add(
-                                    String.format(
-                                            Locale.ROOT,
-                                            "%d %s from %s",
-                                            step,
-                                            stub.name(),
-                                            thread.getArithmetic()
-                                                    .toAddress(
-                                                            target.evaluate(thread.getExecutor()),
-                                                            address.getAddressSpace(),
-                                                            Purpose.INSPECT))));
+                                    "%s %s from %s"
+                                            .formatted(
+                                                    step,
+                                                    stub.name(),
+                                                    thread.getArithmetic()
+                                                            .toAddress(
+                                                                    target.evaluate(
+                                                                            thread.getExecutor()),
+                                                                    address.getAddressSpace(),
+                                                                    Purpose.INSPECT))));
         }
 
         @Override
@@ -407,9 +396,22 @@ public class Emu extends GhidraScript {
     }
 
     private Report.Result<Address> address(String text) {
-        return Optional.ofNullable(currentProgram.getAddressFactory().getAddress(text))
-                .<Report.Result<Address>>map(Report.Success::new)
-                .orElseGet(() -> new Report.Failure<>("`%s` names no address".formatted(text)));
+        return switch (currentProgram.getAddressFactory().getAddress(text)) {
+            case null -> new Report.Failure<>("`%s` names no address".formatted(text));
+            case Address found -> new Report.Success<>(found);
+        };
+    }
+
+    private static Report.Result<byte[]> bytes(String text) {
+        var refused = new Report.Failure<byte[]>("`%s` is no hex bytes".formatted(text));
+        try {
+            return switch (NumericUtilities.convertStringToBytes(text)) {
+                case null -> refused;
+                case byte[] found -> new Report.Success<>(found);
+            };
+        } catch (IllegalArgumentException _) {
+            return refused;
+        }
     }
 
     private Report.Result<Address> entry(String text) {
@@ -420,11 +422,8 @@ public class Emu extends GhidraScript {
                                 found.size() == 1
                                         ? new Report.Success<>(found.getFirst().getEntryPoint())
                                         : new Report.Failure<>(
-                                                String.format(
-                                                        Locale.ROOT,
-                                                        "Entry `%s` matches %d functions",
-                                                        text,
-                                                        found.size())));
+                                                "Entry `%s` matches %s functions"
+                                                        .formatted(text, found.size())));
     }
 
     private Report.Result<Prepared> prepare(
@@ -440,11 +439,11 @@ public class Emu extends GhidraScript {
                         .orElseGet(() -> new Report.Failure<>("Id is absent"));
         Function<String, Report.Result<Register>> register =
                 name ->
-                        Optional.ofNullable(currentProgram.getLanguage().getRegister(name))
-                                .<Report.Result<Register>>map(Report.Success::new)
-                                .orElseGet(() ->
-                                        new Report.Failure<>(
-                                                "`%s` names no register".formatted(name)));
+                        switch (currentProgram.getLanguage().getRegister(name)) {
+                            case null ->
+                                    new Report.Failure<>("`%s` names no register".formatted(name));
+                            case Register found -> new Report.Success<>(found);
+                        };
         Function<String, Report.Result<BigInteger>> number =
                 text -> {
                     try {
@@ -453,20 +452,14 @@ public class Emu extends GhidraScript {
                         return new Report.Failure<>("`%s` is no number".formatted(text));
                     }
                 };
-        Function<String, Report.Result<byte[]>> bytes =
-                text ->
-                        Optional.ofNullable(NumericUtilities.convertStringToBytes(text))
-                                .<Report.Result<byte[]>>map(Report.Success::new)
-                                .orElseGet(() ->
-                                        new Report.Failure<>(
-                                                "`%s` is no hex bytes".formatted(text)));
         Report.Result<Address> entry =
                 Optional.ofNullable(run.entry())
                         .map(this::entry)
                         .orElseGet(() -> new Report.Failure<>("Entry is absent"));
         Report.Result<Map<Register, BigInteger>> registers =
                 entries(run.registers(), register, number);
-        Report.Result<Map<Address, byte[]>> memory = entries(run.memory(), this::address, bytes);
+        Report.Result<Map<Address, byte[]>> memory =
+                entries(run.memory(), this::address, Emu::bytes);
         Report.Result<Map<Address, Integer>> reads =
                 entries(
                         run.reads(),
@@ -499,7 +492,7 @@ public class Emu extends GhidraScript {
                         Stream.of(id, entry, registers, memory, reads, results)
                                 .flatMap(Report.Result::failures)
                                 .flatMap(String::lines)
-                                .map(line -> String.format(Locale.ROOT, "Run %d: %s", index, line))
+                                .map(line -> "Run %s: %s".formatted(index, line))
                                 .collect(Collectors.joining("\n")));
     }
 
@@ -539,10 +532,9 @@ public class Emu extends GhidraScript {
                                                 ? Stream.empty()
                                                 : Stream.<Report.Result<Plan>>of(
                                                         new Report.Failure<>(
-                                                                String.format(
-                                                                        Locale.ROOT,
-                                                                        "Arguments name %d plans",
-                                                                        operands.size()))),
+                                                                "Arguments name %s plans"
+                                                                        .formatted(
+                                                                                operands.size()))),
                                         operands.stream()
                                                 .limit(1)
                                                 .<Report.Result<Plan>>map(file -> {
@@ -661,12 +653,11 @@ public class Emu extends GhidraScript {
                                             .toList(),
                                     recorder.userops.entrySet().stream()
                                             .map(userop ->
-                                                    String.format(
-                                                            Locale.ROOT,
-                                                            "%s %s count=%d",
-                                                            id,
-                                                            userop.getElement(),
-                                                            userop.getCount()))
+                                                    "%s %s count=%s"
+                                                            .formatted(
+                                                                    id,
+                                                                    userop.getElement(),
+                                                                    userop.getCount()))
                                             .toList()));
                 };
         List<Trace> traces =

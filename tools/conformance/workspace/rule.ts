@@ -12,7 +12,7 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private'] as const;
+const DEFAULT_ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private', 'bench:headless', 'bench:host'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -104,7 +104,10 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                         Result.match({
                             onFailure: (message) => [{ sourceProject: name, file, message }],
                             onSuccess: (parsed) =>
-                                Record.collect(Record.filterMap(parsed[field] ?? {}, Schema.decodeUnknownResult(CollectionEntry)), (entry, { schema }) => ({ entry, schema: joinPathFragments(posix.dirname(file), schema) }))
+                                Record.collect(
+                                    Record.filterMap(parsed[field] ?? {}, (value) => Schema.decodeUnknownResult(CollectionEntry)(value)),
+                                    (entry, { schema }) => ({ entry, schema: joinPathFragments(posix.dirname(file), schema) }),
+                                )
                                     .filter(({ schema }) => !tree.exists(schema))
                                     .map(({ entry, schema }) => ({ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${schema}` })),
                         }),

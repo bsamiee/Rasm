@@ -157,11 +157,16 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda action: catch(action.fcurve_ensure_for_datablock, exception=RuntimeError)(block, rna(descriptor.member), index=descriptor.index.default_value(-1)).map_error(refused))
             )
 
-        def driver(_data: bpy.types.AnimData, struct: Struct, descriptor: Descriptor) -> Outcome[bpy.types.FCurve]:
+        def driver(data: bpy.types.AnimData, struct: Struct, descriptor: Descriptor) -> Outcome[bpy.types.FCurve]:
             return (
-                catch(struct.driver_add, exception=TypeError)(descriptor.prop.identifier, descriptor.index.default_value(-1))
-                .map_error(refused)
-                .bind(partial(typed, bpy.types.FCurve, rna(descriptor.path)))
+                option
+                .of_optional(data.drivers.find(rna(descriptor.member), index=descriptor.index.default_value(0)))
+                .map(Ok)
+                .default_with(
+                    lambda: catch(struct.driver_add, exception=TypeError)(descriptor.prop.identifier, descriptor.index.default_value(-1))
+                    .map_error(refused)
+                    .bind(partial(typed, bpy.types.FCurve, rna(descriptor.path)))
+                )
             )
 
         content: Outcome[Callable[[bpy.types.FCurve], Outcome[bool]]]

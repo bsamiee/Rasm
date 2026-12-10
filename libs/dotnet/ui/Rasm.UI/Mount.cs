@@ -195,7 +195,7 @@ public sealed record Mount {
         Option<Focus> entered = opened.Last.Bind(held => Focusing(Routing.Traversed(Stops.Filter(stop => stop.Exists(element => held.Holds(element.Id))), None, 1, cycles: false), traversed: false));
         Option<Focus> returned = Focused.IsNone ? closed.Choose(Returns.Find).Filter(focus => Elements.ContainsKey(focus.Element)).Head : None;
         Seq<PlacedLayer> left = layers.Filter(held => held.Dismisses && was.Contains(held.Layout.Path) && !held.Layer.Modal && prior.Focused.Exists(held.Holds) && Focused.Exists(focus => !held.Holds(focus)));
-        return (this with { Returns = Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => Routing.Focus.Map(focus => (held.Layout.Path, focus)))) })
+        return (this with { Returns = Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => (Routing.Focus | prior.Routing.Focus).Map(focus => (held.Layout.Path, focus)))) })
             .Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
     }
 

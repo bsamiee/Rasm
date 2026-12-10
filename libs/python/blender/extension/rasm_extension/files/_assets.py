@@ -139,7 +139,6 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
         Yields:
             Success while row is held, absent fault when Blender adds none.
         """
-        stamp = identity.package.partition(".")[2]
         with ExitStack() as lifetime:
 
             def held(folder: Path, rows: bpy.types.AssetLibraryCollection) -> Outcome[bpy.types.PreferencesAssetLibrary]:
@@ -147,10 +146,10 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
                     Block
                     .of_seq(rows)
                     .choose(lambda row: option.of_optional(try_downcast(bpy.types.PreferencesAssetLibrary, row)))
-                    .filter(lambda row: row.extension_id == stamp)
+                    .filter(lambda row: Path(row.path) == folder)
                     .try_head()
                     .map(Ok)
-                    .default_with(lambda: catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder), extension_id=stamp).map_error(partial(Fault.of, Refusal.REFUSED, rows)))
+                    .default_with(lambda: catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder)).map_error(partial(Fault.of, Refusal.REFUSED, rows)))
                     .bind(lambda row: option.of_optional(try_downcast(bpy.types.PreferencesAssetLibrary, row)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
                 )
                 return tracked(lifetime, rows.remove, found)

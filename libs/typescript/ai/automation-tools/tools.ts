@@ -10,9 +10,8 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
-import { HandlesApi } from '@rasm/mcp/protocol/handles-api';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Effect, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -32,6 +31,7 @@ const Key = Schema.Union([Schema.String, Element.KeyCode])
     .pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const HoldModifiers = Schema.Array(Element.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
 const Position = Schema.Union([At, Sample]);
+const Wait = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const timing = {
     hold: Schema.optionalKey(Action.Timing.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
     every: Schema.optionalKey(Action.Timing.every.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds between press starts' }))),
@@ -138,7 +138,7 @@ const applications = Tool.make('applications', {
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front' })),
         opening: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
         mode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
-        wait: Schema.optionalKey(HandlesApi.PollQuery.fields.wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
+        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits' }))),
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
@@ -180,7 +180,7 @@ const inspect = Tool.make('inspect', {
         kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
         unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
         from: Schema.optionalKey(Element.ReadScope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
-        wait: Schema.optionalKey(HandlesApi.PollQuery.fields.wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
+        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
     }),
     success: Schema.Struct({
         tree: Schema.optionalKey(Element.InterfaceTree),

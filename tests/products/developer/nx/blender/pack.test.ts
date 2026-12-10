@@ -1,14 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import type { RequestListener } from 'node:http';
+import { createServer, type RequestListener } from 'node:http';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
-import { listen } from '@rasm/testing/node/server';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Option, type Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { Option, type Record, Schema } from 'effect';
+import { describe, expect, onTestFinished, vi } from 'vitest';
 
 const { it } = Workspace;
 
@@ -85,8 +85,15 @@ describe('@rasm/nx-blender:pack', () => {
         const serve = vi.fn<RequestListener>((request, response) => {
             Option.match(Option.fromUndefinedOr(served[request.url ?? '']), { onNone: () => response.writeHead(404).end(), onSome: (bytes) => response.end(bytes) });
         });
-        const server = await listen(0, serve);
-        const base = `http://127.0.0.1:${server.port}`;
+        const server = createServer(serve).listen(0, '127.0.0.1');
+        onTestFinished(() => {
+            const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
+            server.closeAllConnections();
+            return closed;
+        });
+        await once(server, 'listening');
+        const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
+        const base = `http://127.0.0.1:${port}`;
         const pylock = ['requires-python = "==3.13.*"', '[[packages]]', 'name = "demo"', `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`].join(
             '\n',
         );

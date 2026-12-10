@@ -74,4 +74,8 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="Rasm.UI.Tests" />
+    </ItemGroup>
 </Project>

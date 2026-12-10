@@ -246,16 +246,21 @@ impl Shape for Region {
 
     fn as_rect(&self) -> Option<Rect> {
         match self.0.as_ref() {
-            [Contour { path, .. }] => {
+            [Contour { path, outer: true, .. }] => {
                 let bounds = path.bounding_box();
-                path.segments()
-                    .all(|segment| match segment {
-                        PathSeg::Line(kurbo::Line { p0, p1 }) => [[bounds.x0; 2], [bounds.x1; 2]].contains(&[p0.x, p1.x]) || [[bounds.y0; 2], [bounds.y1; 2]].contains(&[p0.y, p1.y]),
-                        PathSeg::Quad(_) | PathSeg::Cubic(_) => false,
-                    })
+                let area = bounds.area();
+                let perimeter = bounds.perimeter(0.0);
+                let on_border = path.segments().all(|segment| match segment {
+                    PathSeg::Line(kurbo::Line { p0, p1 }) => [[bounds.x0; 2], [bounds.x1; 2]].contains(&[p0.x, p1.x]) || [[bounds.y0; 2], [bounds.y1; 2]].contains(&[p0.y, p1.y]),
+                    PathSeg::Quad(_) | PathSeg::Cubic(_) => false,
+                });
+                (area > 0.0
+                    && on_border
+                    && (path.area().abs() - area).abs() <= 4.0 * f64::EPSILON * area
+                    && (path.perimeter(0.0) - perimeter).abs() <= 4.0 * f64::EPSILON * perimeter)
                     .then_some(bounds)
             }
-            [] | [_, _, ..] => None,
+            [Contour { outer: false, .. }] | [] | [_, _, ..] => None,
         }
     }
 }
@@ -474,7 +479,7 @@ fn scaled(Linetype { dashes, alignment, target }: Linetype, scale: f64) -> Valid
     )
 }
 
-fn invertible(affine: &Affine) -> Result<(), LineworkError> { (affine.is_finite() && affine.determinant().is_normal()).ok_or(LineworkError::Placement(*affine)) }
+fn invertible(affine: &Affine) -> Result<(), LineworkError> { (affine.is_finite() && affine.determinant().is_normal() && affine.inverse().is_finite()).ok_or(LineworkError::Placement(*affine)) }
 
 fn finite(path: &BezPath) -> Result<(), Error> {
     match path {

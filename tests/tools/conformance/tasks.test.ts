@@ -62,7 +62,7 @@ describe('tasks', () => {
             { sourceProject: 'root', message: 'root:build writes ., which holds .artifacts/tsc/lib of lib:check' },
             { sourceProject: 'lib', message: 'lib:check writes ../escaped outside the workspace, write it under an ignored folder inside' },
         ];
-        const lib = { targets: cleaned({ build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/../../escaped'] }) }) };
+        const lib = { targets: cleaned({ build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/', '{workspaceRoot}/../../escaped'] }) }) };
 
         const violations = await checked({ files: IGNORED, projects: { lib, root: { root: '.', targets: cleaned({ build: run({ cache: true, outputs: ['{projectRoot}'] }) }) } } });
 

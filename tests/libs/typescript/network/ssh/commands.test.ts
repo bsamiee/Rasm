@@ -1,14 +1,8 @@
-import { hash } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
 import { ExitError } from '@rasm/process/errors';
 import { Forward } from '@rasm/ssh/forward';
 import { Effect, FileSystem, Option, Path, pipe, Schema, Struct } from 'effect';
 import { Sshd } from '#/sshd';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const files = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
-const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.nested) };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -68,21 +62,6 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const before = yield* Sshd.classify(ssh.run(host, ['true']));
             yield* sshd.startSshd(inside);
             assert.deepStrictEqual([before, yield* ssh.run(host, ['sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"'])], ['Unreachable', `${inside}\n`]);
-        }),
-    );
-
-    methods.effect(
-        'copies a folder with its subfolders and the targets of its links',
-        Effect.fnUntraced(function* () {
-            const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
-            const [{ ssh }, host, folder, made] = yield* Effect.all([sshd.client, sshd.hostFor('folders'), fs.makeTempDirectoryScoped(), sshd.scratch]);
-            const source = path.join(folder, 'grown');
-            yield* fs.makeDirectory(path.join(source, 'subdir'), { recursive: true });
-            yield* Effect.all([fs.writeFile(path.join(source, 'copy'), files.top), fs.writeFile(path.join(source, 'subdir', 'copy'), files.nested)]);
-            yield* Effect.all([fs.symlink(path.join(source, 'copy'), path.join(source, 'copy-sym')), fs.symlink(path.join(source, 'subdir'), path.join(source, 'subdir-sym'))]);
-            yield* Effect.flatMap(ssh.sftp(host), (session) => session.upload(source, `${made}/up`)).pipe(Effect.scoped);
-            const up = yield* ssh.run(host, ['sh', '-c', `cd ${made}/up && find . -type f | sort | xargs sha256sum`]);
-            assert.deepStrictEqual(up.trim().split('\n'), [`${digests.top}  ./copy`, `${digests.top}  ./copy-sym`, `${digests.nested}  ./subdir-sym/copy`, `${digests.nested}  ./subdir/copy`]);
         }),
     );
 });

@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use arrow::array::{AsArray as _, BooleanArray};
-use arrow::compute::cast;
+use arrow::compute::{CastOptions, cast_with_options};
 use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 use arrow_schema::extension::Uuid;
@@ -138,7 +138,8 @@ where
     let keys = keys.into_iter().collect::<HashSet<_>>();
     let target = field.data_type().clone();
     let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [leaf]), move |batch: RecordBatch| {
-        Ok(cast(batch.column(0), &target)?.as_fixed_size_binary().iter().map(|key| key.map(|key| keys.contains(key))).collect::<BooleanArray>())
+        let options = CastOptions { safe: false, ..CastOptions::default() };
+        Ok(cast_with_options(batch.column(0), &target, &options)?.as_fixed_size_binary().iter().map(|key| key.map(|key| keys.contains(key))).collect::<BooleanArray>())
     });
     read(
         builder

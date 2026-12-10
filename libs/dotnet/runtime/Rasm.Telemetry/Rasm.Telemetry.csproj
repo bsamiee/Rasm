@@ -35,4 +35,8 @@
         <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
         <PackageReference Include="Microsoft.Extensions.Primitives" />
     </ItemGroup>
+
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="Rasm.Telemetry.Tests" />
+    </ItemGroup>
 </Project>

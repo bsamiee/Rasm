@@ -2,13 +2,12 @@
 
 import sys
 from typing import Annotated
-lazy from collections.abc import Iterable
 lazy from functools import cache, partial, reduce
-lazy from itertools import combinations, groupby, pairwise, zip_longest
+lazy from heapq import nlargest
+lazy from itertools import combinations, pairwise, zip_longest
 lazy import math
+lazy from operator import gt, lt
 lazy from pathlib import Path
-lazy from statistics import median
-lazy import unicodedata
 
 import msgspec
 lazy from expression import Option
@@ -18,7 +17,7 @@ lazy from fontTools.ttLib.tables.otTables import LigatureSubst
 lazy from pathops import PathOp, PathOpsError
 
 from rasm_typography._faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
-lazy from rasm_records import Fault, Outcome, Reason
+lazy from rasm_records import Fault, Outcome, reached, Reason
 lazy from rasm_typography._faces import coverage
 lazy from rasm_typography._faces.glyphs import fetched, Joining, Joinings, Point, Side
 lazy from rasm_typography._faces.importing import subtables
@@ -48,7 +47,7 @@ class Expectations(_Requirement, frozen=True, kw_only=True):
     """An approval exists, every approved test shapes to its expectation, and no test shapes to a forbidden glyph."""
 
     @staticmethod
-    def measured(binary: Binary, /, *, approved: Option[Expected], **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(binary: Binary, /, *, approved: Option[Expected], **_: object) -> tuple[tuple[str, str, str], ...]:
         """Every approved test shaping apart from its expectation, an absent approval its own breach."""
         return approved.map(lambda expected: expected.regressed(binary)).default_value((("shaping", "absent", "approved"),))
 
@@ -60,24 +59,24 @@ class Reachable(_Requirement, frozen=True, kw_only=True):
 
     def measured(self, binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
         """Counts glyph 0 under every shaper and language, with native backend failures reported independently."""
-
-        def measured(text: str, language: str | None, shaper: str, /) -> tuple[tuple[str, float | str, float | str], ...]:
-            subject = f"{text} under {shaper} {'dflt' if language is None else language}"
-            return (
-                catch(binary.shaped, exception=RuntimeError)(text, language=language, shapers=(shaper,))
-                .map(lambda run: ((subject, float(count), 0.0),) if (count := run.names.count(binary.order[0])) else ())
-                .map_error(lambda error: ((subject, str(error), "available shaper"),))
-                .merge()
+        notdef, shaped = binary.order[0], catch(binary.shaped, exception=RuntimeError)
+        return tuple(
+            (f"{text} under {shaper} {'dflt' if language is None else language}", measured, bound)
+            for shaper in self.shapers
+            for language in corpus.languages
+            for text in corpus.lines
+            for measured, bound in (
+                shaped(text, language=language, shapers=(shaper,)).map(lambda run: (float(run.names.count(notdef)), 0.0)).default_with(lambda error: (str(error), "available shaper")),
             )
-
-        return tuple(*measured(text, language, shaper) for shaper in self.shapers for language in corpus.languages for text in corpus.lines)
+            if measured != bound
+        )
 
 
 class Covered(_Requirement, frozen=True, kw_only=True, tag="coverage"):
     """Every required code point mapped and every mapped one required, excluded, or inside a kept block."""
 
     @staticmethod
-    def measured(binary: Binary, /, *, coverage: coverage.Coverage, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(binary: Binary, /, *, coverage: coverage.Coverage, **_: object) -> tuple[tuple[str, str, str], ...]:
         """Every required code point the build leaves unmapped and every mapped one the coverage holds no record of."""
         return (
             *((f"U+{code:04X}", "unmapped", "required") for code in coverage.uncovered(binary.encoded)),
@@ -91,7 +90,7 @@ class MarkClearance(_Requirement, frozen=True, kw_only=True):
     gap: Em
     dotted: bool
 
-    def measured(self, binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Mark and dot gaps over the matrix, letter pairs unwrapped and between two dual-joining letters, and whole words, under each corpus language.
 
         Args:
@@ -102,33 +101,23 @@ class MarkClearance(_Requirement, frozen=True, kw_only=True):
         Returns:
             The lowest gap of each glyph pair under its reach, with the run that showed it.
         """
-        nuqta, boxes, minimum = _nuqta(binary) if self.dotted else 0.0, cache(paths.bounds), self.gap * binary.upem
-
-        @cache
-        def grown(outline: tuple[tuple[Point, ...], ...], reach: float, /) -> tuple[tuple[Point, ...], ...]:
-            return paths.offset(outline, reach) if reach else outline
-
-        def clashes(text: str, language: str | None, /) -> tuple[tuple[tuple[str, ...], float, float], ...]:
-            extents, held = binary.placed_extents(text, language), binary.marks
-            return tuple(
-                (tuple(sorted((placed.glyph, other.glyph))), apart / binary.upem, reach / binary.upem)
-                for placed, piece, reaches in (
-                    *((placed, binary.outline(placed.glyph), (minimum, 0.0)) for placed, _ in extents if placed.glyph in held),
-                    *((placed, piece, (0.0, None)) for placed, _ in extents if placed.glyph not in held for piece in _split(binary, nuqta, placed.glyph)[1]),
-                )
-                if (box := boxes(piece))
-                for other, extent in extents
-                if other is not placed
-                and (reach := reaches[other.cluster == placed.cluster]) is not None
-                and box.shifted(placed.x, placed.y).grown(reach) & extent
-                and paths.combined(paths.transformed(grown(piece, reach), shift := Offset(placed.x - other.x, placed.y - other.y)), near := binary.outline(other.glyph), PathOp.INTERSECTION)
-                and (apart := measure.gap(paths.transformed(piece, shift), near)) < reach
-            )
-
+        boxes, split, held, minimum = cache(paths.bounds), cache(partial(_split, binary, _nuqta(binary) if self.dotted else 0.0)), binary.marks, self.gap * binary.upem
+        gap = cache(lambda piece, glyph, shift: measure.gap(paths.transformed(piece, shift), binary.outline(glyph)))
         around = next((chr(code) for code in corpus.letters if Joining.of(joinings, code) is Joining.DUAL), None)
-        texts = dict.fromkeys((*corpus.matrix, *corpus.pairs(), *corpus.pairs(around), *corpus.word_runs))
-        found = sorted((pair, measured, bound, text) for language in corpus.languages for text in texts for pair, measured, bound in clashes(text, language))
-        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, group in groupby(found, key=lambda clash: clash[0]) for _, measured, bound, text in (next(group),))
+        rows = (
+            (tuple(sorted((placed.glyph, other.glyph))), (apart / binary.upem, reach / binary.upem, text))
+            for text in dict.fromkeys((*corpus.matrix, *corpus.pairs(), *corpus.pairs(around), *corpus.word_runs))
+            for extents in dict.fromkeys(binary.placed_extents(text, language) for language in corpus.languages)
+            for placed, _ in extents
+            for pieces, reaches in (((binary.outline(placed.glyph),), (minimum, 0.0)) if placed.glyph in held else (split(placed.glyph)[1], (0.0, -math.inf)),)
+            for piece in pieces
+            if (box := boxes(piece))
+            for other, extent in extents
+            if other is not placed
+            and box.shifted(placed.x, placed.y).grown(reach := reaches[other.cluster == placed.cluster]) & extent
+            and (apart := gap(piece, other.glyph, Offset(placed.x - other.x, placed.y - other.y))) < reach
+        )
+        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, (measured, bound, text) in reversed(dict(sorted(rows, reverse=True)).items()))
 
 
 class PartClearance(_Requirement, frozen=True, kw_only=True):
@@ -137,39 +126,39 @@ class PartClearance(_Requirement, frozen=True, kw_only=True):
     gap: Em
     dotted: bool
 
-    def measured(self, binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Least gap between the bodies of each two neighbouring unjoined glyphs over the prose, marked, word, and ZWNJ lines under each corpus language, held at the gap."""
-        held, split = binary.marks, partial(_split, binary, _nuqta(binary) if self.dotted else 0.0)
+        held, split = binary.marks, cache(partial(_split, binary, _nuqta(binary) if self.dotted else 0.0))
 
         @cache
         def apart(left: str, right: str, dx: float, dy: float, /) -> float:
             return measure.gap(split(left)[0], paths.transformed(split(right)[0], Offset(dx, dy)))
 
-        found = sorted(
-            ((a.glyph, b.glyph), distance, text)
+        rows = (
+            ((a.glyph, b.glyph), (distance / binary.upem, text))
             for text in dict.fromkeys((*corpus.plain, *corpus.marked, *corpus.words, *corpus.zwnj))
             for language in corpus.languages
             for a, b in pairwise(placed for placed, _ in binary.placed_extents(text, language) if placed.glyph not in held)
             if not _joined(joinings, a.glyph, b.glyph) and (distance := apart(a.glyph, b.glyph, b.x - a.x, b.y - a.y)) < self.gap * binary.upem
         )
-        return tuple((f"{' '.join(pair)} in {text}", distance / binary.upem, self.gap) for pair, group in groupby(found, key=lambda row: row[0]) for _, distance, text in (next(group),))
+        return tuple((f"{' '.join(pair)} in {text}", distance, self.gap) for pair, (distance, text) in reversed(dict(sorted(rows, reverse=True)).items()))
 
 
 class MarkSide(_Requirement, frozen=True, kw_only=True):
     """Every below mark sits wholly under the baseline, on each letter form and ligature component it attaches to."""
 
     @staticmethod
-    def measured(binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Top of each below mark over the matrix and ligature lines under each corpus language, held at the baseline."""
-        held = binary.marks
-        found = sorted(
-            (placed.glyph, box.ymax / binary.upem, text)
+        below = frozenset(glyph for glyph in binary.marks if (codes := GlyphName.parse(glyph).codes) and Side.of(codes[0]) is Side.BELOW)
+        rows = (
+            (placed.glyph, (box.ymax / binary.upem, text))
             for text in dict.fromkeys((*corpus.matrix, *corpus.ligatures))
             for language in corpus.languages
             for placed, box in binary.placed_extents(text, language)
-            if placed.glyph in held and box.ymax > 0 and (codes := GlyphName.parse(placed.glyph).codes) and Side.of(codes[0]) is Side.BELOW
+            if placed.glyph in below and box.ymax > 0
         )
-        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, group in groupby(found, key=lambda row: row[0]) for _, top, text in (next(group),))
+        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, (top, text) in reversed(dict(sorted(rows, reverse=True)).items()))
 
 
 class MarkLine(_Requirement, frozen=True, kw_only=True):
@@ -177,16 +166,16 @@ class MarkLine(_Requirement, frozen=True, kw_only=True):
 
     tolerance: Em = 0.04
 
-    def measured(self, binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Spread of the bottoms of the single above marks over each letter form, held within a tolerance in em."""
-        above, held = tuple(stack for stack in corpus.vowel_stacks if len(stack) == 1 and Side.of(ord(stack)) is Side.ABOVE), binary.marks
+        stacks, held = ("", *(stack for stack in corpus.vowel_stacks if len(stack) == 1 and Side.of(ord(stack)) is Side.ABOVE)), binary.marks
         return tuple(
             dict.fromkeys(
                 (_letter(binary, form, language), spread / binary.upem, self.tolerance)
                 for code in corpus.letters
                 for language in corpus.languages
-                for index, form in enumerate(corpus.forms(code))
-                if len(bottoms := tuple(box.ymin for stack in above for placed, box in binary.placed_extents(corpus.forms(code, stack)[index], language) if placed.glyph in held)) > 1
+                for form, *marked in zip(*(corpus.forms(code, stack) for stack in stacks), strict=True)
+                if (bottoms := tuple(box.ymin for text in marked for placed, box in binary.placed_extents(text, language) if placed.glyph in held))
                 and (spread := max(bottoms) - min(bottoms)) > self.tolerance * binary.upem
             )
         )
@@ -197,11 +186,11 @@ class LigatureArea(_Requirement, frozen=True, kw_only=True):
 
     ratio: Ratio = 0.5
 
-    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Filled area of each GSUB ligature against its components' summed area and its span against its advance, zero references meeting either bound."""
         font = binary.tables
         ligatures = dict.fromkeys(
-            (rule.LigGlyph, (first, *rule.Component))
+            (font["hmtx"][rule.LigGlyph][0], tuple(binary.order[font.getGlyphID(glyph)] for glyph in (rule.LigGlyph, first, *rule.Component)))
             for lookup in (font["GSUB"].table.LookupList.Lookup if "GSUB" in font else ())
             for sub in subtables(lookup)
             if isinstance(sub, LigatureSubst)
@@ -210,13 +199,11 @@ class LigatureArea(_Requirement, frozen=True, kw_only=True):
         )
         return tuple(
             dict.fromkeys(
-                (f"{target} {aspect}", value, self.ratio)
-                for glyph, parts in ligatures
-                for target in (binary.order[font.getGlyphID(glyph)],)
-                for whole, box in ((math.fsum(paths.area(binary.outline(binary.order[font.getGlyphID(part)])) for part in parts), binary.extent(target)),)
-                for aspect, measured, reference in (("area", paths.area(binary.outline(target)), whole), ("span", box.width if box else 0.0, float(font["hmtx"][glyph][0])))
+                (f"{target} {aspect}", measured / reference, self.ratio)
+                for advance, (target, *parts) in ligatures
+                for whole, box in ((math.fsum(paths.area(binary.outline(part)) for part in parts), binary.extent(target)),)
+                for aspect, measured, reference in (("area", paths.area(binary.outline(target)), whole), ("span", box.width if box else 0.0, advance))
                 if measured < self.ratio * reference
-                for value in (measured / reference,)
             )
         )
 
@@ -225,12 +212,12 @@ class JoinParity(_Requirement, frozen=True, kw_only=True):
     """Joined letter pairs keep their distance with `kern` on and off."""
 
     @staticmethod
-    def measured(binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(binary: Binary, /, *, corpus: Corpus, joinings: Joinings, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Distance between the pen positions of each joined letter pair with `kern` on against off, held at zero."""
         held = binary.marks
 
         def steps(text: str, language: str | None, features: frozendict[str, bool], /) -> tuple[tuple[str, str, float], ...]:
-            letters = tuple(placed for placed in binary.shaped(text, language=language, features=features).placed if placed.glyph not in held)
+            letters = (placed for placed in binary.shaped(text, language=language, features=features).placed if placed.glyph not in held)
             return tuple((a.glyph, b.glyph, b.x - a.x) for a, b in pairwise(letters) if _joined(joinings, a.glyph, b.glyph))
 
         return tuple(
@@ -255,7 +242,7 @@ class Seam(_Requirement, frozen=True, kw_only=True):
         """Least overlap in em each of two joined glyphs reaches into the other, two equal partial covers of one pixel at the smallest size, the worst seam cell, compositing at the band's floor."""
         return (1 - 2 * math.sqrt(1 - self.band[0])) / (2 * min(self.sizes))
 
-    def measured(self, binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, corpus: Corpus, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Filled area of each seam column composited glyph by glyph against the merged outline, per pixel cell at each size, held inside a band.
 
         Args:
@@ -266,17 +253,14 @@ class Seam(_Requirement, frozen=True, kw_only=True):
             The lowest and highest column ratio of each line and size outside the band.
         """
 
-        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], box: paths.Box, size: int, /) -> tuple[float, ...]:
-            unit = binary.upem / size
-            bottom, top = math.floor(box.ymin / unit), math.ceil(box.ymax / unit)
-            rows = top - bottom
+        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], size: int, /) -> tuple[float, ...]:
+            unit, box = binary.upem / size, reduce(paths.Box.__or__, (extent for _, extent in outlines))
+            left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
             return tuple(
-                composited / whole
-                for column in range(math.floor(box.xmin / unit), math.ceil(box.xmax / unit))
-                for strip in (paths.Box(xmin=column * unit, ymin=bottom * unit, xmax=(column + 1) * unit, ymax=top * unit),)
+                math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, top - bottom, "y") for part in parts), strict=True)) / whole
+                for strip in paths.Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
                 if len(parts := tuple(part for outline, extent in outlines if extent & strip and (part := paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)))) > 1
-                if (whole := math.fsum(measure.column_coverage(paths.union(*parts), strip, rows, "y")))
-                for composited in (math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, rows, "y") for part in parts), strict=False)),)
+                if (whole := math.fsum(measure.column_coverage(paths.union(*parts), strip, top - bottom, "y")))
             )
 
         return tuple(
@@ -284,17 +268,15 @@ class Seam(_Requirement, frozen=True, kw_only=True):
             for text in corpus.seam
             for runs in (
                 tuple(
-                    (outlines, box)
-                    for language in corpus.languages
-                    for outlines in (tuple((paths.transformed(binary.outline(placed.glyph), Offset(placed.x, placed.y)), extent) for placed, extent in binary.placed_extents(text, language)),)
-                    for box in (_hull(extent for _, extent in outlines),)
-                    if box is not None
+                    tuple((paths.transformed(binary.outline(placed.glyph), Offset(placed.x, placed.y)), extent) for placed, extent in run)
+                    for run in dict.fromkeys(binary.placed_extents(text, language) for language in corpus.languages)
+                    if run
                 ),
             )
             for size in self.sizes
-            for found in (tuple(*ratios(outlines, box, size) for outlines, box in runs),)
-            for measured, limit, side in ((min(found, default=1.0), self.band[0], 1), (max(found, default=1.0), self.band[1], -1))
-            if side * (measured - limit) < 0
+            if (found := tuple(*ratios(run, size) for run in runs))
+            for measured, limit, breached in ((min(found), self.band[0], lt), (max(found), self.band[1], gt))
+            if breached(measured, limit)
         )
 
 
@@ -303,14 +285,11 @@ class Distinct(_Requirement, frozen=True, kw_only=True):
 
     bound: Ratio = 0.9
 
-    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Intersection over union of every two digits of one script, held under a bound."""
-        digits = sorted((code - unicodedata.digit(chr(code)), glyph) for code, glyph in binary.encoded.items() if unicodedata.category(chr(code)) == "Nd")
+        digits = sorted((code - int(chr(code)), glyph) for code, glyph in binary.encoded.items() if chr(code).isdecimal())
         return tuple(
-            (f"{a} {b}", overlap, self.bound)
-            for _, group in groupby(digits, key=lambda digit: digit[0])
-            for (_, a), (_, b) in combinations(group, 2)
-            if (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
+            (f"{a} {b}", overlap, self.bound) for (zero, a), (other, b) in combinations(digits, 2) if zero == other and (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
         )
 
 
@@ -319,7 +298,7 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
 
     pitch: Band | None = None
 
-    def measured(self, binary: Binary, /, *, original: Binary, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, original: Binary, corpus: Corpus, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Line pitch in em inside its band, and win ascent and descent over every glyph and every corpus and matrix run the face reaches.
 
         Args:
@@ -332,22 +311,19 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
         """
         upm, line, os2 = binary.upem, _pitch(binary), binary.header.os2
         low, high = self.pitch or (_pitch(original),) * 2
-        glyphs = tuple((glyph, box) for glyph in binary.order if (box := binary.extent(glyph)))
         extents = (
-            *glyphs,
+            *((glyph, box) for glyph in binary.order if (box := binary.extent(glyph))),
             *(
-                (text, box)
+                (text, reduce(paths.Box.__or__, (box for _, box in run)))
                 for text in (*corpus.lines, *corpus.matrix)
                 for language in corpus.languages
-                for extents in (binary.placed_extents(text, language),)
-                if all(placed.glyph != binary.order[0] for placed, _ in extents) and (box := _hull(extent for _, extent in extents))
+                if (run := binary.placed_extents(text, language)) and all(placed.glyph != binary.order[0] for placed, _ in run)
             ),
         )
-        top, bottom = max(extents, key=lambda extent: extent[1].ymax, default=None), min(extents, key=lambda extent: extent[1].ymin, default=None)
         return (
-            *((("line pitch", line, low if line < low else high),) if not low <= line <= high else ()),
-            *(((f"win ascent at {top[0]}", top[1].ymax / upm, os2.us_win_ascent / upm),) if top and top[1].ymax > os2.us_win_ascent else ()),
-            *(((f"win descent at {bottom[0]}", -bottom[1].ymin / upm, os2.us_win_descent / upm),) if bottom and -bottom[1].ymin > os2.us_win_descent else ()),
+            *(("line pitch", line, bound) for bound in (min(max(line, low), high),) if bound != line),
+            *nlargest(1, ((f"win ascent at {subject}", box.ymax / upm, os2.us_win_ascent / upm) for subject, box in extents if box.ymax > os2.us_win_ascent), key=lambda breach: breach[1]),
+            *nlargest(1, ((f"win descent at {subject}", -box.ymin / upm, os2.us_win_descent / upm) for subject, box in extents if -box.ymin > os2.us_win_descent), key=lambda breach: breach[1]),
         )
 
 
@@ -356,7 +332,7 @@ class Identity(_Requirement, frozen=True, kw_only=True):
 
     shape: Ratio = 1.5
 
-    def measured(self, binary: Binary, /, *, original: Binary, corpus: Corpus, **_: object) -> tuple[tuple[str, float | str, float | str], ...]:
+    def measured(self, binary: Binary, /, *, original: Binary, corpus: Corpus, **_: object) -> tuple[tuple[str, str, str], ...]:
         """Pieces apart from the body of each letter form both fonts draw, paired in size order, held where either of a pair is a dot or hamza.
 
         Args:
@@ -367,33 +343,31 @@ class Identity(_Requirement, frozen=True, kw_only=True):
         Returns:
             Each letter form with a dot or hamza the other font lacks, partnered by a piece outside the dot window widened by the elongation ratio, or parting past the elongation ratio, as both fonts' dot elongations.
         """
-        pairs = tuple(
-            dict.fromkeys(
-                (glyph, former)
-                for code in corpus.letters
-                for form in corpus.forms(code)
-                for language in corpus.languages
-                if (glyph := _letter(binary, form, language)) != binary.order[0] and (former := _letter(original, form, language)) != original.order[0]
-            )
+        pairs = dict.fromkeys(
+            (glyph, former)
+            for code in corpus.letters
+            for form in corpus.forms(code)
+            for language in corpus.languages
+            if (glyph := _letter(binary, form, language)) != binary.order[0] and (former := _letter(original, form, language)) != original.order[0]
         )
         low, high = _DOTS[0] / self.shape, _DOTS[1] * self.shape
 
         def shapes(font: Binary, nuqta: float, glyph: str, /) -> tuple[tuple[float, float, bool], ...]:
             held, dots = font.pieces(glyph), _split(font, nuqta, glyph)[1]
-            links = tuple((one, two) for (one, (_, first)), (two, (_, second)) in combinations(enumerate(held), 2) if measure.gap(first, second) < 1)
-            body = reduce(lambda joined, _: joined | {index for link in links if joined & {*link} for index in link}, held, frozenset({0}))
-            return tuple((size / nuqta if nuqta else math.inf, measure.moments(piece).elongation, piece in dots and index not in body) for index, (size, piece) in enumerate(held) if index)
+            body = reached((piece for _, piece in held[:1]), lambda piece: (other for _, other in held if other is not piece and measure.gap(piece, other) < 1))
+            return tuple((size / nuqta if nuqta else math.inf, measure.moments(piece).elongation, piece in dots and piece not in body) for size, piece in held[1:])
 
         built, previous = (cache(partial(shapes, font, _nuqta(font))) for font in (binary, original))
         return tuple(
-            (glyph, " ".join(f"{own:.2f}" for _, own, dot in mine if dot) or "none", " ".join(f"{old:.2f}" for _, old, dot in theirs if dot) or "none")
+            (glyph, measured, bound)
             for glyph, former in pairs
             for mine, theirs in ((built(glyph), previous(former)),)
             if any(
-                own is None or old is None or not (low <= own[0] <= high and low <= old[0] <= high) or max(own[1], old[1]) >= self.shape * min(own[1], old[1])
-                for own, old in zip_longest(mine, theirs)
-                if (own is not None and own[2]) or (old is not None and old[2])
+                not low <= min(size, former_size) <= max(size, former_size) <= high or max(elongation, former_elongation) >= self.shape * min(elongation, former_elongation)
+                for (size, elongation, dot), (former_size, former_elongation, former_dot) in zip_longest(mine, theirs, fillvalue=(0.0, 0.0, False))
+                if dot or former_dot
             )
+            for measured, bound in ((" ".join(f"{elongation:.2f}" for _, elongation, dot in pieces if dot) or "none" for pieces in (mine, theirs)),)
         )
 
 
@@ -416,34 +390,29 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True):
 # --- [MEASURES]
 
 
-def _hull(boxes: Iterable[paths.Box], /) -> paths.Box | None:
-    """Extent of boxes together, `None` for none."""
-    held = iter(boxes)
-    return reduce(paths.Box.__or__, held, first) if (first := next(held, None)) is not None else None
-
-
 def _nuqta(binary: Binary, /) -> float:
     """Median area of the pieces apart from the largest across the mapped letters, the dot most of them draw."""
-    return median(tuple(size for code, glyph in binary.encoded.items() if unicodedata.category(chr(code)).startswith("L") for size, _ in binary.pieces(glyph)[1:]) or (0.0,))
+    return measures.middle(tuple(size for code, glyph in binary.encoded.items() if chr(code).isalpha() for size, _ in binary.pieces(glyph)[1:]))
 
 
 def _split(binary: Binary, nuqta: float, glyph: str, /) -> tuple[tuple[tuple[Point, ...], ...], tuple[tuple[tuple[Point, ...], ...], ...]]:
     """Body of a glyph and its dots and hamzas, the pieces apart from its largest of a quarter to 3.5 nuqtas off the baseline at its joining edges, a larger one a split body part, a smaller one a fragment, one crossing the baseline at a joining edge its stroke, all body at zero nuqta."""
     form, advance, held = GlyphName.parse(glyph).form, binary.tables["hmtx"][glyph][0], binary.pieces(glyph) if nuqta else ((0.0, binary.outline(glyph)),)
-    loose = frozenset(index for index, (size, piece) in enumerate(held) if index and _DOTS[0] * nuqta <= size <= _DOTS[1] * nuqta and not measures.joining(form, advance, paths.bounds(piece)))
-    return (tuple(contour for index, (_, piece) in enumerate(held) if index not in loose for contour in piece), tuple(piece for index, (_, piece) in enumerate(held) if index in loose))
+    loose = tuple(piece for size, piece in held[1:] if _DOTS[0] * nuqta <= size <= _DOTS[1] * nuqta and not measures.joining(form, advance, paths.bounds(piece)))
+    return (tuple(contour for _, piece in held if piece not in loose for contour in piece), loose)
 
 
 def _joined(joinings: Joinings, left: str, right: str, /) -> bool:
     """Whether two glyphs side by side join, the left one joining the letter before it and the right one the letter after it, a join-causing glyph on both sides."""
-    (left_name, left_causing), (right_name, right_causing) = ((name, any(Joining.of(joinings, code) is Joining.CAUSING for code in name.codes)) for name in map(GlyphName.parse, (left, right)))
-    return (left_name.form.right or left_causing) and (right_name.form.left or right_causing)
+    later, former = map(GlyphName.parse, (left, right))
+    return all(joins or any(Joining.of(joinings, code) is Joining.CAUSING for code in name.codes) for name, joins in ((later, later.form.right), (former, former.form.left)))
 
 
 def _letter(binary: Binary, form: str, language: str | None, /) -> str:
     """Drawn glyph the letter of a form run shapes to, the joiners before it and the marks after it passed over."""
     cluster = len(form.encode()) - len(form.lstrip("\N{ZERO WIDTH JOINER}").encode())
-    return next((placed.glyph for placed, _ in binary.placed_extents(form, language) if placed.cluster == cluster and placed.glyph not in binary.marks), binary.order[0])
+    found = max((placed for placed, _ in binary.placed_extents(form, language) if placed.cluster <= cluster and placed.glyph not in binary.marks), key=lambda placed: placed.cluster, default=None)
+    return binary.order[0] if found is None else found.glyph
 
 
 def _pitch(binary: Binary, /) -> float:
@@ -502,14 +471,11 @@ def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, ori
         Ok(findings) in requirement order, `FAILED` for a measure the native boolean refuses, and the faults of holding the pinned Unicode joining table.
     """
     return fetched(cache).bind(
-        lambda joinings: catch(
-            lambda: tuple(
-                Finding(requirement=str(type(requirement).__struct_config__.tag), subject=subject, measured=measured, bound=bound)
-                for requirement in requirements(face)
-                for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
-            ),
-            exception=PathOpsError,
-        )().map_error(partial(Fault.of, Reason.FAILED, face.postscript))
+        lambda joinings: catch(tuple[Finding, ...], exception=PathOpsError)(
+            Finding(requirement=str(type(requirement).__struct_config__.tag), subject=subject, measured=measured, bound=bound)
+            for requirement in requirements(face)
+            for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
+        ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
     )
 
 

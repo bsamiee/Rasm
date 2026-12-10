@@ -37,7 +37,7 @@ internal sealed record RoleStyle {
         Transition = cascaded.Transition.IfNone(s_instant);
         Dimmed = dimmed;
         UnderGlass = enclosing.Exists(static held => held.UnderGlass || held.Glass.IsSome);
-        Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.s_outset(Shadows)) + Filter.s_outset(Filters);
+        Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.Outset(Shadows)) + Filter.Outset(Filters);
     }
 
     // --- [RESOLVED]

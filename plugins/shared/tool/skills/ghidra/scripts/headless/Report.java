@@ -1,17 +1,10 @@
 package headless;
 
+import module java.base;
+
 import ghidra.program.model.listing.Program;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Locale;
-import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import org.apache.commons.lang3.StringUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,26 +12,26 @@ public final class Report {
 
     // --- [RESULTS]
 
-    public sealed interface Result<T> permits Success, Failure {
+    public sealed interface Result<T> {
         default <R> Result<R> map(Function<? super T, ? extends R> mapper) {
             return switch (this) {
-                case Success<T>(T value) -> new Success<>(mapper.apply(value));
-                case Failure<T>(String cause) -> new Failure<>(cause);
+                case Success(var value) -> new Success<>(mapper.apply(value));
+                case Failure(var cause) -> new Failure<>(cause);
             };
         }
 
         default <R> Result<R> flatMap(Function<? super T, Result<R>> mapper) {
             return switch (this) {
-                case Success<T>(T value) -> mapper.apply(value);
-                case Failure<T>(String cause) -> new Failure<>(cause);
+                case Success(var value) -> mapper.apply(value);
+                case Failure(var cause) -> new Failure<>(cause);
             };
         }
 
         default <U, R> Result<R> zip(
                 Result<U> other, BiFunction<? super T, ? super U, ? extends R> combine) {
             return switch (this) {
-                case Success<T>(T value) -> other.map(each -> combine.apply(value, each));
-                case Failure<T>(String cause) ->
+                case Success(var value) -> other.map(each -> combine.apply(value, each));
+                case Failure(var cause) ->
                         new Failure<>(
                                 Stream.concat(Stream.of(cause), other.failures())
                                         .collect(Collectors.joining("\n")));
@@ -47,7 +40,7 @@ public final class Report {
 
         default Stream<T> values() {
             return switch (this) {
-                case Success<T>(T value) -> Stream.of(value);
+                case Success(var value) -> Stream.of(value);
                 case Failure<T> _ -> Stream.empty();
             };
         }
@@ -55,7 +48,7 @@ public final class Report {
         default Stream<String> failures() {
             return switch (this) {
                 case Success<T> _ -> Stream.empty();
-                case Failure<T>(String cause) -> Stream.of(cause);
+                case Failure(var cause) -> Stream.of(cause);
             };
         }
     }
@@ -101,8 +94,7 @@ public final class Report {
     // --- [LINES]
 
     public static String divider(String name) {
-        String divider = "// --- [" + name + "] ";
-        return divider + "-".repeat(90 - divider.length());
+        return StringUtils.rightPad(subdivider(name) + " ", 90, '-');
     }
 
     public static String subdivider(String name) {

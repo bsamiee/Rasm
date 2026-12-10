@@ -24,14 +24,16 @@ public sealed partial class ImageRegion {
         SKRect moved = anchor == new Vector2(0.5f)
             ? SKRect.Create(float.Clamp(at.X - (Bounds.Width / 2f), 0f, 1f - Bounds.Width), float.Clamp(at.Y - (Bounds.Height / 2f), 0f, 1f - Bounds.Height), Bounds.Width, Bounds.Height)
             : new SKRect(anchor.X is 0f ? at.X : Bounds.Left, anchor.Y is 0f ? at.Y : Bounds.Top, anchor.X is 1f ? at.X : Bounds.Right, anchor.Y is 1f ? at.Y : Bounds.Bottom);
-        SKRect held = aspect.Match(
-            Some: wide => anchor switch {
-                { X: not 0.5f } => anchor.Y is 0f ? moved with { Top = moved.Bottom - (moved.Width / wide) } : moved with { Bottom = moved.Top + (moved.Width / wide) },
-                { Y: not 0.5f } => moved with { Right = moved.Left + (moved.Height * wide) },
-                _ => moved,
-            },
-            None: () => moved);
-        return Validated(held.Standardized).ToOption();
+        return aspect.Match(
+                Some: wide => (float.IsFinite(wide) && wide > 0f, anchor) switch {
+                    (false, _) => Option<SKRect>.None,
+                    (true, { X: not 0.5f, Y: 0f }) => Some(moved with { Top = moved.Bottom - (moved.Width / wide) }),
+                    (true, { X: not 0.5f }) => Some(moved with { Bottom = moved.Top + (moved.Width / wide) }),
+                    (true, { Y: not 0.5f }) => Some(moved with { Right = moved.Left + (moved.Height * wide) }),
+                    _ => Some(moved),
+                },
+                None: () => Some(moved))
+            .Bind(static held => Validated(held.Standardized).ToOption());
     }
 
     public static Fin<ImageRegion> Validated(SKRect edges) =>

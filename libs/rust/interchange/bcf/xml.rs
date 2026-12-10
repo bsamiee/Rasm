@@ -11,7 +11,7 @@ use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use sha2::digest::Output;
 use sha2::digest::consts::U16;
 use sha2::{Digest as _, Sha256};
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixComponent, Utf8UnixPath};
 use uuid::{Builder, Uuid};
 use validated::Validated;
 use xot::output::xml::{Declaration, Parameters};
@@ -299,7 +299,7 @@ impl Reader<'_> {
     }
 
     pub(super) fn file(&self, name: &str) -> Result<Box<[u8]>, BcfError> {
-        let entry = resolve(self.entry, name);
+        let entry = resolve(self.entry, name)?;
         (self.open)(&entry).map_err(archive_error(&entry))
     }
 }
@@ -367,7 +367,9 @@ impl<'xml> Writer<'xml> {
         self.keyed(node, ancestors, element, None, &keys.iter().map(|&key| (key, ())).collect::<IndexMap<_, _>>())
     }
 
-    pub(super) fn file(&self, name: &str, content: &[u8], method: CompressionMethod) -> Result<(), BcfError> { (self.store)(&resolve(self.entry, name), content, Sha256::digest(content), method) }
+    pub(super) fn file(&self, name: &str, content: &[u8], method: CompressionMethod) -> Result<(), BcfError> {
+        (self.store)(&resolve(self.entry, name)?, content, Sha256::digest(content), method)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -412,17 +414,17 @@ pub(super) fn document<T>(
         Builder::from_custom_bytes(digest.split::<U16>().0.into()).into_uuid()
     };
     let documents = |xot: &mut Xot, document_element: Node, held: &Upgrade| -> Result<(), BcfError> {
-        let (external, guid, reference, referenced) = (xot.add_name(EXTERNAL), xot.add_name(GUID), xot.add_name(REFERENCE), xot.add_name(REFERENCED));
-        xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| match xot.node_name(node) {
-            Some(name) if name == reference && xot.get_attribute(node, guid).is_none() => {
+        let (external, guid) = (xot.add_name(EXTERNAL), xot.add_name(GUID));
+        xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| match xot.node_name(node).map(|id| xot.local_name_str(id)) {
+            Some(REFERENCE) if xot.get_attribute(node, guid).is_none() => {
                 xot.set_attribute(node, guid, derived(&[entry.as_bytes(), &position.to_le_bytes()]).to_string());
                 Ok(())
             }
-            Some(name) if name == referenced => {
+            Some(REFERENCED) => {
                 if xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()?.unwrap_or_default() {
                     rename(xot, node, "Url");
                 } else {
-                    let location = resolve(entry, xot.string_value(node).trim());
+                    let location = resolve(entry, xot.string_value(node).trim())?;
                     let content = open(&location).map_err(archive_error(&location))?;
                     let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
                     let identity = DocumentUuid::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
@@ -436,6 +438,8 @@ pub(super) fn document<T>(
         })
     };
     let upgraded = |xot: &mut Xot, document: Node| -> Result<(), xot::Error> {
+        const VISIBILITY_PATH: &[&str] = &["Components", "Visibility"];
+        const DEFAULT_VISIBILITY: &str = "DefaultVisibility";
         const UPGRADES: [(&[&str], &str, &str, &[&str]); 9] = [
             (&["Header"], FILE, FILE, &["Header", "Files"]),
             (&[TOPIC], "ReferenceLink", "ReferenceLink", &[TOPIC, "ReferenceLinks"]),
@@ -445,11 +449,10 @@ pub(super) fn document<T>(
             (&[], "Comment", "Comment", &[TOPIC, "Comments"]),
             (&[], "Viewpoints", "ViewPoint", &[TOPIC, "Viewpoints"]),
             (&[], "Bitmap", "Bitmap", &["Bitmaps"]),
-            (&["Components"], "ViewSetupHints", "ViewSetupHints", &["Components", "Visibility"]),
+            (&["Components"], "ViewSetupHints", "ViewSetupHints", VISIBILITY_PATH),
         ];
         let document_element = xot.document_element(document)?;
-        let extension = xot.add_name("ProjectExtension");
-        if xot.node_name(document_element) == Some(extension) {
+        if xot.node_name(document_element).is_some_and(|id| xot.local_name_str(id) == "ProjectExtension") {
             rename(xot, document_element, PROJECT_INFO.1);
         }
         UPGRADES.iter().try_for_each(|&(parents, child, renamed, ancestors)| -> Result<(), xot::Error> {
@@ -458,19 +461,24 @@ pub(super) fn document<T>(
             if moved.is_empty() {
                 return Ok(());
             }
+            let synthesized_visibility = ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty();
             let target = ancestor(xot, document_element, ancestors)?;
+            if synthesized_visibility {
+                let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
+                xot.set_attribute(target, default_visibility, "true");
+            }
             moved.into_iter().try_for_each(|node| {
                 rename(xot, node, renamed);
                 xot.append(target, node)
             })
         })?;
-        let (external, is_external, aspect) = (xot.add_name(EXTERNAL), xot.add_name(IS_EXTERNAL), xot.add_name(ASPECT_RATIO));
-        let cameras = [ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA].map(|camera| xot.add_name(camera));
+        let (external, is_external) = (xot.add_name(EXTERNAL), xot.add_name(IS_EXTERNAL));
         xot.descendants(document_element).collect::<Vec<_>>().into_iter().try_for_each(|node| -> Result<(), xot::Error> {
             if let Some(value) = xot.get_attribute(node, external).map(str::to_owned) {
                 xot.set_attribute(node, is_external, value);
             }
-            if xot.node_name(node).is_some_and(|name| cameras.contains(&name)) && xot.children(node).all(|child| xot.node_name(child) != Some(aspect)) {
+            let is_camera = xot.node_name(node).is_some_and(|id| matches!(xot.local_name_str(id), ORTHOGONAL_CAMERA | PERSPECTIVE_CAMERA));
+            if is_camera && xot.children(node).all(|child| xot.node_name(child).is_none_or(|id| xot.local_name_str(id) != ASPECT_RATIO)) {
                 let ratio = appended(xot, node, ASPECT_RATIO)?;
                 xot.append_text(ratio, "1")
             } else {
@@ -500,9 +508,30 @@ pub(super) fn stored(store: &Store<'_>, (entry, root): (&str, &'static str), wri
     store(entry, text.as_bytes(), Sha256::digest(text.as_bytes()), CompressionMethod::Deflated)
 }
 
-pub(super) fn resolve(entry: &str, name: &str) -> String { normalized(Utf8UnixPath::new(entry).with_file_name(name.replace('\\', "/")).as_str()) }
+pub(super) fn resolve(entry: &str, name: &str) -> Result<String, BcfError> {
+    let unix = name.replace('\\', "/");
+    (!Utf8UnixPath::new(&unix).is_absolute())
+        .then(|| Utf8UnixPath::new(entry).with_file_name(&unix))
+        .ok_or_else(|| archive_error(name)(ZipError::InvalidArchive("entry escapes archive root".into())))
+        .and_then(|joined| normalized(joined.as_str()))
+}
 
-pub(super) fn normalized(name: &str) -> String { Utf8UnixPath::new(&name.replace('\\', "/")).normalize().as_str().trim_start_matches('/').to_owned() }
+pub(super) fn normalized(name: &str) -> Result<String, BcfError> {
+    let unix = name.replace('\\', "/");
+    Utf8UnixPath::new(&unix)
+        .components()
+        .try_fold(Vec::new(), |mut parts, component| match component {
+            Utf8UnixComponent::CurDir => Some(parts),
+            Utf8UnixComponent::Normal(segment) => {
+                parts.push(segment);
+                Some(parts)
+            }
+            Utf8UnixComponent::ParentDir => parts.pop().map(|_| parts),
+            Utf8UnixComponent::RootDir => None,
+        })
+        .map(|parts| parts.join("/"))
+        .ok_or_else(|| archive_error(name)(ZipError::InvalidArchive("entry escapes archive root".into())))
+}
 
 pub(super) fn unique<K, V>(entry: &str, entries: Vec<(TypedUuid<K>, V)>) -> Validated<IndexMap<TypedUuid<K>, V>, BcfError>
 where
@@ -525,9 +554,8 @@ pub(super) fn archive_error(entry: &str) -> impl Fn(ZipError) -> BcfError { move
 
 pub(super) fn holds_text(xot: &Xot, node: Node) -> bool { xot.descendants(node).filter_map(|child| xot.text_str(child)).any(|text| !text.trim().is_empty()) }
 
-pub(super) fn named<'xml>(xot: &'xml Xot, node: Node, name: &str) -> impl Iterator<Item = Node> + use<'xml> {
-    let name = xot.name(name);
-    xot.children(node).filter(move |&child| xot.element(child).is_some_and(|element| Some(element.name()) == name))
+pub(super) fn named(xot: &Xot, node: Node, name: &str) -> impl Iterator<Item = Node> {
+    xot.children(node).filter(move |&child| xot.element(child).is_some_and(|element| xot.local_name_str(element.name()) == name))
 }
 
 fn elements(xot: &Xot, node: Node, ancestors: &[&str]) -> Vec<Node> { ancestors.iter().fold(Vec::from([node]), |nodes, name| nodes.into_iter().flat_map(|parent| named(xot, parent, name)).collect()) }
@@ -540,8 +568,7 @@ fn appended(xot: &mut Xot, parent: Node, name: &str) -> Result<Node, xot::Error>
 
 fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Error> {
     names.iter().try_fold(node, |parent, name| {
-        let id = xot.add_name(name);
-        let found = xot.children(parent).find(|&child| xot.element(child).is_some_and(|element| element.name() == id));
+        let found = xot.children(parent).find(|&child| xot.element(child).is_some_and(|element| xot.local_name_str(element.name()) == *name));
         found.map_or_else(|| appended(xot, parent, name), Ok)
     })
 }

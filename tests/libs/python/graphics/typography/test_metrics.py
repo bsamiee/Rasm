@@ -6,9 +6,10 @@ from io import BytesIO
 from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 from fontTools.ttLib import TTFont
 import msgspec
+import pytest
 
 from rasm_testing import settled
-from rasm_typography import Anchor, Binary, Corpus, Face, imported, Joining, Metrics, OrnamentFace, Pairs, planned, Source, Spacing, TextNaskh
+from rasm_typography import Anchor, Binary, Corpus, Face, imported, Joining, Letter, Lifts, Metrics, OrnamentFace, Pairs, planned, Point, Records, Sheared, Source, Spacing, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -66,3 +67,58 @@ def test_ornament_win_metrics_cover_its_art_and_its_line(font: functools.partial
     rule = next(rule for rule in planned(face) if isinstance(rule, Metrics))
     vertical = rule.measured(settled(imported(data, face, frozendict())), corpus=corpus, binary=Binary(data=TTFont(BytesIO(data))))
     assert (vertical.win_ascent, vertical.win_descent) == (900, 300)
+
+
+def test_spacing_sets_word_space_and_widens_it_under_wide_marks(font: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+    """When a mark wider than the word space plus clearances sits on a space, `Spacing` emits a `kern` lift widening the space symmetrically."""
+    glyphs = {"space": (300, ()), "uni0627": (300, ((100, 0, 200, 700),)), "uni0653": (0, ((-200, 0, 200, 50),))}
+    source = rebuilt(NASKH, font(glyphs, {0x0020: "space", 0x0627: "uni0627", 0x0653: "uni0653"}), Spacing)
+    assert source.named["space"].advance == pytest.approx(213.0)
+    widens = next(lookup for lookup in source.lookups if isinstance(lookup, Lifts) and "kern" in lookup.features)
+    (rule,) = widens.rules
+    adjustment = rule.input[0][1]
+    assert adjustment is not None
+    assert (adjustment.dx, adjustment.advance) == (124, 247)
+
+
+def test_metrics_clamps_marked_pitch_to_budget_and_pads_short_pitch_symmetrically(font: functools.partial[bytes], corpus: Corpus) -> None:
+    """`Metrics` never clips plain prose, clamps tall marked runs inside `pitch[1]`, pads short runs to `pitch[0]` with any odd unit on top, and keeps win over every glyph and run."""
+    glyphs = {"uni0627": (300, ((100, -100, 200, 700),)), "uni064E": (0, ((-50, 1400, 50, 1500),)), "uni0650": (0, ((-50, -900, 50, -800),))}
+    data = font(glyphs, {0x0627: "uni0627", 0x064E: "uni064E", 0x0650: "uni0650"})
+    source = settled(imported(data, NASKH, frozendict()))
+    binary = Binary(data=TTFont(BytesIO(data)))
+
+    tall = Metrics(pitch=(1.70, 2.04)).measured(source, corpus=msgspec.structs.replace(corpus, prose=frozendict({"fa": ("\u0627",)}), marked=("\u0627\u064e", "\u0627\u0650")), binary=binary)
+    assert tall.ascender >= 700
+    assert tall.descender <= -100
+    assert tall.ascender - tall.descender <= 2040
+    assert (tall.win_ascent, tall.win_descent) == (1500, 900)
+
+    short = Metrics(pitch=(1.701, 2.04)).measured(source, corpus=msgspec.structs.replace(corpus, prose=frozendict({"fa": ("\u0627",)})), binary=binary)
+    assert short.ascender - short.descender == 1701
+    assert (short.ascender - 700) - (-100 - short.descender) == 1
+
+
+def test_records_measures_lowest_ppem_heights_and_sheared_caret_offset(font: functools.partial[bytes], corpus: Corpus) -> None:
+    """`Records` derives `lowest_ppem` from median counter diameter, reads `x`/`H` tops, and computes `caret_offset` from `tan(slant) * stem_mid_y`."""
+    outer, inner = (0, 0, 400, 400), (150, 150, 250, 250)
+    data = font({"uni0627": (300, ((100, 0, 200, 700),)), "x": (500, ((50, 0, 450, 512),)), "H": (600, ((50, 0, 550, 734),))}, {0x0627: "uni0627", 0x0078: "x", 0x0048: "H"})
+    sheared = Face(family="Probe", style="Italic", genre=TextNaskh(), treatments=(Sheared(angle=12.0),))
+    base = settled(imported(data, sheared, frozendict()))
+    meem_contours = (
+        (Point(x=outer[0], y=outer[1]), Point(x=outer[2], y=outer[1]), Point(x=outer[2], y=outer[3]), Point(x=outer[0], y=outer[3])),
+        (Point(x=inner[0], y=inner[1]), Point(x=inner[0], y=inner[3]), Point(x=inner[2], y=inner[3]), Point(x=inner[2], y=inner[1])),
+    )
+    meem = msgspec.structs.replace(
+        base.named["uni0627"],
+        name=msgspec.structs.replace(base.named["uni0627"].name, stem=(0x0645,)),
+        role=Letter(joining=Joining.DUAL, form=base.named["uni0627"].name.form),
+        codes=frozenset({0x0645}),
+        contours=meem_contours,
+    )
+    rule = next(item for item in planned(sheared) if isinstance(item, Records))
+    done = settled(rule.applied(base.replaced(meem), original=Binary(data=data), corpus=corpus))
+    assert (done.metrics.x_height, done.metrics.cap_height) == (512, 734)
+    assert done.metrics.lowest_ppem == 10
+    assert done.metrics.italic_angle == 12.0
+    assert done.metrics.caret_offset == 74

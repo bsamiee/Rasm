@@ -46,6 +46,7 @@ _ADDED: Final[Mapping[type[Struct], Callable[[_Elements, Mapping[str, object]], 
     bpy.types.CurveMapPoint: lambda items, values: items.new(*np.asarray(values["location"], dtype=np.float64)),
     bpy.types.CurveProfilePoint: lambda items, values: items.add(*np.asarray(values["location"], dtype=np.float64)),
     bpy.types.ColorRampElement: lambda items, values: items.new(values["position"]),
+    bpy.types.FreestyleLineSet: lambda items, values: items.new(str(values.get("name", "LineSet"))),
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -135,6 +136,8 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         def stored(descriptor: Descriptor, struct: Native, _: frozenset[tuple[int, str]], _compound: Option[Tree[Value, RnaPath, RnaPath]]) -> Option[Value]:
             match descriptor.prop, descriptor.read(struct):
                 case bpy.types.EnumProperty(is_enum_flag=False), "":
+                    return NOTHING
+                case bpy.types.PointerProperty(is_never_none=True), None:
                     return NOTHING
                 case _, value:
                     return Some(value)

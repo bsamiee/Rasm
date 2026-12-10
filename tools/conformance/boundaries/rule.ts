@@ -38,7 +38,7 @@ const rule = createConformanceRule<{
     category: 'consistency',
     description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, and workspace-wide circular dependency boundaries.',
     implementation: (context) => {
-        const { nodes, dependencies, externalNodes } = context.projectGraph;
+        const { nodes, dependencies } = context.projectGraph;
         const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false }, key) => {
             const folder = paths.normalizeRoot(key);
             return [folder, { folder, dependsOn: dependsOn.map(paths.normalizeRoot), notDependsOn: notDependsOn.map(paths.normalizeRoot), scoped }];
@@ -64,7 +64,7 @@ const rule = createConformanceRule<{
                 }),
             );
             const preservedTags = (node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag));
-            const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), ...Option.match(constraint, { onNone: () => [UNCONSTRAINED_TAG], onSome: ({ sourceTag }) => [sourceTag] })];
+            const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), Option.match(constraint, { onNone: () => UNCONSTRAINED_TAG, onSome: Struct.get('sourceTag') })];
             return { node: { ...node, data: { ...node.data, tags: Array.dedupe([...preservedTags, ...ephemeralTags]) } }, constraint };
         });
         const constraints = Record.getSomes(Record.map(classified, Struct.get('constraint')));
@@ -72,9 +72,9 @@ const rule = createConformanceRule<{
         return ENFORCE_BOUNDARIES.implementation({
             ...context,
             projectGraph: {
+                ...context.projectGraph,
                 nodes: Record.map(classified, Struct.get('node')),
                 dependencies: Record.map(dependencies, (edges, from) => (Record.has(constraints, from) ? edges : edges.map((edge) => (nodes[edge.target]?.type === 'app' ? { ...edge, type: DependencyType.implicit } : edge)))),
-                ...(externalNodes !== undefined && { externalNodes }),
             },
             ruleOptions: { depConstraints },
         }).then((result) => ({ ...result, severity: 'high' }));

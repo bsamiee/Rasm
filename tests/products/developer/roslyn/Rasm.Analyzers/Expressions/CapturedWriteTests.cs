@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CapturedWriteTests : CSharpCodeFixVerifier<CapturedWriteAnalyzer, EmptyCodeFixProvider> {
+public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteAnalyzer> {
 
     // --- [READS]
 

@@ -15,15 +15,16 @@ public abstract partial record Timing {
 
     internal StyleRole Role { get; }
 
-    internal Timing Moved(int handle, float to) =>
-        Switch<(int Handle, float To), Timing>(
-            (handle, to),
-            clip: static (held, clip) => (held.Handle switch {
-                0 => clip.Span.Shifted(held.To - clip.Span.Mid),
-                1 => AxisRange.Validated(held.To, clip.Span.To).ToOption(),
-                _ => AxisRange.Validated(clip.Span.From, held.To).ToOption(),
-            }).Filter(static span => span.From < span.To).Map(static span => (Timing)new Clip(span)).IfNone(clip),
-            point: static (held, point) => point with { At = held.To });
+    internal Timing Moved(Seq<(int Handle, float To)> moves) =>
+        Switch<Seq<(int Handle, float To)>, Timing>(
+            moves,
+            clip: static (held, clip) => held.Find(static move => move.Handle is 0).Match(
+                Some: body => clip.Span.Shifted(body.To - clip.Span.Mid),
+                None: () => AxisRange.Validated(
+                    held.Filter(static move => move.Handle is 1).Last.Map(static move => move.To).IfNone(clip.Span.From),
+                    held.Filter(static move => move.Handle is not 0 and not 1).Last.Map(static move => move.To).IfNone(clip.Span.To)).ToOption())
+                .Filter(static span => span.From < span.To).Map(static span => (Timing)new Clip(span)).IfNone(clip),
+            point: static (held, point) => held.Last.Map(move => (Timing)(point with { At = move.To })).IfNone(point));
 
     public sealed record Clip(AxisRange Span) : Timing(StyleRole.Card);
 
@@ -108,7 +109,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             : Seq(new Handles<Seq<TItem>>(lane.Items, new Points<Seq<TItem>>(items => Placed(items).Map(static held => held.Point), (items, targets, _) =>
                 toHashMap(targets.Map(target => (Slot: slots[target.Key], target.At)).GroupBy(static target => target.Slot.Item).Select(static group => (group.Key, Moves: toSeq(group)))) switch {
                     var grouped => (items.Map((item, index) => grouped.Find(index)
-                        .Map(moves => Timed.Set(moves.Fold(Timed.Get(item), static (timing, move) => timing.Moved(move.Slot.Handle, move.At.X)), item)).IfNone(item)), HashMap<Key, Option<Key>>()),
+                        .Map(moves => Timed.Set(Timed.Get(item).Moved(moves.Map(static move => (move.Slot.Handle, move.At.X))), item)).IfNone(item)), HashMap<Key, Option<Key>>()),
                 }), edit => Edited(edit.Map(items => lane with { Items = items }).As())) {
                 Selection = new Selection.Many(toHashSet(placed.Filter(held => held.Handle is 0 && Selection.Holds(Keyed(lane.Items[held.Item]))).Map(static held => held.Point.Key))),
                 Selected = Some<Func<Edit<Selection>, IO<Unit>>>(edit => Selected(edit.Map(held => held.Renamed(toHashMap(placed.Map(point => (point.Point.Key, Some(Keyed(lane.Items[point.Item]))))))).As())),

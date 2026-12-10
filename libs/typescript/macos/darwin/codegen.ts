@@ -43,7 +43,7 @@ runMain(
         const [products, clangxx, sdkPath] = yield* Effect.all([capture('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--show-bin-path']), capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], {
             concurrency: 'unbounded',
         }).pipe(Effect.map(([bin, compiler, sysroot]) => [bin.trim(), compiler.trim(), sysroot.trim()] as const));
-        const compileArgs = ['-std=c++2c', '-fno-exceptions', '-isysroot', sdkPath, `-I${path.join(workspace, 'libs/swift/macos/DarwinExportsABI/include')}`, '-Wall', '-Wextra', '-Werror'] as const;
+        const compileArgs = ['-std=c++2c', '-fno-exceptions', '-isysroot', sdkPath, `-I${path.join(workspace, 'libs/swift/macos/DarwinExports/include')}`, '-Wall', '-Wextra', '-Werror'] as const;
         const binary = path.join(scratch, 'sdk');
         yield* run(clangxx, [...compileArgs, '-framework', 'CoreFoundation', '-framework', 'CoreGraphics', '-framework', 'IOKit', '-framework', 'Security', `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp']);
         const sdkTs = path.join(scratch, 'sdk.ts');

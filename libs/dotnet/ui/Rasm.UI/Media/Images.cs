@@ -17,7 +17,7 @@ public sealed partial class ImageFit {
     public partial SKRect Fitted(SKRect content, SKSize natural);
 
     internal static SKMatrix Mapping(SKRect from, SKRect to) =>
-        (to.Width / from.Width, to.Height / from.Height) switch {
+        (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f) switch {
             var (x, y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - (from.Left * x), to.Top - (from.Top * y)),
         };
 }

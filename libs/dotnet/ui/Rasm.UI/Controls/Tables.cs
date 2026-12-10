@@ -165,7 +165,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             new View.Flex(PhysicalAxis.Horizontal, Gutter(None, count, culture) + cells) { Role = StyleRole.ListRow, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Row } };
         Option<Key> lead = Sort.Head.Map(static entry => entry.Column);
         return Sorted.IsSome || Arranged.IsSome
-            ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead, Focus = lead }, edit => Sorted.Filter(_ => edit.Phase != EditPhase.Step).Match(
+            ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead }, edit => Sorted.Filter(_ => edit.Phase == EditPhase.Commit).Match(
                 Some: sorted => sorted(edit.Map(next => keys.Filter(next.Holds) switch {
                     var held => next.Lead.Filter(lead => held == Seq(lead)).Match(
                         Some: only => Sort.ForAll(entry => entry.Column == only) ? Cycled(only) : [new ColumnSort(only, Descending: false)],

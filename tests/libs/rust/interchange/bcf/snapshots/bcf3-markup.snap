@@ -1,0 +1,6 @@
+---
+source: tests/libs/rust/interchange/bcf/archive.rs
+expression: markup
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<Markup><Topic TopicType="Clash" TopicStatus="Open" Guid="00000000-0000-0000-0000-000000000001"><Title>Canonical issue</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>architect@example.com</CreationAuthor><Viewpoints><ViewPoint Guid="00000000-0000-0000-0000-000000000002"><Viewpoint>00000000-0000-0000-0000-000000000002.bcfv</Viewpoint><Snapshot>3220fc7838ccdab0a3a21b5d8498275c7abe6930abbb059e9fdb4939bba8c2fd.png</Snapshot><Index>0</Index></ViewPoint></Viewpoints></Topic></Markup>

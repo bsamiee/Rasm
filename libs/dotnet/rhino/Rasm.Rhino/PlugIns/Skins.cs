@@ -182,10 +182,10 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
     private void ShowChooseTemplate() =>
         Session.Run(
             Chosen(
-                from paths in HostDialogs.ShowOpenFileDialog(static dialog => {
-                    dialog.Title = LocalText.Of("New from Template").Local;
-                    dialog.Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm"))));
-                    dialog.InitialDirectory = TDefinition.Definition.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder);
+                from paths in HostDialogs.ShowOpenFileDialog(static () => new() {
+                    Title = LocalText.Of("New from Template").Local,
+                    Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
+                    InitialDirectory = TDefinition.Definition.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
                 })
                 from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
                 select unit));

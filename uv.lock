@@ -8264,22 +8264,32 @@ name = "rasm-typography-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/typography" }
 dependencies = [
+    { name = "expression" },
     { name = "fonttools" },
+    { name = "httpx2" },
+    { name = "hypothesis" },
     { name = "msgspec" },
     { name = "pytest" },
+    { name = "rasm-records" },
     { name = "rasm-testing" },
     { name = "rasm-typography" },
     { name = "skia-pathops" },
+    { name = "ufolib2" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "expression" },
     { name = "fonttools" },
+    { name = "httpx2" },
+    { name = "hypothesis" },
     { name = "msgspec" },
     { name = "pytest" },
+    { name = "rasm-records", editable = "libs/python/data/records" },
     { name = "rasm-testing", editable = "tests/support/python" },
     { name = "rasm-typography", editable = "libs/python/graphics/typography" },
     { name = "skia-pathops" },
+    { name = "ufolib2" },
 ]
 
 [[package]]

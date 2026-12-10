@@ -81,7 +81,9 @@ public abstract partial record AccessValue {
         public Option<Axis> Axis { get; private init; }
 
         public override string Spoken(CultureInfo culture) =>
-            Axis.Match(Some: axis => axis.Spoken((float)Value, culture), None: () => string.Create(culture, $"{(Value - Min) / (Max - Min):P0}"));
+            Axis.Match(
+                Some: axis => axis.Spoken((float)Value, culture),
+                None: () => string.Create(culture, $"{(Max > Min && double.IsFinite(Value) ? (Value - Min) / (Max - Min) : 0d):P0}"));
     }
 
     public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue {

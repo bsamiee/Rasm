@@ -1,0 +1,11 @@
+diff --git a/dist/cloudflare-environment-DdIno9v4.mjs b/dist/cloudflare-environment-DdIno9v4.mjs
+--- a/dist/cloudflare-environment-DdIno9v4.mjs
++++ b/dist/cloudflare-environment-DdIno9v4.mjs
+@@ -6712,6 +6712,7 @@
+ 		for (const listener of listeners) listener(payload.data, client);
+ 	}
+ 	return {
++		skipFsCheck: true,
+ 		send(payload) {
+ 			const webSocket = webSocketContainer.webSocket;
+ 			const message = JSON.stringify(payload);

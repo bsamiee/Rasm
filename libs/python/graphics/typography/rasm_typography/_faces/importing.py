@@ -304,7 +304,7 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
     """
     try:
         return _source(original, face, joinings)
-    except (TTLibError, msgspec.ValidationError) as error:
+    except (TTLibError, msgspec.ValidationError, KeyError) as error:
         return Error(Fault.of(Reason.UNREADABLE, face.postscript, error))
 
 

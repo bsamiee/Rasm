@@ -36,6 +36,10 @@ typedef struct rasm_mt_contact {
     float pressure;
 } rasm_mt_contact;
 
+typedef struct rasm_mt_stream {
+    uint64_t handle;
+} rasm_mt_stream;
+
 typedef void (*rasm_mt_frame_callback)(uint64_t device_id, const rasm_mt_contact* _Nullable contacts, size_t count, double timestamp, int32_t frame, void* _Nullable context);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,9 +49,9 @@ typedef void (*rasm_mt_frame_callback)(uint64_t device_id, const rasm_mt_contact
 [[gnu::nothrow]] bool rasm_mt_available_check();
 [[gnu::nothrow]] size_t rasm_mt_device_ids_read(uint64_t* _Nullable out_ids, size_t capacity);
 [[gnu::nothrow]] bool rasm_mt_device_is_built_in_check(uint64_t device_id);
-[[gnu::nothrow]] bool rasm_mt_device_start(uint64_t device_id, rasm_mt_frame_callback callback, void* _Nullable context);
-[[gnu::nothrow]] bool rasm_mt_device_stop(uint64_t device_id, rasm_mt_frame_callback callback, void* _Nullable context);
 [[gnu::nothrow]] bool rasm_mt_device_sender_id_get(uint64_t device_id, uint64_t* out_sender_id);
+[[gnu::nothrow]] bool rasm_mt_stream_create(uint64_t device_id, rasm_mt_frame_callback callback, void* _Nullable context, rasm_mt_stream* out_stream);
+[[gnu::nothrow]] void rasm_mt_stream_destroy(rasm_mt_stream stream);
 
 // --- [ACTUATOR]
 
@@ -56,7 +60,7 @@ typedef void (*rasm_mt_frame_callback)(uint64_t device_id, const rasm_mt_contact
 // --- [KEY_MAPPING]
 
 [[gnu::nothrow]] bool rasm_mt_user_key_mapping_set(uint64_t source_usage, uint64_t destination_usage);
-[[gnu::nothrow]] bool rasm_mt_user_key_mapping_clear();
+[[gnu::nothrow]] bool rasm_mt_user_key_mapping_remove(uint64_t source_usage);
 
 #pragma clang assume_nonnull end
 

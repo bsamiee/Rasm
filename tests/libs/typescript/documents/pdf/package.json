@@ -1,0 +1,27 @@
+{
+    "name": "@rasm/test-pdf",
+    "private": true,
+    "description": "@rasm/pdf suites over core assembly, QPDF, signatures, encryption, inspection, raster, text, interchange, structure, prepress, conformance, OCR, and typesetting",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@libpdf/core": "catalog:",
+        "@myriaddreamin/typst-ts-node-compiler": "catalog:",
+        "@neslinesli93/qpdf-wasm": "catalog:",
+        "@rasm/format": "workspace:*",
+        "@rasm/pdf": "workspace:*",
+        "@rasm/vector": "workspace:*",
+        "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
+        "effect": "catalog:",
+        "kura-pdf-wasm": "catalog:",
+        "mupdf": "catalog:",
+        "pkijs": "catalog:",
+        "ppu-paddle-ocr": "catalog:",
+        "vitest": "catalog:",
+        "whatwg-mimetype": "catalog:"
+    }
+}

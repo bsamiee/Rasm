@@ -96,7 +96,9 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         }
     }
 
-    private Axis Laid(AxisRange range) => Track(range) switch { var axis => axis with { Places = axis.Places || Step.Map(Axis.Digits) } };
+    private Option<float> ValidStep => Step.Filter(static step => float.IsFinite(step) && step > 0f);
+
+    private Axis Laid(AxisRange range) => Track(range) switch { var axis => axis with { Places = axis.Places || ValidStep.Map(Axis.Digits) } };
 
     private View Shown(Axis axis, CultureInfo culture) {
         PlotPlane.Track plane = new(Along, axis);
@@ -130,17 +132,19 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
             Incremented = (values, key, sign) =>
                 from index in Optional(key as Key.Ordinal)
                 from value in values.At((int)index.Index)
-                select Moved(values, key, value + (sign * Step.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
+                select Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
         };
 
     private Seq<float> Moved(Seq<float> values, Key key, float to) =>
         key is Key.Ordinal { Index: var index }
             ? values.Map((value, at) => at == (int)index
-                ? float.Max(values.At(at - 1).IfNone(Domain.Low), float.Min(values.At(at + 1).IfNone(Domain.High), Quantized(to)))
+                ? float.Max(Neighbor(values, at - 1, Domain.Low), float.Min(Neighbor(values, at + 1, Domain.High), Quantized(to)))
                 : value)
             : values;
 
-    private float Quantized(float shown) => float.Clamp(Step.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown), Domain.Low, Domain.High);
+    private static float Neighbor(Seq<float> values, int index, float boundary) => index >= 0 ? values.At(index).IfNone(boundary) : boundary;
+
+    private float Quantized(float shown) => float.Clamp(ValidStep.Map(step => MathF.Round(shown / step, MidpointRounding.ToEven) * step).IfNone(shown), Domain.Low, Domain.High);
 }
 
 public sealed record Swatch(Unicolour Color, Func<SKRect, IO<Unit>> Pressed) {

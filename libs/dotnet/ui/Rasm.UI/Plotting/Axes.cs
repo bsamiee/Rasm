@@ -135,8 +135,13 @@ public abstract partial record Axis : IInterpolated<Axis> {
             Nice(least * MathF.Abs(Domain.Span)).Map(step => {
                 int divisions = MathF.Round(step / float.Exp10(MathF.Floor(MathF.Log10(step))), MidpointRounding.ToEven) is 2f ? 4 : 5;
                 float minor = step / divisions;
-                int first = (int)MathF.Ceiling(Domain.Low / minor);
-                return toSeq(Range(first, int.Max(0, (int)MathF.Floor(Domain.High / minor) - first + 1))).Map(multiple => new Tick(multiple * minor, multiple % divisions is 0));
+                if (!(minor > 0f && float.IsFinite(minor))) return [];
+                double low = Math.Ceiling(Domain.Low / (double)minor);
+                double high = Math.Floor(Domain.High / (double)minor);
+                if (!double.IsFinite(low) || !double.IsFinite(high) || high < low || Math.Abs(low) > 1e15d || Math.Abs(high) > 1e15d || high - low > 1_000_000d) return [];
+                long first = (long)low;
+                int count = (int)((long)high - first + 1L);
+                return toSeq(Range(0, count)).Map(offset => (first + offset) switch { var multiple => new Tick((float)(multiple * (double)minor), multiple % divisions is 0) });
             }).IfNone([]);
 
         internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(least * MathF.Abs(Domain.Span)));
@@ -204,9 +209,10 @@ public abstract partial record Axis : IInterpolated<Axis> {
         }
 
         internal override string Formatted(float value, CultureInfo culture) {
+            if (!(value > 0f && float.IsFinite(value))) return base.Formatted(value, culture);
             float power = MathF.Log(value, Base);
             float whole = MathF.Round(power, MidpointRounding.ToEven);
-            return MathF.Abs(power - whole) <= Tolerance
+            return float.IsFinite(power) && MathF.Abs(power - whole) <= Tolerance
                 ? string.Concat(Base.ToString(culture), string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => Superscripts[digit is '-' ? 10 : digit - '0'])))
                 : value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - (int)MathF.Floor(MathF.Log10(value))))), culture);
         }

@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics.RootFinding;
+using System.Collections.Concurrent;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -166,7 +167,7 @@ public sealed partial class Theme {
     private static HashMap<Token, SKColorF> Derived(Seeds seeds, bool increased, Configuration gamut) {
         SKColorF ground = seeds.Background.Mapped(gamut);
         HashMap<Tone, SKColorF> ramp = toSeq(Tone.Items).Fold(HashMap<Tone, SKColorF>(), (held, tone) =>
-            held.Add(tone, s_lifted((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased), gamut))));
+            held.Add(tone, s_lifted.GetOrAdd((tone.Derived(seeds, prior => held[prior].ToUnicolour()).Mapped(gamut), ground, tone.Floor(increased), gamut), Lift)));
         return s_painted.Map(tone => ramp[tone]);
     }
 
@@ -193,12 +194,14 @@ public sealed partial class Theme {
 
     // --- [COLORS]
 
-    private static readonly Func<(Unicolour Color, Configuration Gamut), SKColorF> s_gamuted = memo<(Unicolour Color, Configuration Gamut), SKColorF>(static held => held.Color.Mapped(held.Gamut));
+    private static readonly ConcurrentDictionary<(Unicolour Color, Configuration Gamut), SKColorF> s_gamuted = new();
+
+    private static SKColorF Gamuted(Unicolour color, Configuration gamut) => s_gamuted.GetOrAdd((color, gamut), static held => held.Color.Mapped(held.Gamut));
 
     internal Option<SKColorF> Color(ColorValue value, RoleStyle style, Option<DataSeries> series = default) =>
         (value.Switch(
                 (Theme: this, Style: style, Series: series),
-                @fixed: static (held, @fixed) => Some(s_gamuted((@fixed.Color, held.Theme.Configuration))),
+                @fixed: static (held, @fixed) => Some(Gamuted(@fixed.Color, held.Theme.Configuration)),
                 host: static (held, host) => held.Theme.Chrome.Find(host.Token),
                 current: static (held, current) => held.Theme.RoleColor(current, held.Style, current.Interaction)
                     || (current.Channel.Inherited ? held.Style.Enclosing.Bind(enclosing => held.Theme.Color(enclosing.Text, enclosing, held.Series)) : None),
@@ -230,7 +233,7 @@ public sealed partial class Theme {
         Color(value, style, series).Map(source => toSeq(Interaction.Items).Choose(interaction =>
             from weight in layers.Find(interaction)
             from color in (value is ColorValue.Current { Interaction.IsNone: true } current ? RoleColor(current, style, interaction).Map(color => Faded(color, current.Alpha)) : None) || targets.Find(interaction).Bind(target => Color(target, style, series))
-            select (Color: color, Position: (int)MathF.Round(weight * StatePalette.Divisions, MidpointRounding.ToEven))).Strict() switch {
+            select (Color: color, Position: (int)MathF.Round(float.Clamp(float.IsFinite(weight) ? weight : 0f, 0f, 1f) * StatePalette.Divisions, MidpointRounding.ToEven))).Strict() switch {
                 { IsEmpty: true } => source,
                 var resolved => palettes(new StatePalette(source, resolved.Map(static held => held.Color), Configuration))(resolved.Map(static held => held.Position)),
             });
@@ -241,19 +244,18 @@ public sealed partial class Theme {
 
     private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style) =>
         style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
-        || Some(s_gamuted((s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)], Configuration)));
+        || Some(Gamuted(s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)], Configuration));
 
     // --- [LEGIBILITY]
 
     private const double Accuracy = 1e-6;
 
-    private static readonly Func<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> s_lifted =
-        memo<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF>(Lift);
+    private static readonly ConcurrentDictionary<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> s_lifted = new();
 
     internal double Floor(Tone tone) => tone.Floor(States.Contains(StyleState.IncreaseContrast));
 
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone) =>
-        style.States.Contains(StyleState.Disabled) ? color : s_lifted((color, under, Floor(tone), Configuration));
+        style.States.Contains(StyleState.Disabled) ? color : s_lifted.GetOrAdd((color, under, Floor(tone), Configuration), Lift);
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) {
         if (held.Color.Contrast(held.Ground) >= held.Ratio) return held.Color;

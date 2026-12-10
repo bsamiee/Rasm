@@ -1,5 +1,5 @@
 import { Locale } from '@rasm/format/locale';
-import { Array, Bytes, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
+import { Array, DateTime, Effect, Optic, Option, pipe, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { DocumentPermission, PDFDocument } from 'mupdf';
 import { Standard } from '#/conformance/standard';
@@ -487,8 +487,10 @@ const write = Effect.fn('Metadata.write')(function* (document: PDFDocument, { in
             },
             [...withdrawn.map(({ namespace }) => strike(namespace, Option.none())), ...Option.toArray(schemas).map(() => strike(NAMESPACES.pdfaExtension, Option.some('schemas')))].reduce<Array.NonEmptyReadonlyArray<Xml.Element>>((descriptions, cut) => Array.map(descriptions, cut), prepared.described),
         );
-        const [body, tail] = yield* Effect.all([encodeXmp([...prolog, ...Xml.toEvents(optic.replace(DESCRIPTIONS.replace(edited, prepared.rdf), root))]), encodeXmp(epilog)]);
-        const bytes = Bytes.concat([body, new TextEncoder().encode(' '.repeat(Math.max(0, size - body.byteLength - tail.byteLength))), tail]);
+        const updated = [...prolog, ...Xml.toEvents(optic.replace(DESCRIPTIONS.replace(edited, prepared.rdf), root))];
+        const compact = yield* encodeXmp([...updated, ...epilog]);
+        const padding = Math.max(0, size - compact.byteLength);
+        const bytes = padding > 0 ? yield* encodeXmp([...updated, { _tag: 'Text', text: ' '.repeat(padding) }, ...epilog]) : compact;
         yield* edit('XMP metadata', () => {
             const catalog = document.getTrailer().get('Root');
             Option.match(

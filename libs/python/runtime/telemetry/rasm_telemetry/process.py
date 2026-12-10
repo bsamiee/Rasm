@@ -1,13 +1,15 @@
 """Process instrumentation for a process entry alone: entries of every logger written to one log, the OpenTelemetry SDK the process environment configures with its release bounded, process and runtime metrics, Python warnings, unhandled exceptions, and fatal errors."""
 
 import atexit
+from collections import defaultdict
 from collections.abc import Callable, Generator, Sequence
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack, suppress
 from datetime import timedelta
 import faulthandler
 from functools import partial
+from heapq import nlargest
 from importlib import import_module
-from io import BufferedWriter
+from itertools import count
 import logging
 import os
 from pathlib import Path
@@ -15,7 +17,7 @@ import re
 import sys
 import threading
 import time
-from typing import Final, TextIO
+from typing import Final, IO, TextIO
 
 from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
@@ -40,12 +42,6 @@ from rasm_telemetry.export import detected
 _SDK: Final = logging.Filter(trace.__name__.partition(".")[0])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _held(path: Path, /) -> BufferedWriter:
-    held = path.open("ab")
-    portalocker.lock(held, portalocker.LockFlags.EXCLUSIVE)
-    return held
 
 
 @contextmanager
@@ -93,22 +89,13 @@ def instrumented(
     Yields:
         Call applying another settings record's levels to the running process, restoring the levels this scope set before it.
     """
-    root, sites = logging.getLogger(), set[tuple[str, int]]()
-
-    def diagnosed(record: logging.LogRecord) -> bool:
-        if not _SDK.filter(record):
-            return True
-        fresh = (site := (record.name, record.lineno)) not in sites
-        sites.add(site)
-        return fresh
+    root = logging.getLogger()
+    sites: defaultdict[tuple[str, int], count[int]] = defaultdict(count)
 
     def abandoned(path: Path, /) -> os.stat_result | None:
-        try:
-            with path.open("rb") as probe:
-                portalocker.lock(probe, portalocker.LockFlags.EXCLUSIVE | portalocker.LockFlags.NON_BLOCKING)
-                return os.fstat(probe.fileno())
-        except (portalocker.AlreadyLocked, FileNotFoundError):
-            return None
+        with suppress(portalocker.AlreadyLocked, FileNotFoundError), portalocker.Lock(path, "rb", fail_when_locked=True) as probe:
+            return os.fstat(probe.fileno())
+        return None
 
     def released() -> None:
         owned = tuple(held for held in (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider()) if isinstance(held, TracerProvider | MeterProvider | LoggerProvider))
@@ -127,12 +114,12 @@ def instrumented(
         exporter = StructlogProcessor()
 
         def exported(_logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
-            if not _SDK.filter(event_dict["_record"]):
-                exporter(event_dict["_record"], method, dict(add_log_level(None, method, {key: value for key, value in event_dict.items() if key != "_from_structlog"})))
+            if not _SDK.filter(record := event_dict["_record"]):
+                exporter(record, method, dict(ProcessorFormatter.remove_processors_meta(None, method, add_log_level(None, method, dict(event_dict)))))
             return event_dict
 
         handlers = [stack.enter_context(closing(settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))]
-        handlers[0].addFilter(diagnosed)
+        handlers[0].addFilter(lambda record: not _SDK.filter(record) or not next(sites[record.name, record.lineno]))
         if isinstance(sink, Path) and sys.stderr.isatty():
             console = logging.StreamHandler()
             console.setLevel(logging.WARNING)
@@ -152,51 +139,46 @@ def instrumented(
                 leveled.setLevel(level)
 
         reload(settings)
-        if structlog.is_configured():
-            stack.callback(structlog.configure, **structlog.get_config())
-        else:
-            stack.callback(structlog.reset_defaults)
+        stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
         stack.callback(logging.setLoggerClass, logging.getLoggerClass())
         structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=True)
         stack.callback(logging.captureWarnings, capture=False)
         logging.captureWarnings(capture=True)
         stack.callback(released)
         for point in entry_points(group="opentelemetry_instrumentor", name="system_metrics"):
-            part = import_module(point.module)
-            measured = getattr(part, point.attr)(config={metric: labels for metric, labels in part._build_default_config().items() if not metric.startswith("system.")})
+            measured = point.load()(config={metric: labels for metric, labels in import_module(point.module)._build_default_config().items() if not metric.startswith("system.")})
             measured.instrument()
             stack.callback(measured.uninstrument)
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         if isinstance(sink, Path):
-            named = re.compile(rf"{re.escape(service)}\.(\d+)\.crash\.log")
-            ended = {path: held for path in sink.iterdir() if (hit := named.fullmatch(path.name)) and int(hit[1]) != os.getpid() and (held := abandoned(path))}
-            dumps = sorted((path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns, reverse=True)
-            for path in ended.keys() - set(dumps[: settings.files]):
-                path.unlink(missing_ok=True)
-        held, dumped = faulthandler.is_enabled(), sink
-        if isinstance(dumped, Path):
-            folder, running = dumped, threading.Event()
 
             def crashed() -> Path:
-                return folder / f"{service}.{os.getpid()}.crash.log"
+                return sink / f"{service}.{os.getpid()}.crash.log"
+
+            def locked() -> IO[bytes]:
+                return portalocker.Lock(crashed(), "ab", flags=portalocker.LockFlags.EXCLUSIVE).acquire()
 
             def emptied() -> None:
                 if not (crash := crashed()).stat().st_size:
                     crash.unlink()
 
             def forked() -> None:
-                if running.is_set():
-                    faulthandler.enable(file=_held(crashed()), all_threads=True)
+                if not dumped.closed:
+                    faulthandler.enable(locked())
 
+            named = re.compile(rf"{re.escape(service)}\.\d+\.crash\.log")
+            ended = {path: held for path in sink.iterdir() if named.fullmatch(path.name) and path != crashed() and (held := abandoned(path))}
+            kept = nlargest(settings.files, (path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns)
+            for path in ended.keys() - kept:
+                path.unlink(missing_ok=True)
             stack.callback(emptied)
-            dumped = stack.enter_context(_held(crashed()))
-            running.set()
-            stack.callback(running.clear)
+            dumped: IO[bytes] | TextIO = stack.enter_context(locked())
             if hasattr(os, "register_at_fork"):
                 os.register_at_fork(after_in_child=forked)
-        if not isinstance(dumped, Path):
-            stack.callback(partial(faulthandler.enable, all_threads=True) if held else faulthandler.disable)
-            faulthandler.enable(file=dumped, all_threads=True)
+        else:
+            dumped = sink
+        stack.callback(faulthandler.enable if faulthandler.is_enabled() else faulthandler.disable)
+        faulthandler.enable(dumped)
         stack.enter_context(unhandled(structlog.stdlib.get_logger(service)))
         yield reload
 

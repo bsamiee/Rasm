@@ -63,7 +63,7 @@ public abstract partial record TimingCurve {
         };
         double remaining = even + ((damping - start) * odd);
         double rate = (start * even) + ((1d - (damping * start)) * odd);
-        return double.Abs(remaining) < (float)rest && double.Abs(rate) < (float)rest ? None : Some((1d - remaining, rate));
+        return !double.IsFinite(remaining) || !double.IsFinite(rate) || (double.Abs(remaining) < (float)rest && double.Abs(rate) < (float)rest) ? None : Some((1d - remaining, rate));
     }
 
     // --- [CASES]
@@ -74,7 +74,9 @@ public abstract partial record TimingCurve {
 
     public sealed record Eased(Duration Length, Easing Easing) : TimingCurve {
         internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            Fraction.Validated((float)(elapsed / Length)).ToOption().Filter(_ => elapsed < Length).Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds));
+            Length > Duration.Zero && elapsed >= Duration.Zero && elapsed < Length
+                ? Fraction.Validated((float)(elapsed / Length)).ToOption().Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds))
+                : None;
     }
 
     public sealed record Spring(Duration Response, Factor Damping, Factor Rest) : TimingCurve {
@@ -83,19 +85,23 @@ public abstract partial record TimingCurve {
         private double Frequency => double.Tau / Response.TotalSeconds;
 
         internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            Oscillated((float)Damping, double.Tau * (elapsed / Response), Initial / Frequency, Rest).Map(moved => (moved.Progress, Frequency * moved.Rate));
+            Response > Duration.Zero && elapsed >= Duration.Zero
+                ? Oscillated((float)Damping, double.Tau * (elapsed / Response), Initial / Frequency, Rest).Map(moved => (moved.Progress, Frequency * moved.Rate))
+                : None;
 
-        internal override TimingCurve WithVelocity(double velocity) => this with { Initial = velocity };
+        internal override TimingCurve WithVelocity(double velocity) => this with { Initial = double.IsFinite(velocity) ? velocity : 0d };
     }
 
     public sealed record Decay(Duration TimeConstant, Factor Rest) : TimingCurve {
         private readonly Option<double> _initial;
 
-        public double Initial { get => _initial.IfNone(1d / TimeConstant.TotalSeconds); init => _initial = value; }
+        public double Initial { get => _initial.IfNone(TimeConstant > Duration.Zero ? 1d / TimeConstant.TotalSeconds : 0d); init => _initial = value; }
 
         internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            Oscillated(1d, elapsed / TimeConstant, Initial * TimeConstant.TotalSeconds, Rest).Map(moved => (moved.Progress, moved.Rate / TimeConstant.TotalSeconds));
+            TimeConstant > Duration.Zero && elapsed >= Duration.Zero
+                ? Oscillated(1d, elapsed / TimeConstant, Initial * TimeConstant.TotalSeconds, Rest).Map(moved => (moved.Progress, moved.Rate / TimeConstant.TotalSeconds))
+                : None;
 
-        internal override TimingCurve WithVelocity(double velocity) => this with { Initial = velocity };
+        internal override TimingCurve WithVelocity(double velocity) => this with { Initial = double.IsFinite(velocity) ? velocity : 0d };
     }
 }

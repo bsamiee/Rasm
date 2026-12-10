@@ -230,7 +230,7 @@ const Target = Object.assign(Key, {
                 const events = Iterator.from(lost)
                     .map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }))
                     .toArray();
-                return Array.isReadonlyArrayEmpty(events) ? Option.none() : Option.some({ notice: { event: events, push: true }, state: Context.add(state, Key, target.without(HashMap.keys(lost))) });
+                return Array.isReadonlyArrayEmpty(events) ? Option.none() : Option.some({ notice: { event: events }, state: Context.add(state, Key, target.without(HashMap.keys(lost))) });
             },
         });
         yield* served.events({
@@ -255,7 +255,7 @@ const Target = Object.assign(Key, {
         ]);
         yield* served.events({
             stream: Stream.fromPubSub(failed),
-            route: ({ row, failure }, state) => Option.liftPredicate({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } }, push: true } }, () => Context.get(state, Key).attaches(row)),
+            route: ({ row, failure }, state) => Option.liftPredicate({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }, () => Context.get(state, Key).attaches(row)),
         });
         yield* Stream.zipLatestAll(served.states(Key), SubscriptionRef.changes(server.running), server.connected, SubscriptionRef.changes(attempts)).pipe(
             Stream.runForEach(([targets, listed, connection, counts]) => {

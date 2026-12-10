@@ -8,7 +8,6 @@ import Dispatch
 import Encoding
 import Errors
 package import Foundation
-import Launchd
 import Logging
 import OrderedCollections
 import Privacy

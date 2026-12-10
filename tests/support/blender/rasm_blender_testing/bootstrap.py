@@ -1,7 +1,9 @@
 """In-Blender `--python` entrypoint: verifies host isolation, injects locked test site-packages, and drives pytest in headless or UI timer mode."""
 
 import argparse
+from collections import Counter
 from collections.abc import Callable, Generator
+import ctypes
 from dataclasses import dataclass, field
 import inspect
 import os
@@ -14,7 +16,80 @@ from zipfile import ZipFile
 
 import bpy
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_RUSAGE_INFO_V6 = 6
+
 # --- [MODELS] ---------------------------------------------------------------------------
+
+
+class _RusageInfoV6(ctypes.Structure):
+    """macOS `struct rusage_info_v6` layout for unprivileged `proc_pid_rusage` telemetry."""
+
+    _fields_ = (
+        ("ri_uuid", ctypes.c_uint8 * 16),
+        ("ri_user_time", ctypes.c_uint64),
+        ("ri_system_time", ctypes.c_uint64),
+        ("ri_pkg_idle_wkups", ctypes.c_uint64),
+        ("ri_interrupt_wkups", ctypes.c_uint64),
+        ("ri_pageins", ctypes.c_uint64),
+        ("ri_wired_size", ctypes.c_uint64),
+        ("ri_resident_size", ctypes.c_uint64),
+        ("ri_phys_footprint", ctypes.c_uint64),
+        ("ri_proc_start_abstime", ctypes.c_uint64),
+        ("ri_proc_exit_abstime", ctypes.c_uint64),
+        ("ri_child_user_time", ctypes.c_uint64),
+        ("ri_child_system_time", ctypes.c_uint64),
+        ("ri_child_pkg_idle_wkups", ctypes.c_uint64),
+        ("ri_child_interrupt_wkups", ctypes.c_uint64),
+        ("ri_child_pageins", ctypes.c_uint64),
+        ("ri_child_elapsed_abstime", ctypes.c_uint64),
+        ("ri_diskio_bytesread", ctypes.c_uint64),
+        ("ri_diskio_byteswritten", ctypes.c_uint64),
+        ("ri_cpu_time_qos_default", ctypes.c_uint64),
+        ("ri_cpu_time_qos_maintenance", ctypes.c_uint64),
+        ("ri_cpu_time_qos_background", ctypes.c_uint64),
+        ("ri_cpu_time_qos_utility", ctypes.c_uint64),
+        ("ri_cpu_time_qos_legacy", ctypes.c_uint64),
+        ("ri_cpu_time_qos_user_initiated", ctypes.c_uint64),
+        ("ri_cpu_time_qos_user_interactive", ctypes.c_uint64),
+        ("ri_billed_system_time", ctypes.c_uint64),
+        ("ri_serviced_system_time", ctypes.c_uint64),
+        ("ri_logical_writes", ctypes.c_uint64),
+        ("ri_lifetime_max_phys_footprint", ctypes.c_uint64),
+        ("ri_instructions", ctypes.c_uint64),
+        ("ri_cycles", ctypes.c_uint64),
+        ("ri_billed_energy", ctypes.c_uint64),
+        ("ri_serviced_energy", ctypes.c_uint64),
+        ("ri_interval_max_phys_footprint", ctypes.c_uint64),
+        ("ri_runnable_time", ctypes.c_uint64),
+        ("ri_flags", ctypes.c_uint64),
+        ("ri_user_ptime", ctypes.c_uint64),
+        ("ri_system_ptime", ctypes.c_uint64),
+        ("ri_pinstructions", ctypes.c_uint64),
+        ("ri_pcycles", ctypes.c_uint64),
+        ("ri_energy_nj", ctypes.c_uint64),
+        ("ri_penergy_nj", ctypes.c_uint64),
+        ("ri_secure_time_in_system", ctypes.c_uint64),
+        ("ri_secure_ptime_in_system", ctypes.c_uint64),
+        ("ri_neural_footprint", ctypes.c_uint64),
+        ("ri_lifetime_max_neural_footprint", ctypes.c_uint64),
+        ("ri_interval_max_neural_footprint", ctypes.c_uint64),
+        ("ri_conclave_footprint", ctypes.c_uint64),
+        ("ri_page_wait_time_mach", ctypes.c_uint64),
+        ("ri_page_cache_hits", ctypes.c_uint64),
+        ("ri_reserved", ctypes.c_uint64 * 6),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _DarwinCounters:
+    """Snapshot of Darwin `RUSAGE_INFO_V6` hardware counters for this process."""
+
+    lifetime_max_phys_footprint: int
+    instructions: int
+    pinstructions: int
+    energy_nj: int
 
 
 @dataclass(slots=True)
@@ -32,10 +107,16 @@ class _UiState:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _peak_memory_bytes() -> int:
-    import psutil
-
-    return int(psutil.Process().memory_info().rss)
+def _darwin_counters() -> _DarwinCounters | None:
+    if sys.platform != "darwin":
+        return None
+    lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    info = _RusageInfoV6()
+    if lib.proc_pid_rusage(os.getpid(), _RUSAGE_INFO_V6, ctypes.byref(info)) != 0:
+        return None
+    return _DarwinCounters(
+        lifetime_max_phys_footprint=int(info.ri_lifetime_max_phys_footprint), instructions=int(info.ri_instructions), pinstructions=int(info.ri_pinstructions), energy_nj=int(info.ri_energy_nj)
+    )
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
@@ -80,18 +161,10 @@ def _verify_host(expected_build: str | None, /) -> tuple[str, Path]:
     return build, directory
 
 
-def _build_pytest_args(
-    pytest_args: tuple[str, ...],
-    *,
-    archive: Path | None,
-    package: str | None,
-    artifacts: Path,
-    mode: str,
-    gpu_backend: str | None,
-) -> list[str]:
+def _build_pytest_args(pytest_args: tuple[str, ...], *, archive: Path | None, package: str | None, artifacts: Path, mode: str, gpu_backend: str | None) -> list[str]:
     prefix: list[str] = ["-p", "rasm_blender_testing.plugin"]
     if mode in {"bench", "viewport"}:
-        prefix.extend(("-p", "benchmark"))
+        prefix.extend(("-p", "benchmark", "-p", "no:randomly", "-p", "no:timeout"))
     if archive is not None:
         prefix.append(f"--blender-archive={archive}")
     if package is not None:
@@ -139,7 +212,7 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
         return manager.windows[0]
 
     def _finish_generator(item: pytest.Item, nextitem: pytest.Item | None, start: float, excinfo: pytest.ExceptionInfo[BaseException] | None) -> None:
-        stop = time.time()
+        stop = time.perf_counter()
         call = pytest.CallInfo(result=None, excinfo=excinfo, start=start, stop=stop, duration=stop - start, when="call", _ispytest=True)
         report = item.ihook.pytest_runtest_makereport(item=item, call=call)
         item.ihook.pytest_runtest_logreport(report=report)
@@ -217,7 +290,7 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
                 funcargs = {name: current.funcargs[name] for name in params if name in current.funcargs}
                 state.active = current.obj(**funcargs)
                 state.active_item = current
-                state.active_start = time.time()
+                state.active_start = time.perf_counter()
                 completed = True
                 return 0.0
 
@@ -271,16 +344,7 @@ def main() -> None:
         from rasm_blender_testing.archive import verify_installed_archive
         from rasm_testing import settled
 
-        origins = settled(
-            verify_installed_archive(
-                archive,
-                repo_dir / extension_id,
-                package,
-                blender_version=bpy.app.version_string,
-                blender_build_hash=build,
-                blender_binary=bpy.app.binary_path,
-            )
-        )
+        origins = settled(verify_installed_archive(archive, repo_dir / extension_id, package, blender_version=bpy.app.version_string, blender_build_hash=build, blender_binary=bpy.app.binary_path))
         origins_dict = msgspec.to_builtins(origins)
     else:
         _inject_site_paths(site_paths)
@@ -288,13 +352,29 @@ def main() -> None:
     import msgspec
     import pytest
 
+    from rasm_blender_testing.plugin import peak_rss_bytes, peak_telemetry
+
     full_args = _build_pytest_args(pytest_args, archive=archive, package=package, artifacts=artifacts, mode=mode, gpu_backend=gpu_backend)
 
     def _record_verdict(exit_code: int) -> None:
+        pre_teardown = peak_telemetry()
+        counters = _darwin_counters()
+        live_datablocks = dict(Counter(type(block).__name__ for block in bpy.data.all_ids))
+        ru_maxrss_bytes = max(pre_teardown.ru_maxrss_bytes, peak_rss_bytes())
+        undo_memory_bytes = max(pre_teardown.undo_memory_bytes, int(bpy.app.memory_usage_undo()))
+        datablock_counts = dict(pre_teardown.datablock_counts) if sum(pre_teardown.datablock_counts.values()) >= sum(live_datablocks.values()) else live_datablocks
+        phys_candidates = tuple(value for value in (pre_teardown.phys_footprint_bytes, None if counters is None else counters.lifetime_max_phys_footprint) if value is not None)
+        pcore_ratio = None if counters is None or counters.instructions == 0 else counters.pinstructions / counters.instructions
         verdict = {
             "exit_code": exit_code,
             "duration_seconds": time.perf_counter() - started,
-            "ru_maxrss_bytes": _peak_memory_bytes(),
+            "ru_maxrss_bytes": ru_maxrss_bytes,
+            "undo_memory_bytes": undo_memory_bytes,
+            "datablock_counts": datablock_counts,
+            "phys_footprint_bytes": max(phys_candidates) if phys_candidates else None,
+            "instructions": None if counters is None else counters.instructions,
+            "pcore_ratio": pcore_ratio,
+            "energy_nj": None if counters is None else counters.energy_nj,
             "blender_version": bpy.app.version_string,
             "blender_build_hash": build,
             "origins": origins_dict,

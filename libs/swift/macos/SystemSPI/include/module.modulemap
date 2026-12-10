@@ -1,6 +1,0 @@
-module SystemSPI {
-    explicit module Quarantine {
-        header "quarantine.h"
-        export *
-    }
-}

@@ -1,0 +1,6 @@
+---
+source: tests/libs/rust/interchange/bcf/archive.rs
+expression: version
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<Version VersionId="3.0"/>

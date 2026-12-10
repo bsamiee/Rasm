@@ -1,15 +1,11 @@
+import module java.base;
+
 import ghidra.app.script.GhidraScript;
 import ghidra.app.services.Analyzer;
 import ghidra.util.classfinder.ClassSearcher;
 
 import headless.Arguments;
 import headless.Report;
-
-import java.util.Arrays;
-import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

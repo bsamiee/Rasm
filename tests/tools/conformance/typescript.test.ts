@@ -88,6 +88,7 @@ describe('typescript', () => {
                 'override-default': { projectFiles: [] },
                 'legacy-target': { projectFiles: [] },
                 codegen: { projectFiles: [] },
+                'codegen-shorthand': { projectFiles: [] },
                 wasm: { projectFiles: [] },
             },
             files: {
@@ -108,6 +109,8 @@ describe('typescript', () => {
                 'libs/legacy-target/tsconfig.json': { compilerOptions: { target: 'es2015', useDefineForClassFields: true } },
                 'libs/codegen/package.json': { name: '@test/codegen', description: 'Codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: { command: 'node codegen.ts' } } } },
                 'libs/codegen/tsconfig.json': { extends: '../../tsconfig.base.json' },
+                'libs/codegen-shorthand/package.json': { name: '@test/codegen-shorthand', description: 'Shorthand codegen package', type: 'module', devDependencies: { '@types/node': 'catalog:' }, nx: { targets: { codegen: 'node codegen.ts' } } },
+                'libs/codegen-shorthand/tsconfig.json': { extends: '../../tsconfig.base.json' },
                 'libs/wasm/package.json': {
                     name: '@test/wasm',
                     description: 'Prebuilt WebAssembly package without tsconfig',

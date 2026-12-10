@@ -1,0 +1,41 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-bench-blender-support"
+version         = "0.1.0"
+description     = "Procedural Blender 5.4 benchmark scenes, Cycles log metrics, device setup, and anti-DCE pixel/geometry oracles"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Private :: Do Not Upload"]
+requires-python = "==3.13.*"
+import-names    = ["rasm_bench_blender_support"]
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy",
+    "openimageio",
+    "pytest",
+    "rasm-blender-testing",
+    "rasm-extension",
+    "rasm-testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/bsamiee/Rasm/tree/main/tests/benchmarks/blender/support"
+Source   = "https://github.com/bsamiee/Rasm"
+Issues   = "https://github.com/bsamiee/Rasm/issues"
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

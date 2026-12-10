@@ -39,6 +39,22 @@ internal static class Vectors {
     extension(Vector3D<double> vector) {
         internal bool IsFinite => double.IsFinite(vector.X) && double.IsFinite(vector.Y) && double.IsFinite(vector.Z);
 
+        internal bool IsNonZero => vector.X is not 0d || vector.Y is not 0d || vector.Z is not 0d;
+
+        internal double Norm =>
+            vector.IsFinite
+                ? double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z))) switch {
+                    var scale when scale > 0d => scale * (vector / scale).Length(),
+                    var scale => scale,
+                }
+                : vector.Length();
+
+        internal Option<Vector3D<double>> Normalized() =>
+            double.Max(double.Abs(vector.X), double.Max(double.Abs(vector.Y), double.Abs(vector.Z))) switch {
+                var scale when vector.IsFinite && scale > 0d => (vector / scale) switch { var scaled => Some(scaled / scaled.Length()) },
+                _ => None,
+            };
+
         internal Vector3D<double> Each(Vector3D<double> other, Func<double, double, double> pick) => new(pick(vector.X, other.X), pick(vector.Y, other.Y), pick(vector.Z, other.Z));
     }
 }

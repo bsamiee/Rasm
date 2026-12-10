@@ -2,7 +2,6 @@
 
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGEventTypes.h>
-#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -13,9 +12,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum __attribute__((flag_enum)) rasm_sls_application_responsiveness : uint32_t {
-    rasm_sls_application_responsiveness_none = 0U,
-    rasm_sls_application_responsiveness_unresponsive = 1U << 1U,
+enum __attribute__((flag_enum)) rasm_sls_application_responsiveness_flags : uint32_t {
+    rasm_sls_application_responsiveness_flag_none = 0U,
+    rasm_sls_application_responsiveness_flag_unresponsive = 1U << 1U,
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,8 +29,12 @@ enum __attribute__((flag_enum)) rasm_sls_application_responsiveness : uint32_t {
 [[gnu::nothrow]] int32_t rasm_sls_front_psn_remove(uint64_t psn);
 [[gnu::nothrow]] int32_t rasm_sls_connection_id_for_psn_get(int32_t connection, uint64_t psn, int32_t* out_owner_connection);
 [[gnu::nothrow]] int32_t rasm_sls_cg_event_record_post(uint64_t psn, CGEventRef event);
-[[gnu::nothrow]] int32_t rasm_sls_raw_event_record_post(uint64_t psn, const uint8_t* record, size_t length);
 [[gnu::nothrow]] int32_t rasm_sls_app_unresponsive_status_get(int32_t connection, uint64_t psn, double* _Nullable out_seconds, uint32_t* _Nullable out_flags);
+
+// --- [FOCUS]
+
+[[gnu::nothrow]] int32_t rasm_sls_focus_handoff_post(uint64_t psn);
+[[gnu::nothrow]] int32_t rasm_sls_focus_key_window_post(uint64_t psn, uint32_t window_id, uint32_t front_options);
 
 // --- [KEYS]
 

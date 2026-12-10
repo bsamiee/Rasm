@@ -101,6 +101,10 @@ internal static class Tensors {
              from inputs in Data(executable.Value.Feeds.Map(at => feeds[at]))
              from outputs in Data(executable.Value.Targets.Map(at => targets[at]))
              from results in use(() => executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))
+             from flushed in IO.lift(() => {
+                 scope.Buffer.CommitAndContinue();
+                 return unit;
+             })
              select unit).Bracket();
     }
 

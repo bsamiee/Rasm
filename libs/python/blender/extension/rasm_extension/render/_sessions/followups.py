@@ -191,7 +191,7 @@ def _validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[None]:
     if (
         scene.render.use_sequencer
         and sequence is not None
-        and any(not strip.mute and not isinstance(strip, bpy.types.SoundStrip) and strip.frame_final_start <= frames.end and strip.frame_final_end > frames.start for strip in sequence.strips)
+        and any(not strip.mute and not isinstance(strip, bpy.types.SoundStrip) and strip.left_handle <= frames.end and strip.right_handle > frames.start for strip in sequence.strips)
     ):
         return Error(Fault.of(Reason.OUTSIDE, scene, member="temporal render without active video sequencer output"))
 

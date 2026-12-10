@@ -20,8 +20,6 @@ use parquet::errors::ParquetError;
 use serde::de::DeserializeOwned;
 use serde::{Deserializer, Serializer};
 use serde_with::{Bytes, DeserializeAs, SerializeAs};
-use uom::Conversion;
-use uom::num::Num;
 use uom::si::{self, Dimension, Quantity, Unit as _};
 use uom::typenum::Integer;
 use uuid::ClockSequence;
@@ -47,11 +45,10 @@ impl Column for Timestamp {
     fn field(name: String) -> Field { Field::new(name, DataType::Timestamp(TimeUnit::Nanosecond, Some(Arc::from("UTC"))), false) }
 }
 
-impl<D, U, V> Column for Quantity<D, U, V>
+impl<D, U> Column for Quantity<D, U, f64>
 where
     D: Dimension + ?Sized,
-    U: si::Units<V> + ?Sized,
-    V: Num + Conversion<V>,
+    U: si::Units<f64> + ?Sized,
 {
     fn field(name: String) -> Field {
         let units = [
@@ -194,6 +191,7 @@ fn column(found: &Fields, columns: &[ArrayRef], rows: usize, expected: &Field, o
         let [into, from] = [expected, found].map(|side| (side.extension_type_name(), side.extension_type_metadata().filter(|metadata| !metadata.is_empty())));
         let refused = || ArrowError::CastError(format!("{} does not conform to {}", array.data_type(), expected.data_type()));
         match (expected.data_type(), array.data_type()) {
+            (target, DataType::Null) if from == (None, None) => Ok(new_null_array(target, array.len())),
             _ if into != from => Err(ArrowError::SchemaError(format!("extension {from:?} differs from the record's {into:?}"))),
             (target, source) if target == source => Ok(Arc::clone(array)),
             (_, DataType::Dictionary(_, values)) if values.is_nested() => conformed(&cast_with_options(array, values, options)?, found, expected, options),

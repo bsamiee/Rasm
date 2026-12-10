@@ -12,6 +12,7 @@ import subprocess
 import sys
 import sysconfig
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 
 from expression.extra.result import catch
 import msgspec
@@ -88,6 +89,12 @@ class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
     blender_version: str
     blender_build_hash: str
     origins: InstalledOrigins | None = None
+    undo_memory_bytes: int = 0
+    datablock_counts: Mapping[str, int] = MappingProxyType({})
+    phys_footprint_bytes: int | None = None
+    instructions: int | None = None
+    pcore_ratio: float | None = None
+    energy_nj: int | None = None
 
 
 class SessionOptions(msgspec.Struct, frozen=True, kw_only=True):
@@ -214,12 +221,7 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     if not logs.is_dir():
         return ()
     crashes = [str(crash) for crash in sorted(logs.rglob("*.crash.txt"))]
-    severe = [
-        f"{log_file}: {line}"
-        for log_file in sorted(logs.rglob("*.log"))
-        for line in log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        if _SEVERITY_FAULT.search(line)
-    ]
+    severe = [f"{log_file}: {line}" for log_file in sorted(logs.rglob("*.log")) for line in log_file.read_text(encoding="utf-8", errors="replace").splitlines() if _SEVERITY_FAULT.search(line)]
     return (*crashes, *severe)
 
 
@@ -236,15 +238,7 @@ def _read_verdict(verdict_path: Path, /) -> SessionVerdict | None:
 
 
 def _bootstrap_argv(
-    *,
-    site_paths: tuple[str, ...],
-    expected_build: str | None,
-    archive: Path | None,
-    artifacts: Path,
-    verdict_path: Path,
-    mode: RunMode,
-    gpu_backend: GpuBackend | None,
-    pytest_args: tuple[str, ...],
+    *, site_paths: tuple[str, ...], expected_build: str | None, archive: Path | None, artifacts: Path, verdict_path: Path, mode: RunMode, gpu_backend: GpuBackend | None, pytest_args: tuple[str, ...]
 ) -> tuple[str, ...]:
     args: list[str] = ["--artifacts", str(artifacts), "--verdict", str(verdict_path), "--mode", mode.value]
     for entry in site_paths:
@@ -296,15 +290,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 gpu_backend=options.gpu_backend,
                 pytest_args=default_pytest_args(options.mode, options.pytest_args),
             )
-            command = (
-                str(binary),
-                *_BASE_FLAGS,
-                *mode_flags(options.mode, options.gpu_backend, debug_cycles=options.debug_cycles),
-                "--python",
-                str(_BOOTSTRAP),
-                "--",
-                *bootstrap_args,
-            )
+            command = (str(binary), *_BASE_FLAGS, *mode_flags(options.mode, options.gpu_backend, debug_cycles=options.debug_cycles), "--python", str(_BOOTSTRAP), "--", *bootstrap_args)
             blender_log = artifacts / "blender.log"
             process_status = _run_process(command, profile.root, profile.environment, blender_log, timeout=options.timeout, echo=echo)
             verdict = _read_verdict(verdict_path)
@@ -363,16 +349,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "BlenderProfile",
-    "GpuBackend",
-    "RunMode",
-    "SessionOptions",
-    "SessionResult",
-    "SessionVerdict",
-    "collect_profile_faults",
-    "default_pytest_args",
-    "main",
-    "mode_flags",
-    "run_blender_pytest",
-]
+__all__ = ["BlenderProfile", "GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "default_pytest_args", "main", "mode_flags", "run_blender_pytest"]

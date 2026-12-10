@@ -44,14 +44,15 @@ public static partial class ProcessEntry {
         ILogger logger = loggers.CreateLogger(Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
         Terminations terminations = new(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
         terminations.Start();
-        int code;
-        using (activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None)))
-            code = program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
-                logger.Failed(error, name);
-                return 1;
-            });
-        terminations.Stop();
-        return code;
+        try {
+            using (activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None)))
+                return program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
+                    logger.Failed(error, name);
+                    return 1;
+                });
+        } finally {
+            terminations.Stop();
+        }
     }
 
     extension(IHostApplicationBuilder builder) {

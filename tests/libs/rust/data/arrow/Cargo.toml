@@ -1,0 +1,43 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-arrow-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "arrow"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx               = { workspace = true }
+arrow                = { workspace = true }
+arrow-schema         = { workspace = true }
+bytes                = { workspace = true }
+futures              = { workspace = true }
+itertools            = { workspace = true }
+jiff                 = { workspace = true }
+newtype-uuid         = { workspace = true }
+newtype-uuid-macros  = { workspace = true }
+nonempty-collections = { workspace = true }
+parquet              = { workspace = true }
+proptest             = { workspace = true }
+rasm-arrow           = { workspace = true }
+rstest               = { workspace = true }
+serde                = { workspace = true }
+serde_arrow          = { workspace = true }
+serde_with           = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true }
+uom                  = { workspace = true }
+uuid                 = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

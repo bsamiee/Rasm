@@ -1,0 +1,186 @@
+using System.Buffers.Binary;
+using System.Drawing;
+using System.IO.Compression;
+using System.Numerics;
+using System.Text;
+using BitMiracle.LibTiff.Classic;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
+using Rasm.Testing;
+using Xunit;
+
+namespace Rasm.Imaging.Tests;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class DocumentPsdTests : IDisposable {
+    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72d, Empty);
+
+    // --- [BINARY_LAYOUT]
+
+    [Theory]
+    [InlineData("uint8", "nrTM", "ryaL", 1)]
+    [InlineData("uint16", "61tM", "61rL", 2)]
+    [InlineData("float32", "23tM", "23rL", 4)]
+    public async Task DocumentWritesSpecCompliantLittleEndianPhotoshopTiff37724AcrossDepths(string depthKey, string expectedTransKey, string expectedLayerKey, int sampleBytes) {
+        OutputDepth depth = OutputDepth.Get(depthKey);
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelFrame baseFrame = SolidFrame(extent, new(0.25f, 0.5f, 0.75f, 1f));
+        PixelFrame topFrame = SolidFrame(extent, new(1f, 0.25f, 0f, 0.5f));
+        PixelFrame maskFrame = SolidFrame(extent, new(0f, 0f, 0f, 0.75f));
+
+        Seq<DocumentLayer> layers = [
+            new DocumentLayer.Raster("Base", baseFrame, BlendingMode.Normal, 1f, Visible: true),
+            new DocumentLayer.Folder("Group α", Some(BlendingMode.Multiply), 0.5f, Visible: true, Open: true, [
+                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some(maskFrame) },
+                new DocumentLayer.Raster("Hidden", topFrame, BlendingMode.Normal, 1f, Visible: false),
+            ]),
+        ];
+
+        PixelPass? flattened = null;
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ImageFile.Document document = await ImageFile.Document.From(
+            depth, Some(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Srgb)), layers,
+            (pass, size) => IO.lift(() => {
+                flattened = pass;
+                return SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f));
+            })).RunAsync(cancellation);
+
+        Assert.NotNull(flattened);
+
+        string path = Path.Combine(_folder.FullName, $"doc-{depthKey}.tif");
+        await using (FileStream stream = File.Create(path))
+            await document.Write(s_metadata, stream).RunAsync(cancellation);
+
+        byte[] raw = ReadTag37724(path);
+        ReadOnlySpan<byte> header = "Adobe Photoshop Document Data Block\0"u8;
+        Assert.True(raw.AsSpan().StartsWith(header));
+
+        using BinaryReader reader = new(new MemoryStream(raw, header.Length, raw.Length - header.Length));
+        Assert.Equal("MIB8", ReadFourCc(reader));
+        Assert.Equal(expectedTransKey, ReadFourCc(reader));
+        Assert.Equal(0u, reader.ReadUInt32());
+
+        Assert.Equal("MIB8", ReadFourCc(reader));
+        Assert.Equal(expectedLayerKey, ReadFourCc(reader));
+        uint layerSectionLength = reader.ReadUInt32();
+        Assert.True(layerSectionLength > 0);
+        Assert.Equal(0u, layerSectionLength & 1u);
+
+        short signedCount = reader.ReadInt16();
+        Assert.Equal(-5, signedCount);
+
+        (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType)[] parsed = [.. Enumerable.Range(0, 5).Select(_ => ParseLayerRecord(reader))];
+        Assert.Equal(["Base", "</Layer group>", "Masked", "Hidden", "Group α"], [.. parsed.Select(static r => r.Name)]);
+        Assert.Equal([-1, 0, 1, 2, -2], parsed[2].ChannelIds);
+        Assert.Equal(3u, parsed[1].SectionType);
+        Assert.Equal(1u, parsed[4].SectionType);
+
+        byte[] baseAlphaCompressed = reader.ReadBytes((int)parsed[0].ChannelLengths[0]);
+        Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(baseAlphaCompressed));
+        byte[] baseAlphaRaw = DecompressZlib(baseAlphaCompressed.AsSpan(2));
+        Assert.Equal(extent.Width * extent.Height * sampleBytes, baseAlphaRaw.Length);
+
+        byte[] baseRedCompressed = reader.ReadBytes((int)parsed[0].ChannelLengths[1]);
+        byte[] baseRedRaw = DecompressZlib(baseRedCompressed.AsSpan(2));
+        float decodedRed = DecodeFirstBigEndian(baseRedRaw, depth);
+        Assert.Equal(0.25f, decodedRed, depth == OutputDepth.UInt8 ? 1e-2f : 1e-4f);
+    }
+
+    // --- [VALIDATIONS]
+
+    [Fact]
+    public async Task DocumentRejectsUnsupportedDepthOversizeCountEmptyLayersAndRenderMismatch() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelFrame frame = SolidFrame(extent, Vector4.One);
+        DocumentLayer.Raster layer = new("Layer", frame, BlendingMode.Normal, 1f, Visible: true);
+        Func<PixelPass, PixelExtent, IO<PixelFrame>> okRender = static (_, size) => IO.pure(SolidFrame(size, Vector4.One));
+
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.Float16, None, [layer], okRender), ImagingReason.Unsupported);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [], okRender), ImagingReason.Empty);
+
+        Seq<DocumentLayer> tooMany = toSeq(Enumerable.Repeat<DocumentLayer>(layer, 8001));
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, tooMany, okRender), ImagingReason.Oversize);
+
+        PixelExtent wrong = PixelExtent.Validated(4, 4).ThrowIfFail();
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [layer], (_, _) => IO.pure(SolidFrame(wrong, Vector4.One))), ImagingReason.Mismatch);
+    }
+
+    // --- [FIXTURES]
+
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
+
+    public void Dispose() => _folder.Delete(recursive: true);
+
+    private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color) =>
+        new(Point.Empty, extent, extent, block => {
+            for (int i = 0; i < block.Length; i += 4)
+                (block[i], block[i + 1], block[i + 2], block[i + 3]) = (color.X, color.Y, color.Z, color.W);
+        });
+
+    private static byte[] ReadTag37724(string path) {
+        using Tiff tiff = Tiff.Open(path, "r");
+        TiffFieldInfo[] custom = [new((TiffTag)37724, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData")];
+        tiff.MergeFieldInfo(custom, 1);
+        FieldValue[] field = tiff.GetField((TiffTag)37724);
+        Assert.NotNull(field);
+        return field[1].GetBytes();
+    }
+
+    private static string ReadFourCc(BinaryReader reader) => Encoding.ASCII.GetString(reader.ReadBytes(4));
+
+    private static (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType) ParseLayerRecord(BinaryReader reader) {
+        _ = reader.ReadBytes(16);
+        ushort channelCount = reader.ReadUInt16();
+        short[] ids = new short[channelCount];
+        uint[] lengths = new uint[channelCount];
+        for (int i = 0; i < channelCount; i++) {
+            ids[i] = reader.ReadInt16();
+            lengths[i] = reader.ReadUInt32();
+        }
+        Assert.Equal("MIB8", ReadFourCc(reader));
+        _ = reader.ReadUInt32();
+        _ = reader.ReadBytes(4);
+        uint extraLength = reader.ReadUInt32();
+        long extraEnd = reader.BaseStream.Position + extraLength;
+        uint maskSize = reader.ReadUInt32();
+        _ = reader.ReadBytes((int)maskSize);
+        uint rangesSize = reader.ReadUInt32();
+        _ = reader.ReadBytes((int)rangesSize);
+        byte pascalLength = reader.ReadByte();
+        _ = reader.ReadBytes(pascalLength);
+        _ = reader.ReadBytes((4 - ((1 + pascalLength) & 3)) & 3);
+
+        string name = "";
+        uint sectionType = 0u;
+        while (reader.BaseStream.Position < extraEnd) {
+            Assert.Equal("MIB8", ReadFourCc(reader));
+            string key = ReadFourCc(reader);
+            uint blockLength = reader.ReadUInt32();
+            byte[] data = reader.ReadBytes((int)blockLength);
+            if (key is "inul") {
+                uint chars = BinaryPrimitives.ReadUInt32LittleEndian(data);
+                name = Encoding.Unicode.GetString(data, 4, (int)chars * 2);
+            } else if (key is "tcsl")
+                sectionType = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        }
+        return (name, ids, lengths, sectionType);
+    }
+
+    private static byte[] DecompressZlib(ReadOnlySpan<byte> compressed) {
+        using MemoryStream input = new(compressed.ToArray());
+        using ZLibStream zlib = new(input, CompressionMode.Decompress);
+        using MemoryStream output = new();
+        zlib.CopyTo(output);
+        return output.ToArray();
+    }
+
+    private static float DecodeFirstBigEndian(ReadOnlySpan<byte> raw, OutputDepth depth) =>
+        depth.Bits switch {
+            8 => raw[0] / 255f,
+            16 => BinaryPrimitives.ReadUInt16BigEndian(raw) / 65535f,
+            _ => BinaryPrimitives.ReadSingleBigEndian(raw),
+        };
+}

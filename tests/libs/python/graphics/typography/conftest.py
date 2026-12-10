@@ -12,7 +12,7 @@ import pathops
 import pytest
 
 from rasm_testing import settled
-from rasm_typography import Anchors, Binary, Corpus, Faces, imported, Joining, Joins, Locale, Outlines, planned, Source, Spacing
+from rasm_typography import Binary, Corpus, Faces, imported, Joining, planned, Rules, Source
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -73,9 +73,7 @@ def corpus() -> Corpus:
 def rebuilt(corpus: Corpus) -> functools.partial[Source]:
     """Returns the source a face's first planned rule of a kind makes of probe data, imported under the joinings given, over the probe as original and the corpus given, else the empty one."""
 
-    def rebuilding(
-        face: Faces, data: bytes, kind: type[Anchors | Joins | Locale | Outlines | Spacing], /, *, joinings: frozendict[int, tuple[Joining, str]] = frozendict(), corpus: Corpus = corpus
-    ) -> Source:
+    def rebuilding(face: Faces, data: bytes, kind: type[Rules], /, *, joinings: frozendict[int, tuple[Joining, str]] = frozendict(), corpus: Corpus = corpus) -> Source:
         rule = next(rule for rule in planned(face) if isinstance(rule, kind))
         return settled(rule.applied(settled(imported(data, face, joinings)), original=Binary(data=data), corpus=corpus, joinings=joinings))
 

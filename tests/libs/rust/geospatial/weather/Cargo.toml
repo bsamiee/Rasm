@@ -1,0 +1,28 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-weather-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "weather"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx       = { workspace = true }
+proptest     = { workspace = true }
+rasm-testing = { workspace = true }
+rasm-weather = { workspace = true }
+rstest       = { workspace = true }
+thiserror    = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

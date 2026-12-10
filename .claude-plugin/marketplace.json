@@ -74,18 +74,6 @@
             "source": "./plugins/shared/rhino"
         },
         {
-            "name": "risman",
-            "source": {
-                "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.1.0/risman.zip",
-                "sha256": "18666853318f815bfc98f0d44b8642d6c1fd8a2c1651f76caa01e6ddc1ce1c6b"
-            },
-            "description": "Claude Code hooks that bind each agent to its handle on local @rasm/mcp servers and deliver the events of the applications it attached",
-            "author": {
-                "name": "Bardia Samiee"
-            }
-        },
-        {
             "name": "rust",
             "source": "./plugins/shared/rust"
         },

@@ -99,9 +99,12 @@ class Extension {
                         return promise;
                     }),
                 );
-                const browser = yield* Effect.flatMap(Effect.fromNullishOr(context.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession()));
+                const browser = yield* Effect.acquireRelease(
+                    Effect.flatMap(Effect.fromNullishOr(context.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession())),
+                    (session) => Effect.ignore(Effect.promise(() => session.detach())),
+                );
                 yield* Effect.promise(() => use(new Extension(worker, context, browser)));
-            }).pipe(Effect.runPromise),
+            }).pipe(Effect.scoped, Effect.runPromise),
     });
 
     // --- [TARGETS]
@@ -112,8 +115,14 @@ class Extension {
     #targets(type: 'tab' | 'service_worker') {
         return Effect.promise(() => this.#browser.send('Target.getTargets', { filter: [{ type }] })).pipe(Effect.map(({ targetInfos }) => targetInfos));
     }
+    #cdp(page: Page) {
+        return Effect.acquireRelease(
+            Effect.promise(() => this.#context.newCDPSession(page)),
+            (session) => Effect.ignore(Effect.promise(() => session.detach())),
+        );
+    }
     #inspected(page: Page) {
-        return Effect.promise(() => this.#context.newCDPSession(page)).pipe(Effect.tap((session) => Effect.promise(() => session.send('ServiceWorker.enable'))));
+        return this.#cdp(page).pipe(Effect.tap((session) => Effect.promise(() => session.send('ServiceWorker.enable'))));
     }
     #tabbed(page: Page) {
         return Effect.gen({ self: this }, function* () {
@@ -126,7 +135,7 @@ class Extension {
     // --- [ACTIONS]
 
     act(page: Page) {
-        return Effect.flatMap(this.#tabbed(page), ({ targetId }) => Effect.promise(() => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }))).pipe(Effect.asVoid, Effect.runPromise);
+        return Effect.flatMap(this.#tabbed(page), ({ targetId }) => Effect.promise(() => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }))).pipe(Effect.asVoid, Effect.scoped, Effect.runPromise);
     }
     toolbar(page: Page) {
         return Effect.gen({ self: this }, function* () {
@@ -136,7 +145,7 @@ class Extension {
             yield* Effect.promise(() => session.send('ServiceWorker.startWorker', { scopeURL: `chrome-extension://${this.#id}/` }));
             const tabId = yield* Effect.promise(() => this.worker.evaluate((query) => browser.tabs.query(query).then(([tab]) => tab?.id ?? browser.tabs.TAB_ID_NONE), { active: true, windowId }));
             return yield* Effect.all({ badge: Effect.promise(() => this.worker.evaluate((details) => browser.action.getBadgeText(details), { tabId })), title: Effect.promise(() => this.worker.evaluate((details) => browser.action.getTitle(details), { tabId })) });
-        }).pipe(Effect.runPromise);
+        }).pipe(Effect.scoped, Effect.runPromise);
     }
     stop(page: Page) {
         return Effect.gen({ self: this }, function* () {
@@ -148,11 +157,11 @@ class Extension {
                     (running) => new Cause.UnknownError(running, `The service worker of ${this.#id} still runs after stopAllWorkers`),
                 ),
             );
-        }).pipe(Effect.runPromise);
+        }).pipe(Effect.scoped, Effect.runPromise);
     }
     evaluate(page: Page, expression: string) {
         return Effect.gen({ self: this }, function* () {
-            const session = yield* Effect.promise(() => this.#context.newCDPSession(page));
+            const session = yield* this.#cdp(page);
             const worlds: { readonly id: number; readonly origin: string }[] = [];
             session.on('Runtime.executionContextCreated', ({ context }) => {
                 worlds.push(context);
@@ -161,7 +170,7 @@ class Extension {
             const { id } = yield* Array.findLast(worlds, ({ origin }) => origin === `chrome-extension://${this.#id}`).pipe(Effect.fromOption(() => new Cause.UnknownError(worlds, `${page.url()} holds no isolated world of ${this.#id}, which the extension's first script injection into the page creates`)));
             const { result, exceptionDetails } = yield* Effect.promise(() => session.send('Runtime.evaluate', { contextId: id, expression, returnByValue: true, awaitPromise: true }));
             return yield* UndefinedOr.match(exceptionDetails, { onUndefined: () => Effect.succeed<unknown>(result.value), onDefined: (thrown) => Effect.fail(new Cause.UnknownError(thrown, `${expression} throws in the isolated world of ${this.#id}: ${thrown.text}`)) });
-        }).pipe(Effect.runPromise);
+        }).pipe(Effect.scoped, Effect.runPromise);
     }
 }
 

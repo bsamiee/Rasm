@@ -7,7 +7,7 @@ namespace Rasm.Analyzers.Tests.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnalyzer, EmptyCodeFixProvider> {
+public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAnalyzer> {
 
     // --- [EXPECTED]
 

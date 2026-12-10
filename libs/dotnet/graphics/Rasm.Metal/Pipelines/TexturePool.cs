@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -185,7 +186,17 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     // --- [UPLOADS]
 
-    internal Fin<IMTLTexture> Uploaded(PixelFrame frame) => Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Size.Width, frame.Size.Height);
+    internal Fin<IMTLTexture> Uploaded(PixelFrame frame) =>
+        frame.Origin == Point.Empty && frame.Size == frame.Extent
+            ? Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Extent.Width, frame.Extent.Height)
+            : Bounded(frame.Extent).Bind(extent => {
+                using SpanOwner<Vector4> canvas = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
+                Rectangle visible = Rectangle.Intersect(frame.Window, new Rectangle(0, 0, extent.Width, extent.Height));
+                if (!visible.IsEmpty)
+                    frame.View.Span.Slice(visible.Top - frame.Origin.Y, visible.Left - frame.Origin.X, visible.Height, visible.Width)
+                        .CopyTo(canvas.Span.AsSpan2D(extent.Height, extent.Width).Slice(visible.Top, visible.Left, visible.Height, visible.Width));
+                return Written(canvas.Span, extent.Width, extent.Height);
+            });
 
     internal Fin<IMTLTexture> Uploaded(TextureBinding.Texels table) => UploadedTable(table.Values.AsSpan(), table.Width);
 
@@ -228,7 +239,9 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal static UInt128 Digest(PixelFrame frame) =>
         Memoized(frame, static frame => Hashed(static (digest, held) =>
-            toSeq(Range(0, held.Size.Height)).Fold(digest.Integer(held.Size.Width).Integer(held.Size.Height), (rows, row) => rows.Bytes(MemoryMarshal.AsBytes(held.View.Span.GetRowSpan(row)))), frame));
+            toSeq(Range(0, held.Size.Height)).Fold(
+                digest.Integer(held.Origin.X).Integer(held.Origin.Y).Integer(held.Size.Width).Integer(held.Size.Height).Integer(held.Extent.Width).Integer(held.Extent.Height),
+                (rows, row) => rows.Bytes(MemoryMarshal.AsBytes(held.View.Span.GetRowSpan(row)))), frame));
 
     internal static UInt128 Digest(ImageSource.File file, FileInfo stamp) =>
         Hashed(static (digest, held) => held.File.Layer.Fold(digest.Text(held.File.Path).Flag(held.File.Layer.IsSome), static (named, layer) => named.Text(layer)) switch {

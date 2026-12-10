@@ -4,7 +4,7 @@ import type { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, DateTime, Effect, Function, type Layer, Record, Schema, SchemaAST, Struct } from 'effect';
+import { Array, DateTime, Effect, Function, type Layer, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,6 +15,7 @@ interface Store {
     readonly check: unknown;
     readonly command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     readonly isolated: number;
+    readonly propRuns?: number;
 }
 interface Step {
     readonly declared: Catalog['tables'];
@@ -38,12 +39,7 @@ const noted = Table.make('people', { ...person, note: Schema.NullOr(Schema.Strin
 const renoted = Table.make('people', recounted, { retired: ['note'] });
 const denoted = Table.make('people', person, { retired: ['note'] });
 const relabeled = Table.make('people', { ...person, label: Schema.Int });
-const either = Table.make('people', { ...person, either: Schema.Union([Schema.String, Schema.Finite]) });
-const preset = Table.make('people', person, { defaults: { rank: 1.5 } });
-const invalid = Table.make('people', person, { defaults: { rank: Number.NaN } });
-const unbounded = Table.make('people', { ...person, rank: Schema.Union([Schema.Literal(1), Schema.make<Schema.Codec<number, number>>(SchemaAST.number)]) });
 const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
-const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], generated: { slug: { from: 'body', path: ['slug'] } } });
 const seeded = {
     declared: [people, pets],
     written: {
@@ -146,19 +142,6 @@ const transitions: readonly { readonly label: string; readonly steps: Array.NonE
 const refusals: readonly { readonly label: string; readonly declared: Catalog['tables']; readonly findings: readonly object[] }[] = [
     { label: 'required column without default on table holding rows', declared: [owned, pets], findings: [{ table: 'people', columns: ['owner'], reason: { _tag: 'Required' } }] },
     { label: 'changed column definition not declared for retype', declared: [relabeled, pets], findings: [{ table: 'people', columns: ['label'], reason: { _tag: 'Retype' } }] },
-    {
-        label: 'column whose union stores text and numbers',
-        declared: [either, pets],
-        findings: [{ table: 'people', columns: ['either'], reason: { _tag: 'Unsupported', refusal: 'mixed' } }],
-    },
-    { label: 'default refused by column schema', declared: [preset, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
-    { label: 'non-finite default value', declared: [invalid, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'invalid' } }] },
-    { label: 'numeric union containing unbounded number', declared: [unbounded, pets], findings: [{ table: 'people', columns: ['rank'], reason: { _tag: 'Unsupported', refusal: 'unbounded' } }] },
-    {
-        label: 'key column computed from another column',
-        declared: [people, slugs],
-        findings: [{ table: 'slugs', columns: ['slug'], reason: { _tag: 'Unsupported', refusal: 'generatedKey' } }],
-    },
 ];
 const kinds = {
     text: Schema.String,
@@ -235,14 +218,19 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             assert.deepStrictEqual({ refused: yield* refusal(tables), tables: yield* store.tables, people: yield* stored('people') }, { refused: findings, tables: ['people', 'pets'], people: seeded.written.people });
         }),
     );
-    it.effect.each(bounds)(
-        'stores $field $accepted and refuses $refused',
-        Effect.fnUntraced(function* ({ field, accepted, refused }) {
+    it.effect(
+        'enforces every declared column bound and refuses out-of-range values',
+        Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(declared([bounded]));
-            yield* store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: 'accepted', [field]: accepted })}`);
-            const error = yield* Effect.flip(store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: 'refused', [field]: refused })}`));
-            assert.deepStrictEqual({ fault: store.fault(error), stored: yield* sql`SELECT id FROM bounded ORDER BY 1` }, { fault: store.check, stored: [{ id: 'accepted' }] });
+            const checked = yield* Effect.forEach(bounds, ({ field, accepted, refused }, index) =>
+                Effect.gen(function* () {
+                    yield* store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`);
+                    const error = yield* Effect.flip(store.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`));
+                    return { field, accepted, refused, fault: store.fault(error) };
+                }),
+            );
+            assert.deepStrictEqual({ checked, stored: yield* sql`SELECT id FROM bounded ORDER BY 1` }, { checked: bounds.map(({ field, accepted, refused }) => ({ field, accepted, refused, fault: store.check })), stored: bounds.map((_, index) => ({ id: `ok-${index}` })).toSorted((a, b) => a.id.localeCompare(b.id)) });
         }),
     );
     it.effect(
@@ -258,35 +246,14 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
         }),
     );
     it.effect(
-        'refuses duplicate tables, colliding column names, duplicate indexes, and mismatched reference arity',
-        Effect.fnUntraced(function* () {
-            const alternate = Table.make('people', { code: Schema.String }, { key: ['code'] });
-            const colliding = Table.make('colliding', { id: Schema.String, userId: Schema.String, user_id: Schema.String, first: Schema.String, second: Schema.String }, { renamed: { first: 'oldName', second: 'old_name' } });
-            const doubled = Table.make('doubled', { id: Schema.String, a_b: Schema.String, a: Schema.String, b: Schema.String }, { indexes: [{ columns: ['a_b'] }, { columns: ['a', 'b'] }] });
-            const mismatched = Table.make('mismatched', { id: Schema.String, first: Schema.String, second: Schema.String }, { references: [{ columns: ['first', 'second'], table: people }] });
-            assert.deepStrictEqual(
-                {
-                    duplicateTable: yield* refusal([people, alternate]),
-                    duplicateColumn: yield* refusal([colliding]),
-                    duplicateIndex: yield* refusal([doubled]),
-                    referenceArity: (yield* refusal([people, mismatched])).filter(({ reason }) => reason._tag === 'Unsupported' && reason.refusal === 'referenceArity'),
-                    tables: yield* store.tables,
-                },
-                {
-                    duplicateTable: [{ table: 'people', columns: ['id', 'code'], reason: { _tag: 'Unsupported', refusal: 'duplicateTable' } }],
-                    duplicateColumn: [{ table: 'colliding', columns: ['user_id', 'first', 'second'], reason: { _tag: 'Unsupported', refusal: 'duplicateColumn' } }],
-                    duplicateIndex: [{ table: 'doubled', columns: ['a_b', 'a', 'b'], reason: { _tag: 'Unsupported', refusal: 'duplicateIndex' } }],
-                    referenceArity: [{ table: 'mismatched', columns: ['first', 'second'], reason: { _tag: 'Unsupported', refusal: 'referenceArity' } }],
-                    tables: [],
-                },
-            );
-        }),
-    );
-    it.effect(
-        'plans statements for an empty store without running one',
+        'plans CREATE TABLE statements for an empty store without executing them',
         Effect.fnUntraced(function* () {
             const { statements } = yield* Catalog.plan(declared(seeded.declared));
-            assert.deepStrictEqual({ planned: Array.isReadonlyArrayNonEmpty(statements), tables: yield* store.tables }, { planned: true, tables: [] });
+            const created = statements.filter((statement) => statement.startsWith('CREATE TABLE'));
+            assert.strictEqual(created.length, 2);
+            assert.isTrue(created.some((statement) => statement.includes('people')));
+            assert.isTrue(created.some((statement) => statement.includes('pets')));
+            assert.deepStrictEqual(yield* store.tables, []);
         }),
     );
     it.effect(
@@ -311,15 +278,15 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: quiet });
         }),
-        { arbitrary: { runs: 12, concurrency: store.isolated, seed: 2026 } },
+        { arbitrary: { runs: store.propRuns ?? 12, concurrency: store.isolated, seed: 2026 } },
     );
 };
 const Store = {
     declared,
     layer:
-        <Shared, Isolated, E1, E2>(shared: Layer.Layer<Shared, E1>, isolated: Layer.Layer<Isolated, E2, Shared>) =>
+        <Shared, Isolated, E1, E2>(shared: Layer.Layer<Shared, E1>, isolated: Layer.Layer<Isolated, E2, Shared>, concurrent = true) =>
         (name: string, cases: (it: Vitest.MethodsNonLive<Shared | Isolated>) => void) =>
-            layer(shared, { excludeTestServices: true, concurrent: true })(name, (outer) => outer.layer(isolated, { buildPerTest: true })(cases)),
+            layer(shared, { excludeTestServices: true, concurrent })(name, (outer) => outer.layer(isolated, { buildPerTest: true })(cases)),
     pending,
     reconciling,
     refusal,

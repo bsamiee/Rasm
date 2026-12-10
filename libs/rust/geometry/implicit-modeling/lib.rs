@@ -107,7 +107,8 @@ pub struct Domain {
 impl Domain {
     #[must_use]
     pub fn new(RangeInclusive { start, last }: RangeInclusive<Point3<f64>>) -> Option<Self> {
-        Some(((last - start) / 2.0).cast::<f32>()).filter(|half| half.iter().all(|extent| extent.is_normal() && *extent > 0.0)).map(|half| Self { center: nalgebra::center(&start, &last), half })
+        let half_f64 = (last - start) / 2.0;
+        Some(half_f64.cast::<f32>()).filter(|half| half.iter().all(|extent| extent.is_normal() && *extent > 0.0)).map(|half| Self { center: start + half_f64, half })
     }
 }
 
@@ -168,29 +169,40 @@ pub fn project(
     iterations: NonZero<u32>,
     points: impl IntoIterator<Item: Borrow<Point3<f64>>>,
 ) -> Result<Vec<Option<Point3<f64>>>, ImplicitError> {
-    (0..iterations.get())
-        .try_fold(points.into_iter().map(|point| ControlFlow::Continue(*point.borrow())).collect::<Vec<_>>(), |mut steps, _| {
-            let active = steps.iter().positions(ControlFlow::is_continue).collect::<Vec<_>>();
-            let samples = sample::<(f64, Vector3<f64>)>(shape, evaluation, active.iter().map(|&index| steps[index].into_value())).map_err(|error| match error {
-                ImplicitError::NotFinite { index } => ImplicitError::NotFinite { index: active[index] },
-                unmapped @ (ImplicitError::Evaluation(_)
-                | ImplicitError::Singular { .. }
-                | ImplicitError::Resolution { .. }
-                | ImplicitError::Cancelled
-                | ImplicitError::Capacity { .. }
-                | ImplicitError::Mesh(_)) => unmapped,
-            })?;
-            iter::zip(active, samples).for_each(|(index, (value, gradient))| {
-                let point = steps[index].into_value();
-                steps[index] = if value.abs() > tolerance {
-                    ControlFlow::Continue(Unit::try_new_and_get(gradient, 0.0).map_or(point, |(normal, norm)| point - normal.into_inner() * (value / norm)))
-                } else {
-                    ControlFlow::Break(point)
-                };
-            });
-            Ok(steps)
-        })
-        .map(|steps| steps.into_iter().map(ControlFlow::break_value).collect())
+    let map_error = |active: &[usize], error: ImplicitError| match error {
+        ImplicitError::NotFinite { index } => ImplicitError::NotFinite { index: active[index] },
+        unmapped @ (ImplicitError::Evaluation(_)
+        | ImplicitError::Singular { .. }
+        | ImplicitError::Resolution { .. }
+        | ImplicitError::Cancelled
+        | ImplicitError::Capacity { .. }
+        | ImplicitError::Mesh(_)) => unmapped,
+    };
+    let mut steps = (0..iterations.get()).try_fold(points.into_iter().map(|point| ControlFlow::Continue(*point.borrow())).collect::<Vec<_>>(), |mut steps, _| {
+        let active = steps.iter().positions(ControlFlow::is_continue).collect::<Vec<_>>();
+        let samples = (!active.is_empty())
+            .then(|| sample::<(f64, Vector3<f64>)>(shape, evaluation, active.iter().map(|&index| steps[index].into_value())).map_err(|error| map_error(&active, error)))
+            .transpose()?
+            .unwrap_or_default();
+        iter::zip(active, samples).for_each(|(index, (value, gradient))| {
+            let point = steps[index].into_value();
+            steps[index] = if value.abs() <= tolerance {
+                ControlFlow::Break(point)
+            } else {
+                ControlFlow::Continue(Unit::try_new_and_get(gradient, 0.0).map_or(point, |(normal, norm)| point - normal.into_inner() * (value / norm)))
+            };
+        });
+        Ok::<_, ImplicitError>(steps)
+    })?;
+    let remaining = steps.iter().positions(ControlFlow::is_continue).collect::<Vec<_>>();
+    let settled = (!remaining.is_empty())
+        .then(|| sample::<f64>(shape, evaluation, remaining.iter().map(|&index| steps[index].into_value())).map_err(|error| map_error(&remaining, error)))
+        .transpose()?
+        .unwrap_or_default();
+    iter::zip(remaining, settled).for_each(|(index, value)| {
+        steps[index] = (value.abs() <= tolerance).then_some(steps[index].into_value()).map_or(steps[index], ControlFlow::Break);
+    });
+    Ok(steps.into_iter().map(ControlFlow::break_value).collect())
 }
 
 pub fn classify(shape: &Shape, evaluation: &Evaluation<'_>, domain: Domain) -> Result<Classification, ImplicitError> {

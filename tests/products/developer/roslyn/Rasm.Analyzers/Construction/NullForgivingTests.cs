@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,38 +5,56 @@ namespace Rasm.Analyzers.Tests.Construction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class NullForgivingTests : CSharpCodeFixVerifier<NullForgivingAnalyzer, EmptyCodeFixProvider> {
+public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingAnalyzer> {
     [Fact]
-    public Task ReportsNullForgivingOnANullableResult() => VerifyAnalyzerAsync(
+    public Task ReportsNullForgivingOnNullableMethodPropertyAndGenericResultsAndIgnoresLocalsParametersAndFields() => VerifyAnalyzerAsync(
         """
         using System;
 
-        internal static class Forgiven {
-            internal static string Called(Func<string?> read) => {|RASM3105:read()!|};
-            internal static Type Property(Type type) => {|RASM3105:type.BaseType!|};
+        internal sealed class Forgiven {
+            private readonly string? stored = null;
+
+            internal static string Called(Func<string?> read) => {|#0:read()!|};
+            internal static Type Property(Type type) => {|#1:type.BaseType!|};
+            internal static string Generic() => {|#2:First<string>()!|};
+            internal static string BlockReturn() {
+                return {|#3:Found()!|};
+            }
+            internal string LocalAndField(string? parameter) {
+                string? local = parameter;
+                return local! + parameter! + stored!;
+            }
+
+            private static T? First<T>() => default;
+            private static string? Found() => null;
         }
-        """);
+        """,
+        Diagnostic().WithLocation(0).WithArguments("read()!"),
+        Diagnostic().WithLocation(1).WithArguments("type.BaseType!"),
+        Diagnostic().WithLocation(2).WithArguments("First<string>()!"),
+        Diagnostic().WithLocation(3).WithArguments("Found()!"));
 
     [Fact]
-    public Task StaysSilentWithoutALanguageExtReference() {
-        CSharpCodeFixTest<NullForgivingAnalyzer, EmptyCodeFixProvider> test = new() {
-            TestCode = """
-                using System;
+    public Task StaysSilentWithoutALanguageExtReference() => VerifyAsync(new() {
+        PackageReferences = [],
+        TestCode = """
+            using System;
 
-                internal static class Forgiven {
-                    internal static string Called(Func<string?> read) => read()!;
-                }
-                """,
-        };
-        test.TestState.AdditionalReferences.Clear();
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
+            internal static class Forgiven {
+                internal static string Called(Func<string?> read) => read()!;
+            }
+            """,
+    });
 
     [Fact]
-    public Task ReportsValueParameterOfAHostSignatureButNotItsReturnOrOutParameterOrAResultThatIsNotNullable() => VerifyAnalyzerAsync(
+    public Task ReportsValueParameterOfAHostSignatureButNotItsReturnBlockReturnExplicitImplOutParameterOrNonNullableResult() => VerifyAnalyzerAsync(
         """
         internal interface INamed {
             string Name();
+
+            string Label();
+
+            string ExplicitName();
 
             bool Find(out string name);
 
@@ -51,7 +68,15 @@ public sealed class NullForgivingTests : CSharpCodeFixVerifier<NullForgivingAnal
 
             public string Name() => Found()!;
 
-            public override string ToString() => Found()!;
+            public string Label() {
+                return Found()!;
+            }
+
+            string INamed.ExplicitName() => Found()!;
+
+            public override string ToString() {
+                return Found()!;
+            }
 
             public bool Find(out string name) {
                 name = Found()!;
@@ -59,11 +84,12 @@ public sealed class NullForgivingTests : CSharpCodeFixVerifier<NullForgivingAnal
             }
 
             public string Rename(string name) {
-                name = {|RASM3105:Found()!|};
+                name = {|#0:Found()!|};
                 return name;
             }
 
             internal static string Read() => Known()!;
         }
-        """);
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Found()!"));
 }

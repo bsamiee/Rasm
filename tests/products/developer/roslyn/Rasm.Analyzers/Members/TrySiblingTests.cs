@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,9 +5,9 @@ namespace Rasm.Analyzers.Tests.Members;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TrySiblingTests : CSharpCodeFixVerifier<TrySiblingAnalyzer, EmptyCodeFixProvider> {
+public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer> {
     [Fact]
-    public Task ReportsMembersWhoseTrySiblingTakesTheSameArgumentsAndAnOutOfTheResultAndIgnoresMismatchedSiblings() => new CSharpCodeFixTest<TrySiblingAnalyzer, EmptyCodeFixProvider> {
+    public Task ReportsMembersWhoseTrySiblingTakesTheSameArgumentsAndAnOutOfTheResultAndIgnoresMismatchedSiblings() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
         TestCode = """
             using Catalog;
             using Rhino;
@@ -59,10 +58,10 @@ public sealed class TrySiblingTests : CSharpCodeFixVerifier<TrySiblingAnalyzer, 
                 }
             }
             """,
-        TestState = { AnalyzerConfigFiles = { ("/.globalconfig", """
+        GlobalConfig = """
             is_global = true
             RASM3110.types = T:Rhino.PersistentSettings|T:Catalog.Registry|T:Catalog.Lookups
-            """), }, },
+            """,
         ExpectedDiagnostics = {
             Diagnostic().WithLocation(0).WithArguments("""registry.Find("unit")""", "TryFind"),
             Diagnostic().WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", "TryParse"),
@@ -73,7 +72,7 @@ public sealed class TrySiblingTests : CSharpCodeFixVerifier<TrySiblingAnalyzer, 
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsAnIndexerReadOfAListedTypeAndIgnoresItsWriteAndUnlistedTypes() => new CSharpCodeFixTest<TrySiblingAnalyzer, EmptyCodeFixProvider> {
+    public Task ReportsAnIndexerReadOfAListedTypeAndIgnoresItsWriteAndUnlistedTypes() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
         TestCode = """
             using System.Collections.Generic;
             using Rhino.Collections;
@@ -84,10 +83,10 @@ public sealed class TrySiblingTests : CSharpCodeFixVerifier<TrySiblingAnalyzer, 
                 internal static int Unlisted(Dictionary<string, int> entries) => entries["unit"];
             }
             """,
-        TestState = { AnalyzerConfigFiles = { ("/.globalconfig", """
+        GlobalConfig = """
             is_global = true
             RASM3110.types = T:Rhino.Collections.ArchivableDictionary
-            """), }, },
+            """,
         ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("""entries["unit"]""", "TryGetValue") },
     }.RunAsync(TestContext.Current.CancellationToken);
 }

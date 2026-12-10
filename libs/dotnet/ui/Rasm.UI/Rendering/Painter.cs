@@ -223,7 +223,7 @@ internal static class Painter {
             canvas.Translate(held.Shadow.X, held.Shadow.Y);
             pass.Outlined(layout, frame, held.Shadow.Inside ? -held.Shadow.Spread : held.Shadow.Spread).Iter(shape => {
                 if (!held.Shadow.Inside) shape.Draw(canvas, pass.Cache.Shadowed(held));
-                else shape.Inset(canvas, Shadow.s_outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
+                else shape.Inset(canvas, Shadow.Outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
                     var reach => SKRect.Inflate(frame, reach, reach),
                 }, pass.Cache.Shadowed(held));
             });

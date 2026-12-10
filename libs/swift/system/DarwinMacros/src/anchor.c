@@ -1,1 +1,0 @@
-typedef int rasm_darwin_macros_anchor;

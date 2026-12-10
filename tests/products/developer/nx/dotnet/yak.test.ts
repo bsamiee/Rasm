@@ -1,16 +1,17 @@
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import { installYak } from '@rasm/nx-dotnet/executors/install-yak/executor';
 import { packYak } from '@rasm/nx-dotnet/executors/pack-yak/executor';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
-import { listen } from '@rasm/testing/node/server';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Option, Record, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '#/analyzer';
 
 vi.mock(import('node:process'), async (actual) => ({
@@ -250,7 +251,7 @@ describe('DotnetVersionActions for Yak', () => {
 
     test('reads published Yak distributions and max SemVer from the Yak HTTP API, returning null on 404 or missing file', async ({ workspace, report }) => {
         host.platform = 'darwin';
-        const { port } = await listen(0, (request, response) => {
+        const server = createServer((request, response) => {
             if (request.url === '/versions/Arches') {
                 response.writeHead(200, { 'content-type': 'application/json' });
                 response.end(
@@ -263,7 +264,14 @@ describe('DotnetVersionActions for Yak', () => {
             }
             response.writeHead(404);
             response.end();
+        }).listen(0, '127.0.0.1');
+        onTestFinished(() => {
+            const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
+            server.closeAllConnections();
+            return closed;
         });
+        await once(server, 'listening');
+        const { port } = await Schema.decodeUnknownPromise(Schema.Struct({ port: Schema.Int }))(server.address());
         const source = `http://127.0.0.1:${port}`;
         const graph = await workspace
             .write({

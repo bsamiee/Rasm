@@ -91,13 +91,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "WindowHUDTests",
-        "name": "WindowHUDTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "WindowingTests",
         "name": "WindowingTests"
       }
@@ -168,6 +161,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "DarwinCTests",
+        "name": "DarwinCTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "HostTests",
         "name": "HostTests"
       }
@@ -191,13 +191,6 @@
         "containerPath": "container:../..",
         "identifier": "TelemetryTests",
         "name": "TelemetryTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "SPITests",
-        "name": "SPITests"
       }
     },
     {
@@ -261,6 +254,13 @@
         "containerPath": "container:../..",
         "identifier": "DarwinExportsTests",
         "name": "DarwinExportsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowHUDTests",
+        "name": "WindowHUDTests"
       }
     },
     {

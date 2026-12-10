@@ -6,7 +6,8 @@ import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } fro
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ISOLATED = ['nx', '@nx/devkit', '@rasm/testing'] as const;
+const ISOLATED = ['nx', '@nx/devkit'] as const;
+const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +33,9 @@ const projects = await Promise.all(
             const metadata = field(field(manifest, 'nx'), 'metadata');
             const globalSetup = join(cwd, 'global-setup.ts');
             const hasGlobalSetup = existsSync(globalSetup);
-            const isolated = ISOLATED.some((dep) => dep in dependencies || dep in devDependencies) || hasGlobalSetup || metadata['vitestIsolate'] === true;
+            const hasDep = (dep: string) => dep in dependencies || dep in devDependencies;
+            const isolated = ISOLATED.some(hasDep) || hasGlobalSetup || metadata['vitestIsolate'] === true;
+            const long = LONG.some(hasDep) || hasGlobalSetup || metadata['vitestLong'] === true;
             return existsSync(join(cwd, 'vitest.config.ts')) || !('vitest' in devDependencies) || 'vitest' in peerDependencies
                 ? []
                 : [
@@ -43,6 +46,7 @@ const projects = await Promise.all(
                               env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
                               exclude: [...defaultExclude, '**/*.spec.ts', '**/*.browser.test.ts', '**/*.workers.test.ts'],
                               ...(hasGlobalSetup && { globalSetup: [globalSetup] }),
+                              ...(long && vitestConfig.long),
                               pool: isolated ? 'forks' : 'threads',
                               isolate: isolated,
                           },

@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-search",
+    "private": true,
+    "description": "@rasm/search suites over Unicode fuzzy ranking, locale word matching, highlight ranges, and failed lookups",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/search": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

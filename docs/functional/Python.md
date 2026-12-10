@@ -33,14 +33,14 @@ def decoder[T](form: TypeForm[T], /) -> Callable[[bytes], Result[T, msgspec.Deco
 ```
 
 - `decoder(Order)` builds one `Decoder` per form, where `partial(decoded, Order)` over a two-parameter `decoded` builds one per call
-- `catch` wraps a plain return in `Ok`, passes a returned `Result` through, and widens its error type to the union of both
+- Steps repeating arguments inside one call are cached in a local (`cache(partial(split, table))`), each by the arguments it reads
+- Functions with many callers return raw results (`list[Result[R, E]]`), and each caller accumulates, filters, or matches them
 - `TypeForm[T]` accepts aliases and unions, and constrained `[N: (int, Decimal, Fraction)]` returns the argument's type, each replacing overloads
 - `TypeIs[T]` predicates narrow both branches and `filter`, so `tuple(filter(is_order, values))` types `tuple[Order, ...]` with no `cast`
 - Decorators keep signatures through `**P`, tie argument tuples through `*Ts` (`Callable[[*Ts], R]`), and prepend parameters through `Concatenate`
 - Keyword sets shared across signatures are one `closed=True` `TypedDict` each spreads as `**options: Unpack[Options]`
 - `@curry_flip(1)` defines data-last steps (`mapped(f)(source)`), `pipeable(f, *rest)` builds one at a call site, and `Placeholder` fails ty and mypy
 - `attrgetter`, `itemgetter`, and `methodcaller` type results `Any`, so point-free accessors are unbound methods (`str.casefold`) or lambdas
-- No checker types a higher-kinded parameter, so generic code varies the function over a fixed container, never the container
 
 ## [03]-[BRANCHING]
 
@@ -60,17 +60,16 @@ def stepped(order: Order, command: Add | Place, /) -> Order:
 `Add` holds `sku` and `count`, `Place` holds `at`, and a new command fails mypy's `exhaustive-match` (`tuple[None, Cancel]`) and ty:
 - Tuple subjects narrow one position at a time under mypy, so an early arm closes one position with `_` and later arms enumerate the rest
 - Guards test what no pattern states and bind a walrus their arm reads (`if (left := stock - count) >= 0`), and a failed guard falls through
-- Keyword class patterns read attributes of any object and fail on an absent one: `case Namespace(undo=True, memory=memory)` tests and binds
+- Keyword class patterns match any object holding the attributes, and alternatives binding one name share an arm: `Not(expr=part) | Await(value=part)`
 - `match` has no expression form, so a decision per element is a function returning parts or `()`, unpacked by `*parts(item) for item in items`
 - Closed case sets with growing operations take one `match` per operation, open case sets with fixed operations one method per case
 - `functools.singledispatch` selects a handler by the first argument's class from each handler's annotation, `singledispatchmethod` after `self`
 - Tokens decode once into a member holding its behavior through `msgspec.convert`, which calls `_missing_`, as mypy checks `Unit(x)` against `__new__`
-- `Some(x).filter(test).map(f).default_value(y)` fits a `test` and `f` reading `x`, `min` and `max` a clamp, a conditional expression any other test
+- `Some(x).filter(test).map(f)` and `Ok(x).filter_with(test, fault)` take functions of `x`, and a test over other values is a conditional expression
+- `min(max(x, low), high)` clamps, and an absent bound or partner holds a comparable value (`-math.inf`, `zip_longest(a, b, fillvalue=0.0)`)
 - Independent tests are `(refused, message)` rows one comprehension filters, in place of an `if` per test
 - Truth tests (`x or default`, `filter(None, xs)`) treat `0` and `""` as absent, and an optional value tests `is None`
 - `dict.get`, `next`, `max`, and `getattr` evaluate their default on every call, and `default_with` takes a costly one as a function
-- `__and__`, `__or__`, and `__invert__` on a predicate record make `bulk & ~placed` one value `filter` and `partition` take
-- `__missing__` on a `dict` subclass computes an absent key's value in place of a `key in table` test
 - `IntEnum` floors ascending from zero compare as `int`, so `TIERS[bisect(TIERS, total) - 1]` over `TIERS = tuple(Tier)` replaces a threshold chain
 
 ## [04]-[ITERATION]
@@ -87,16 +86,15 @@ class Tree[T](msgspec.Struct, frozen=True):
 ```
 
 Algebras receive a node's value and its children's results: `tree.fold(lambda _, depths: 1 + max(depths, default=0))` reads depth:
-- Annotations evaluate at first read, so `Tree[T]` names itself unquoted and msgspec resolves the recursion at its first decode
 - Recursion follows data depth alone, as CPython eliminates no tail call, and `@tailrec` fails mypy where ty types its result `T | TailCall`
 - `reduce(stepped, commands, order)` folds a step, `accumulate(commands, stepped, initial=order)` scans every state, and `next` ends it at a match
-- `Block.unfold(step, seed)` grows a collection from an `S -> Option[tuple[T, S]]` step
-- Comprehensions unpack parts and walrus filters bind what they test: `frozenset(*hit.groups() for line in lines if (hit := rx.fullmatch(line)))`
-- One-item clauses (`for box in (bounds(piece),)`) bind a value later clauses read, and `islice(hits, 1)` a first match, skipping items without one
+- Walrus filters bind what they test (`*hit.groups() for line in lines if (hit := rx.match(line))`), one-item clauses (`for a, b in (f(x),)`) the rest
+- `islice(hits, 1)` or `nlargest(1, hits, key=f)` yields one hit or none, and `dict(sorted(rows, reverse=True))` keeps each key's least row
+- `dict.fromkeys(map(shaped, languages))` keeps distinct results in first-seen order, and later clauses measure each once
 - State growing with its input stays a local `dict` returned as a `frozendict`, as a union per step copies every entry
-- Fixed points read `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`, and `iter(read, b"")` calls `read` until its sentinel
-- `groupby` over sorted rows groups in key order, `more_itertools.map_reduce` in one pass and first-seen order, and `bucket` lazily
-- `more_itertools.partition` returns failing items first, `Block.partition` passing items first
+- Graph walks call a package's reachability function or visit unseen nodes in `for node in iter(pending.pop, None)` over `pending = [None, *seeds]`
+- Fixed points compare whole states, `next(a for a, b in pairwise(iterate(step, seed)) if a == b)`, and `iter(read, b"")` calls `read` to its sentinel
+- `groupby` groups sorted rows in key order, `more_itertools.map_reduce` any rows in first-seen order, and `partition` returns failing items first
 
 ## [05]-[FAILURE]
 
@@ -118,7 +116,8 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
 - `T | None` with `match` holds absence that never nests, and `Option` holds absence that nests (`Option[Option[T]]`) or chains
 - Decoders in msgspec stop at the first refused field, and `pydantic.TypeAdapter(T).validate_json` over a model or `TypedDict` reports every one
 - Shells sort defects through `except*` or `ExceptionGroup.split`, as tasks return expected failures and a raised defect alone cancels siblings
-- `catch(f, exception=E)` and `@catch(exception=E)` convert sync raising calls, and with no `try` expression, coroutines wrap a raising await in `try`
+- `catch(f, exception=E)` wraps a sync return in `Ok`, passes a `Result` through, and unites error types, where a raising await takes `try`
+- `catch(tuple[T, ...], exception=E)(rows)` converts a raise from any row a generator yields, and the generator's first iterable evaluates outside it
 
 ## [06]-[EFFECTS]
 
@@ -180,7 +179,7 @@ Each smell rebuilds into the form its section teaches:
 
 | [INDEX] | [SMELL]                                          | [REBUILD]                                                 |
 | :-----: | :----------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Alias or record one signature reads              | Inline annotation or inferred local                       |
+|  [01]   | Alias or record one signature or decode reads    | Inline annotation, local, or `convert(raw, type=...)`     |
 |  [02]   | Record carrying one call's arguments             | Keyword-only parameters of that call                      |
 |  [03]   | Patch, Input, or DTO record mirroring an owner   | `msgspec.convert(to_builtins(order) \| patch, Order)`     |
 |  [04]   | Wire record mirroring a domain record            | One record with `rename=`                                 |
@@ -190,10 +189,11 @@ Each smell rebuilds into the form its section teaches:
 |  [08]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                     |
 |  [09]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` alias decoded at the boundary   |
 |  [10]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns |
-|  [11]   | Command union applied once and never stored      | Functions the caller passes                               |
-|  [12]   | `isinstance` chain                               | `match` class patterns or `singledispatch`                |
-|  [13]   | `native: bool` selecting a code path             | Function each path runs, passed by its caller             |
-|  [14]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row      |
-|  [15]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`         |
-|  [16]   | `list` and `dict` accumulators in a tree walk    | `fold` with an algebra                                    |
-|  [17]   | One `match` arm spanning a whole algorithm       | One arm per case calling the case's own method            |
+|  [11]   | `bool`, enum, or one-use union selecting a path  | Function each path runs, passed by its caller             |
+|  [12]   | `isinstance` chain, or a pass per type           | `match` class patterns in one pass, or `singledispatch`   |
+|  [13]   | String tested for its kind (`":" in key`)        | Union with a type per kind (`str \| int \| None`)         |
+|  [14]   | `id(node)` keys and `enumerate` index sets       | Objects as keys, `held[1:]`, or `zip(*columns)`           |
+|  [15]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row      |
+|  [16]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`         |
+|  [17]   | `list` and `dict` accumulators in a tree walk    | `fold` with an algebra                                    |
+|  [18]   | One `match` arm spanning a whole algorithm       | One arm per case calling the case's own method            |

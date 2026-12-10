@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-errors",
+    "private": true,
+    "description": "@rasm/errors suites over reason-union formatting, schema fields, inputs, and telemetry attributes",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/errors": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

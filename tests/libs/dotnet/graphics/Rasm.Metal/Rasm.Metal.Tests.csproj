@@ -51,12 +51,29 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Memory and Concurrency" Condition="'$(_MetalHost)' == 'true'">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities" Condition="'$(_MetalHost)' == 'true'">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color" Condition="'$(_MetalHost)' == 'true'">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Imaging" Condition="'$(_MetalHost)' == 'true'">
+        <PackageReference Include="TinyEXR.NET" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing" Condition="'$(_MetalHost)' == 'true'">
         <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
         <PackageReference Include="MSTest.TestAdapter;MSTest.TestFramework" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(_MetalHost)' == 'true'">
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>

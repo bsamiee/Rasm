@@ -17,7 +17,7 @@ namespace Rasm.Telemetry;
 
 [SmartEnum<string>]
 public sealed partial class LogTarget {
-    public static readonly LogTarget File = new("file", static (file, name, record) => new AtomicFileTarget {
+    public static readonly LogTarget File = new("file", static (file, name, record) => new PlatformAtomicFileTarget {
         FileName = Layout.FromLiteral(Path.Join(file.Directory, $"{name}.log")),
         ArchiveAboveSize = file.Size,
         ArchiveEvery = file.Age,
@@ -45,10 +45,13 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
 
     private sealed record Row(string Setting, Func<string, LogFile, Option<LogFile>> Parse, string Accepted);
 
+    private static readonly FrozenDictionary<string, FileArchivePeriod> s_archivePeriods =
+        Enum.GetValues<FileArchivePeriod>().ToFrozenDictionary(static period => period.ToString(), StringComparer.OrdinalIgnoreCase);
+
     private static readonly Seq<Row> s_rows = [
         new("LOG_TARGET", static (text, file) => LogTarget.TryGet(text, out LogTarget? target) ? Some(file with { Target = target }) : None, string.Join(", ", LogTarget.Items.Select(static target => target.Key))),
         new("LOG_SIZE", static (text, file) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long size) && size > 0 ? Some(file with { Size = size }) : None, "a positive byte count"),
-        new("LOG_AGE", static (text, file) => Enum.TryParse(text, ignoreCase: true, out FileArchivePeriod age) && Enum.IsDefined(age) ? Some(file with { Age = age }) : None, string.Join(", ", Enum.GetNames<FileArchivePeriod>())),
+        new("LOG_AGE", static (text, file) => s_archivePeriods.TryGetValue(text, out FileArchivePeriod age) ? Some(file with { Age = age }) : None, string.Join(", ", Enum.GetNames<FileArchivePeriod>())),
         new("LOG_FILES", static (text, file) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int files) && files > 0 ? Some(file with { Files = files }) : None, "a positive file count"),
     ];
 
@@ -83,19 +86,21 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
             Optional(settings[row.Setting]).Match(
                 Some: text => row.Parse(text, read.File).Match(Some: file => (file, read.Refused), None: () => (read.File, read.Refused.Add(new SettingRejection(row.Setting, text, row.Accepted)))),
                 None: () => read));
-        Seq<Leveled> leveled = (
-            (from text in Optional(settings[LevelSetting]).ToSeq()
-             from root in roots
-             select Leveled.Of(LevelSetting, text, root, text, s_levelNames))
-            + (from text in Optional(settings[FilterSetting]).ToSeq()
-               from pair in toSeq(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-               select pair.Split('=', StringSplitOptions.TrimEntries) is [var scope, var level]
-                   ? Leveled.Of(FilterSetting, pair, scope, level, s_filterPairs)
-                   : new Leveled(new SettingRejection(FilterSetting, pair, s_filterPairs), None))).Strict();
+        (Seq<LoggerFilterRule> levelRules, Option<SettingRejection> levelRejected) = Optional(settings[LevelSetting]).Match(
+            Some: text => s_levels.TryGetValue(text, out LogLevel least)
+                ? (roots.Map(root => new LoggerFilterRule(providerName: null, root, least, filter: null)), Option<SettingRejection>.None)
+                : (Seq<LoggerFilterRule>(), Some(new SettingRejection(LevelSetting, text, s_levelNames))),
+            None: static () => (Seq<LoggerFilterRule>(), Option<SettingRejection>.None));
+        Seq<Leveled> filtered = (
+            from text in Optional(settings[FilterSetting]).ToSeq()
+            from pair in toSeq(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            select pair.Split('=', StringSplitOptions.TrimEntries) is [var scope, var level]
+                ? Leveled.Of(FilterSetting, pair, scope, level, s_filterPairs)
+                : new Leveled(new SettingRejection(FilterSetting, pair, s_filterPairs), None)).Strict();
         return new(
             file,
-            roots.Map(static root => new LoggerFilterRule(providerName: null, root, LogLevel.Information, filter: null)) + leveled.Choose(static row => row.Rule),
-            (refused + leveled.Filter(static row => row.Rule.IsNone).Map(static row => row.Asked)).Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }));
+            roots.Map(static root => new LoggerFilterRule(providerName: null, root, LogLevel.Information, filter: null)) + levelRules + filtered.Choose(static row => row.Rule),
+            (refused + levelRejected.ToSeq() + filtered.Filter(static row => row.Rule.IsNone).Map(static row => row.Asked)).Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }));
     }
 }
 
@@ -209,20 +214,64 @@ internal sealed class LogSettingsFactory(IConfiguration settings, string program
     public LogSettings Create(string name) => LogSettings.Read(settings, program, roots);
 }
 
-internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {
-    private readonly Option<IDisposable> _subscription;
-    private CancellationTokenSource _signal = new();
+internal sealed class PlatformAtomicFileTarget : AtomicFileTarget {
+    protected override Stream CreateFileStream(string filePath, int bufferSize) {
+        if (OperatingSystem.IsMacOS() && !File.Exists(filePath)) {
+            Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir)));
+            using FileStream created = new(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        }
+        return base.CreateFileStream(filePath, bufferSize);
+    }
+}
 
-    internal LogFilterReloader(IOptionsMonitor<LogSettings> settings) =>
-        _subscription = Optional(settings.OnChange(_ => Interlocked.Exchange(ref _signal, new CancellationTokenSource()).Cancel()));
+internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {
+    private sealed record Signal(CancellationTokenSource Source, CancellationChangeToken Token);
+
+    private readonly Option<IDisposable> _subscription;
+    private readonly Lock _gate = new();
+    private Signal _signal;
+    private bool _disposed;
+
+    internal LogFilterReloader(IOptionsMonitor<LogSettings> settings) {
+        _signal = Fresh();
+        _subscription = Optional(settings.OnChange(_ => Reload()));
+    }
 
     public string? Name => Options.DefaultName;
 
-    public IChangeToken GetChangeToken() => new CancellationChangeToken(_signal.Token);
+    public IChangeToken GetChangeToken() {
+        lock (_gate) return _signal.Token;
+    }
 
     public void Dispose() {
         _subscription.Iter(static held => held.Dispose());
-        _signal.Dispose();
+        Signal? released = null;
+        lock (_gate) {
+            if (!_disposed) {
+                _disposed = true;
+                released = _signal;
+            }
+        }
+        released?.Source.Dispose();
+    }
+
+    private void Reload() {
+        Signal? previous = null;
+        lock (_gate) {
+            if (!_disposed) {
+                previous = _signal;
+                _signal = Fresh();
+            }
+        }
+        Optional(previous).Iter(static held => {
+            held.Source.Cancel();
+            held.Source.Dispose();
+        });
+    }
+
+    private static Signal Fresh() {
+        CancellationTokenSource source = new();
+        return new Signal(source, new CancellationChangeToken(source.Token));
     }
 }
 

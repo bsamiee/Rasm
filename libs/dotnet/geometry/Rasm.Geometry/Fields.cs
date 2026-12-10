@@ -30,7 +30,14 @@ public sealed partial class Combination {
         from head in found.Head
         select found.Tail.Fold(head, static (held, next) => held.Union(next)));
     public static readonly Combination Intersection = new(double.NegativeInfinity, double.Max, static operands =>
-        operands.Somes() switch { var found => found.Tail.Fold(found.Head, static (held, next) => held.Bind(bounds => bounds.Intersection(next))) });
+        from found in Some(operands.Somes())
+        from head in found.Head
+        let low = found.Tail.Fold(head.Min, static (held, next) => held.Each(next.Min, double.Max))
+        let high = found.Tail.Fold(head.Max, static (held, next) => held.Each(next.Max, double.Min))
+        let min = low.Each(high, static (l, h) => l <= h ? l : (l / 2d) + (h / 2d))
+        let max = low.Each(high, static (l, h) => l <= h ? h : (l / 2d) + (h / 2d))
+        from clamped in Bounds.Validated(min, max).ToOption()
+        select clamped);
 
     public double Identity { get; }
 
@@ -65,8 +72,8 @@ public abstract partial record ScalarField {
         public override double Distance(Vector3D<double> point) => (point - Origin).Dot(Normal);
 
         public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal) =>
-            (Fault.Unless(origin.IsFinite, GeometryRule.Range, origin), Fault.Unless(normal.Length() is var length && double.IsFinite(length) && length > 0d, GeometryRule.Degenerate, normal))
-                .Apply((_, _) => new HalfSpace(origin, normal.Normalize())).As();
+            (Fault.Unless(origin.IsFinite, GeometryRule.Range, origin), normal.Normalized().ToFin(Fault.Of(GeometryRule.Degenerate, normal)))
+                .Apply((_, unitNormal) => new HalfSpace(origin, unitNormal)).As();
     }
 
     public sealed record Ball : ScalarField {
@@ -100,7 +107,11 @@ public abstract partial record ScalarField {
         public override double Distance(Vector3D<double> point) =>
             DScalar3<double>.Variables(point.X, point.Y, point.Z) switch {
                 var (x, y, z) => Field(new(x, y, z)) switch {
-                    var f => f.Value is 0d ? 0d : f.Value / new Vector3D<double>(f.G(0), f.G(1), f.G(2)).Length(),
+                    var f => (f.Value, new Vector3D<double>(f.G(0), f.G(1), f.G(2)).Norm) switch {
+                        (0d, _) => 0d,
+                        (var value, 0d) => value,
+                        (var value, var gradient) => value / gradient,
+                    },
                 },
             };
     }

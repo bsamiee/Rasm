@@ -1,0 +1,38 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-dwg-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "dwg"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+acadrust             = { workspace = true }
+approx               = { workspace = true }
+color                = { workspace = true }
+kurbo                = { workspace = true }
+linesweeper          = { workspace = true }
+nonempty-collections = { workspace = true }
+parlance             = { workspace = true }
+proptest             = { workspace = true }
+rasm-drawing         = { workspace = true }
+rasm-dwg             = { workspace = true }
+rasm-testing         = { workspace = true }
+rstest               = { workspace = true }
+strict-num           = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

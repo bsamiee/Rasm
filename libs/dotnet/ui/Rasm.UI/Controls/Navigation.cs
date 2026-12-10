@@ -116,7 +116,7 @@ public sealed record Steps(Seq<Step> Pages, Key Current, Func<Edit<Key>, IO<Unit
                 }.Drawn)
                 + DialogAction.Footer(
                     Cancel.ToSeq()
-                    + Pages.At(at - 1).Map(prior => new DialogAction(Back, Edited(Edit.Of(EditPhase.Commit, prior.Key)))).ToSeq()
+                    + (at > 0 ? Pages.At(at - 1) : Option<Step>.None).Map(prior => new DialogAction(Back, Edited(Edit.Of(EditPhase.Commit, prior.Key)))).ToSeq()
                     + Seq(next.Match(
                         Some: following => new DialogAction(Next, Edited(Edit.Of(EditPhase.Commit, following.Key))) { States = [StyleState.Default] },
                         None: () => Finish with { States = Finish.States.TryAdd(StyleState.Default) })),

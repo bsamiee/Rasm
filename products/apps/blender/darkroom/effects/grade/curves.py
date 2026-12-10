@@ -124,7 +124,7 @@ class Curves(CompositorRecord, frozen=True, kw_only=True):
                 lambda logged: logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, table("master_table", table("channel_table", logged, (red, green, blue, flat)), (flat, flat, flat, master)))
             )
 
-        return _tables(self, shell.config).bind(built).map(lambda result: result.keeping(*_editors(self)))
+        return _tables(self).bind(built).map(lambda result: result.keeping(*_editors(self)))
 
 
 class HueCurves(CompositorRecord, frozen=True, kw_only=True):
@@ -215,7 +215,7 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
                 lambda spaced: logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, spaced).bind(lambda encoded: lifted(spaced["Red"], spaced["Green"], encoded["Blue"]))
             )
 
-        return _tables(self, shell.config).bind(built).map(lambda result: result.keeping(*_editors(self)))
+        return _tables(self).bind(built).map(lambda result: result.keeping(*_editors(self)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -244,9 +244,10 @@ def _read(table: Points, level: float) -> float:
     return float(np.interp(level, inputs, outputs))
 
 
-def _tables(record: Curves | HueCurves, config: PyOpenColorIO.Config) -> Outcome[dict[Key, Points]]:
-    """Samples each curve's spline over its input bounds through its transform's processor."""
-    return accumulated(curved(config, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Key, Points])
+def _tables(record: Curves | HueCurves) -> Outcome[dict[Key, Points]]:
+    """Samples each curve's spline over its input bounds through its transform's processor on an isolated config."""
+    raw = PyOpenColorIO.Config()
+    return accumulated(curved(raw, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Key, Points])
 
 
 def _rebuilt[R: Curves | HueCurves](record: R, curves: tuple[Knots, ...]) -> Outcome[R]:
@@ -302,7 +303,7 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
         return Error(unread(entry)) if curves == record.curves else _rebuilt(record, curves)
 
     def change(mean: npt.NDArray[np.float32], record: Curves | HueCurves) -> Outcome[Curves | HueCurves]:
-        return _tables(record, config).bind(lambda held: record.located(config, mean, held).bind(lambda at: inserted(record, held, at)))
+        return _tables(record).bind(lambda held: record.located(config, mean, held).bind(lambda at: inserted(record, held, at)))
 
     return (
         Samples

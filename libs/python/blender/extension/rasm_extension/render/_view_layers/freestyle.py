@@ -51,7 +51,7 @@ class _LineSet(msgspec.Struct, frozen=True, kw_only=True):
 
     name: Name
     values: Snapshot
-    style: Snapshot
+    style: Snapshot | None = None
     modifiers: Mapping[str, tuple[_StyleModifier, ...]] = msgspec.field(default_factory=dict)
 
 
@@ -89,8 +89,14 @@ def _captured(layer: bpy.types.ViewLayer) -> Outcome[_Freestyle]:
     settings = layer.freestyle_settings
 
     def lineset(held: bpy.types.FreestyleLineSet) -> Outcome[_LineSet]:
-        modifiers = {stack: tuple(_StyleModifier(name=item.name, kind=item.type) for item in getattr(held.linestyle, stack)) for stack in _STACKS}
-        return paired(Snapshot.capture(held, Some(_LINESET)), Snapshot.capture(held.linestyle)).map(lambda pair: _LineSet(name=held.name, values=pair[0], style=pair[1], modifiers=modifiers))
+        match held.linestyle:
+            case None:
+                return Snapshot.capture(held, Some(_LINESET)).map(lambda values: _LineSet(name=held.name, values=values))
+            case linestyle:
+                modifiers = {stack: tuple(_StyleModifier(name=item.name, kind=item.type) for item in getattr(linestyle, stack)) for stack in _STACKS}
+                return paired(Snapshot.capture(held, Some(_LINESET)), Snapshot.capture(linestyle)).map(
+                    lambda pair: _LineSet(name=held.name, values=pair[0], style=pair[1], modifiers=modifiers)
+                )
 
     return paired(Snapshot.capture(settings, Some(_SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda pair: _Freestyle(settings=pair[0], linesets=pair[1]))
 
@@ -125,23 +131,30 @@ def _applied(identity: Identity, freestyle: _Freestyle, layer: bpy.types.ViewLay
 
     def built(row: _LineSet) -> Outcome[Applied]:
         found: bpy.types.FreestyleLineSet | None = linesets.get(row.name)
-        match found:
-            case None:
+        match (found, row.style):
+            case (_, None):
+                held = found if found is not None else linesets.new(row.name)
+                part = row.values.apply(held)
+                return part.outcome.map(lambda _: part)
+            case (None, row_style):
                 held = linesets.new(row.name)
                 created = held.linestyle
-                created.name = f"{layer.name} {row.name}"
-                style = ownership.owned(identity, created)
-            case held:
+                if created is not None:
+                    created.name = f"{layer.name} {row.name}"
+                    style = ownership.owned(identity, created)
+                else:
+                    style = ownership.created(identity, bpy.data.linestyles.new, f"{layer.name} {row.name}")
+            case (held, row_style):
                 current = held.linestyle
                 style = (
                     Ok(current)
-                    if current.is_editable and ownership.marked(identity, current).is_some() and current.users == 1
+                    if current is not None and current.is_editable and ownership.marked(identity, current).is_some() and current.users == 1
                     else ownership.created(identity, bpy.data.linestyles.new, f"{layer.name} {row.name}")
                 )
 
         def written(owned: bpy.types.FreestyleLineStyle) -> Outcome[Applied]:
             def finished() -> Outcome[Applied]:
-                parts = (row.style.apply(owned), row.values.apply(held))
+                parts = (row_style.apply(owned), row.values.apply(held))
                 return accumulated(part.outcome for part in parts).map(lambda _: Applied.join(parts))
 
             held.linestyle = owned

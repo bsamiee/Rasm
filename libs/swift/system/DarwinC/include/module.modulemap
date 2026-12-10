@@ -1,0 +1,11 @@
+module DarwinC {
+    module IOMessage {
+        header "io_message.h"
+        export *
+    }
+
+    module Quarantine {
+        header "quarantine.h"
+        export *
+    }
+}

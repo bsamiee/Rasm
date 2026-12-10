@@ -140,9 +140,7 @@ public class Serve extends GhidraScript {
                                         input, StandardCharsets.UTF_8.newDecoder()))) {
             return switch (reader.readLine()) {
                 case String _ when input.getCount() > REQUEST_BYTES ->
-                        new Report.Failure<>(
-                                String.format(
-                                        Locale.ROOT, "Request exceeds %d bytes", REQUEST_BYTES));
+                        new Report.Failure<>("Request exceeds %s bytes".formatted(REQUEST_BYTES));
                 case String line -> new Report.Success<>(new Connection(channel, line.strip()));
                 case null -> new Report.Failure<>("Request closed before a line");
             };
@@ -232,12 +230,7 @@ public class Serve extends GhidraScript {
                 ServerSocketChannel server =
                         ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
             server.bind(UnixDomainSocketAddress.of(socket), CONNECTIONS);
-            println(
-                    String.format(
-                            Locale.ROOT,
-                            "Listening on %s, process %d",
-                            socket,
-                            ProcessHandle.current().pid()));
+            println("Listening on %s, process %s".formatted(socket, ProcessHandle.current().pid()));
             BlockingQueue<Report.Result<Connection>> pending = new LinkedBlockingQueue<>();
             Set<SocketChannel> clients = ConcurrentHashMap.newKeySet();
             CancelledListener cancelled =

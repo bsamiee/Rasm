@@ -1,22 +1,27 @@
 using System.Drawing;
+using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ExrTests : IDisposable {
+[Collection(ImageProbeGroup.Name)]
+public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
+    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Map(("scene", "studio")));
 
     // --- [WRITING]
 
     [Fact]
     public async Task CroppedExrStoresAssociatedHalfColorAndFullPrecisionDepth() {
         Point origin = new(2, 1);
-        PixelExtent size = (PixelExtent)PixelExtent.Validated(3, 2);
-        PixelExtent extent = (PixelExtent)PixelExtent.Validated(7, 5);
+        PixelExtent size = PixelExtent.Validated(3, 2).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(7, 5).ThrowIfFail();
         float[] colors = [
             4f, 2f, -1f, 0.25f, 0.5f, 3f, 5f, 0f, 6f, -2f, 1f, 1f,
             2f, 1f, 0.25f, 0.5f, 3f, 6f, 2f, 1f, 8f, 10f, -4f, 0.125f,
@@ -27,13 +32,105 @@ public sealed class ExrTests : IDisposable {
         ];
         PixelFrame beauty = new(origin, size, extent, block => colors.CopyTo(block));
         PixelFrame depth = new(origin, size, extent, block => distances.CopyTo(block));
-        ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", depth, ExrChannels.Z)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false);
+        ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", depth, ExrChannels.Z)], OutputDepth.Float16, ExrCompression.Zip, Some(Gamut.StandardRgb), Multipart: false);
         string path = Path.Combine(_folder.FullName, "crop.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await file.Write(new FileMetadata("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Empty), stream).RunAsync(cancellation);
-        await ImageProbe.RunAsync("inspect-exr", path, cancellation);
+            await file.Write(s_metadata, stream).RunAsync(cancellation);
+
+        ExrReadReport report = await probe.ReadExrAsync(path, cancellation);
+        ExrPartReport part = Assert.Single(report.Parts);
+        Assert.Equal([2, 1], part.DataWindow[0]);
+        Assert.Equal([4, 2], part.DataWindow[1]);
+        Assert.Equal([0, 0], part.DisplayWindow[0]);
+        Assert.Equal([6, 4], part.DisplayWindow[1]);
+        Assert.Equal("lin_rec709_scene", part.Attributes["colorInteropID"].GetString());
+        Assert.Equal("studio", part.Attributes["scene"].GetString());
+        Assert.Equal("Rasm.Imaging.Tests", part.Attributes["Software"].GetString());
+        Assert.Equal(["A", "B", "G", "R", "depth.Z"], [.. part.Channels.Keys.Order(StringComparer.Ordinal)]);
+        AssertChannel(part.Channels["R"], "float16", [1d, 0.5d, 6d, 1d, 3d, 1d]);
+        AssertChannel(part.Channels["G"], "float16", [0.5d, 3d, -2d, 0.5d, 6d, 1.25d]);
+        AssertChannel(part.Channels["B"], "float16", [-0.25d, 5d, 1d, 0.125d, 2d, -0.5d]);
+        AssertChannel(part.Channels["A"], "float16", [0.25d, 0d, 1d, 0.5d, 1d, 0.125d]);
+        AssertChannel(part.Channels["depth.Z"], "float32", [1.0001f, 72719f, 4.25f, 13.625f, 3.75f, 9.375f]);
+    }
+
+    [Theory]
+    [InlineData("none", true)]
+    [InlineData("rle", true)]
+    [InlineData("zips", true)]
+    [InlineData("zip", true)]
+    [InlineData("piz", true)]
+    [InlineData("pxr24", true)]
+    [InlineData("b44", false)]
+    [InlineData("b44a", false)]
+    [InlineData("htj2k256", true)]
+    [InlineData("htj2k32", true)]
+    public async Task AllTenExrCompressionsRoundTripThroughOpenExr(string key, bool lossless) {
+        ExrCompression compression = ExrCompression.Get(key);
+        PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
+        float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static i => new[] { i % 7 * 0.25f, i * 3 % 5 * 0.5f, (i + 2) % 4 * 0.25f, 1f })];
+        PixelFrame frame = new(Point.Empty, extent, extent, block => samples.CopyTo(block));
+        string path = Path.Combine(_folder.FullName, $"{compression.Key}.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, compression, None, Multipart: false).Write(s_metadata, stream).RunAsync(cancellation);
+
+        ExrReadReport report = await probe.ReadExrAsync(path, cancellation);
+        ExrPartReport part = Assert.Single(report.Parts);
+        PixelFrame read = await ImageFile.Read(path).RunAsync(cancellation);
+        Assert.Equal(extent, read.Extent);
+        ImmutableArray<double> r = part.Channels["R"].Values;
+        ImmutableArray<double> g = part.Channels["G"].Values;
+        ImmutableArray<double> b = part.Channels["B"].Values;
+        ImmutableArray<double> a = part.Channels["A"].Values;
+        for (int pixel = 0; pixel < extent.Width * extent.Height; pixel++) {
+            int offset = pixel * 4;
+            Assert.Equal((float)r[pixel], read.Block[offset], 1e-5f);
+            Assert.Equal((float)g[pixel], read.Block[offset + 1], 1e-5f);
+            Assert.Equal((float)b[pixel], read.Block[offset + 2], 1e-5f);
+            Assert.Equal((float)a[pixel], read.Block[offset + 3], 1e-5f);
+            if (lossless) {
+                Assert.Equal(samples[offset], read.Block[offset], 1e-3f);
+                Assert.Equal(samples[offset + 1], read.Block[offset + 1], 1e-3f);
+                Assert.Equal(samples[offset + 2], read.Block[offset + 2], 1e-3f);
+                Assert.Equal(samples[offset + 3], read.Block[offset + 3], 1e-3f);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task MultipartExrWritesIndependentWindowsDataInteropAndReadsEachNamedLayer() {
+        PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
+        PixelExtent beautySize = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelExtent depthSize = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelFrame beauty = new(new Point(1, 0), beautySize, extent, static block => ((float[])[0.5f, 0.25f, 0.125f, 1f, 0.25f, 0.5f, 0.75f, 0.5f, 1f, 0f, 0.5f, 1f, 0f, 1f, 0.25f, 1f]).CopyTo(block));
+        PixelFrame data = new(new Point(0, 2), depthSize, extent, static block => ((float[])[0.25f, 0.5f, 0.75f, 0.5f, 1f, 2f, 3f, 0.25f]).CopyTo(block));
+        string path = Path.Combine(_folder.FullName, "multi.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr(
+                [new("beauty", beauty, ExrChannels.Rgba), new("coords", data, ExrChannels.Coordinates)],
+                OutputDepth.Float32, ExrCompression.Pxr24, Some(Gamut.StandardRgb), Multipart: true)
+                .Write(s_metadata, stream).RunAsync(cancellation);
+
+        ExrReadReport report = await probe.ReadExrAsync(path, cancellation);
+        Assert.Equal(2, report.Parts.Length);
+        Assert.Equal("beauty", report.Parts[0].Name);
+        Assert.Equal("lin_rec709_scene", report.Parts[0].Attributes["colorInteropID"].GetString());
+        Assert.Equal([1, 0], report.Parts[0].DataWindow[0]);
+        Assert.Equal([2, 1], report.Parts[0].DataWindow[1]);
+        Assert.Equal("coords", report.Parts[1].Name);
+        Assert.Equal("data", report.Parts[1].Attributes["colorInteropID"].GetString());
+        Assert.Equal([0, 2], report.Parts[1].DataWindow[0]);
+        Assert.Equal([1, 2], report.Parts[1].DataWindow[1]);
+
+        PixelFrame readData = await ImageFile.Read(path, "coords").RunAsync(cancellation);
+        Assert.Equal(new Vector4(0.25f, 0.5f, 0.75f, 0.5f), readData.View.Span[2, 0]);
+        Assert.Equal(new Vector4(1f, 2f, 3f, 0.25f), readData.View.Span[2, 1]);
     }
 
     // --- [READING]
@@ -42,7 +139,19 @@ public sealed class ExrTests : IDisposable {
     public async Task NamedExrLayerUsesDisplayWindowOriginAndPreservesEmissivePixels() {
         string path = Path.Combine(_folder.FullName, "offset.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        await ImageProbe.RunAsync("write-exr", path, cancellation);
+        ImmutableDictionary<string, object> header = new (string Key, object Value)[] {
+            ("dataWindow", (int[][])[[4, -2], [6, -1]]),
+            ("displayWindow", (int[][])[[5, -3], [8, -1]]),
+            ("compression", "zip"),
+        }.ToImmutableDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal);
+        ImmutableDictionary<string, ExrWriteChannel> channels = new (string Key, ExrWriteChannel Value)[] {
+            ("R", new("float16", 2, 3, [31, 31, 31, 31, 31, 31])),
+            ("beauty.R", new("float16", 2, 3, [7, 0.5, 3, 8, -0.5, 4])),
+            ("beauty.G", new("float16", 2, 3, [8, 3, -2, 9, 1.25, -1])),
+            ("beauty.B", new("float16", 2, 3, [9, 5, 6, 10, 1.5, 1.5])),
+            ("beauty.A", new("float16", 2, 3, [1, 0, 1, 1, 0.25, 0.5])),
+        }.ToImmutableDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.Ordinal);
+        await probe.WriteExrAsync(path, header, channels, cancellation);
 
         PixelFrame frame = await ImageFile.Read(path, "beauty").RunAsync(cancellation);
 
@@ -54,9 +163,54 @@ public sealed class ExrTests : IDisposable {
         ], frame.Block.ToArray());
     }
 
+    // --- [NAMING_AND_ERRORS]
+
+    [Fact]
+    public void ChannelNamingAndMatteBuildExpectedLayerContracts() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, static block => block.Fill(1f));
+        ChannelNaming naming = new("beauty", "depth", "position", Matrix4x4.Identity, Matrix4x4.CreateScale(1f, -1f, 1f));
+        Assert.Equal(ExrChannels.Rgba, naming.Beauty(frame, alpha: true).Channels);
+        Assert.Equal(ExrChannels.Rgb, naming.Beauty(frame, alpha: false).Channels);
+        Assert.Equal(ExrChannels.Z, naming.Depth(new PixelPass.Frame()).Channels);
+        Assert.Equal(ExrChannels.Xyz, naming.Normals("N", new PixelPass.Frame(), None).Channels);
+
+        PixelPass matte = ImageFile.Matte(new PixelPass.Frame(), Map(((ushort)3, new Vector3(0.25f, 0.5f, 0.75f)), ((ushort)260, new Vector3(1f, 0f, 0f)))).ThrowIfFail();
+        PixelPass.Positional positional = Assert.IsType<PixelPass.Positional>(matte);
+        PositionalOperation.Matte operation = Assert.IsType<PositionalOperation.Matte>(positional.Operation);
+        PixelFrame table = Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Data>(operation.Table).Source).Data;
+        Assert.Equal(new Vector4(0.25f, 0.5f, 0.75f, 1f), table.View.Span[0, 3]);
+        Assert.Equal(new Vector4(1f, 0f, 0f, 1f), table.View.Span[1, 4]);
+    }
+
+    [Fact]
+    public async Task ExrRejectsIntegerDepthEmptyLayersMismatchedExtentsAndMissingNamedLayer() {
+        PixelExtent small = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelExtent large = PixelExtent.Validated(3, 2).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, small, small, static block => block.Fill(1f));
+        PixelFrame other = new(Point.Empty, large, large, static block => block.Fill(1f));
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.UInt16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Unsupported);
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Empty);
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new("a", frame, ExrChannels.Rgba), new("b", other, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Mismatch);
+
+        string path = Path.Combine(_folder.FullName, "single.exr");
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
+        _ = await Expect.FailReasonAsync(ImageFile.Read(path, "nonexistent"), ImagingReason.Empty);
+    }
+
     // --- [FIXTURES]
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
 
     public void Dispose() => _folder.Delete(recursive: true);
+
+    private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
+        Assert.Equal(dtype, actual.Dtype);
+        Assert.Equal(expected.Length, actual.Values.Length);
+        for (int index = 0; index < expected.Length; index++)
+            Assert.Equal(expected[index], actual.Values[index], 1e-6d);
+    }
 }

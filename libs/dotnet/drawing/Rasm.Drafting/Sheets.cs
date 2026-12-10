@@ -31,6 +31,7 @@ public sealed record DraftingConvention {
         static (side, _, _) =>
             from pitch in Seq(Length.FromMillimeters(50))
             from half in Seq((int)QuantityValue.Round(side / pitch / 2, MidpointRounding.ToEven))
+            where half > 0
             from k in toSeq(Range(1 - half, (2 * half) - 1))
             select (side / 2) + (pitch * k),
         topRightZonesUpTo: Length.FromMillimeters(210), centering: (Reach: Length.FromMillimeters(10), TitleBlock: Length.FromMillimeters(180)));
@@ -38,13 +39,17 @@ public sealed record DraftingConvention {
         LetteringStandard.AsmeY142, Terminator.ClosedArrow, RevisionAlphabet.Asme, IsoZoneLetters,
         static (side, _, _) =>
             from count in Seq(2 * (int)QuantityValue.Round(side / Length.FromInches(5.5m) / 2, MidpointRounding.ToPositiveInfinity))
+            where count > 1
             from k in toSeq(Range(1, count - 1))
             select side * k / count);
     public static readonly DraftingConvention Ncs = new(Length.FromInches(1.5m), Length.FromInches(0.75m), rowsFromTop: false, columnsFromRight: false,
         LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, IsoZoneLetters,
         static (_, first, last) =>
             from pitch in Seq(Length.FromInches(1.5m))
-            from k in toSeq(Range(1, (int)QuantityValue.Round((last - first) / pitch, MidpointRounding.ToPositiveInfinity) - 1))
+            where last > first
+            from count in Seq((int)QuantityValue.Round((last - first) / pitch, MidpointRounding.ToPositiveInfinity))
+            where count > 1
+            from k in toSeq(Range(1, count - 1))
             select first + (pitch * k));
 
     public static Fin<DraftingConvention> Validated(Length binding, Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
@@ -97,7 +102,11 @@ public abstract partial class SheetSize {
             name.Trim() switch {
                 var trimmed => (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
                      Fault.Unless(!Standard.TryGet(trimmed, out _), DraftingReason.Repeated, name),
-                     Fault.Unless(DraftingConvention.Measured(width) && DraftingConvention.Measured(height) && width > Length.Zero && height > Length.Zero, DraftingReason.Measure, (width, height)))
+                     Fault.Unless(
+                         DraftingConvention.Measured(width) && DraftingConvention.Measured(height)
+                         && UnitMath.Min(width, height) > UnitMath.Max(convention.Binding + convention.Border, convention.Border * 2),
+                         DraftingReason.Measure,
+                         (width, height)))
                     .Apply((_, _, _) => new Custom(trimmed, width <= height ? (width, height) : (height, width), convention)).As(),
             };
     }
@@ -128,7 +137,12 @@ public abstract partial record FrameMark {
 
 public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, DraftingConvention Convention) {
     public (Length Width, Length Height) Extent => Orientation.Extent(Size);
-    public PaperRectangle Field => Extent switch { var (width, height) => new(Convention.Binding, Convention.Border, width - Convention.Border, height - Convention.Border) };
+    public PaperRectangle Field =>
+        Extent switch {
+            var (width, height) => (Left: UnitMath.Min(Convention.Binding, width), Bottom: UnitMath.Min(Convention.Border, height)) switch {
+                var (left, bottom) => new(left, bottom, UnitMath.Max(left, width - Convention.Border), UnitMath.Max(bottom, height - Convention.Border)),
+            },
+        };
     public ZoneGrid Zones =>
         (Extent, Field) switch {
             var ((width, height), drawing) => new(Convention.Divisions(width, drawing.Left, drawing.Right), Convention.Divisions(height, drawing.Bottom, drawing.Top), Convention,

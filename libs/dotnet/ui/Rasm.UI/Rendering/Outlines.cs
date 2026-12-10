@@ -181,7 +181,7 @@ internal abstract class Outline : IDisposable {
 
     private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget, float smoothing) {
         if (radius <= 0f) return (0f, 0f, 0f, 0f, 0f, 0f);
-        float kept = float.Min(smoothing, (budget / radius) - 1f);
+        float kept = float.Clamp((budget / radius) - 1f, 0f, smoothing);
         float extent = float.Min((1f + kept) * radius, budget);
         float sweep = MathF.PI / 2f * (1f - kept);
         float arc = MathF.Sin(sweep / 2f) * radius * MathF.Sqrt(2f);

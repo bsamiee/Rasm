@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.Declarations.SingleReader;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ForwardingPropertyTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, EmptyCodeFixProvider> {
+public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReaderAnalyzer> {
 
     // --- [VISIBILITY]
 

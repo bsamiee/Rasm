@@ -1,53 +1,180 @@
+use core::assert_matches;
 use core::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::process::{ExitCode, Stdio};
 
-use assert_fs::TempDir;
-use claims::{assert_err, assert_matches, assert_ok, assert_some};
-use rasm_testing::{Failure, Folder};
+use rasm_testing::{Scope, isolated, scoped, scoped_sync};
 use rstest::rstest;
+use tempfile::TempDir;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum PassOutcome {
+    Unit,
+    SuccessCode,
+    OkResult,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum FailOutcome {
+    ErrorResult,
+    FailureCode,
+    Panic,
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Scope(#[from] Scope),
+    #[error("body recorded no folder path")]
+    MissingFolder,
+    #[error("expected kept folder error, got {0}")]
+    UnexpectedOutcome(String),
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[tokio::test]
-async fn passed_body_has_its_folder_removed() {
-    let mut seen = None;
-    let passed = Folder::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder| {
-        assert_ok!(fs_err::tokio::write(folder.join("log"), "line").await);
-        seen = Some(folder.to_path_buf());
-    });
-    assert_ok!(passed.await, "a passed body removes its folder");
-    let removed = assert_err!(fs_err::tokio::metadata(assert_some!(seen)).await);
-    assert_eq!(removed.kind(), io::ErrorKind::NotFound, "the folder of a passed body is gone with its files");
+fn finish_pass(outcome: PassOutcome) -> ExitCode {
+    match outcome {
+        PassOutcome::Unit | PassOutcome::SuccessCode => ExitCode::SUCCESS,
+        PassOutcome::OkResult => Ok::<(), fmt::Error>(()).map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS),
+    }
+}
+
+fn finish_fail(outcome: FailOutcome) -> ExitCode {
+    match outcome {
+        FailOutcome::ErrorResult => Err::<(), _>(fmt::Error).map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS),
+        FailOutcome::FailureCode => ExitCode::FAILURE,
+        #[expect(clippy::panic, reason = "deliberately panics to verify scoped keeps the folder on unwind")]
+        FailOutcome::Panic => panic!("intentional failure after writing fixture file"),
+    }
 }
 
 #[rstest]
-#[case::returned_err(false)]
-#[case::panicked(true)]
+#[case::unit(PassOutcome::Unit)]
+#[case::exit_success(PassOutcome::SuccessCode)]
+#[case::ok_result(PassOutcome::OkResult)]
 #[tokio::test]
-async fn failed_body_has_its_folder_kept_with_its_files(#[case] panics: bool) {
+async fn passed_async_body_removes_its_folder(#[case] outcome: PassOutcome) -> Result<(), Failure> {
+    let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut seen = None;
-    let failed = Folder::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder| {
-        assert_ok!(fs_err::tokio::write(folder.join("log"), "line").await);
+    scoped(parent.path(), async |folder: &Path| -> Result<ExitCode, io::Error> {
+        fs_err::tokio::write(folder.join("log"), "line").await?;
         seen = Some(folder.to_path_buf());
-        assert!(!panics, "this body fails by panicking once its file exists");
-        Err::<(), _>(fmt::Error)
-    });
-    let kept = match failed.await {
-        Err(Failure::Kept(kept)) => Some(kept),
-        Ok(()) | Err(Failure::Uncreated(_) | Failure::Undropped(_)) => None,
+        Ok(finish_pass(outcome))
+    })
+    .await?;
+    let folder = seen.ok_or(Failure::MissingFolder)?;
+    assert_matches!(fs_err::tokio::metadata(&folder).await, Err(error) if error.kind() == io::ErrorKind::NotFound, "folder removed after pass: {}", folder.display());
+    Ok(())
+}
+
+#[rstest]
+#[case::unit(PassOutcome::Unit)]
+#[case::exit_success(PassOutcome::SuccessCode)]
+#[case::ok_result(PassOutcome::OkResult)]
+fn passed_sync_body_removes_its_folder(#[case] outcome: PassOutcome) -> Result<(), Failure> {
+    let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut seen = None;
+    scoped_sync(parent.path(), |folder: &Path| -> Result<ExitCode, io::Error> {
+        fs_err::write(folder.join("log"), "line")?;
+        seen = Some(folder.to_path_buf());
+        Ok(finish_pass(outcome))
+    })?;
+    let folder = seen.ok_or(Failure::MissingFolder)?;
+    assert_matches!(fs_err::metadata(&folder), Err(error) if error.kind() == io::ErrorKind::NotFound, "folder removed after pass: {}", folder.display());
+    Ok(())
+}
+
+#[rstest]
+#[case::returned_err(FailOutcome::ErrorResult)]
+#[case::exit_failure(FailOutcome::FailureCode)]
+#[case::panicked(FailOutcome::Panic)]
+#[tokio::test]
+async fn failed_async_body_keeps_its_folder_with_its_files(#[case] outcome: FailOutcome) -> Result<(), Failure> {
+    let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut seen = None;
+    let result = scoped(parent.path(), async |folder: &Path| -> ExitCode {
+        assert_matches!(fs_err::tokio::write(folder.join("log"), "line").await, Ok(()), "fixture write succeeds");
+        seen = Some(folder.to_path_buf());
+        finish_fail(outcome)
+    })
+    .await;
+    let kept = match result {
+        Err(Scope::Kept { kept }) => kept,
+        other => return Err(Failure::UnexpectedOutcome(format!("{other:?}"))),
     };
-    let kept = assert_some!(kept, "a failed body keeps its folder");
-    assert_eq!(Some(&kept), seen.as_ref(), "the kept path is the folder the body wrote to");
-    assert_eq!(assert_ok!(fs_err::tokio::read_to_string(kept.join("log")).await), "line", "the folder of a failed body keeps its files");
-    assert_ok!(fs_err::tokio::remove_dir_all(kept).await);
+    assert_eq!(Some(&kept), seen.as_ref(), "kept path matches body folder");
+    assert_eq!(fs_err::tokio::read_to_string(kept.join("log")).await?, "line", "files remain in kept folder");
+    Ok(())
+}
+
+#[rstest]
+#[case::returned_err(FailOutcome::ErrorResult)]
+#[case::exit_failure(FailOutcome::FailureCode)]
+#[case::panicked(FailOutcome::Panic)]
+fn failed_sync_body_keeps_its_folder_with_its_files(#[case] outcome: FailOutcome) -> Result<(), Failure> {
+    let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut seen = None;
+    let result = scoped_sync(parent.path(), |folder: &Path| -> ExitCode {
+        assert_matches!(fs_err::write(folder.join("log"), "line"), Ok(()), "fixture write succeeds");
+        seen = Some(folder.to_path_buf());
+        finish_fail(outcome)
+    });
+    let kept = match result {
+        Err(Scope::Kept { kept }) => kept,
+        other => return Err(Failure::UnexpectedOutcome(format!("{other:?}"))),
+    };
+    assert_eq!(Some(&kept), seen.as_ref(), "kept path matches body folder");
+    assert_eq!(fs_err::read_to_string(kept.join("log"))?, "line", "files remain in kept folder");
+    Ok(())
 }
 
 #[tokio::test]
-async fn folder_under_a_missing_parent_is_uncreated_and_its_body_never_runs() {
-    let within = assert_ok!(TempDir::new_in(env!("CARGO_TARGET_TMPDIR")));
-    let (mut ran, missing): (bool, PathBuf) = (false, within.join("missing/parent"));
-    let uncreated = Folder::scoped(&missing, async |_| ran = true);
-    assert_matches!(uncreated.await, Err(Failure::Uncreated(_)), "a folder whose parent is missing is never created");
-    assert!(!ran, "a body without its fixture never runs");
+async fn async_folder_under_missing_parent_never_runs_body() -> Result<(), Failure> {
+    let within = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let missing = within.path().join("missing/parent");
+    let mut ran = false;
+    let outcome = scoped(&missing, async |_| ran = true).await;
+    assert_matches!(outcome, Err(Scope::Folder(error)) if error.kind() == io::ErrorKind::NotFound, "missing parent is reported as io error");
+    assert!(!ran, "body never runs when folder creation fails");
+    Ok(())
+}
+
+#[test]
+fn sync_folder_under_missing_parent_never_runs_body() -> Result<(), Failure> {
+    let within = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let missing = within.path().join("missing/parent");
+    let mut ran = false;
+    let outcome = scoped_sync(&missing, |_| ran = true);
+    assert_matches!(outcome, Err(Scope::Folder(error)) if error.kind() == io::ErrorKind::NotFound, "missing parent is reported as io error");
+    assert!(!ran, "body never runs when folder creation fails");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn isolated_command_clears_host_environment_and_sets_folder_directories() -> Result<(), Failure> {
+    scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), io::Error> {
+        let canonical = fs_err::tokio::canonicalize(folder).await?;
+        let output = isolated("sh", &canonical)
+            .args(["-c", r#"printf '%s\n%s\n%s\n%s\n%s\n' "$(pwd)" "$HOME" "$TMPDIR" "${CARGO_MANIFEST_DIR-UNSET}" "${PATH:+SET}""#])
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        assert!(output.status.success(), "sh exited cleanly: {}", String::from_utf8_lossy(&output.stderr));
+        let text = String::from_utf8_lossy(&output.stdout);
+        let lines = text.lines().collect::<Vec<_>>();
+        let expected = canonical.display().to_string();
+        assert_eq!(lines, [expected.as_str(), expected.as_str(), expected.as_str(), "UNSET", "SET"], "cwd, HOME, TMPDIR isolated; host env cleared; PATH preserved");
+        Ok(())
+    })
+    .await?;
+    Ok(())
 }

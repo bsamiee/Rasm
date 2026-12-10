@@ -145,5 +145,6 @@
 
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Tests" />
+        <InternalsVisibleTo Include="Rasm.Rhino.Pure.Tests" />
     </ItemGroup>
 </Project>

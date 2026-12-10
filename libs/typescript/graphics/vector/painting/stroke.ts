@@ -17,7 +17,11 @@ const SEPARATOR = /[\t\n\f\r ]*,[\t\n\f\r ]*|[\t\n\f\r ]+/u;
 
 const Dash = Schema.TaggedUnion({
     Solid: {},
-    Dashed: { array: Schema.NonEmptyArray(Box.Extent).check(Schema.makeFilter((array) => Number.sumAll(array) > 0 || 'dash array summing to zero draws a solid stroke')), offset: Schema.Finite },
+    Dashed: {
+        array: Schema.NonEmptyArray(Box.Extent).check(Schema.makeFilter((array) => Number.sumAll(array) > 0 || 'dash array summing to zero draws a solid stroke')),
+        offset: Schema.Finite,
+        alignment: Schema.Literals(['exact', 'corners']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('exact')), Schema.withConstructorDefault(Effect.succeed('exact' as const))),
+    },
 });
 
 const Profile = Schema.TaggedUnion({
@@ -140,7 +144,7 @@ const outlines = Function.memoize((stroke: Stroke) =>
                 Variable: ({ stops }) =>
                     Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle === undefined ? {} : { angle: angle / Path.Angle.degree }) })) })),
             }),
-            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset }) => ({ dashArray: [...array], dashOffset: offset }) }) },
+            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: [...array], dashOffset: offset, dashAlignment: alignment }) }) },
         );
         return Region.of(Path.make({ contours: CurveKernel.contours(stroked.paths) }), stroked.fillRule);
     }),

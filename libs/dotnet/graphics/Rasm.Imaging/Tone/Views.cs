@@ -41,7 +41,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 for (int x = 0; x < ramp.Length; x++)
-                    ramp[x] = new Vector4(new Vector3((float)x / (ramp.Length - 1)), 1f);
+                    ramp[x] = new Vector4(new Vector3(ramp.Length > 1 ? (float)x / (ramp.Length - 1) : 0f), 1f);
             }))),
             ColorTransform.Of([
                 new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
@@ -49,7 +49,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             ]));
 
     public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
-        (Seq<(Vector4 Color, float Low, float High)> bands, int start, float step) = ([], 0, (high - low) / (rendered.Length - 1));
+        (Seq<(Vector4 Color, float Low, float High)> bands, int start, float step) = ([], 0, rendered.Length > 1 ? (high - low) / (rendered.Length - 1) : 0f);
         for (int at = 1; at <= rendered.Length; at++) {
             if (at < rendered.Length && rendered[at] == rendered[start])
                 continue;

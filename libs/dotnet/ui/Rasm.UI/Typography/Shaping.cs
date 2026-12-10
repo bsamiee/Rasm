@@ -18,7 +18,7 @@ public sealed class Shaping : IDisposable {
     private static readonly float[] s_widthPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
     private static readonly HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>> s_derived = HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>>(
         (Tag.Parse("wght"), static (style, _) => style.FontWeight),
-        (Tag.Parse("wdth"), static (style, _) => s_widthPercents[(int)style.FontWidth - 1]),
+        (Tag.Parse("wdth"), static (style, _) => s_widthPercents[int.Clamp((int)style.FontWidth - 1, 0, s_widthPercents.Length - 1)]),
         (Tag.Parse("ital"), static (style, axis) => style.FontItalic ? axis.Max : axis.Min),
         (Tag.Parse("slnt"), static (style, axis) => style.FontItalic ? axis.Min : axis.Default),
         (Tag.Parse("opsz"), static (style, _) => style.FontSize));
@@ -29,6 +29,8 @@ public sealed class Shaping : IDisposable {
     private readonly ConditionalWeakTable<SKTypeface, Tuple<Seq<SKFontVariationPositionCoordinate>, HashMap<Tag, float>, Seq<SKFontVariationAxis>>> _variations = [];
     private readonly WeakValueDictionary<(nint Typeface, Seq<SKFontVariationPositionCoordinate> Position, int Palette, Seq<SKFontPaletteOverride> Overrides), SKTypeface> _clones = [];
     private readonly ConditionalWeakTable<SKTypeface, SKTypeface> _bases = [];
+    private readonly ThreadLocal<HarfBuzzSharp.Buffer> _buffers = new(static () => new(), trackAllValues: true);
+    private readonly ThreadLocal<Func<CultureInfo, BreakIterator>> _lineBreaks = new(static () => memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance));
     private readonly Seq<SKTypeface> _embedded;
 
     public Shaping(Seq<SKTypeface> embedded = default) {
@@ -38,9 +40,9 @@ public sealed class Shaping : IDisposable {
 
     internal FontMapper Mapper { get; }
 
-    internal HarfBuzzSharp.Buffer Buffer { get; } = new();
+    internal HarfBuzzSharp.Buffer Buffer => Optional(_buffers.Value).IfNone(static () => new());
 
-    internal Func<CultureInfo, BreakIterator> LineBreaks { get; } = memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance);
+    internal BreakIterator LineBreaks(CultureInfo culture) => Optional(_lineBreaks.Value).IfNone(BreakIterator.GetLineInstance)(culture);
 
     // --- [TYPEFACES]
 
@@ -114,7 +116,9 @@ public sealed class Shaping : IDisposable {
             _fonts.Clear();
             _faces.Clear();
             _variations.Clear();
-            Buffer.Dispose();
+            foreach (HarfBuzzSharp.Buffer buffer in _buffers.Values) buffer.Dispose();
+            _buffers.Dispose();
+            _lineBreaks.Dispose();
         }
     }
 }

@@ -1,4 +1,4 @@
-#![feature(gen_blocks, iterator_try_collect)]
+#![feature(gen_blocks)]
 
 use core::num::NonZero;
 use core::range::RangeInclusive;

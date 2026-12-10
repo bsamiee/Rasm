@@ -1,0 +1,21 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/graphics/vector"
+        },
+        {
+            "path": "../../../../../libs/typescript/typography/typesetting"
+        },
+        {
+            "path": "../../../../../libs/typescript/data/search"
+        },
+        {
+            "path": "../../../../../libs/typescript/graphics/color"
+        }
+    ]
+}

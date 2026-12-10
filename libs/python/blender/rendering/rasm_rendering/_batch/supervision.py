@@ -414,10 +414,10 @@ def supervise(
         )
 
     def waited(child: subprocess.Popen[bytes]) -> Outcome[int]:
-        with control.worker(child.stdin):
-            while not control.stopped:
-                for answer in polled(child).to_list():
-                    return answer
+        control.worker(child.stdin)
+        while not control.stopped:
+            for answer in polled(child).to_list():
+                return answer
         return Error(Fault.of(Reason.FAILED, child.pid, member="cancelled worker"))
 
     def confirmed(held: Progress, pending: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
@@ -453,9 +453,9 @@ def supervise(
             started(progress)
             answer = rendered(progress)
         except BaseException:
-            ended(Ending.FAILED if control.finish(power_pending=False) else Ending.CANCELLED)
+            ended(Ending.FAILED if control.finish(None) else Ending.CANCELLED)
             raise
-        match (control.finish(power_pending=power_off is not None and isinstance(answer, Ok)), answer):
+        match (control.finish(Request.CANCEL_SHUTDOWN if power_off is not None and isinstance(answer, Ok) else None), answer):
             case (False, _):
                 result = ended(Ending.CANCELLED)
             case (True, Ok()):

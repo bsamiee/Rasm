@@ -50,7 +50,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
     internal static System.Range Clamped(System.Range range, int length) =>
         int.Clamp(range.Start.GetOffset(length), 0, length) switch { var start => start..int.Clamp(range.End.GetOffset(length), start, length) };
 
-    internal static Seq<int> Spanned(System.Range lines) => toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value));
+    internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
 
     internal static View Number(Option<int> number, int count, CultureInfo culture) =>
         new View.Overlay(new View.Text([count.ToString(culture)]) { Opacity = Fraction.MinValue }, number.Map(at => (View)new View.Text([at.ToString(culture)]) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }).ToSeq());
@@ -122,8 +122,13 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         (int originals, int modifieds) = (Original.Lines.Count, Modified.Lines.Count);
         static Seq<(Option<int> Left, Option<int> Right)> Paired(System.Range left, System.Range right) =>
             toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
-        (int Original, int Modified, Seq<(Option<int> Left, Option<int> Right)> Rows) walked = Hunks.Fold((Original: 0, Modified: 0, Rows: Seq<(Option<int> Left, Option<int> Right)>()), (held, hunk) =>
-            (CodeView.Clamped(hunk.Original, originals), CodeView.Clamped(hunk.Modified, modifieds)) switch {
+        Seq<(System.Range Original, System.Range Modified)> ordered = toSeq(Hunks
+            .Map(hunk => (Original: CodeView.Clamped(hunk.Original, originals), Modified: CodeView.Clamped(hunk.Modified, modifieds)))
+            .OrderBy(static hunk => hunk.Original.Start.Value)
+            .ThenBy(static hunk => hunk.Modified.Start.Value));
+        (int Original, int Modified, Seq<(Option<int> Left, Option<int> Right)> Rows) walked = ordered.Fold((Original: 0, Modified: 0, Rows: Seq<(Option<int> Left, Option<int> Right)>()), static (held, hunk) =>
+            (int.Max(held.Original, hunk.Original.Start.Value)..int.Max(held.Original, hunk.Original.End.Value),
+             int.Max(held.Modified, hunk.Modified.Start.Value)..int.Max(held.Modified, hunk.Modified.End.Value)) switch {
                 var (original, modified) => (original.End.Value, modified.End.Value, held.Rows + Paired(held.Original..original.Start, held.Modified..modified.Start) + Paired(original, modified)),
             });
         Seq<(Option<int> Left, Option<int> Right)> rows = walked.Rows + Paired(walked.Original..originals, walked.Modified..modifieds);

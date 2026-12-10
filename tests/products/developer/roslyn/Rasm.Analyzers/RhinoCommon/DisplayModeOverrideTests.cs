@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,7 +5,7 @@ namespace Rasm.Analyzers.Tests.RhinoCommon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DisplayModeOverrideTests : CSharpCodeFixVerifier<DisplayModeOverrideAnalyzer, EmptyCodeFixProvider> {
+public sealed class DisplayModeOverrideTests : CSharpAnalyzerVerifier<DisplayModeOverrideAnalyzer> {
     [Fact]
     public Task ReadSetDisplayModeOverrideResultIsReportedWhileADiscardOrStatementIsSilent() => VerifyAnalyzerAsync(
         """

@@ -1,0 +1,217 @@
+"""Node-graph reconciliation: modifier input stability across reorder, bystander preservation, nested panels, multi-input sort order, >63-byte `InterfaceKeys`, `MenuItems`, hash-guarded `Edited` (`Ramp`/`CurvePoints`), and `Generated` image reuse."""
+
+import bpy
+from expression import Ok, Some
+import numpy as np
+import pytest
+
+from rasm_extension.data import Identity, meshed, Ownership, Saved, written
+from rasm_extension.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
+from rasm_records import content_hash
+from rasm_testing import settled
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
+    source = Socket(key="source", name="Geometry", kind=bpy.types.NodeSocketGeometry)
+    result = Socket(key="result", name="Geometry", kind=bpy.types.NodeSocketGeometry)
+    return NodeGroup(
+        key="translate_mesh",
+        name="Translate mesh",
+        interface=Interface(inputs=(source, *inputs), outputs=(result,)),
+        graph=Graph(
+            kind=bpy.types.GeometryNodeTree,
+            nodes={
+                INPUTS: Node(kind=bpy.types.NodeGroupInput),
+                "offset": Node(kind=bpy.types.GeometryNodeTransform),
+                "output": Node(kind=bpy.types.NodeGroupOutput, members={"is_active_output": True}),
+            },
+            links=(
+                Link(source=End(node=INPUTS, socket=source.key), target=End(node="offset", socket="Geometry")),
+                Link(source=End(node=INPUTS, socket=offset), target=End(node="offset", socket="Translation")),
+                Link(source=End(node="offset", socket="Geometry"), target=End(node="output", socket=result.key)),
+            ),
+        ),
+    )
+
+
+def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
+    interface = tree.interface
+    assert interface is not None
+    return {item.name: item.identifier for item in interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == "INPUT"}
+
+
+def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
+    with meshed(obj, depsgraph) as held:
+        mesh = settled(held)
+        (face,) = mesh.polygons
+        assert len(face.vertices) == 3
+        return {tuple(mesh.vertices[index].co) for index in face.vertices}
+
+
+def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(identity: Identity, scene: bpy.types.Scene) -> None:
+    """Reordering and rewiring an owned Geometry Nodes group preserves modifier input identifiers, bystander user nodes, and evaluated vertices."""
+    mesh = bpy.data.meshes.new("UnevenTriangle")
+    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
+    moving = bpy.data.objects.new("MovingTriangle", mesh)
+    scene.collection.objects.link(moving)
+
+    original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
+    alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
+    tree = settled(made(_translate_group((original, alternate), "first"), identity))
+
+    bystander = tree.nodes.new(bpy.types.NodeFrame.__name__)
+    bystander.label = "User's node"
+    bystander_name = bystander.name
+    initial_inputs = _inputs_of(tree)
+
+    modifier = moving.modifiers.new("Translate", "NODES")
+    assert isinstance(modifier, bpy.types.NodesModifier)
+    modifier.node_group = tree
+    for key, translation in (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0))):
+        socket = modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}")
+        assert isinstance(socket, bpy.types.bpy_struct)
+        settled(written(socket, ("value",), translation))
+
+    assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
+
+    assert settled(made(_translate_group((alternate, original), "second"), identity)) == tree
+    reconciled_inputs = _inputs_of(tree)
+    assert list(reconciled_inputs) == ["Geometry", "Second", "First"]
+    assert reconciled_inputs == initial_inputs
+    assert tree.nodes[bystander_name].label == "User's node"
+    assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(-3, 6, 2), (-1, 6, 2), (-3, 10, 2)}
+
+
+def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(identity: Identity) -> None:
+    """`InterfaceKeys` stores keys longer than Blender's 63-byte IDProperty key limit and reconciles nested panels with toggles deepest-first."""
+    long_key = "nested_panel_socket_identifier_well_past_blender_sixty_three_byte_idprop_limit"
+    assert len(long_key.encode("utf-8")) > 63
+
+    inner = InterfacePanel(key="inner_panel", toggle=Some(True), inputs=(Socket(key=long_key, kind=bpy.types.NodeSocketFloat, default_value=0.25),))
+    outer = InterfacePanel(key="outer_panel", closed=True, panels=(inner,))
+    group = NodeGroup(
+        key="deep_interface",
+        name="Deep Interface",
+        interface=Interface(outputs=(Socket(key="out", kind=bpy.types.NodeSocketFloat),), panels=(outer,)),
+        graph=Graph(
+            kind=bpy.types.GeometryNodeTree,
+            nodes={INPUTS: Node(kind=bpy.types.NodeGroupInput), "out": Node(kind=bpy.types.NodeGroupOutput, members={"is_active_output": True})},
+            links=(Link(source=End(node=INPUTS, socket=long_key), target=End(node="out", socket="out")),),
+        ),
+    )
+
+    tree = settled(made(group, identity))
+    keys = InterfaceKeys.of(tree, identity)
+    assert long_key in keys.sockets
+    assert "inner_panel" in keys.sockets
+    assert settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocket)).default_value == pytest.approx(0.25)
+
+    assert settled(made(group, identity)) == tree
+    assert InterfaceKeys.of(tree, identity).sockets[long_key] == keys.sockets[long_key]
+
+
+def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity) -> None:
+    """Multi-input links on `GeometryNodeJoinGeometry` match declared source order and reverse cleanly on reconcile."""
+
+    def join_group(order: tuple[str, ...]) -> NodeGroup:
+        return NodeGroup(
+            key="join_order",
+            name="Join Order",
+            interface=Interface(outputs=(Socket(key="out", kind=bpy.types.NodeSocketGeometry),)),
+            graph=Graph(
+                kind=bpy.types.GeometryNodeTree,
+                nodes={
+                    "a": Node(kind=bpy.types.GeometryNodeMeshCube),
+                    "b": Node(kind=bpy.types.GeometryNodeMeshUVSphere),
+                    "c": Node(kind=bpy.types.GeometryNodeMeshCone),
+                    "join": Node(kind=bpy.types.GeometryNodeJoinGeometry),
+                    "out": Node(kind=bpy.types.NodeGroupOutput, members={"is_active_output": True}),
+                },
+                links=(
+                    *(Link(source=End(node=name, socket="Mesh"), target=End(node="join", socket="Geometry")) for name in order),
+                    Link(source=End(node="join", socket="Geometry"), target=End(node="out", socket="out")),
+                ),
+            ),
+        )
+
+    def link_order(tree: bpy.types.NodeTree) -> tuple[str, ...]:
+        nodes = owned(tree, identity)
+        by_node = {node: key for key, node in nodes.items()}
+        socket = nodes["join"].inputs["Geometry"]
+        links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
+        return tuple(by_node[link.from_node] for link in links if link.from_node in by_node)
+
+    tree = settled(made(join_group(("a", "b", "c")), identity))
+    assert link_order(tree) == ("a", "b", "c")
+
+    settled(made(join_group(("c", "a", "b")), identity))
+    assert link_order(tree) == ("c", "a", "b")
+
+
+def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edits(identity: Identity) -> None:
+    """`MenuItems` retains item identifiers across reorder; `Ramp` and `CurvePoints` keep manual editor changes until the declared record hash changes."""
+    first_item, second_item, third_item = MenuItem(name="First"), MenuItem(name="Second"), MenuItem(name="Third")
+    ramp_v1 = Ramp(stops=(Stop(position=0.0, color=(0.0, 0.0, 0.0)), Stop(position=0.5, color=(0.5, 0.25, 0.0)), Stop(position=1.0, color=(1.0, 1.0, 1.0))))
+    ramp_v2 = Ramp(stops=(Stop(position=0.0, color=(0.1, 0.1, 0.1)), Stop(position=1.0, color=(0.9, 0.9, 0.9))))
+    curves_v1 = CurvePoints(maps=(((0.0, 0.0), (0.5, 0.75), (1.0, 1.0)),))
+
+    def build_group(items: tuple[MenuItem, ...], ramp: Ramp) -> NodeGroup:
+        return NodeGroup(
+            key="content_probe",
+            name="Content Probe",
+            graph=Graph(
+                kind=bpy.types.CompositorNodeTree,
+                nodes={
+                    "menu": Node(kind=bpy.types.GeometryNodeMenuSwitch, members={"data_type": "FLOAT"}, content=Some(MenuItems(items=items, selected=second_item))),
+                    "ramp": Node(kind=bpy.types.ShaderNodeValToRGB, content=Some(ramp)),
+                    "curve": Node(kind=bpy.types.ShaderNodeFloatCurve, content=Some(curves_v1)),
+                },
+            ),
+        )
+
+    tree = settled(made(build_group((first_item, second_item, third_item), ramp_v1), identity))
+    nodes = owned(tree, identity)
+    menu_node = nodes["menu"]
+    assert isinstance(menu_node, bpy.types.GeometryNodeMenuSwitch)
+    ids_before = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
+
+    ramp_node = nodes["ramp"]
+    assert isinstance(ramp_node, bpy.types.ShaderNodeValToRGB)
+    assert ramp_node.color_ramp is not None
+    ramp_node.color_ramp.elements[1].position = 0.72
+
+    settled(made(build_group((third_item, second_item, first_item), ramp_v1), identity))
+    ids_after = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
+    assert ids_after == ids_before
+    assert tuple(item.name for item in menu_node.enum_items) == ("Third", "Second", "First")
+    assert ramp_node.color_ramp.elements[1].position == pytest.approx(0.72, abs=1e-5)
+
+    settled(made(build_group((third_item, second_item, first_item), ramp_v2), identity))
+    assert len(ramp_node.color_ramp.elements) == 2
+    assert settled(Ramp.read(ramp_node)).stops[0].color == pytest.approx((0.1, 0.1, 0.1), abs=1e-4)
+    assert len(settled(CurvePoints.read(nodes["curve"])).maps[0]) == 3
+
+
+def test_generated_image_reuses_same_datablock_across_reconciles(identity: Identity) -> None:
+    """`Generated` hashes content and OCIO cache ID so repeated reconciles invoke `plane()` once and reuse the packed image."""
+    calls = 0
+    plane = np.full((2, 2, 4), 0.5, dtype=np.float32)
+
+    def make_plane() -> Ok[Some[np.ndarray]]:
+        nonlocal calls
+        calls += 1
+        return Ok(Some(plane))
+
+    gen = Generated(ownership=Ownership(kind=bpy.types.Image, key="gen_probe", saved=Saved.NEVER), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane)
+    group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
+
+    tree = settled(made(group, identity))
+    first_img = owned(tree, identity)["img"].image
+    assert first_img is not None
+    assert calls == 1
+
+    settled(made(group, identity))
+    assert owned(tree, identity)["img"].image == first_img
+    assert calls == 1

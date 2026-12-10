@@ -1,0 +1,103 @@
+"""Sparse-vs-dense temporal parity across two active view layers and two native stereo views."""
+
+from itertools import product
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+import bpy
+from expression import Some
+import numpy as np
+import pytest
+from rasm_blender_testing.pixels import assert_pixels_close, read_exr
+
+from rasm_testing import settled
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@pytest.mark.timeout(180)
+def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_views(
+    darkroom: SimpleNamespace,
+    scene: bpy.types.Scene,
+    scene_proof: SimpleNamespace,
+    blender_artifacts: Path,
+) -> None:
+    """Sparse (step 2) and dense (step 1) temporal runs deliver identical `v002` pixels across 2 view layers x 2 stereo views with 4 distinct foreground masks."""
+    layer = bpy.context.view_layer
+    assert layer is not None
+
+    scene_proof.configure_cycles(darkroom, threads=2)
+    quad = scene_proof.animate()
+    camera = scene.camera
+    assert camera is not None
+    optics = camera.data
+    assert isinstance(optics, bpy.types.Camera)
+
+    scene.render.use_multiview = True
+    scene.render.views_format = "STEREO_3D"
+    scene.render.image_settings.views_format = "INDIVIDUAL"
+    optics.stereo.convergence_mode = "PARALLEL"
+    optics.stereo.interocular_distance = 4.0
+    suffixes = tuple(view.file_suffix for view in scene.render.stereo_views if view.use)
+    assert len(suffixes) == 2, suffixes
+    assert len(set(suffixes)) == 2, suffixes
+
+    extras = bpy.data.collections.new("Second layer only")
+    scene.collection.children.link(extras)
+    duplicate = quad.copy()
+    assert duplicate is not None
+    duplicate.delta_location.x = 12.0
+    extras.objects.link(duplicate)
+    layer.layer_collection.children[extras.name].exclude = True
+    secondary = scene.view_layers.new("Second layer")
+    layers = (layer.name, secondary.name)
+
+    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(scene)
+    settings.enabled, settings.value, settings.max_weight, settings.tolerance = True, 1.0, 0.25, 0.125
+
+    source = blender_artifacts / "Motion_001.blend"
+    sparse, dense = range(1, 6, 2), range(1, 6)
+
+    for mode, frames in (("sparse", sparse), ("dense", dense)):
+        output = blender_artifacts / mode
+        output.mkdir()
+        _, host, receipt, dispatch = darkroom.configure_queue(blender_artifacts, render_output=output)
+        scene.frame_start, scene.frame_end, scene.frame_step = frames.start, frames[-1], frames.step
+        scene.frame_set(frames.start)
+        assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
+        assert dispatch(scope="SCENE") == {"FINISHED"}
+
+        pending = receipt.dispatched
+        assert isinstance(pending, Some), pending
+        sent = darkroom.wait_for_sent(host, pending.value, timeout=30.0)
+        job = darkroom.rendering.Run(queue=sent.issued[0], target=darkroom.rendering.LocalMachine(retries=0, sampled=False))
+        command = host.argv(darkroom.rendering.RunCommand.SUPERVISE, job)
+        rendered = subprocess.run(darkroom.offline_command(command), check=False, capture_output=True, timeout=90)
+        assert rendered.returncode == 0, rendered.stdout.decode(errors="replace") + rendered.stderr.decode(errors="replace")
+
+        progress = settled(darkroom.records.RecordFile(path=host.path(job.key_for(sent.queue, host).hex(), darkroom.rendering.RunFile.PROGRESS), decoder=darkroom.rendering.PROGRESS_DECODER).read())
+        assert progress.ending is darkroom.rendering.Ending.SUCCEEDED, progress
+
+        root = output / source.stem
+        expected = {Path(f"v{version:03}", name, "beauty", f"{frame:04}{suffix}.exr") for version in (1, 2) for name in layers for suffix in suffixes for frame in frames}
+        actual = {file.relative_to(root) for file in root.rglob("*.exr")}
+        assert actual == expected, f"{root}\nmissing: {sorted(expected - actual)}\nunexpected: {sorted(actual - expected)}"
+
+    middle = sparse[len(sparse) // 2]
+    changed = False
+    footprints: set[bytes] = set()
+    for name, suffix, frame in product(layers, suffixes, sparse):
+        rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
+        delivered = read_exr(blender_artifacts / "sparse" / source.stem / "v002" / rel)
+        reference = read_exr(blender_artifacts / "dense" / source.stem / "v002" / rel)
+        base = read_exr(blender_artifacts / "sparse" / source.stem / "v001" / rel)
+        assert np.isfinite(delivered).all()
+        assert np.isfinite(reference).all()
+        assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label=f"{name}-{suffix}-{frame}")
+        changed |= not np.allclose(delivered, base, rtol=0.0, atol=0.004)
+        if frame == middle:
+            footprints.add((delivered[..., 3] > 0.5).tobytes())
+
+    assert changed, "Sparse temporal delivery matches every unblended frame"
+    assert len(footprints) == len(layers) * len(suffixes), f"Found {len(footprints)} distinct foreground masks at frame {middle}"

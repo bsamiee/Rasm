@@ -1,0 +1,34 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-mesh-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "mesh"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx          = { workspace = true }
+bounded-integer = { workspace = true }
+itertools       = { workspace = true }
+manifold-rust   = { workspace = true }
+meshopt         = { workspace = true }
+nalgebra        = { workspace = true }
+parry3d-f64     = { workspace = true }
+proptest        = { workspace = true }
+rasm-mesh       = { workspace = true }
+rstest          = { workspace = true }
+thiserror       = { workspace = true }
+typed_floats    = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

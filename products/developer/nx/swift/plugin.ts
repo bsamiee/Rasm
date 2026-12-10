@@ -201,6 +201,10 @@ const describePackage = ({
             settings
                 .filter(({ tool, condition: { config = 'debug', platformNames = [] } = {} }) => tool === kind && config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')))
                 .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
+        const headerRoot = Match.value(target.module_type).pipe(
+            Match.when('ClangTarget', () => publicHeadersPath),
+            Match.orElse(() => (exclude.includes('include') ? 'include' : undefined)),
+        );
         return {
             ...target,
             resources: resources.map(({ path }) => relativize(path)),
@@ -211,6 +215,7 @@ const describePackage = ({
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
             uses: target.product_dependencies.flatMap((used) => (owners[used] ?? [[used, null]]).map(([, owner]) => ({ used, owner }))),
             publicHeadersPath,
+            headerRoot,
             pluginUsages: plugins,
             headers: target.module_type === 'ClangTarget' ? [`-I${join(at, publicHeadersPath)}`] : [],
             cFlags: flagsFor('c'),
@@ -435,7 +440,7 @@ const base = Plugin({
                               ),
                       }),
                   );
-                  const clangHeaderGlobs = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.filter(({ module_type }) => module_type === 'ClangTarget').map(({ at, publicHeadersPath }) => join(at, publicHeadersPath, '**/*.h'))));
+                  const clangHeaderGlobs = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.flatMap(({ at, headerRoot }) => Array.fromNullishOr(headerRoot).map((dir) => join(at, dir, '**/*.h')))));
                   const clangHeaderResults = yield* clangHeaderGlobs.length > 0 ? glob(clangHeaderGlobs) : Effect.succeed(Array.empty<readonly string[]>());
                   const clangHeadersByGlob = new Map(Array.zip(clangHeaderGlobs, clangHeaderResults));
                   const warningPairs: readonly (readonly [string, string])[] = [
@@ -604,17 +609,21 @@ const base = Plugin({
                               const reachedHeaders = reached.flatMap((node) => ('headers' in node ? node.headers : []));
                               const cSources = target.sources.filter((source) => ['.c', '.m'].includes(extname(source).toLowerCase())).map((source) => join(target.at, source));
                               const cxxSources = target.sources.filter((source) => ['.cc', '.cpp', '.cxx', '.mm'].includes(extname(source).toLowerCase())).map((source) => join(target.at, source));
-                              const headerFiles = clangHeadersByGlob.get(join(target.at, target.publicHeadersPath, '**/*.h')) ?? [];
+                              const headerFiles = UndefinedOr.match(target.headerRoot, { onUndefined: Array.empty<string>, onDefined: (dir) => clangHeadersByGlob.get(join(target.at, dir, '**/*.h')) ?? [] });
+                              const excludedHeaders = target.module_type === 'ClangTarget' ? [] : Array.fromNullishOr(target.headerRoot);
+                              const headerStd = target.cFlags.some((flag) => flag.startsWith('-std=')) ? [] : (['-std=c23'] as const);
                               const headerFilter = `--header-filter=(?:^|/)${RegExp.escape(target.at)}/`;
                               const lint = (...extra: readonly string[]) => ({
                                   sdk: 'macosx',
                                   runs: [
                                       ...(cSources.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...cSources, '--', ...reachedHeaders, ...target.cFlags, ...macosFlag] as const] : []),
                                       ...(cxxSources.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', headerFilter, ...extra, ...cxxSources, '--', ...reachedHeaders, ...target.cxxFlags, ...macosFlag] as const] : []),
-                                      ...(headerFiles.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...headerFiles, '--', '-x', 'c-header', ...reachedHeaders, ...target.cFlags, ...macosFlag] as const] : []),
+                                      ...(headerFiles.length > 0
+                                          ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...headerFiles, '--', '-x', 'c-header', ...headerStd, ...reachedHeaders, ...excludedHeaders.map((dir) => `-I${join(target.at, dir)}`), ...target.cFlags, ...macosFlag] as const]
+                                          : []),
                                   ],
                               });
-                              return target.headers.length === 0 || (cSources.length === 0 && cxxSources.length === 0 && headerFiles.length === 0)
+                              return target.headerRoot === undefined || (cSources.length === 0 && cxxSources.length === 0 && headerFiles.length === 0)
                                   ? []
                                   : [
                                         {
@@ -623,7 +632,14 @@ const base = Plugin({
                                             target: {
                                                 executor: runExecutor,
                                                 cache: true,
-                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')), { runtime: 'clang-tidy --version' }, { runtime: 'xcrun --sdk macosx --show-sdk-build-version' }],
+                                                inputs: [
+                                                    ...bins.inputs,
+                                                    ...reached.flatMap((node) => node.inputs),
+                                                    ...excludedHeaders.map((dir) => paths.fileset(join(target.at, dir), '**/*.h')),
+                                                    ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')),
+                                                    { runtime: 'clang-tidy --version' },
+                                                    { runtime: 'xcrun --sdk macosx --show-sdk-build-version' },
+                                                ],
                                                 options: lint(),
                                             },
                                         },

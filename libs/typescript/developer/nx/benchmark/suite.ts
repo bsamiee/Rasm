@@ -1,0 +1,150 @@
+import { basename, dirname, join } from 'node:path';
+import { arch, platform } from 'node:process';
+import { Array, Effect, FileSystem, Formatter, Option, Record, Result, Schema, String } from 'effect';
+import { Sample } from '#/benchmark/sample';
+import { NxError } from '#/errors';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TIME_UNIT_NS: Record.ReadonlyRecord<string, number> = { ns: 1, us: 1e3, µs: 1e3, μs: 1e3, ms: 1e6, s: 1e9 };
+const HIGHER_TOKENS = new Set(['throughput', 'bandwidth', 'bw', 'gflops', 'tflops', 'gbps', 'mbps', 'kbps', 'tbps', 'bps', 'fps', 'ipc', 'ops', 'qps', 'rps']);
+const FAULT_TOKENS = new Set(['error', 'errors', 'exception', 'exceptions', 'alloc', 'allocs', 'allocation', 'allocations', 'fault', 'faults', 'miss', 'misses', 'drop', 'drops', 'gc', 'leak', 'leaks', 'contention']);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const MetricPolarity = Schema.Literals(['lower', 'higher']);
+
+class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suite')({
+    schemaVersion: Schema.Literal(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1 as const))),
+    ecosystem: Schema.NonEmptyString,
+    suite: Schema.NonEmptyString,
+    host: Schema.optionalKey(
+        Schema.Struct({
+            platform: Schema.NonEmptyString,
+            arch: Schema.NonEmptyString,
+            gpu: Schema.optionalKey(Schema.NonEmptyString),
+            cpuModel: Schema.optionalKey(Schema.String),
+            cpuCores: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+            commit: Schema.optionalKey(Schema.String),
+            capturedAt: Schema.optionalKey(Schema.String),
+        }),
+    ),
+    benchmarks: Schema.Array(
+        Schema.Struct({
+            name: Schema.NonEmptyString,
+            metrics: Schema.Record(
+                Schema.String,
+                Schema.Struct({
+                    samples: Schema.NonEmptyArray(Schema.Finite),
+                    unit: Schema.optionalKey(Schema.NonEmptyString),
+                    polarity: MetricPolarity.pipe(Schema.withDecodingDefaultKey(Effect.succeed('lower')), Schema.withConstructorDefault(Effect.succeed('lower' as const))),
+                    budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('latency')), Schema.withConstructorDefault(Effect.succeed('latency' as const))),
+                }),
+            ),
+            error: Schema.optionalKey(Schema.String),
+            skipped: Schema.optionalKey(Schema.Boolean),
+            skipReason: Schema.optionalKey(Schema.String),
+            digest: Schema.optionalKey(Schema.String),
+        }),
+    ),
+}) {
+    // --- [PATHS]
+
+    static readonly resolvePath = (options: { readonly directory: string; readonly ecosystem?: string; readonly suite: string; readonly platform?: string; readonly arch?: string; readonly gpu?: string }): string =>
+        join(options.directory, ...Array.fromNullishOr(options.ecosystem).filter(String.isNonEmpty), [options.platform ?? platform, options.arch ?? arch, ...Array.fromNullishOr(options.gpu).filter(String.isNonEmpty)].join('-'), `${options.suite}.json`);
+
+    // --- [SERIES]
+
+    static readonly inferPolarity = (metric: string): typeof MetricPolarity.Type => {
+        const tokens = (metric.match(/[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+/gu) ?? []).map((token) => token.toLowerCase());
+        return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
+    };
+
+    // --- [CODECS]
+
+    static readonly decode = (text: string, subject: string): Effect.Effect<Suite, NxError> => Schema.decodeEffect(SuiteJson)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject)));
+
+    static readonly read = Effect.fnUntraced(function* (filePath: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const text = yield* fs.readFileString(filePath).pipe(
+            Effect.asSome,
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        );
+        return yield* Option.map(text, (content) => Suite.decode(content, filePath)).pipe(Effect.transposeOption);
+    });
+
+    // --- [OPERATIONS]
+
+    erroredEntries() {
+        return this.benchmarks.filter(isErrored).map(({ name, error, skipReason }) => ({ benchmark: name, message: error ?? skipReason ?? 'benchmark reported error or skip' }));
+    }
+
+    align(candidate: Suite) {
+        const [baseMap, candMap] = [validEntries(this), validEntries(candidate)];
+        const metricPairs = Record.toEntries(baseMap).flatMap(([benchmark, baseEntry]) => {
+            const candEntry = candMap[benchmark];
+            return candEntry === undefined ? [] : Record.toEntries(baseEntry.metrics).map(([metric, baseline]) => ({ benchmark, metric, baseline, candidate: candEntry.metrics[metric] }));
+        });
+        const [present, missingMetrics] = Array.partition(metricPairs, ({ benchmark, metric, baseline, candidate: candSeries }) => (candSeries === undefined ? Result.fail({ benchmark, metric }) : Result.succeed({ benchmark, metric, baseline, candidate: candSeries })));
+        const paired = present.map(({ benchmark, metric, baseline, candidate: candSeries }) => {
+            const [baseScale, candScale] = [scaleOf(baseline), scaleOf(candSeries)];
+            return {
+                benchmark,
+                metric,
+                baseline,
+                candidate: candSeries,
+                ...Option.all({
+                    base: baseScale.pipe(Option.orElse(() => Option.filter(candScale, () => baseline.unit === undefined))),
+                    cand: candScale.pipe(Option.orElse(() => Option.filter(baseScale, () => candSeries.unit === undefined))),
+                }).pipe(
+                    Option.match({
+                        onNone: () => ({ isTimed: false, unit: baseline.unit ?? candSeries.unit, baseSample: sampleOf(baseline), candSample: sampleOf(candSeries) }),
+                        onSome: ({ base, cand }) => ({ isTimed: true, unit: 'ns', baseSample: sampleOf(baseline, base), candSample: sampleOf(candSeries, cand) }),
+                    }),
+                ),
+            };
+        });
+        return {
+            errored: candidate.erroredEntries(),
+            missingBenchmarks: Array.difference(Record.keys(baseMap), Record.keys(candMap)),
+            addedBenchmarks: Array.difference(Record.keys(candMap), Record.keys(baseMap)),
+            missingMetrics,
+            paired,
+        };
+    }
+
+    encode(): string {
+        return `${Formatter.formatJson(Schema.encodeSync(Suite)(this), { space: 4 })}\n`;
+    }
+
+    writeAtomic(filePath: string) {
+        return Effect.gen({ self: this }, function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = dirname(filePath);
+            yield* fs.makeDirectory(folder, { recursive: true });
+            const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${basename(filePath)}-` }), basename(filePath));
+            yield* fs.writeFileString(staged, this.encode());
+            yield* fs.rename(staged, filePath);
+        }).pipe(Effect.scoped);
+    }
+}
+
+const SuiteJson = Schema.fromJsonString(Suite);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isErrored = ({ error, skipped, skipReason }: Suite['benchmarks'][number]): boolean => error !== undefined || skipped === true || skipReason !== undefined;
+
+const validEntries = (suite: Suite) =>
+    Record.fromIterableWith(
+        suite.benchmarks.filter((entry) => !isErrored(entry)),
+        (entry) => [entry.name, entry] as const,
+    );
+
+const scaleOf = (series: { readonly unit?: string }) => Option.fromUndefinedOr(series.unit).pipe(Option.flatMap((unit) => Record.get(TIME_UNIT_NS, unit)));
+
+const sampleOf = (series: { readonly samples: readonly number[] }, scale = 1) => Sample.of(scale === 1 ? series.samples : series.samples.map((value) => value * scale));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Suite };

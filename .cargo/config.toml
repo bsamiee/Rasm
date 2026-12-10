@@ -14,8 +14,9 @@ fingerprint = "content"
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]
-CLIPPY_CONF_DIR  = { value = ".config", relative = true }
-DYLINT_RUSTFLAGS = "-Zflatten-format-args=no"
+CLIPPY_CONF_DIR                      = { value = ".config", relative = true }
+DYLINT_RUSTFLAGS                     = "-Zflatten-format-args=no"
+PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
 
 # --- [CACHE] ----------------------------------------------------------------------------
 

@@ -189,7 +189,7 @@ impl Codec for Image {
         let held = Sha256::digest(content);
         let name = format!("{}.{}", HEXLOWER.encode_display(held.as_ref()), <&str>::from(format));
         writer.xot.append_text(node, &name).map_err(writer.xml())?;
-        (writer.store)(&resolve(writer.entry, &name), content, held, CompressionMethod::Stored)
+        (writer.store)(&resolve(writer.entry, &name)?, content, held, CompressionMethod::Stored)
     }
 
     fn present(xot: &Xot, node: Node) -> bool { holds_text(xot, node) }
@@ -366,7 +366,7 @@ where R: Read + Seek {
     let entries = zip
         .file_names()
         .enumerate()
-        .map(|(index, name)| name.map(|raw| (normalized(&raw).to_ascii_lowercase(), index)).map_err(archive_error(CENTRAL_DIRECTORY)))
+        .map(|(index, name)| name.map_err(archive_error(CENTRAL_DIRECTORY)).and_then(|raw| normalized(&raw).map(|clean| (clean.to_ascii_lowercase(), index))))
         .collect::<Validated<IndexMap<_, _>, _>>()
         .ok()?;
     let zip = RefCell::new(zip);
@@ -397,13 +397,12 @@ where R: Read + Seek {
         .collect::<Validated<Vec<_>, _>>();
     let enumerations = |schema: &Text| -> Validated<EnumMap<Extension, IndexSet<Text>>, BcfError> {
         let mut xot = Xot::new();
-        let (name, value, simple_type, enumeration) = (xot.add_name("name"), xot.add_name("value"), xot.add_name("simpleType"), xot.add_name("enumeration"));
+        let (name, value) = (xot.add_name("name"), xot.add_name("value"));
         let parsed = match Url::parse(schema) {
             Ok(_) => Ok(None),
-            Err(url::ParseError::RelativeUrlWithoutBase) => {
-                let entry = resolve(PROJECT_INFO.0, schema);
+            Err(url::ParseError::RelativeUrlWithoutBase) => resolve(PROJECT_INFO.0, schema).and_then(|entry| {
                 open(&entry).map_err(archive_error(&entry)).and_then(|bytes| xot.parse_bytes(&bytes).map(Some).map_err(|source| BcfError::Xml { entry: entry.as_str().into(), source: source.into() }))
-            }
+            }),
             Err(source) => Err(BcfError::Uri { text: schema.as_str().into(), source }),
         };
         parsed.map_or_else(Validated::fail, |root| {
@@ -411,9 +410,9 @@ where R: Read + Seek {
                 let [_, restricted] = names(kind);
                 root.into_iter()
                     .flat_map(|root| xot.descendants(root))
-                    .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
+                    .filter(|&node| xot.node_name(node).is_some_and(|id| xot.local_name_str(id) == "simpleType") && xot.get_attribute(node, name) == Some(restricted))
                     .flat_map(|node| xot.descendants(node))
-                    .filter(|&node| xot.node_name(node) == Some(enumeration))
+                    .filter(|&node| xot.node_name(node).is_some_and(|id| xot.local_name_str(id) == "enumeration"))
                     .filter_map(|node| xot.get_attribute(node, value))
                     .map(|text| Validated::from(Text::try_new(text)))
                     .collect::<Validated<IndexSet<_>, _>>()
@@ -454,9 +453,11 @@ where W: Write + Seek {
     let zip = RefCell::new(ZipWriter::new(sink));
     let written = RefCell::new(HashMap::<String, Output<Sha256>>::new());
     let store = |entry: &str, content: &[u8], held: Output<Sha256>, method: CompressionMethod| -> Result<(), BcfError> {
-        match written.borrow_mut().insert(entry.to_owned(), held) {
+        let key = entry.to_ascii_lowercase();
+        match written.borrow_mut().insert(key, held) {
             Some(previous) if previous == held => Ok(()),
-            Some(_) | None => {
+            Some(_) => Err(archive_error(entry)(ZipError::InvalidArchive("duplicate archive entry with conflicting content".into()))),
+            None => {
                 let large = u64::try_from(content.len()).map_err(|source| BcfError::Size { entry: entry.into(), source })? >= ZIP64_BYTES_THR;
                 let mut archive = zip.borrow_mut();
                 archive.start_file(entry, SimpleFileOptions::DEFAULT.compression_method(method).large_file(large)).map_err(archive_error(entry))?;
@@ -474,7 +475,12 @@ where W: Write + Seek {
         .values()
         .flat_map(|topic| {
             let users = iter::once(&topic.creation_author).chain(&topic.modified_author).chain(&topic.assigned_to);
-            iter::chain([(Extension::TopicType, &topic.r#type), (Extension::TopicStatus, &topic.status)], topic.priority.iter().map(|priority| (Extension::Priority, priority)))
+            topic
+                .r#type
+                .iter()
+                .map(|kind| (Extension::TopicType, kind))
+                .chain(topic.status.iter().map(|status| (Extension::TopicStatus, status)))
+                .chain(topic.priority.iter().map(|priority| (Extension::Priority, priority)))
                 .chain(topic.labels.iter().map(|label| (Extension::TopicLabel, label)))
                 .chain(users.chain(topic.comments.values().flat_map(|comment| iter::once(&comment.author).chain(&comment.modified_author))).map(|user| (Extension::User, user)))
                 .chain(topic.bim_snippet.iter().map(|snippet| (Extension::SnippetType, &snippet.snippet_type)))
@@ -505,8 +511,7 @@ where W: Write + Seek {
     zip.into_inner().finish().map_err(archive_error(CENTRAL_DIRECTORY))
 }
 
-#[must_use]
-pub fn merge<F>(left: Issues, right: Issues, mut topic: F) -> Issues
+pub fn merge<F>(left: Issues, right: Issues, mut topic: F) -> Result<Issues, NEVec<BcfError>>
 where F: FnMut(Topic, Topic) -> Topic {
     let Issues { project, mut extensions, mut documents, mut topics } = left;
     let Issues { project: other_project, extensions: other_extensions, documents: other_documents, topics: other_topics } = right;
@@ -519,7 +524,7 @@ where F: FnMut(Topic, Topic) -> Topic {
         None => drop(topics.insert(guid, incoming)),
     });
     other_extensions.into_iter().for_each(|(kind, values)| extensions[kind].extend(values));
-    Issues { project: project.or(other_project), extensions, documents, topics }
+    Issues::new(project.or(other_project), extensions, documents, topics)
 }
 
 // --- [NAMES]

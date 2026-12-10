@@ -425,7 +425,7 @@ public class Apply extends GhidraScript {
                                 .map(Map.Entry::getValue)
                                 .distinct()
                                 .toList(),
-                        Arguments.Setting.defaults(),
+                        Map.of(),
                         monitor);
         List<Outcome> renamed =
                 functions.stream()

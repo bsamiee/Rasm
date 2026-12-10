@@ -69,7 +69,7 @@ public abstract record Part {
 
         public Choice(Seq<Key> items, Option<Key> value, Func<Edit<Key>, IO<Unit>> edited) : this(items, new Selection.One(value), edit => edited(edit.Choose(static held => held.Lead))) { }
 
-        private readonly HashSet<Key> _members;
+        private readonly HashSet<Key> _members = toHashSet(Items);
 
         public Seq<Key> Items { get; init { field = value; _members = toHashSet(value); } } = Items;
 

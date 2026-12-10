@@ -154,8 +154,19 @@ where K: Ord + Send {
                 segments.iter().enumerate().filter(|(_, original)| original.start != original.end).flat_map(move |(segment, &original)| {
                     let key = [stroke, subpath, segment];
                     let delta = original.delta();
-                    let normal = Coord { x: -delta.y, y: delta.x } * (grid / Euclidean.length(&original));
-                    iter::chain(iter::once(Piece { line: original, original, key }), [original.start, original.end].map(|end| Piece { line: Line::new(end - normal, end + normal), original, key }))
+                    let length = Euclidean.length(&original);
+                    let whiskers = (length > 0.0 && length.is_finite())
+                        .then(|| Coord { x: -delta.y / length, y: delta.x / length } * grid)
+                        .filter(|normal| normal.x.is_finite() && normal.y.is_finite())
+                        .into_iter()
+                        .flat_map(move |normal| {
+                            [original.start, original.end]
+                                .into_iter()
+                                .map(move |end| Line::new(end - normal, end + normal))
+                                .filter(|line| line.start.x.is_finite() && line.start.y.is_finite() && line.end.x.is_finite() && line.end.y.is_finite())
+                                .map(move |line| Piece { line, original, key })
+                        });
+                    iter::once(Piece { line: original, original, key }).chain(whiskers)
                 })
             })
         })

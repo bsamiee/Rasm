@@ -481,6 +481,15 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(s_passed, s_nullable)
             };
         }
         bool Unwraps(IOperation value, IOperation tested, CancellationToken token) => Stripped(value) is IConversionOperation { IsImplicit: false, Operand: var source } && Held(source, tested, token);
+        static bool Compatible(ITypeSymbol? left, ITypeSymbol? right) =>
+            left is not null && right is not null
+            && SymbolEqualityComparer.Default.Equals(left, right)
+            && (left.NullableAnnotation is NullableAnnotation.Annotated) == (right.NullableAnnotation is NullableAnnotation.Annotated)
+            && (left, right) switch {
+                (INamedTypeSymbol first, INamedTypeSymbol second) => first.TypeArguments.Zip(second.TypeArguments, Compatible).All(static same => same),
+                (IArrayTypeSymbol first, IArrayTypeSymbol second) => Compatible(first.ElementType, second.ElementType),
+                _ => true,
+            };
         (DiagnosticDescriptor Rule, object[] Arguments)? Handled(IInvocationOperation call) {
             if (Receiver(call) is not { } receiver || call.TargetMethod.ContainingType is not { } owner || !Among(owner, results)) return null;
             ImmutableArray<IArgumentOperation> handled = [.. call.Arguments.Where(argument => argument.Value != receiver)];
@@ -500,8 +509,8 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(s_passed, s_nullable)
                     (s_nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
                 ( { Value: var value, Parameter: var parameter }, false) when SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
                     && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
-                        && SymbolEqualityComparer.IncludeNullability.Equals(member.Parameters[0].Type, other.Parameter!.Type)
-                        && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
+                        && Compatible(member.Parameters[0].Type, other.Parameter!.Type)
+                        && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
                     (s_passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
                 _ => null,
             };

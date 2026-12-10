@@ -115,9 +115,10 @@ public sealed record TitleBlock {
     public HashMap<TitleField, TitleValue> Values { get; }
 
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) =>
-        (fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
-                Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
-                None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
+        (Fault.Unless(toHashSet(fields).Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
+         fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
+                 Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
+                 None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
          toSeq(entries.Keys.Except(fields)).Map(static field => field.Name) switch { var unknown => Fault.Unless(unknown.IsEmpty, DraftingReason.TitleUnknown, unknown) })
-            .Apply(static (values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
+            .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();
 }

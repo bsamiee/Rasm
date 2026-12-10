@@ -1,0 +1,35 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-workbooks-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "workbooks"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx           = { workspace = true }
+calamine         = { workspace = true }
+ironcalc         = { workspace = true }
+jiff             = { workspace = true }
+msoffice-crypto  = { workspace = true }
+proptest         = { workspace = true }
+rasm-workbooks   = { workspace = true }
+rstest           = { workspace = true }
+rust_xlsxwriter  = { workspace = true }
+secrecy          = { workspace = true }
+serde            = { workspace = true }
+thiserror        = { workspace = true }
+umya-spreadsheet = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

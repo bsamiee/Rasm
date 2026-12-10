@@ -8,6 +8,8 @@ import { Sshd } from '#/sshd';
 
 const largePayload = Uint8Array.from({ length: 2 * 1024 * 1024 + 137 }, (_, index) => (index * 31 + 17) & 0xff);
 const largeDigest = hash('sha256', largePayload);
+const files = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
+const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.nested) };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -175,6 +177,21 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
                 return yield* remoteFs.readFileString(file);
             }).pipe(Effect.provide(ssh.fileSystemLayer(host)));
             assert.strictEqual(content, 'via-layer');
+        }),
+    );
+
+    methods.effect(
+        'uploads a folder following symlinks to their target files and directories',
+        Effect.fnUntraced(function* () {
+            const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
+            const [{ ssh }, host, folder, made] = yield* Effect.all([sshd.client, sshd.hostFor('folders'), fs.makeTempDirectoryScoped(), sshd.scratch]);
+            const source = path.join(folder, 'grown');
+            yield* fs.makeDirectory(path.join(source, 'subdir'), { recursive: true });
+            yield* Effect.all([fs.writeFile(path.join(source, 'copy'), files.top), fs.writeFile(path.join(source, 'subdir', 'copy'), files.nested)]);
+            yield* Effect.all([fs.symlink(path.join(source, 'copy'), path.join(source, 'copy-sym')), fs.symlink(path.join(source, 'subdir'), path.join(source, 'subdir-sym'))]);
+            yield* Effect.flatMap(ssh.sftp(host), (session) => session.upload(source, `${made}/up`)).pipe(Effect.scoped);
+            const up = yield* ssh.run(host, ['sh', '-c', `cd ${made}/up && find . -type f | sort | xargs sha256sum`]);
+            assert.deepStrictEqual(up.trim().split('\n'), [`${digests.top}  ./copy`, `${digests.top}  ./copy-sym`, `${digests.nested}  ./subdir-sym/copy`, `${digests.nested}  ./subdir/copy`]);
         }),
     );
 });

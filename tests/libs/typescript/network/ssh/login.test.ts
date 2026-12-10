@@ -1,7 +1,8 @@
 import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
 import { SshError } from '@rasm/ssh/errors';
-import { Array, Effect, Exit, FileSystem, Path, Schema, Scope, Struct } from 'effect';
+import { SshKey } from '@rasm/ssh/key';
+import { Array, DateTime, Duration, Effect, Exit, FileSystem, Path, Redacted, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Sshd } from '#/sshd';
@@ -126,6 +127,39 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor(sshd.principal, { trust: { _tag, keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } })]);
             const failed = yield* Effect.flip(ssh.run(host, listener));
             assert.deepStrictEqual([yield* failed.pipe(Effect.fail, Sshd.classify), Schema.is(SshError)(failed) && failed.message.includes('Host key verification failed.')], ['Unreachable', true]);
+        }),
+    );
+
+    methods.effect(
+        'authenticates against live OpenSSH sshd with a user certificate issued by SshKey.issueCertificate',
+        Effect.fnUntraced(function* () {
+            const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
+            const [{ ssh }, dir, userKey, caPem] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped(), SshKey.generate('ed25519'), fs.readFileString(sshd.files.authority)]);
+            const validAfter = DateTime.subtractDuration(yield* DateTime.now, Duration.minutes(5));
+            const cert = yield* SshKey.issueCertificate({
+                publicKey: userKey.publicKey,
+                caPrivateKey: Redacted.make(caPem),
+                keyId: 'live-sshd-user',
+                principals: ['root'],
+                type: 'user',
+                validAfter,
+                validFor: Duration.hours(1),
+            });
+            const keyPath = path.join(dir, 'user_ed25519');
+            const certPath = path.join(dir, 'user_ed25519-cert.pub');
+            yield* Effect.all([fs.writeFileString(keyPath, Redacted.value(userKey.privateKey), { mode: 0o600 }), fs.writeFileString(certPath, `${cert}\n`, { mode: 0o644 })]);
+            const host = yield* sshd.hostFor('cert-login', { identity: { _tag: 'Key', file: keyPath, certificate: certPath } });
+            const whoami = yield* ssh.run(host, ['id', '-un']);
+            assert.strictEqual(whoami.trim(), 'root');
+        }),
+    );
+
+    methods.effect(
+        'scans host keys from the running sshd container',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const scanned = yield* SshKey.scan(sshd.served.dial.host, { port: sshd.served.dial.port, types: ['ed25519'], timeout: Duration.seconds(5) });
+            assert.isTrue(scanned.includes(sshd.trusted));
         }),
     );
 });

@@ -14,17 +14,15 @@ const QUOTED_SEGMENT = /"(?:\\.|[^"\\])*"|'[^']*'|\\./gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CommandEntry = Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]);
-
 const CommandBlock = Schema.Struct({
     command: Schema.optionalKey(Schema.String),
-    commands: CommandEntry.pipe(Schema.Array, Schema.optionalKey),
+    commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey),
 });
 
 const TargetCommands = Schema.Union([
     Schema.String,
     Schema.Struct({
-        command: Schema.optionalKey(Schema.String),
+        ...CommandBlock.fields,
         options: Schema.optionalKey(CommandBlock),
         configurations: Schema.Record(Schema.String, CommandBlock).pipe(Schema.optionalKey),
     }),
@@ -68,12 +66,7 @@ const rule = createConformanceRule({
         const nodes = Record.values(projectGraph.nodes);
         const targets = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const targetNames = Array.dedupe(targets.map(Struct.get('target')));
-        const dependsOnEntries = targets.flatMap(({ name, target, configuration }) =>
-            (configuration.dependsOn ?? []).map((entry) => {
-                const stated = expandDependencyConfigSyntaxSugar(entry, projectGraph, name);
-                return { name, target, entry, stated, expanded: normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames) };
-            }),
-        );
+        const dependsOnEntries = targets.flatMap(({ name, target, configuration }) => (configuration.dependsOn ?? []).map((entry) => ({ name, target, entry, stated: expandDependencyConfigSyntaxSugar(entry, projectGraph, name) })));
         const declaredTargets = nodes.flatMap(({ name, data: { root } }) =>
             TARGET_SOURCES.flatMap(({ filename, prefix, decode }) => {
                 const file = joinPathFragments(root, filename);
@@ -101,7 +94,12 @@ const rule = createConformanceRule({
                 .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !(configuration.defaultConfiguration in (configuration.configurations ?? {})))
                 .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
             ...dependsOnEntries
-                .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && escapeGlob(stated.target) !== stated.target) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
+                .filter(
+                    ({ name, stated }) =>
+                        !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some(
+                            (selected) => selected.dependencies === true || (stated.projects === undefined && escapeGlob(stated.target) !== stated.target) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {})),
+                        ),
+                )
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))
@@ -111,10 +109,7 @@ const rule = createConformanceRule({
                     Option.exists(Schema.decodeUnknownOption(TargetCommands)(configuration), (target) =>
                         (Predicate.isString(target)
                             ? [target]
-                            : [
-                                  ...Array.fromNullishOr(target.command),
-                                  ...[...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap((block) => [...Array.fromNullishOr(block.command), ...(block.commands ?? []).flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))]),
-                              ]
+                            : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands = [] }) => [...Array.fromNullishOr(command), ...commands.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))])
                         ).some((cmd) => MULTI_COMMAND.test(cmd.replaceAll(QUOTED_SEGMENT, ''))),
                     ),
                 )

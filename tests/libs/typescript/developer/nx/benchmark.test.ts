@@ -1,16 +1,17 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProjectGraph } from '@nx/devkit';
-import { Suite } from '@rasm/nx/benchmark/baseline';
-import { Policy } from '@rasm/nx/benchmark/gate';
-import { DecisionRow, EvalEntry } from '@rasm/nx/benchmark/ledger';
-import { ProfileReport } from '@rasm/nx/benchmark/profile';
-import { Ratchet, RelativeOrRange } from '@rasm/nx/benchmark/ratchet';
+import { Interval } from '@rasm/nx/benchmark/interval';
+import { kendallTau } from '@rasm/nx/benchmark/kendall-tau';
+import { Ledger } from '@rasm/nx/benchmark/ledger';
+import { Policy } from '@rasm/nx/benchmark/policy';
+import { Ratchet } from '@rasm/nx/benchmark/ratchet';
 import { Sample } from '@rasm/nx/benchmark/sample';
-import { TaskSpan } from '@rasm/nx/benchmark/trace';
+import { Suite } from '@rasm/nx/benchmark/suite';
+import { trend } from '@rasm/nx/benchmark/trend';
+import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Effect, Formatter, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Number, Option, Order, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,14 +22,30 @@ type Probe = (typeof Suite.Encoded)['benchmarks'][number]['metrics'][string];
 
 const { it } = Workspace;
 
-const TARGETS = { build: { executor: 'nx:noop', dependsOn: ['^build'] }, check: { executor: '@rasm/nx-typescript:check' } };
-const GRAPH: ProjectGraph = {
-    nodes: {
-        core: { name: 'core', type: 'lib', data: { root: 'libs/core', targets: TARGETS } },
-        app: { name: 'app', type: 'app', data: { root: 'apps/app', targets: TARGETS } },
-    },
-    dependencies: { core: [], app: [{ source: 'app', target: 'core', type: 'static' }] },
-};
+const MICRO_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1 });
+const HOST_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
+const STRICT_POLICY = new Policy({ alpha: 0.05 });
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+class TrialRow extends Schema.Class<TrialRow, { readonly brand: unique symbol }>('TrialRow')({
+    timestamp: Schema.NonEmptyString,
+    commit: Schema.NonEmptyString,
+    benchmark: Schema.NonEmptyString,
+    baseline: Schema.Finite,
+    candidate: Schema.Finite,
+    decision: Schema.Literals(['keep', 'revert']),
+    notes: Schema.String,
+}) {}
+
+class EvalRecord extends Schema.Class<EvalRecord, { readonly brand: unique symbol }>('EvalRecord')({
+    commit: Schema.NonEmptyString,
+    outcome: Schema.Literals(['accepted', 'rejected']),
+    median: Schema.Finite,
+    notes: Schema.optionalKey(Schema.String),
+}) {}
+
+const BudgetFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,38 +53,22 @@ const rounded = Number.round(12);
 
 const compared = (baseline: readonly number[], candidate: readonly number[]) => Sample.of(baseline).compare(Sample.of(candidate));
 
-const correlated = (...args: Parameters<typeof Sample.kendallTau>) => {
-    const { tau, pairs, valid } = Sample.kendallTau(...args);
-    return { tau: rounded(tau), pairs, valid };
+const correlated = (...args: Parameters<typeof kendallTau>) => {
+    const { tau, pairs } = kendallTau(...args);
+    return { tau: rounded(tau), pairs };
 };
 
 const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks']): Suite => Schema.decodeSync(Suite)({ ecosystem: 'cpp', suite: 'unit', benchmarks });
 
-const gated = (policy: keyof typeof Policy.presets, baseline: Probe, candidate: Probe) => Policy.of(policy).evaluateSuite(suiteOf([{ name: 'hot', metrics: { probe: baseline } }]), suiteOf([{ name: 'hot', metrics: { probe: candidate } }]));
+const gated = (policy: Policy, baseline: Probe, candidate: Probe) => policy.evaluateSuite(suiteOf([{ name: 'hot', metrics: { probe: baseline } }]), suiteOf([{ name: 'hot', metrics: { probe: candidate } }]));
 
-const shifted = (probe: Probe, shift: number) => gated('cpuMicro', probe, { ...probe, samples: Array.map(probe.samples, (sample) => sample + shift) });
+const shifted = (probe: Probe, shift: number) => gated(MICRO_POLICY, probe, { ...probe, samples: Array.map(probe.samples, (sample) => sample + shift) });
 
 const allocated = (bytes: number): Probe => ({ samples: Array.replicate(bytes, 4), unit: 'bytes', budget: 'ceiling' });
 
 const verdict = ({ passed, comparisons }: ReturnType<Policy['evaluateSuite']>) => ({ passed, verdicts: comparisons.map(({ status, reason }) => `${status}:${reason}`) });
 
-const thresholds = (base: number, tolerancePercentage: number, peakGBps: number) => Formatter.formatJson({ wallClock: { base, tolerancePercentage }, peakGBps });
-
 const hotSuite = (duration: number, allocations: number, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { cpu_time: { samples: Array.replicate(duration, 5), unit }, allocs_per_iter: { samples: [...Array.replicate(0, 19), allocations], budget: 'zero-tolerance' } } }]);
-
-const traceSpan = ({ project, target, ts, dur, tid = 0, batchId }: { readonly project: string; readonly target: string; readonly ts: number; readonly dur: number; readonly tid?: number; readonly batchId?: string }) => ({
-    name: `${project}:${target}`,
-    ph: 'X',
-    pid: 100,
-    tid,
-    ts,
-    dur,
-    args: { target: { project, target }, status: 'success', ...(batchId !== undefined && { batchId }) },
-});
-
-const analyzed = (options: Omit<Parameters<typeof TaskSpan.analyze>[0], 'graph'>) => Option.map(TaskSpan.analyze({ ...options, graph: GRAPH }), Struct.pick(['criticalPathMs', 'coordinatorOverheadMs', 'batchSiblings']));
-
-const siblings = (...spans: readonly Parameters<typeof traceSpan>[0][]) => Record.fromEntries(TaskSpan.batchSiblings(TaskSpan.extract(spans.map(traceSpan)), { graph: GRAPH }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -94,27 +95,37 @@ describe(Sample, () => {
         });
     });
 
-    it('matches brute-force pairwise Cliff delta, interpolated quantiles, MAD, and the least-squares trend', () => {
+    it('matches brute-force pairwise Cliff delta, Hodges-Lehmann shift, quantiles, MAD, and OLS/Theil-Sen trends', () => {
         const [baseline, candidate] = [
             [1, 2, 2, 5, 9],
             [2, 3, 6, 7, 10],
         ] as const;
-        const pairwise = Number.sumAll(baseline.flatMap((base) => candidate.map((cand) => Math.sign(cand - base)))) / (baseline.length * candidate.length);
+        const pairwiseCliff = Number.sumAll(baseline.flatMap((base) => candidate.map((cand) => Math.sign(cand - base)))) / (baseline.length * candidate.length);
+        const pairwiseDiffs = Array.sort(
+            baseline.flatMap((base) => candidate.map((cand) => cand - base)),
+            Order.Number,
+        );
+        const expectedHl = pairwiseDiffs[Math.floor(pairwiseDiffs.length / 2)] ?? 0;
+        const stats = compared(baseline, candidate);
 
         expect({
-            cliffsDelta: rounded(compared(baseline, candidate).cliffsDelta),
-            summary: Record.map(Struct.pick(Sample.of([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).summary(), ['median', 'p90', 'p95', 'mad']), rounded),
-            linear: Record.map(Struct.pick(Sample.trend([10, 12.5, 15, 17.5, 20]), ['slope', 'intercept', 'rSquared']), rounded),
-            flatSlope: Sample.trend([42, 42, 42, 42]).slope,
+            cliffsDelta: rounded(stats.cliffsDelta),
+            hodgesLehmann: rounded(stats.hodgesLehmann),
+            summary: Record.map(Struct.pick(Sample.of([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]).summary(), ['median', 'p90', 'p95', 'iqr', 'mad']), rounded),
+            linear: Record.map(Struct.pick(trend([10, 12.5, 15, 17.5, 20]), ['slope', 'intercept', 'rSquared', 'theilSenSlope']), rounded),
+            outlierResistant: rounded(trend([10, 12, 14, 16, 1000]).theilSenSlope),
+            flatSlope: trend([42, 42, 42, 42]).slope,
         }).toStrictEqual({
-            cliffsDelta: rounded(pairwise),
-            summary: { median: 55, p90: 91, p95: 95.5, mad: 25 },
-            linear: { slope: 2.5, intercept: 10, rSquared: 1 },
+            cliffsDelta: rounded(pairwiseCliff),
+            hodgesLehmann: rounded(expectedHl),
+            summary: { median: 55, p90: 91, p95: 95.5, iqr: 45, mad: 25 },
+            linear: { slope: 2.5, intercept: 10, rSquared: 1, theilSenSlope: 2.5 },
+            outlierResistant: 2,
             flatSlope: 0,
         });
     });
 
-    it('repeats a seeded bootstrap interval and adjusts p-values by Benjamini-Hochberg', async () => {
+    it('repeats a seeded bootstrap interval and adjusts p-values across multiple correction methods', async () => {
         const seeded = Sample.of([100, 102, 99, 101, 103, 98, 100, 104, 101, 99]).bootstrapCI({ iterations: 500, confidence: 0.95, seed: 1337, statistic: (sample) => sample.mean() });
         const delayed = Sample.of([100, 101, 100, 99, 100, 101]).bootstrapDeltaCI(Sample.of([120, 121, 120, 119, 120, 121]), { iterations: 400, seed: 7 });
         const { first, second, delta } = await Effect.runPromise(Effect.all({ first: seeded, second: seeded, delta: delayed }));
@@ -123,48 +134,61 @@ describe(Sample, () => {
             repeated: first,
             bracketed: Number.between(first.estimate, { minimum: first.lower, maximum: first.upper }),
             deltaInRange: delta.lower > 15 && delta.upper < 25,
-            adjusted: Sample.adjustFdr([0.01, 0.04, 0.03, 0.2]).map(rounded),
+            bh: STRICT_POLICY.adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
+            bonferroni: new Policy({ alpha: 0.05, fdrMethod: 'bonferroni' }).adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
+            holm: new Policy({ alpha: 0.05, fdrMethod: 'holm' }).adjustPValues([0.01, 0.04, 0.03, 0.2]).map(rounded),
         }).toStrictEqual({
             repeated: second,
             bracketed: true,
             deltaInRange: true,
-            adjusted: [0.04, rounded(0.16 / 3), rounded(0.16 / 3), 0.2],
+            bh: [0.04, rounded(0.16 / 3), rounded(0.16 / 3), 0.2],
+            bonferroni: [0.04, 0.16, 0.12, 0.8],
+            holm: [0.04, 0.09, 0.09, 0.2],
         });
     });
 
-    it('keeps empty, non-finite, all-tied, and zero or negative median input finite', async () => {
+    it('keeps empty, singleton, non-finite, all-tied, and zero or negative median input finite without -0 leaks', async () => {
         const { NaN: nan, POSITIVE_INFINITY: infinity, NEGATIVE_INFINITY: negativeInfinity } = globalThis.Number;
         const facts = ['pValue', 'shift', 'cliffsDelta', 'deltaRatio', 'exact'] as const;
         const { interval, absent } = await Effect.runPromise(Effect.all({ interval: Sample.of([10, nan, 20]).bootstrapCI({ iterations: infinity, confidence: nan, seed: nan }), absent: Sample.of([]).bootstrapDeltaCI(Sample.of([1, 2]), { iterations: nan }) }));
+        const negZeroCompare = compared([0, 0, 0], [-0, -0, -0]);
 
         expect({
             empty: Sample.of([]).summary(),
             filtered: Struct.pick(Sample.of([10, nan, 20, infinity, 30, negativeInfinity]).summary(), ['count', 'min', 'max', 'median']),
+            singletonSame: Struct.pick(compared([5], [5]), facts),
+            singletonOrdered: Struct.pick(compared([1], [2]), facts),
             allTied: Struct.pick(compared([7, 7, 7, 7, 7], [7, 7, 7, 7, 7]), facts),
             emptyBaseline: Struct.pick(compared([], [1, 2, 3]), facts),
-            negativeZero: compared([0, 0, 0], [-0, -0, -0]).deltaRatio,
+            positiveZero: [Object.is(Sample.of([-0]).median, 0), Object.is(negZeroCompare.deltaRatio, 0), Object.is(negZeroCompare.hodgesLehmann, 0)],
             fromZero: compared([0, 0, 0, 0], [5, 5, 5, 5]).deltaRatio,
             belowZero: rounded(compared([-100, -100, -100, -100], [-120, -120, -120, -120]).deltaRatio),
-            adjusted: Sample.adjustFdr([0.01, nan, 0.02]).map(rounded),
+            adjusted: STRICT_POLICY.adjustPValues([0.01, nan, 0.02]).map(rounded),
+            adjustedEmpty: STRICT_POLICY.adjustPValues([]),
             interval: { finite: [interval.estimate, interval.lower, interval.upper].every(globalThis.Number.isFinite), iterations: interval.iterations },
             absent: Struct.pick(absent, ['medianDiff', 'lower', 'upper']),
-            gapped: Record.map(Struct.pick(Sample.trend([10, nan, 20, infinity, 30]), ['slope', 'intercept', 'rSquared']), rounded),
+            gapped: Record.map(Struct.pick(trend([10, nan, 20, infinity, 30]), ['slope', 'intercept', 'rSquared']), rounded),
+            singletonTrend: trend([-0]),
         }).toStrictEqual({
             empty: { count: 0, min: 0, max: 0, mean: 0, median: 0, p90: 0, p95: 0, iqr: 0, mad: 0 },
             filtered: { count: 3, min: 10, max: 30, median: 20 },
+            singletonSame: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
+            singletonOrdered: { pValue: 1, shift: 1, cliffsDelta: 1, deltaRatio: 1, exact: true },
             allTied: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
             emptyBaseline: { pValue: 1, shift: 0, cliffsDelta: 0, deltaRatio: 0, exact: false },
-            negativeZero: 0,
+            positiveZero: [true, true, true],
             fromZero: 1,
             belowZero: -0.2,
             adjusted: [0.03, 1, 0.03],
+            adjustedEmpty: [],
             interval: { finite: true, iterations: 1000 },
             absent: { medianDiff: 0, lower: 0, upper: 0 },
             gapped: { slope: 5, intercept: 10, rSquared: 1 },
+            singletonTrend: { slope: 0, intercept: 0, rSquared: 0, theilSenSlope: 0 },
         });
     });
 
-    it('computes tie-aware Kendall tau-b over finite pairs past the noise floor and holds it to the 0.5 threshold', () => {
+    it('computes tie-aware Kendall tau-b over finite pairs past caller noise floors', () => {
         const { NaN: nan, POSITIVE_INFINITY: infinity } = globalThis.Number;
 
         expect({
@@ -202,29 +226,32 @@ describe(Sample, () => {
                 [5, 5],
             ]),
         }).toStrictEqual({
-            tied: { tau: rounded(5 / Math.sqrt(30)), pairs: 6, valid: true },
-            inverted: { tau: -1, pairs: 6, valid: false },
-            denoised: { tau: 1, pairs: 5, valid: true },
-            nonFinite: { tau: 1, pairs: 3, valid: true },
-            allTied: { tau: 0, pairs: 3, valid: false },
+            tied: { tau: rounded(5 / Math.sqrt(30)), pairs: 6 },
+            inverted: { tau: -1, pairs: 6 },
+            denoised: { tau: 1, pairs: 5 },
+            nonFinite: { tau: 1, pairs: 3 },
+            allTied: { tau: 0, pairs: 3 },
         });
     });
 });
 
 describe(Policy, () => {
-    it('holds shifts under the noise floor or minimum ratio and rejects timing and throughput regressions', () => {
+    it('holds shifts under caller noise floor or minimum ratio and rejects timing, throughput, and instruction regressions', () => {
         const steady = { samples: [10_000, 10_010, 9990, 10_000, 10_020, 9980, 10_000, 10_010], unit: 'ns' } as const;
+        const instructionPolicy = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01 });
 
         expect({
             underNoiseFloor: verdict(shifted({ samples: [100, 101, 99, 100, 101, 99, 100, 101], unit: 'ns' }, 20)),
             underMinimumRatio: verdict(shifted(steady, 200)),
             slower: verdict(shifted(steady, 1000)),
             throughputDrop: verdict(shifted({ samples: [1000, 1010, 990, 1005, 995, 1000, 1008, 992], unit: 'ops/s', polarity: 'higher' }, -200)),
+            instructionRegression: verdict(gated(instructionPolicy, { samples: [1000, 1001, 999, 1000, 1001, 999], budget: 'instructions' }, { samples: [1020, 1021, 1019, 1020, 1021, 1019], budget: 'instructions' })),
         }).toStrictEqual({
             underNoiseFloor: { passed: true, verdicts: ['unchanged:none'] },
             underMinimumRatio: { passed: true, verdicts: ['unchanged:none'] },
             slower: { passed: false, verdicts: ['regressed:median-regression'] },
             throughputDrop: { passed: false, verdicts: ['regressed:median-regression'] },
+            instructionRegression: { passed: false, verdicts: ['regressed:median-regression'] },
         });
     });
 
@@ -232,14 +259,14 @@ describe(Policy, () => {
         const steady: Probe = { samples: Array.replicate(1000, 10), unit: 'ns' };
         const bimodal: Probe = { samples: [1000, 1000, 1000, 1000, 1000, 1000, 2600, 2700, 2800, 2900], unit: 'ns' };
         const negative: Probe = { samples: Array.replicate(-100, 10) };
-        const tailed = gated('cpuMicro', steady, bimodal);
+        const tailed = gated(MICRO_POLICY, steady, bimodal);
 
         expect({
             medians: tailed.comparisons.map(Struct.pick(['deltaRatio', 'shift'])),
             tailed: verdict(tailed),
-            strict: verdict(gated('strict', steady, bimodal)),
-            negativeTailed: verdict(gated('cpuMicro', negative, { samples: [-100, -100, -100, -100, -100, -100, -80, -80, -80, -80] })),
-            negativeWithinTail: verdict(gated('cpuMicro', negative, { samples: [-100, -100, -100, -100, -100, -100, -95, -95, -95, -95] })),
+            strict: verdict(gated(STRICT_POLICY, steady, bimodal)),
+            negativeTailed: verdict(gated(MICRO_POLICY, negative, { samples: [-100, -100, -100, -100, -100, -100, -80, -80, -80, -80] })),
+            negativeWithinTail: verdict(gated(MICRO_POLICY, negative, { samples: [-100, -100, -100, -100, -100, -100, -95, -95, -95, -95] })),
         }).toStrictEqual({
             medians: [{ deltaRatio: 0, shift: 1 }],
             tailed: { passed: false, verdicts: ['regressed:tail-regression'] },
@@ -249,8 +276,28 @@ describe(Policy, () => {
         });
     });
 
+    it('detects an isolated p90 tail regression independent of mann-whitney bulk significance while rejecting single-outlier noise', () => {
+        const baseline: Probe = { samples: Array.makeBy(30, (index) => 990 + index), unit: 'ns' };
+        const tailOnly: Probe = { samples: [...Array.makeBy(24, (index) => 986 + index), 1450, 1500, 1550, 1600, 1650, 1700], unit: 'ns' };
+        const isolated = gated(MICRO_POLICY, baseline, tailOnly);
+        const singleGlitch = gated(MICRO_POLICY, { samples: Array.replicate(1000, 10), unit: 'ns' }, { samples: [...Array.replicate(1000, 9), 2500], unit: 'ns' });
+        const noisy = gated(MICRO_POLICY, { samples: [800, 850, 900, 950, 1000, 1000, 1050, 1100, 1150, 1200, 1300, 1400], unit: 'ns' }, { samples: [810, 840, 910, 940, 990, 1010, 1040, 1110, 1160, 1210, 1350, 1580], unit: 'ns' });
+
+        expect({
+            bulkInsignificant: isolated.comparisons.every(({ pValue }) => pValue > 0.05),
+            isolated: verdict(isolated),
+            singleGlitch: verdict(singleGlitch),
+            noisy: verdict(noisy),
+        }).toStrictEqual({
+            bulkInsignificant: true,
+            isolated: { passed: false, verdicts: ['regressed:tail-regression'] },
+            singleGlitch: { passed: true, verdicts: ['unchanged:none'] },
+            noisy: { passed: true, verdicts: ['unchanged:none'] },
+        });
+    });
+
     it('rejects insignificant zero-tolerance breaches, allocation over the ceiling, missing coverage, and errored candidates', () => {
-        const zeroed = gated('cpuMicro', { samples: Array.replicate(0, 6), budget: 'zero-tolerance' }, { samples: [0, 0, 0, 0, 0, 1], budget: 'zero-tolerance' });
+        const zeroed = gated(MICRO_POLICY, { samples: Array.replicate(0, 6), budget: 'zero-tolerance' }, { samples: [0, 0, 0, 0, 0, 1], budget: 'zero-tolerance' });
         const kept = { name: 'kept', metrics: { cpu_time: { samples: [100, 101, 99, 100], unit: 'ns' } } } as const;
         const covered = suiteOf([
             { name: 'kept', metrics: { ...kept.metrics, max_bytes_used: { samples: [64], unit: 'bytes' } } },
@@ -262,10 +309,10 @@ describe(Policy, () => {
             zeroed: verdict(zeroed),
             insignificant: zeroed.comparisons.every(({ pValue }) => pValue > 0.05),
             formatted: zeroed.regressed.map(Policy.formatComparison),
-            overCeiling: verdict(gated('headlessHost', allocated(1000), allocated(1200))),
-            overZeroCeiling: verdict(gated('headlessHost', allocated(0), allocated(128))),
-            uncovered: Struct.pick(Policy.of('cpuMicro').evaluateSuite(covered, suiteOf([kept])), ['passed', 'missing', 'errored']),
-            errored: Struct.pick(Policy.of('cpuMicro').evaluateSuite(suiteOf([kept]), broken), ['passed', 'missing', 'errored']),
+            overCeiling: verdict(gated(HOST_POLICY, allocated(1000), allocated(1200))),
+            overZeroCeiling: verdict(gated(HOST_POLICY, allocated(0), allocated(128))),
+            uncovered: Struct.pick(MICRO_POLICY.evaluateSuite(covered, suiteOf([kept])), ['passed', 'missing', 'errored']),
+            errored: Struct.pick(MICRO_POLICY.evaluateSuite(suiteOf([kept]), broken), ['passed', 'missing', 'errored']),
         }).toStrictEqual({
             zeroed: { passed: false, verdicts: ['regressed:zero-tolerance'] },
             insignificant: true,
@@ -277,25 +324,36 @@ describe(Policy, () => {
         });
     });
 
-    it('compares series in different time units on one nanosecond scale', () => {
+    it('compares series in different time units on one nanosecond scale without rescaling non-time units', () => {
         const baseline = { samples: [1, 1.01, 0.99, 1, 1.01, 0.99], unit: 'ms' } as const;
-        const equal = gated('cpuMicro', baseline, { samples: [1000, 1010, 990, 1000, 1010, 990], unit: 'us' });
+        const equal = gated(MICRO_POLICY, baseline, { samples: [1000, 1010, 990, 1000, 1010, 990], unit: 'μs' });
+        const mismatched = gated(MICRO_POLICY, baseline, { samples: [1, 1.01, 0.99, 1, 1.01, 0.99], unit: 'ops/s' });
 
         expect({
             equal: verdict(equal),
             units: equal.comparisons.map(({ unit }) => unit),
-            slower: verdict(gated('cpuMicro', baseline, { samples: [1200, 1210, 1190, 1200, 1210, 1190], unit: 'us' })),
+            slower: verdict(gated(MICRO_POLICY, baseline, { samples: [1200, 1210, 1190, 1200, 1210, 1190], unit: 'us' })),
+            mismatchedUnits: mismatched.comparisons.map(({ unit, baselineMedian, candidateMedian }) => ({ unit, baselineMedian, candidateMedian })),
         }).toStrictEqual({
             equal: { passed: true, verdicts: ['unchanged:none'] },
             units: ['ns'],
             slower: { passed: false, verdicts: ['regressed:median-regression'] },
+            mismatchedUnits: [{ unit: 'ms', baselineMedian: 1, candidateMedian: 1 }],
         });
     });
 });
 
 describe(Suite, () => {
-    it('resolves host-scoped baseline paths and round-trips atomic writes with no staging residue', async ({ workspace }) => {
-        const host = { root: workspace.root, platform: 'darwin', arch: 'arm64' };
+    it('infers polarity from camelCase, acronym, and snake_case metric names', () => {
+        const higher = ['throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_sec', 'IPC'];
+        const lower = ['wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps'];
+
+        expect(Array.groupBy([...higher, ...lower], Suite.inferPolarity)).toStrictEqual({ higher, lower });
+    });
+
+    it('resolves caller-scoped baseline paths and round-trips atomic writes with no staging residue', async ({ workspace }) => {
+        const directory = join(workspace.root, 'baselines');
+        const host = { directory, platform: 'darwin', arch: 'arm64' };
         const resolved = Suite.resolvePath({ ...host, ecosystem: 'cpp', suite: 'boundary' });
         const payload = suiteOf([{ name: 'eval', metrics: { cpu_time: { samples: [120, 122, 118, 121], unit: 'ns' } } }]);
         await Runtime(payload.writeAtomic(resolved));
@@ -305,10 +363,10 @@ describe(Suite, () => {
             gpuResolved: Suite.resolvePath({ ...host, ecosystem: 'blender', suite: 'darkroom', gpu: 'metal' }),
             loaded: await Runtime(Suite.read(resolved)),
             missing: await Runtime(Suite.read(join(workspace.root, 'nonexistent.json'))),
-            files: readdirSync(join(workspace.root, 'tests/benchmarks/baselines/cpp/darwin-arm64')),
+            files: readdirSync(join(directory, 'cpp/darwin-arm64')),
         }).toStrictEqual({
-            resolved: join(workspace.root, 'tests/benchmarks/baselines/cpp/darwin-arm64/boundary.json'),
-            gpuResolved: join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/darkroom.json'),
+            resolved: join(directory, 'cpp/darwin-arm64/boundary.json'),
+            gpuResolved: join(directory, 'blender/darwin-arm64-metal/darkroom.json'),
             loaded: Option.some(payload),
             missing: Option.none(),
             files: ['boundary.json'],
@@ -316,82 +374,88 @@ describe(Suite, () => {
     });
 });
 
-describe(DecisionRow, () => {
-    it('appends decisions and evaluations without losing prior rows, cell breaks flattened and trailing empty cells kept', async ({ workspace }) => {
-        const [decisions, evaluations] = [join(workspace.root, 'ledger/decision.tsv'), join(workspace.root, 'ledger/EVAL_LEDGER.jsonl')];
-        const kept = DecisionRow.make({
-            timestamp: '2026-12-10T00:00:00Z',
-            commit: 'abc1234',
-            suite: 'cpp',
-            benchmark: 'display_eval',
-            metric: 'cpu_time',
-            baseline: 1000,
-            candidate: 920,
-            delta_pct: -8,
-            p_value: 0.004,
-            decision: 'keep',
-            variable: 'simd-lane',
-            notes: 'cleaned\twith\nnewline',
-        });
-        const sparse = DecisionRow.make({ ...kept, commit: 'def5678', decision: 'revert', variable: '', notes: '' });
-        const entry = EvalEntry.make({
-            timestamp: '2026-12-10T00:05:00Z',
-            commit: 'abc1234',
-            suite: 'cpp',
-            outcome: 'accepted',
-            metrics: { cpu_time: { baseline: 1000, candidate: 920, deltaPct: -8, pValue: 0.004 } },
-            kendallTau: 0.82,
-            notes: 'clean-room verified',
-        });
-        const rejected = EvalEntry.make({ ...entry, commit: 'def5678', outcome: 'rejected' });
+describe('ledger', () => {
+    it('appends schema-validated TSV and NDJSON rows without losing prior entries, flattening cell breaks and handling empty or BOM inputs', async ({ workspace }) => {
+        const tsvLedger = Ledger.tsv(TrialRow);
+        const ndjsonLedger = Ledger.ndjson(EvalRecord);
+        const [tsvFile, ndjsonFile] = [join(workspace.root, 'logs/trials.tsv'), join(workspace.root, 'logs/evals.ndjson')];
+        const baseRow = { timestamp: '2026-12-10T00:00:00Z', commit: 'abc1234', benchmark: 'display_eval', baseline: 1000, candidate: 920, decision: 'keep' as const, notes: 'cleaned\twith\nnewline' };
+        const kept = TrialRow.make(baseRow);
+        const cleaned = TrialRow.make({ ...baseRow, notes: 'cleaned with newline' });
+        const sparse = TrialRow.make({ ...baseRow, commit: 'def5678', decision: 'revert', notes: '' });
+        const accepted = EvalRecord.make({ commit: 'abc1234', outcome: 'accepted', median: 920, notes: 'clean-room verified' });
+        const rejected = EvalRecord.make({ commit: 'def5678', outcome: 'rejected', median: 1040 });
 
-        await Runtime(Effect.forEach([kept, sparse], (row) => DecisionRow.append(decisions, [row])));
-        await Runtime(Effect.forEach([entry, rejected], (row) => EvalEntry.append(evaluations, row)));
+        workspace.write({ 'logs/trials.tsv': '   \n' });
+        await Runtime(tsvLedger.append(tsvFile, []));
+        await Runtime(Effect.forEach([kept, sparse], (row) => tsvLedger.append(tsvFile, [row])));
+        await Runtime(Effect.forEach([accepted, rejected], (entry) => ndjsonLedger.append(ndjsonFile, [entry])));
+        const bomParsed = await Effect.runPromise(tsvLedger.parse(`\uFEFF${readFileSync(tsvFile, 'utf-8')}`, 'bom.tsv'));
+        const bomNdjson = await Effect.runPromise(ndjsonLedger.parse(`\uFEFF${readFileSync(ndjsonFile, 'utf-8')}`, 'bom.ndjson'));
 
         expect({
-            decisions: await Runtime(DecisionRow.read(decisions)),
-            evaluations: await Runtime(EvalEntry.read(evaluations)),
+            tsv: await Runtime(tsvLedger.read(tsvFile)),
+            bomParsed,
+            ndjson: await Runtime(ndjsonLedger.read(ndjsonFile)),
+            bomNdjson,
+            missingTsv: await Runtime(tsvLedger.read(join(workspace.root, 'missing.tsv'))),
+            missingNdjson: await Runtime(ndjsonLedger.read(join(workspace.root, 'missing.ndjson'))),
         }).toStrictEqual({
-            decisions: [DecisionRow.make({ ...kept, notes: 'cleaned with newline' }), sparse],
-            evaluations: [entry, rejected],
+            tsv: [cleaned, sparse],
+            bomParsed: [cleaned, sparse],
+            ndjson: [accepted, rejected],
+            bomNdjson: [accepted, rejected],
+            missingTsv: [],
+            missingNdjson: [],
         });
     });
 
-    it('refuses a foreign header and an empty numeric cell', async () => {
-        const emptyNumber = `${DecisionRow.header}\n2026-12-10T02:00:00Z\tfedcba9\tts\tparse\tcpu_time\t\t95\t-5\t0.02\tkeep\t\t\n`;
-        const refused = await Effect.runPromise(Effect.forEach(['wrong\theader\n1\t2\n', emptyNumber], (text) => Effect.flip(DecisionRow.parseTsv(text, 'decision.tsv'))));
+    it('refuses a foreign TSV header, an empty numeric cell, and malformed NDJSON', async () => {
+        const tsvLedger = Ledger.tsv(TrialRow);
+        const ndjsonLedger = Ledger.ndjson(EvalRecord);
+        const emptyNumber = `${tsvLedger.header}\n2026-12-10T02:00:00Z\tfedcba9\tparse\t\t95\tkeep\t\n`;
+        const [badHeader, badCell, badJson] = await Effect.runPromise(Effect.all([Effect.flip(tsvLedger.parse('wrong\theader\n1\t2\n', 'trials.tsv')), Effect.flip(tsvLedger.parse(emptyNumber, 'trials.tsv')), Effect.flip(ndjsonLedger.parse('{bad-json\n', 'evals.ndjson'))]));
 
-        expect(refused.map(({ reason }) => reason._tag)).toStrictEqual(['Mismatch', 'Undecodable']);
+        expect([badHeader, badCell, badJson].map(({ reason }) => reason._tag)).toStrictEqual(['Mismatch', 'Undecodable', 'Undecodable']);
     });
 });
 
 describe(Ratchet, () => {
-    it('infers polarity from camelCase, acronym, and snake_case metric names and requires paired threshold bounds', () => {
-        const higher = ['throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_second', 'IPC'];
-        const lower = ['wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps'];
-        const paired = { base: 100, tolerancePercentage: 5 };
-
-        expect({
-            polarities: Array.groupBy([...higher, ...lower], Ratchet.inferExternalPolarity),
-            accepted: [paired, { base: 100 }, { min: 50 }, { min: 50, max: 10 }].filter(Schema.is(RelativeOrRange)),
-        }).toStrictEqual({ polarities: { higher, lower }, accepted: [paired] });
-    });
-
-    it('accepts tightened thresholds, rolls loosened ones back with their orphans, and records them under force', async ({ workspace }) => {
-        const [directory, name] = ['Thresholds/6.4', 'café-bench.p90.json'];
+    it('accepts tightened directory files on detached HEAD, ignores nested subdirectories, atomically rolls back loosened files and orphans, and allows overrides under force', async ({ workspace }) => {
+        const [directory, name] = ['budgets', 'café-bench.budget.json'];
         const guarded = (files: Record.ReadonlyRecord<string, string>, force = false) =>
             Runtime(
-                new Ratchet({ root: workspace.root, force }).guardThresholds({
+                new Ratchet({ root: workspace.root, force }).guardDirectory({
                     directory: join(workspace.root, directory),
+                    suffix: '.budget.json',
+                    decode: (text, origin) => Schema.decodeEffect(BudgetFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [origin] }, origin))),
+                    validate: ({ committed, prior, updated }) =>
+                        Record.toEntries({ ...prior, ...committed }).flatMap(([file, baseline]) =>
+                            UndefinedOr.match(updated[file], {
+                                onUndefined: () => [`${file}: removed`],
+                                onDefined: (candidate) =>
+                                    Record.toEntries(baseline).flatMap(([metric, limit]) =>
+                                        UndefinedOr.match(candidate[metric], {
+                                            onUndefined: () => [`${file} (${metric}): removed`],
+                                            onDefined: (next) => ((Suite.inferPolarity(metric) === 'higher' ? next < limit : next > limit) ? [`${file} (${metric}): loosened`] : []),
+                                        }),
+                                    ),
+                            }),
+                        ),
                     update: Effect.sync(() => workspace.write(Record.mapKeys(files, (file) => `${directory}/${file}`))),
                 }),
             );
-        const held = () => Record.fromIterableWith(readdirSync(join(workspace.root, directory)), (file) => [file, readFileSync(join(workspace.root, directory, file), 'utf-8')]);
-        const [tightened, loosened] = [thresholds(90, 5, 220), thresholds(150, 10, 150)];
-        workspace.write({ [`${directory}/${name}`]: thresholds(100, 5, 200) }).committed();
+        const held = () =>
+            Record.fromIterableWith(
+                readdirSync(join(workspace.root, directory)).filter((entry) => entry.endsWith('.budget.json')),
+                (file) => [file, readFileSync(join(workspace.root, directory, file), 'utf-8')],
+            );
+        const [initial, tightened, loosened] = [Formatter.formatJson({ wallClock: 100, peakGBps: 200 }), Formatter.formatJson({ wallClock: 90, peakGBps: 220 }), Formatter.formatJson({ wallClock: 150, peakGBps: 150 })];
+        const git = workspace.write({ [`${directory}/${name}`]: initial, [`${directory}/nested/ignored.budget.json`]: initial }).committed();
+        git('checkout', '--quiet', '--detach', 'HEAD');
         await guarded({ [name]: tightened });
 
-        await expect(guarded({ [name]: loosened, 'orphan.p90.json': '{}' })).rejects.toThrow(/floor-guard rejected loosened/u);
+        await expect(guarded({ [name]: loosened, 'orphan.budget.json': '{}' })).rejects.toThrow(/floor-guard rejected loosened/u);
 
         const rolledBack = held();
         await guarded({ [name]: loosened }, true);
@@ -400,10 +464,10 @@ describe(Ratchet, () => {
     });
 
     it('records a tightened suite and refuses one loosened in another time unit, loosened from zero, or errored, leaving the file as it was', async ({ workspace }) => {
-        const folder = join(workspace.root, 'tests/benchmarks/baselines/cpp/darwin-arm64');
+        const folder = join(workspace.root, 'baselines/cpp/darwin-arm64');
         const ratchet = new Ratchet({ root: workspace.root });
         const tightened = hotSuite(90, 0);
-        workspace.write({ 'tests/benchmarks/baselines/cpp/darwin-arm64/suite.json': hotSuite(100, 0).encode() }).committed();
+        workspace.write({ 'baselines/cpp/darwin-arm64/suite.json': hotSuite(100, 0).encode() }).committed();
         await Runtime(ratchet.updateSuite(join(folder, 'suite.json'), tightened));
 
         await expect(Runtime(ratchet.updateSuite(join(folder, 'suite.json'), hotSuite(0.12, 0, 'us')))).rejects.toThrow(/floor-guard rejected loosened/u);
@@ -412,108 +476,150 @@ describe(Ratchet, () => {
 
         expect({ retained: await Runtime(Suite.read(join(folder, 'suite.json'))), erroredRecorded: existsSync(join(folder, 'errored.json')) }).toStrictEqual({ retained: Option.some(tightened), erroredRecorded: false });
     });
+
+    it('clamps unchanged jitter to prior metrics during policy updates while recording improvements and refusing regressions', async ({ workspace }) => {
+        const filePath = join(workspace.root, 'baselines/cpp/darwin-arm64/mixed.json');
+        const policy = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 });
+        const ratchet = new Ratchet({ root: workspace.root, policy });
+        const steadyBase = {
+            cpu_time: { samples: Array.makeBy(30, (index) => 990 + index), unit: 'ns' },
+            heap_bytes: allocated(1000),
+            throughput: { samples: Array.makeBy(10, (index) => 996 + index), unit: 'ops/s', polarity: 'higher' as const },
+        };
+        const initial = suiteOf([
+            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(1000, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
+            { name: 'steady', metrics: steadyBase },
+        ]);
+        const jittered = suiteOf([
+            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
+            {
+                name: 'steady',
+                metrics: {
+                    cpu_time: { samples: Array.makeBy(30, (index) => 995 + index), unit: 'ns' },
+                    heap_bytes: allocated(1010),
+                    throughput: { samples: Array.makeBy(10, (index) => 991 + index), unit: 'ops/s', polarity: 'higher' },
+                },
+            },
+            { name: 'added', metrics: { cpu_time: { samples: Array.replicate(500, 10), unit: 'ns' } } },
+        ]);
+        const regressedMedian = suiteOf([
+            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
+            { name: 'steady', metrics: { ...steadyBase, cpu_time: { samples: Array.makeBy(30, (index) => 1240 + index), unit: 'ns' } } },
+        ]);
+        const regressedTail = suiteOf([
+            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
+            { name: 'steady', metrics: { ...steadyBase, cpu_time: { samples: [...Array.makeBy(24, (index) => 986 + index), 1450, 1500, 1550, 1600, 1650, 1700], unit: 'ns' } } },
+        ]);
+        const regressedZero = suiteOf([
+            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: [...Array.replicate(0, 9), 1], budget: 'zero-tolerance' } } },
+            { name: 'steady', metrics: steadyBase },
+        ]);
+        workspace.write({ 'baselines/cpp/darwin-arm64/mixed.json': initial.encode() }).committed();
+
+        const updated = await Runtime(ratchet.updateSuite(filePath, jittered));
+
+        await expect(Runtime(ratchet.updateSuite(filePath, regressedMedian))).rejects.toThrow(/floor-guard rejected loosened/u);
+        await expect(Runtime(ratchet.updateSuite(filePath, regressedTail))).rejects.toThrow(/floor-guard rejected loosened/u);
+        await expect(Runtime(ratchet.updateSuite(filePath, regressedZero))).rejects.toThrow(/floor-guard rejected loosened/u);
+
+        const stored = await Runtime(Suite.read(filePath));
+
+        expect({
+            retained: updated.retained,
+            stored: Option.map(stored, ({ benchmarks }) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => Sample.of(samples).median)] as const)),
+        }).toStrictEqual({
+            retained: ['steady [cpu_time]', 'steady [heap_bytes]', 'steady [throughput]'],
+            stored: Option.some([
+                ['fast', { cpu_time: 750, allocs_per_iter: 0 }],
+                ['steady', { cpu_time: 1004.5, heap_bytes: 1000, throughput: 1000.5 }],
+                ['added', { cpu_time: 500 }],
+            ]),
+        });
+    });
+
+    it('composes decode, gate, ratchet, and ledger recording in one boilerplate-free Effect pipeline', async ({ workspace }) => {
+        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit', platform: 'darwin', arch: 'arm64' });
+        const ledgerPath = join(workspace.root, 'logs/trials.tsv');
+        const trials = Ledger.tsv(TrialRow);
+        const ratchet = new Ratchet({ root: workspace.root });
+        const [initial, improved, regressed] = [hotSuite(1000, 0), hotSuite(800, 0), hotSuite(1300, 0)];
+        workspace.write({ 'baselines/cpp/darwin-arm64/unit.json': initial.encode() }).committed();
+
+        const runGateAndRecord = Effect.fnUntraced(function* (rawJson: string, commit: string) {
+            const candidate = yield* Suite.decode(rawJson, 'candidate.json');
+            const baseline = yield* Suite.read(baselinePath).pipe(Effect.flatMap(Effect.fromOption));
+            const evaluation = yield* MICRO_POLICY.gate(baseline, candidate);
+            yield* ratchet.updateSuite(baselinePath, candidate);
+            yield* trials.append(
+                ledgerPath,
+                evaluation.comparisons.map(({ benchmark, baselineMedian, candidateMedian }) => TrialRow.make({ timestamp: '2026-12-10T00:00:00Z', commit, benchmark, baseline: baselineMedian, candidate: candidateMedian, decision: 'keep', notes: '' })),
+            );
+            return evaluation;
+        });
+
+        const outcome = await Runtime(
+            Effect.gen(function* () {
+                const rejected = yield* runGateAndRecord(regressed.encode(), 'bad1111').pipe(Effect.flip);
+                const accepted = yield* runGateAndRecord(improved.encode(), 'good222');
+                return { rejected, accepted, storedBaseline: yield* Suite.read(baselinePath), recordedRows: (yield* trials.read(ledgerPath)).length };
+            }),
+        );
+
+        expect({
+            rejectedTag: Schema.is(NxError)(outcome.rejected) ? outcome.rejected.reason._tag : undefined,
+            rejectedFindings: Schema.is(NxError)(outcome.rejected) && outcome.rejected.reason._tag === 'Refused' ? outcome.rejected.reason.findings : undefined,
+            passedCount: outcome.accepted.comparisons.length,
+            storedBaseline: outcome.storedBaseline,
+            recordedRows: outcome.recordedRows,
+        }).toStrictEqual({
+            rejectedTag: 'Refused',
+            rejectedFindings: [expect.stringContaining('[regressed:median-regression]')],
+            passedCount: 2,
+            storedBaseline: Option.some(improved),
+            recordedRows: 2,
+        });
+    });
 });
 
-describe(ProfileReport, () => {
-    it('counts overlapping, nested, and unsorted spans once and drops native, non-finite, and inverted ones', () => {
+describe(Interval, () => {
+    it('merges overlapping, nested, touching, and unsorted intervals while rejecting non-finite or inverted bounds', () => {
         const { NaN: nan, POSITIVE_INFINITY: infinity } = globalThis.Number;
+        const validSpan = Interval.fromSpan({ start: 10, duration: 25 });
+        const invalidSpan = Interval.fromSpan({ start: -1, duration: 5 });
+        const wall = Array.getSomes([Interval.of(0, 1000), Interval.of(200, 600), Interval.of(800, 1200), Interval.of(1500, 1700)]);
+        const mixed = Array.getSomes([Interval.of(50, 100), Interval.of(0, 50), Interval.of(10, 40), Interval.of(100, 100), Interval.of(200, 150), Interval.of(nan, 10), Interval.of(0, infinity), Interval.of(infinity, infinity)]);
+        const large = Array.getSomes(Array.makeBy(2000, (index) => Interval.of((1999 - index) * 2, (1999 - index) * 2 + 1)));
 
         expect({
-            wallClock: ProfileReport.wallClockMs([
-                { startTime: 0, durationMs: 1000, source: 'js' },
-                { startTime: 200, durationMs: 400, source: 'js' },
-                { startTime: 800, durationMs: 400, source: 'js' },
-                { startTime: 1500, durationMs: 200, source: 'js' },
-                { startTime: 0, durationMs: 5000, source: 'native' },
-            ]),
-            merged: ProfileReport.mergeIntervals([
-                [50, 100],
-                [0, 50],
-                [10, 40],
-                [100, 100],
-                [200, 150],
-                [nan, 10],
-                [0, infinity],
-                [infinity, infinity],
-            ]),
-        }).toStrictEqual({ wallClock: 1400, merged: [[0, 100]] });
-    });
-
-    it('aggregates an NX_PERF_LOGGING directory across the main process and its plugin workers', async ({ workspace }) => {
-        workspace.write({
-            'perf/100_main.json': Formatter.formatJson({
-                pid: 100,
-                role: 'main',
-                command: 'nx show projects --json',
-                timestamp: '2026-12-10T00:00:00Z',
-                wallClockMs: 500,
-                entries: [
-                    { name: 'createProjectGraphAsync', durationMs: 400, startTime: 0, source: 'js' },
-                    { name: 'build-project-configs', durationMs: 200, startTime: 100, source: 'js' },
-                    { name: 'Load Nx Plugin: @rasm/nx-typescript', durationMs: 30, startTime: 450, source: 'js' },
-                    { name: 'workspace_context:hash', durationMs: 12, source: 'native' },
-                ],
-                gc: { totalMs: 10, majorMs: 3, count: 2 },
-                eventLoopDelay: { p50Ms: 1.2, p99Ms: 14.5, maxMs: 22.1 },
-            }),
-            'perf/101_plugin-worker.json': Formatter.formatJson({
-                pid: 101,
-                role: 'plugin-worker',
-                wallClockMs: 150,
-                entries: [{ name: '@rasm/nx-typescript:createNodes', durationMs: 150, startTime: 20, source: 'js' }],
-                gc: { totalMs: 4, majorMs: 1, count: 1 },
-                eventLoopDelay: { p99Ms: 19.2 },
-            }),
-        });
-        const aggregated = ProfileReport.aggregate(await Runtime(ProfileReport.readDirectory(join(workspace.root, 'perf'))));
-
-        expect(Struct.pick(aggregated, ['jsWallClockMs', 'gcTotalMs', 'gcMajorMs', 'gcCount', 'eldP99Ms', 'pluginsLoad', 'pluginsCreateNodes', 'nativeSpans'])).toStrictEqual({
-            jsWallClockMs: 430,
-            gcTotalMs: 14,
-            gcMajorMs: 4,
-            gcCount: 3,
-            eldP99Ms: 19.2,
-            pluginsLoad: { '@rasm/nx-typescript': 30 },
-            pluginsCreateNodes: { '@rasm/nx-typescript': 150 },
-            nativeSpans: { 'workspace_context:hash': 12 },
-        });
-    });
-});
-
-describe(TaskSpan, () => {
-    it('decodes an NX_PROFILE trace and analyzes its tasks apart, serially, and batched', async ({ workspace }) => {
-        const checks = [
-            { project: 'core', target: 'check', ts: 1_000_000, dur: 400_000 },
-            { project: 'app', target: 'check', ts: 1_450_000, dur: 300_000 },
-        ];
-        workspace.write({ 'trace.json': Formatter.formatJson([{ name: 'thread_name', ph: 'M', pid: 100, tid: 0, ts: 0, args: { name: 'Group #1' } }, ...checks.map(traceSpan)]) });
-        const { events, spans } = Option.getOrThrow(await Runtime(TaskSpan.readFile(join(workspace.root, 'trace.json'))));
-        const paired = { 'core:check': ['app:check'], 'app:check': ['core:check'] };
-
-        expect({
-            spans: spans.map(Struct.get('name')),
-            apart: analyzed({ events }),
-            serial: analyzed({ events, nxJson: { parallel: 1 } }),
-            batchMode: analyzed({ events, batchMode: true }),
-            batchId: analyzed({ events: checks.map((check) => traceSpan({ ...check, batchId: 'b1' })) }),
+            duration: Option.map(validSpan, ({ duration }) => duration),
+            invalidSpan,
+            wallClock: Interval.unionDuration(wall),
+            merged: Interval.merge(mixed).map(({ start, end }) => [start, end] as const),
+            largeMerged: Interval.merge(large).length,
+            largeUnion: Interval.unionDuration(large),
         }).toStrictEqual({
-            spans: ['core:check', 'app:check'],
-            apart: Option.some({ criticalPathMs: 400, coordinatorOverheadMs: 350, batchSiblings: {} }),
-            serial: Option.some({ criticalPathMs: 400, coordinatorOverheadMs: 0, batchSiblings: {} }),
-            batchMode: Option.some({ criticalPathMs: 700, coordinatorOverheadMs: 50, batchSiblings: paired }),
-            batchId: Option.some({ criticalPathMs: 700, coordinatorOverheadMs: 50, batchSiblings: paired }),
+            duration: Option.some(25),
+            invalidSpan: Option.none(),
+            wallClock: 1400,
+            merged: [[0, 100]],
+            largeMerged: 2000,
+            largeUnion: 2000,
         });
     });
 
-    it('groups spans overlapping on one thread, merges the siblings of every batch, and skips projects outside the graph', () => {
-        expect({
-            overlapping: siblings({ project: 'core', target: 'check', ts: 1_000_000, dur: 400_000, tid: 2 }, { project: 'app', target: 'check', ts: 1_200_000, dur: 300_000, tid: 2 }),
-            merged: siblings({ project: 'core', target: 'check', ts: 100, dur: 200, batchId: 'b1' }, { project: 'app', target: 'check', ts: 120, dur: 200, batchId: 'b1' }, { project: 'core', target: 'check', ts: 500, dur: -10, batchId: 'b2' }, { project: 'core', target: 'build', ts: 500, dur: 100, batchId: 'b2' }),
-            outsideGraph: TaskSpan.analyze({ events: [traceSpan({ project: 'missing', target: 'check', ts: 100, dur: 50 })], graph: GRAPH }),
-        }).toStrictEqual({
-            overlapping: { 'core:check': ['app:check'], 'app:check': ['core:check'] },
-            merged: { 'core:check': ['app:check', 'core:build'], 'app:check': ['core:check'], 'core:build': ['core:check'] },
-            outsideGraph: Option.none(),
-        });
+    it('clusters overlapping and same-start spans while keeping touching non-overlapping spans apart', () => {
+        const { NaN: nan } = globalThis.Number;
+        const spans = [
+            { id: 'c', start: 900, dur: 150 },
+            { id: 'a', start: 100, dur: 400 },
+            { id: 'b', start: 250, dur: 300 },
+            { id: 'touching', start: 550, dur: 100 },
+            { id: 'd', start: 950, dur: 100 },
+            { id: 'zero1', start: 2000, dur: 0 },
+            { id: 'zero2', start: 2000, dur: 0 },
+            { id: 'bad', start: 1000, dur: nan },
+        ] as const;
+
+        expect(Interval.clusterOverlapping(spans, ({ start, dur }) => Interval.fromSpan({ start, duration: dur })).map((group) => group.map(Struct.get('id')))).toStrictEqual([['a', 'b'], ['touching'], ['c', 'd'], ['zero1', 'zero2']]);
     });
 });

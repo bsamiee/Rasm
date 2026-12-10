@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -6,9 +5,9 @@ namespace Rasm.Analyzers.Tests.Thinktecture;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class OneSidedBoundTests : CSharpCodeFixVerifier<OneSidedBoundAnalyzer, EmptyCodeFixProvider> {
+public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundAnalyzer> {
     [Fact]
-    public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove() => VerifyAnalyzerAsync(
+    public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove() => VerifyThinktectureAnalyzerAsync(
         """
         using Thinktecture;
 
@@ -26,7 +25,7 @@ public sealed class OneSidedBoundTests : CSharpCodeFixVerifier<OneSidedBoundAnal
         Diagnostic().WithLocation(1).WithArguments("offset", "float"));
 
     [Fact]
-    public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook() => VerifyAnalyzerAsync(
+    public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook() => VerifyThinktectureAnalyzerAsync(
         """
         using Thinktecture;
 

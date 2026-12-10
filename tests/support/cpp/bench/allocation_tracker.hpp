@@ -2,9 +2,8 @@
 
 #include <benchmark/managers.h>
 
-#ifdef __APPLE__
 #include <cstddef>
-#endif
+#include <cstdint>
 
 namespace rasm::bench {
 
@@ -24,12 +23,19 @@ public:
     auto Start() -> void override;
     auto Stop(Result& result) -> void override;
 
+    auto begin_timed_window() noexcept -> void;
+    auto end_timed_window() noexcept -> void;
+
 private:
+    std::uint64_t alloc_count_{0U};
+    std::uint64_t alloc_bytes_{0U};
+    std::uint64_t free_bytes_{0U};
+    std::uint64_t peak_live_bytes_{0U};
 #ifdef __APPLE__
-    std::size_t start_blocks_{0U};
     std::size_t start_bytes_{0U};
-    std::size_t start_allocated_{0U};
+    std::size_t end_bytes_{0U};
 #endif
+    std::uint64_t flags_{0U};
 };
 
 class Allocation_scope final {
@@ -46,5 +52,10 @@ public:
 private:
     Allocation_tracker tracker_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto begin_allocation_window() noexcept -> void;
+auto end_allocation_window() noexcept -> void;
 
 }

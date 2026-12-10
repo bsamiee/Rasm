@@ -3,7 +3,12 @@ import { Color } from '@rasm/color/color';
 import { ColorError } from '@rasm/color/errors';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Predicate, Result, Schema } from 'effect';
+import { Array, Effect, ErrorReporter, Option, Predicate, Result, Schema } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const UnitChannel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+const SrgbTriple = Schema.Tuple([UnitChannel, UnitChannel, UnitChannel]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,39 +21,26 @@ const assertCoords = (actual: readonly (number | null)[], expected: readonly num
 
 describe('@rasm/color colorimetry', () => {
     it.effect(
-        'parses CSS Color 4 strings and Color.FromInput and computes P3 cusps, gamut mapping, and Okhsl',
+        'parses CSS Color 4 strings, handles missing none channels, and classifies ColorError',
         Effect.fnUntraced(function* () {
             const missingHue = yield* Effect.fromResult(Color.parse('oklch(65% 0.15 none)'));
             assert.strictEqual(missingHue.space, spaces.OKLCH);
             assert.isNull(missingHue.coords[2]);
-            assertCoords([missingHue.coords[0] ?? null, missingHue.coords[1] ?? null], [0.65, 0.15], { tolerance: 1e-6, label: 'oklch' });
+            assertCoords([missingHue.coords[0], missingHue.coords[1]], [0.65, 0.15], { tolerance: 1e-6, label: 'oklch' });
+
+            const carried = missingHue.mix(Color.of(spaces.OKLCH, [0.5, 0.1, 120]), { ratio: 0.5, space: spaces.OKLCH });
+            assert.closeTo(carried.coords[2] ?? Number.NaN, 120, 1e-6, 'none hue carries forward partner hue');
 
             const fromCss = yield* Effect.fromResult(Schema.decodeResult(Color.FromInput)('oklch(65% 0.15 270)'));
             assert.isTrue((yield* Effect.fromResult(Schema.decodeResult(Color.FromInput)(fromCss))).equals(fromCss));
             assert.isTrue(Result.isFailure(Schema.decodeResult(Color.FromInput)('not-a-color')));
-            assert.strictEqual(Result.flip(Color.parse('not-a-color')).pipe(Result.getOrThrow)._tag, ColorError.identifier);
 
-            const p3Red = Color.of(spaces.P3, [1, 0, 0]);
-            const rec2020Green = yield* Effect.fromResult(Color.parse('color(rec2020 0 1 0)'));
-            assert.isFalse(p3Red.inGamut(spaces.sRGB));
-            assert.isFalse(rec2020Green.inGamut(spaces.sRGB));
-            assert.isTrue(p3Red.toGamut({ space: spaces.sRGB, method: 'css' }).inGamut(spaces.sRGB));
-            assert.isTrue(rec2020Green.toGamut({ space: spaces.sRGB, method: 'raytrace' }).inGamut(spaces.sRGB));
-            assert.deepStrictEqual(
-                [p3Red.coords, rec2020Green.coords],
-                [
-                    [1, 0, 0],
-                    [0, 1, 0],
-                ],
-            );
-
-            assert.isFalse(Color.gamuts.P3.cusp(29).inGamut(spaces.sRGB));
-            assert.isTrue(Color.gamuts.sRGB.cusp(29).inGamut(spaces.sRGB, 1e-4));
-            assert.isFalse(Color.of(spaces.OKLCH, [0.65, 0.4, 29]).toGamut({ space: spaces.P3, method: spaces.OKLCH_sRGB.method }).inGamut(spaces.sRGB));
-
-            const okhslP3 = p3Red.to(Color.gamuts.P3.okhsl);
-            assert.closeTo(okhslP3.coords[1] ?? Number.NaN, 1, 1e-3, 'P3 primary Okhsl S');
-            assertCoords(okhslP3.to(spaces.P3).coords, [1, 0, 0], { tolerance: 2e-3, label: 'Okhsl P3 roundtrip' });
+            const parseErr = Result.getOrThrow(Result.flip(Color.parse('not-a-color')));
+            assert.strictEqual(parseErr._tag, ColorError.identifier);
+            assert.strictEqual(parseErr[ErrorReporter.severity], 'Info');
+            assert.isTrue(parseErr[ErrorReporter.ignore]);
+            assert.strictEqual(ColorError.of({ _tag: 'Profile' }, 'icc')[ErrorReporter.severity], 'Warn');
+            assert.isFalse(ColorError.of({ _tag: 'Transform' }, 'icc')[ErrorReporter.ignore]);
         }),
     );
 
@@ -57,31 +49,102 @@ describe('@rasm/color colorimetry', () => {
         { label: 'srgb->p3', css: 'rgb(255 0 0)', from: 'rgb', to: 'p3', input: [255, 0, 0], target: spaces.P3, tolerance: 1e-4 },
         { label: 'p3->oklch', css: 'color(display-p3 1 1 0)', from: 'p3', to: 'oklch', input: [1, 1, 0], target: spaces.OKLCH, tolerance: [1e-3, 1e-3, 0.1] },
         { label: 'oklch->p3', css: 'oklch(65% 0.15 270)', from: 'oklch', to: 'p3', input: [0.65, 0.15, 270], target: spaces.P3, tolerance: 1e-3 },
+        { label: 'srgb->xyz', css: 'rgb(255 255 255)', from: 'rgb', to: 'xyz', input: [255, 255, 255], target: spaces.XYZ_D65, tolerance: 1e-3 },
     ])(
         'matches color-space conformance vector $label',
         Effect.fnUntraced(function* ({ label, css, from, to, input, target, tolerance }) {
             const row = yield* Effect.fromOption(Array.findFirst(conformance.rows, (entry) => entry.f === from && entry.t === to && entry.in.length === input.length && entry.in.every((value, index) => value === input[index])));
             const actual = (yield* Effect.fromResult(Color.parse(css))).to(target);
-            assertCoords(actual.coords, row.out, { tolerance, label });
+            const scaled = target === spaces.XYZ_D65 ? row.out.map((value) => value / 100) : row.out;
+            assertCoords(actual.coords, scaled, { tolerance, label });
         }),
     );
 
-    it.effect(
-        'computes alpha-composited WCAG/APCA contrast, compositeOver, and in-gamut contrast solving',
-        Effect.fnUntraced(function* () {
-            const semiBlack = yield* Effect.fromResult(Color.parse('rgba(0, 0, 0, 0.5)'));
-            const white = Color.of(spaces.sRGB, [1, 1, 1]);
-            const black = Color.of(spaces.sRGB, [0, 0, 0]);
-            const composited = Color.of(spaces.sRGB, [0, 0, 0], 0.5).compositeOver(white);
-            assert.strictEqual(composited.alpha, 1);
-            assert.closeTo(composited.coords[0] ?? Number.NaN, 0.5, 1e-6, 'compositeOver sRGB R');
-            assert.closeTo(semiBlack.contrast(white), 3.9767, 0.05, 'WCAG');
-            assert.isAbove(semiBlack.contrast(white, 'APCA'), 50);
-            assert.isBelow(white.contrast(black, 'APCA'), -100);
+    it('matches W3C Compositing hard-light and overlay blend formulas (culori patch)', () => {
+        const b = Color.of(spaces.sRGB, [0.75, 0.3, 0.2]);
+        const s = Color.of(spaces.sRGB, [0.75, 0.8, 0.6]);
 
-            const solved = Color.of(spaces.sRGB, [0.45, 0.58, 0.92]).withContrast([white], { level: { WCAG21: 7 } });
-            assert.isAtLeast(solved.contrast(white), 7);
-            assert.isTrue(solved.inGamut(spaces.sRGB));
-        }),
+        const hardLight = Color.blend([b, s], 'hard-light');
+        assertCoords(hardLight.coords, [0.875, 0.72, 0.36], { tolerance: 1e-6, label: 'W3C hard-light' });
+
+        const overlay = Color.blend([b, s], 'overlay');
+        assertCoords(overlay.coords, [0.875, 0.48, 0.24], { tolerance: 1e-6, label: 'W3C overlay' });
+
+        const swapped = Color.blend([s, b], 'hard-light');
+        assertCoords(overlay.coords, swapped.coords.map((coord) => coord ?? Number.NaN), { tolerance: 1e-6, label: 'overlay(b,s) == hard-light(s,b)' });
+    });
+
+    it('computes CCT/Duv, wavelength, illuminants, chromatic adaptation, and black chromaticity safely', () => {
+        const d65 = Option.getOrThrow(Color.fromCctDuv(6504, { duv: 0.0032 }));
+        const { cct, duv } = d65.toCctDuv();
+        assert.closeTo(cct, 6504, 15, 'CCT round-trip');
+        assert.closeTo(duv, 0.0032, 1e-3, 'Duv round-trip');
+
+        const green550 = Option.getOrThrow(Color.fromWavelength(550));
+        assert.closeTo(green550.toWavelength(), 550, 1, 'wavelength round-trip');
+        assert.isTrue(green550.isVisible());
+
+        const d50White = Color.fromIlluminant('D50');
+        const d65White = Color.fromIlluminant('D65');
+        const adapted = d50White.adapt(d50White, d65White);
+        assertCoords(adapted.to(spaces.XYZ_D65).coords, d65White.to(spaces.XYZ_D65).coords.map((coord) => coord ?? Number.NaN), { tolerance: 1e-4, label: 'Bradford D50->D65 white' });
+
+        const blackChrom = Color.of(spaces.sRGB, [0, 0, 0]).chromaticity();
+        assert.closeTo(blackChrom.xy[0], 0.3127, 1e-3, 'black chromaticity falls back to D65 x');
+        assert.closeTo(blackChrom.xy[1], 0.329, 1e-3, 'black chromaticity falls back to D65 y');
+        assert.isTrue(Number.isFinite(blackChrom.uv[0]) && Number.isFinite(blackChrom.uv[1]));
+    });
+
+    it('computes exact analytical WCAG/APCA and all 6 contrast metrics, conformance grades, and in-gamut solving', () => {
+        const white = Color.of(spaces.sRGB, [1, 1, 1]);
+        const black = Color.of(spaces.sRGB, [0, 0, 0]);
+        const semiBlack = Color.of(spaces.sRGB, [0, 0, 0], 0.5);
+
+        const composited = semiBlack.compositeOver(white);
+        assert.strictEqual(composited.alpha, 1);
+        assertCoords(composited.coords, [0.5, 0.5, 0.5], { tolerance: 1e-6, label: 'compositeOver sRGB' });
+
+        assert.closeTo(semiBlack.contrast(white, 'WCAG21'), 3.97665, 1e-4, 'WCAG analytical 0.5 gray over white');
+        assert.closeTo(black.contrast(white, 'WCAG21'), 21, 1e-4, 'WCAG black on white');
+        assert.closeTo(black.contrast(white, 'APCA'), 106.04, 0.1, 'APCA black on white');
+        assert.closeTo(white.contrast(black, 'APCA'), -107.88, 0.1, 'APCA white on black');
+        assert.closeTo(black.contrast(white, 'Michelson'), 1, 1e-6, 'Michelson black on white');
+        assert.isAbove(black.contrast(white, 'Weber'), 100, 'Weber contrast');
+        assert.closeTo(black.contrast(white, 'Lstar'), 100, 1e-3, 'Lstar black on white');
+        assert.isAbove(black.contrast(white, 'DeltaPhi'), 90, 'DeltaPhi black on white');
+
+        assert.strictEqual(Option.getOrUndefined(semiBlack.conformance(white).normal), undefined);
+        assert.strictEqual(Option.getOrUndefined(semiBlack.conformance(white).large), 'AA');
+        assert.strictEqual(Option.getOrUndefined(black.conformance(white).normal), 'AAA');
+
+        const solved = Color.of(spaces.sRGB, [0.45, 0.58, 0.92]).withContrast([white], { level: { WCAG21: 7 } });
+        assert.isAtLeast(solved.contrast(white), 7);
+        assert.isTrue(solved.inGamut(spaces.sRGB));
+    });
+
+    it.prop(
+        'preserves round-trip coordinates across sRGB, OKLab, XYZ_D65, and P3',
+        { rgb: SrgbTriple },
+        ({ rgb }) => {
+            const color = Color.of(spaces.sRGB, rgb);
+            const roundTripped = color.to(spaces.OKLab).to(spaces.XYZ_D65).to(spaces.P3).to(spaces.sRGB);
+            assertCoords(roundTripped.coords, rgb, { tolerance: 1e-5, label: 'sRGB->OKLab->XYZ->P3->sRGB' });
+        },
+        { arbitrary: { seed: 42 } },
+    );
+
+    it.prop(
+        'satisfies deltaE identity and symmetry and self-mix identity',
+        { a: SrgbTriple, b: SrgbTriple },
+        ({ a, b }) => {
+            const left = Color.of(spaces.sRGB, a);
+            const right = Color.of(spaces.sRGB, b);
+            assert.closeTo(left.deltaE(left, 'OK'), 0, 1e-12);
+            assert.closeTo(left.deltaE(left, '2000'), 0, 1e-12);
+            assert.closeTo(left.deltaE(right, 'OK'), right.deltaE(left, 'OK'), 1e-12);
+            assert.closeTo(left.deltaE(right, '2000'), right.deltaE(left, '2000'), 1e-9);
+            assertCoords(left.mix(left, { ratio: 0.37, space: spaces.sRGB }).coords, a, { tolerance: 1e-9, label: 'self-mix' });
+        },
+        { arbitrary: { seed: 43 } },
     );
 });

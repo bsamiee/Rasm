@@ -1284,7 +1284,7 @@ new file mode 100644
 index 0000000..0c5559c
 --- /dev/null
 +++ b/src/subset.ts
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,483 @@
 +import { hb_tag, type ValueOf } from "./helpers";
 +
 +/**
@@ -1396,8 +1396,9 @@ index 0000000..0c5559c
 +function owned(obj: object, cleanup: () => void): () => void {
 +  registry.register(obj, cleanup, obj);
 +  return () => {
-+    registry.unregister(obj);
-+    cleanup();
++    if (registry.unregister(obj)) {
++      cleanup();
++    }
 +  };
 +}
 +
@@ -1564,11 +1565,14 @@ index 0000000..0c5559c
 +
 +  /**
 +   * Return a copy of the values of a set that is not inverted.
-+   * @returns A Uint32Array of the values, ascending.
++   * @returns A Uint32Array of the values, ascending, or undefined if the set is inverted.
 +   */
-+  values(): Uint32Array {
-+    const population = this.wasm.hb_set_get_population(this.ptr);
++  values(): Uint32Array | undefined {
++    const population = this.wasm.hb_set_get_population(this.ptr) >>> 0;
++    if (population === HB_SET_VALUE_INVALID) return undefined;
++    if (population === 0) return new Uint32Array(0);
 +    const out = this.wasm.malloc(population * 4);
++    if (!out) return undefined;
 +    const count = this.wasm.hb_set_next_many(
 +      this.ptr,
 +      HB_SET_VALUE_INVALID,

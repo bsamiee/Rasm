@@ -4,6 +4,7 @@
 name              = "rasm-dependency-graph-tests"
 edition.workspace = true
 publish           = false
+autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -14,13 +15,15 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-claims                = { workspace = true }
-enum-map              = { workspace = true }
-itertools             = { workspace = true }
-nonempty-collections  = { workspace = true }
-petgraph              = { workspace = true }
-proptest              = { workspace = true }
-rasm-dependency-graph = { workspace = true }
+enum-map               = { workspace = true }
+itertools              = { workspace = true }
+nonempty-collections   = { workspace = true }
+petgraph               = { workspace = true }
+proptest               = { workspace = true }
+proptest-state-machine = { workspace = true }
+rasm-dependency-graph  = { workspace = true }
+rstest                 = { workspace = true }
+thiserror              = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

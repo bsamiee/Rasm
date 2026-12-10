@@ -35,7 +35,7 @@ from rasm_extension.nodes._graphs import Expr, group_input, Term
 from rasm_extension.nodes._interfaces import Interface, Socket
 from rasm_extension.nodes._trees import DATA_TYPES, nested, tree_of
 from rasm_extension.nodes.changes import made, reconciled
-from rasm_extension.render._compositor.colors import COLOR_INPUT, COLOR_RESULT
+from rasm_extension.render._compositor.colors import COLOR_INPUT, COLOR_RESULT, with_alpha
 from rasm_extension.render._compositor.entries import added_entry, Enabled
 from rasm_extension.render._compositor.inputs import inputs_of
 from rasm_extension.render._outputs.formats import Colorspace, FileItem, FileItems, OutputFormat
@@ -470,7 +470,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
             passes = value.map(lambda name: {_Capture.VALUE: name, _Capture.COVERAGE: "Alpha"}).default_value({})
             sources: dict[_Capture, Expr] = {
-                _Capture.IMAGE: Expr(kind=bpy.types.ShaderNodeMixRGB, inputs=(("Fac", 1.0), ("Color1", domain), ("Color2", image)), socket="Color", socket_type=bpy.types.NodeSocketColor),
+                _Capture.IMAGE: with_alpha(
+                    Expr(kind=bpy.types.ShaderNodeMixRGB, inputs=(("Fac", 1.0), ("Color1", domain), ("Color2", image)), socket="Color", socket_type=bpy.types.NodeSocketColor),
+                    image["Alpha"],
+                ),
                 **{key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in passes.items()},
             }
 

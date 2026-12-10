@@ -3,10 +3,12 @@
 from collections.abc import Callable
 import functools
 
+import msgspec
 import pathops
 import pytest
 
-from rasm_typography import Face, Joins, Outlines, pieces, Source, TextNaskh
+from rasm_testing import settled
+from rasm_typography import Face, imported, Joins, Outlines, pieces, Point, Source, TextNaskh, Values
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -63,3 +65,27 @@ def test_join_bridge_leaves_a_dot_inside_the_band_apart(font: functools.partial[
     features = "feature medi { sub uni0628 by uni0628.medi; } medi;\nfeature fina { sub uni062C by uni062C.fina; } fina;"
     source = rebuilt(NASKH, font(glyphs, {0x0628: "uni0628", 0x062C: "uni062C"}, features), Joins)
     assert len(pieces(source.drawn("uni062C.fina").contours)) == 3
+
+
+def test_outlines_snaps_straight_art_drops_slivers_and_opens_narrow_counters(font: functools.partial[bytes]) -> None:
+    """Straight-art vertices within `snap` collapse to their run mean, slivers under `sliver * upm` drop, and narrow letter counters widen to `opened * upm`."""
+    slivered = font({"uni0628": (600, ((0, 0, 600, 150), (100, 250, 102, 260)))}, {0x0628: "uni0628"})
+    cleaned = settled(Outlines(snap=0.01, sliver=0.005).applied(settled(imported(slivered, NASKH, frozendict()))))
+    assert len(pieces(cleaned.drawn("uni0628").contours)) == 1
+
+    near_straight = settled(imported(font({"uni0628": (600, ((0, 0, 600, 150),))}, {0x0628: "uni0628"}), NASKH, frozendict()))
+    jittered = near_straight.replaced(msgspec.structs.replace(near_straight.named["uni0628"], contours=((Point(x=0.0, y=0.0), Point(x=600.0, y=3.0), Point(x=597.0, y=150.0), Point(x=2.0, y=148.0)),)))
+    snapped = settled(Outlines(snap=0.01).applied(jittered))
+    assert len({round(pt.x, 3) for contour in snapped.drawn("uni0628").contours for pt in contour}) == 2
+    assert len({round(pt.y, 3) for contour in snapped.drawn("uni0628").contours for pt in contour}) == 2
+
+    face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(counter=0.08))
+    base = settled(imported(font(BEH | {"uni0645": (500, ((0, 0, 400, 400),))}, {0x0628: "uni0628", 0x0645: "uni0645"}), face, frozendict()))
+    ring = (
+        (Point(x=0.0, y=0.0), Point(x=400.0, y=0.0), Point(x=400.0, y=400.0), Point(x=0.0, y=400.0)),
+        (Point(x=180.0, y=180.0), Point(x=180.0, y=220.0), Point(x=220.0, y=220.0), Point(x=220.0, y=180.0)),
+    )
+    opened = settled(Outlines(opened=0.08, letters=(0x0645,)).applied(base.replaced(msgspec.structs.replace(base.named["uni0645"], contours=ring))))
+    inner_contour = min(opened.drawn("uni0645").contours, key=lambda contour: max(pt.x for pt in contour) - min(pt.x for pt in contour))
+    hole_width = max(pt.x for pt in inner_contour) - min(pt.x for pt in inner_contour)
+    assert hole_width == pytest.approx(80.0, abs=1.5)

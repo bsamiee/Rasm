@@ -6,6 +6,7 @@ import { defaultExclude, defineConfig } from 'vitest/config';
 
 const NAME = '@rasm/test-database';
 const WORKERS = '**/*.workers.test.ts';
+const DOCKER = ['postgres.test.ts', 'clickhouse.test.ts'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -16,8 +17,18 @@ export default defineConfig({
             {
                 plugins: [vitestConfig.bounded],
                 test: {
-                    name: `${NAME} node`,
-                    exclude: [...defaultExclude, WORKERS, '**/*.spec.ts'],
+                    name: `${NAME} unit`,
+                    exclude: [...defaultExclude, WORKERS, ...DOCKER, '**/*.spec.ts'],
+                    pool: 'forks',
+                    isolate: true,
+                },
+            },
+            {
+                plugins: [vitestConfig.bounded],
+                test: {
+                    ...vitestConfig.long,
+                    name: `${NAME} docker`,
+                    include: [...DOCKER],
                     pool: 'forks',
                     isolate: true,
                 },

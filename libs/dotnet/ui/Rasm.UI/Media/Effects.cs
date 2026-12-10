@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -155,7 +156,9 @@ public abstract partial record Filter {
 
     internal static readonly PaintTarget s_probe = new(SKColorSpace.CreateSrgb(), SKRect.Create(1f, 1f), static _ => None, static metric => metric.Default, static _ => None);
 
-    internal static readonly Func<Seq<Filter>, float> s_outset = memo<Seq<Filter>, float>(static filters => Chained(filters, s_probe).Map(Reach).IfNone(0f));
+    private static readonly ConcurrentDictionary<Seq<Filter>, float> s_outsets = new();
+
+    internal static float Outset(Seq<Filter> filters) => s_outsets.GetOrAdd(filters, static held => Chained(held, s_probe).Map(Reach).IfNone(0f));
 
     internal virtual Seq<GlyphSource> Arts => [];
 
@@ -267,8 +270,10 @@ public abstract partial record Filter {
 
 public sealed record Shadow(ColorValue Color, float Blur) {
     private static readonly SKColorF s_probe = new(0f, 0f, 0f, 1f);
-    internal static readonly Func<Seq<Shadow>, float> s_outset = memo<Seq<Shadow>, float>(static shadows =>
-        shadows.Filter(static shadow => !shadow.Inside).Fold(0f, static (reach, shadow) => float.Max(reach, Filter.Reach(shadow.Filtered(s_probe, Filter.s_probe.Space)))));
+    private static readonly ConcurrentDictionary<Seq<Shadow>, float> s_outsets = new();
+
+    internal static float Outset(Seq<Shadow> shadows) =>
+        s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Fold(0f, static (reach, shadow) => float.Max(reach, Filter.Reach(shadow.Filtered(s_probe, Filter.s_probe.Space)))));
 
     public float X { get; init; }
     public float Y { get; init; }

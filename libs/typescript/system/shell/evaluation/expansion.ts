@@ -158,7 +158,7 @@ const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Param
         onSome: (index) =>
             Option.liftPredicate(index, (held): held is Word & { readonly parts: readonly [Lit] } => held.type === 'Word' && held.parts.length === 1 && held.parts[0]?.type === 'Lit').pipe(
                 Option.flatMap(({ parts: [{ value }] }) => Record.get(spreads, value)),
-                Option.match({ onSome: (spread) => [scope, base.spread(spread)], onNone: () => Tuple.evolve(calculate(index, scope, frame), [undefined, (position) => base.index(position, frame.dialect.zsh, Boolean.match(frame.dialect.options.ksharrays, { onTrue: () => 0, onFalse: () => 1 }))]) }),
+                Option.match({ onSome: (spread) => [scope, base.spread(spread)], onNone: () => Tuple.evolve(calculate(index, scope, frame), [undefined, (position) => base.index(position, frame.dialect)]) }),
             ),
     });
 };
@@ -205,7 +205,7 @@ const remove =
     (exp, frame) =>
     (carry) => {
         const [next, pattern] = expandPattern(exp.exp?.word?.parts, carry, frame);
-        return Option.match(pattern, { onNone: () => next, onSome: (field) => ({ ...next, value: next.value.remove(field, prefix, largest) }) });
+        return Option.match(pattern, { onNone: () => next, onSome: (field) => ({ ...next, value: next.value.remove(field, { prefix, largest }) }) });
     };
 const support =
     (feature: Parameters<Dialect['supports']>[0], change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
@@ -368,14 +368,14 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                             Option.map(Option.fromNullOr(exp.exp), ({ op }) => operators[op](exp, frame, Array.isReadonlyArrayEmpty(letters) && written === '' && !exp.length && exp.slice === null && exp.repl === null)),
                             Option.map(Option.fromNullOr(exp.slice), ({ offset, length }) => (held: Carry): Carry => {
                                 const [bounded, edges] = Array.mapAccum([offset, ...Array.fromNullishOr(length)], held.scope, (reached, edge) => calculate(edge, reached, frame));
-                                return { ...held, scope: bounded, value: held.value.slice(edges, dialect.supports('negative'), held.scope.name) };
+                                return { ...held, scope: bounded, value: held.value.slice(edges, held.scope.name, dialect) };
                             }),
                             Option.map(Option.fromNullOr(exp.repl), (repl) => (held: Carry): Carry => {
                                 const anchor = pipe(
                                     Array.head(repl.orig?.parts ?? []),
-                                    Option.filter((first): first is Lit => first.type === 'Lit'),
+                                    Option.filter((first): first is Lit => first.type === 'Lit' && (dialect.zsh || !repl.all)),
                                     Option.map(({ value }) => value.charAt(0)),
-                                    Option.filter((mark) => (mark === '#' || mark === '%') && (dialect.zsh || !repl.all)),
+                                    Option.filter((mark) => mark === '#' || mark === '%'),
                                 );
                                 const [searched, pattern] = expandPattern(
                                     repl.orig?.parts.map((piece, index) => Option.liftPredicate(piece, (lead): lead is Lit => index === 0 && lead.type === 'Lit' && Option.isSome(anchor)).pipe(Option.match({ onNone: () => piece, onSome: (lit) => ({ ...lit, value: lit.value.slice(1) }) }))),
@@ -390,7 +390,9 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     value: Option.match(pattern, {
                                         onNone: () => value.obscure(),
                                         onSome: (field) =>
-                                            value.replace(field, Option.firstSomeOf([anchor, Option.liftPredicate('/', () => repl.all)]), (match) => spell(replacement, (chunk) => Boolean.match(dialect.options.patsub && !chunk.quoted, { onTrue: () => chunk.text.replaceAll('&', match), onFalse: () => chunk.text }))),
+                                            value.replace(field, Option.firstSomeOf([anchor, Option.liftPredicate('/' as const, () => repl.all)]), (match) =>
+                                                spell(replacement, (chunk) => Boolean.match(dialect.options.patsub && !chunk.quoted, { onTrue: () => chunk.text.replaceAll('&', match), onFalse: () => chunk.text })),
+                                            ),
                                     }),
                                 };
                             }),
@@ -400,10 +402,10 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                     );
                     const render = (parameter: Parameter): readonly Chunk[] => {
                         const strict = dialect.options.nounset;
-                        return parameter.fold({
+                        return Match.valueTags(parameter.content, {
                             Unset: () => [...Boolean.match(strict, { onTrue: () => [Chunk.Refusal({ origin: parameter.origin, certain: true })], onFalse: Array.empty }), ...Boolean.match(quoted || site.single, { onTrue: () => [emit('', frame, exp)], onFalse: Array.empty })],
-                            Scalar: (value) => [emit(value, frame, exp)],
-                            List: (values, spread) => {
+                            Scalar: ({ text }) => [emit(text, frame, exp)],
+                            List: ({ items: values, spread }) => {
                                 const joined = (write: (value: string) => Chunk) =>
                                     Option.liftPredicate(' ', () => spread && site.single && dialect.variant === LangVariant.LangBash).pipe(
                                         Option.orElse(() => separators(carry.scope).pipe(Option.map((ifs) => Option.getOrElse(Iterable.head(ifs), () => '')))),
@@ -422,7 +424,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     ),
                                 );
                             },
-                            Unknown: (origin, many) => [...Boolean.match(strict, { onTrue: () => [Chunk.Refusal({ origin, certain: false })], onFalse: Array.empty }), Boolean.match(many, { onTrue: () => Chunk.Unknown({ origin, certain: false, many: !site.single }), onFalse: () => obscure(origin, frame, exp) })],
+                            Unknown: ({ origin, many }) => [...Boolean.match(strict, { onTrue: () => [Chunk.Refusal({ origin, certain: false })], onFalse: Array.empty }), Boolean.match(many, { onTrue: () => Chunk.Unknown({ origin, certain: false, many: !site.single }), onFalse: () => obscure(origin, frame, exp) })],
                         });
                     };
                     const modified = letters.reduce((held, letter) => held.modify(letter, carry.scope.text('PWD')), carry.value);

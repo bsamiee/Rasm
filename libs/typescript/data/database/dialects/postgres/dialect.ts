@@ -265,7 +265,8 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
                 ),
             ),
         );
-        return ReconciliationError.unsupported(name, 'opclass', refused);
+        const shortened = [name, ...Record.keys(named)].filter((label) => identifier([label]) !== label);
+        return [...ReconciliationError.unsupported(name, 'opclass', refused), ...ReconciliationError.unsupported(name, 'identifier', shortened)];
     },
     role: (sql) => readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('role'))),
     transactional: true,

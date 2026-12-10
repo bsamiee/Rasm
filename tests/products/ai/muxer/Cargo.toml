@@ -45,7 +45,7 @@ fs-err       = { workspace = true, features = ["tokio"] }
 serde_json   = { workspace = true }
 url          = { workspace = true }
 reqwest      = { workspace = true }
-claims       = { workspace = true }
+thiserror    = { workspace = true }
 rmcp         = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 rasm-testing = { workspace = true }
 mcp-muxer    = { workspace = true }

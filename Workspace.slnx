@@ -47,6 +47,18 @@
         <Project Path="products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj" />
     </Folder>
     <Folder Name="/tests/" />
+    <Folder Name="/tests/benchmarks/" />
+    <Folder Name="/tests/benchmarks/dotnet/">
+        <Project Path="tests/benchmarks/dotnet/Rasm.Benchmarks.Harness/Rasm.Benchmarks.Harness.csproj" />
+        <Project Path="tests/benchmarks/dotnet/Rasm.Core.Benchmarks/Rasm.Core.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/Rasm.Metal.Benchmarks/Rasm.Metal.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/rhino/">
+        <Project Path="tests/benchmarks/rhino/Rasm.Rhino.Benchmarks/Rasm.Rhino.Benchmarks.csproj">
+            <BuildType Solution="Debug|*" Project="Headless" />
+            <BuildType Solution="Release|*" Project="Interface" />
+        </Project>
+    </Folder>
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
     <Folder Name="/tests/libs/dotnet/drawing/">

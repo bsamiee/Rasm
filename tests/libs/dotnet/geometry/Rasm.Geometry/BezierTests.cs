@@ -1,0 +1,224 @@
+using System.Globalization;
+using MathNet.Numerics;
+using MathNet.Numerics.LinearAlgebra;
+using Rasm.Testing;
+using Xunit;
+
+namespace Rasm.Geometry.Tests;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class BezierTests {
+
+    // --- [HERMITE]
+
+    [Fact]
+    public void ThroughRejectsFewerThanTwoStationsAndMatchesCubicEndpointsAndTangents() {
+        Expect.FailedReason(HermiteSpline.Through([]), GeometryRule.Count);
+        Expect.FailedReason(HermiteSpline.Through([new(new(0d, 0d, 0d), new(1d, 0d, 0d), new(1d, 0d, 0d))]), GeometryRule.Count);
+
+        HermiteStation first = new(new(0d, 0d, 0d), new(0d, 0d, 0d), new(3d, 6d, 0d));
+        HermiteStation second = new(new(4d, 2d, -1d), new(6d, -3d, 9d), new(0d, 0d, 0d));
+        HermiteSpline spline = HermiteSpline.Through([first, second]).ThrowIfFail();
+
+        CubicBezier span = Assert.Single(spline.Spans);
+        TransformsTests.Close(first.Point, span.Start, 1e-12, "start point");
+        TransformsTests.Close(new(1d, 2d, 0d), span.StartControl, 1e-12, "start control P0 + Out/3");
+        TransformsTests.Close(new(2d, 3d, -4d), span.EndControl, 1e-12, "end control P1 - In/3");
+        TransformsTests.Close(second.Point, span.End, 1e-12, "end point");
+    }
+
+    [Fact]
+    public void TcbCatmullRomMatchesHalfChordTangentsAndC1Continuity() {
+        Seq<Vector3D<double>> points = [new(0d, 0d, 0d), new(1d, 2d, 0d), new(3d, 1d, 1d), new(5d, 4d, -1d)];
+        HermiteSpline open = HermiteSpline.Tcb(points, 0d, 0d, 0d, closed: false).ThrowIfFail();
+        Assert.Equal(3, open.Spans.Count);
+
+        TransformsTests.Close(points[1] + ((points[2] - points[0]) / 6d), open.Spans[1].StartControl, 1e-12, "Catmull-Rom interior tangent");
+        TransformsTests.Close(open.Spans[0].End, open.Spans[1].Start, 1e-12, "C0 continuity");
+        TransformsTests.Close(open.Spans[0].End - open.Spans[0].EndControl, open.Spans[1].StartControl - open.Spans[1].Start, 1e-12, "C1 continuity");
+    }
+
+    [Fact]
+    public void TcbTensionOneCollapsesControlHandlesAndClosedWrapsLastToFirst() {
+        Seq<Vector3D<double>> points = [new(0d, 0d, 0d), new(2d, 0d, 0d), new(2d, 2d, 0d)];
+        HermiteSpline taut = HermiteSpline.Tcb(points, 1d, 0d, 0d, closed: false).ThrowIfFail();
+        foreach (CubicBezier span in taut.Spans) {
+            TransformsTests.Close(span.Start, span.StartControl, 1e-12, "tension=1 start handle");
+            TransformsTests.Close(span.End, span.EndControl, 1e-12, "tension=1 end handle");
+        }
+
+        HermiteSpline loop = HermiteSpline.Tcb(points, 0d, 0d, 0d, closed: true).ThrowIfFail();
+        Assert.Equal(3, loop.Spans.Count);
+        TransformsTests.Close(points[0], loop.Spans[2].End, 1e-12, "closed wrap end");
+        TransformsTests.Close(loop.Spans[2].End - loop.Spans[2].EndControl, loop.Spans[0].StartControl - loop.Spans[0].Start, 1e-12, "closed C1 wrap");
+
+        HermiteSpline twoPointClosed = HermiteSpline.Tcb([new(0d, 0d, 0d), new(2d, 0d, 0d)], 0d, 0d, 0d, closed: true).ThrowIfFail();
+        Assert.Equal(2, twoPointClosed.Spans.Count);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 0d, 0d)]
+    [InlineData(0d, double.PositiveInfinity, 0d)]
+    [InlineData(0d, 0d, double.NegativeInfinity)]
+    public void TcbRejectsNonFiniteParametersAndTooFewPoints(double tension, double continuity, double bias) {
+        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryRule.Range);
+        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d)], 0d, 0d, 0d, closed: false), GeometryRule.Count);
+    }
+
+    // --- [CONICS]
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1d)]
+    [InlineData(-0.25d)]
+    [InlineData(1.25d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value) =>
+        Expect.FailedReason(ConicRho.Validated(value), GeometryRule.Range);
+
+    [Fact]
+    public void ConicRhoAcceptsOpenUnitIntervalBoundariesAndMapsWeight() {
+        ConicRho low = ConicRho.Validated(double.BitIncrement(0d)).ThrowIfFail();
+        ConicRho mid = ConicRho.Validated(0.5d).ThrowIfFail();
+        ConicRho high = ConicRho.Validated(double.BitDecrement(1d)).ThrowIfFail();
+
+        Assert.True((double)low > 0d);
+        Assert.True((double)high < 1d);
+        RationalQuadratic parabola = RationalQuadratic.Rho(new(0d, 0d, 0d), new(1d, 2d, 0d), new(2d, 0d, 0d), mid);
+        Assert.Equal(1d, parabola.Weight, 1e-12);
+    }
+
+    [Fact]
+    public void HyperbolaSatisfiesImplicitEquationAcrossParameterRange() {
+        const double A = 3d;
+        const double B = 2d;
+        ParameterSpan span = ParameterSpan.Validated(-1.2d, 1.8d).ThrowIfFail();
+        RationalQuadratic arc = RationalQuadratic.Hyperbola(A, B, span).ThrowIfFail();
+
+        for (int step = 0; step <= 10; step++) {
+            double t = step / 10d;
+            Vector3D<double> point = EvaluateRationalQuadratic(arc, t);
+            double xRatio = point.X / A;
+            double yRatio = point.Y / B;
+            double implicitResidual = (xRatio * xRatio) - (yRatio * yRatio) - 1d;
+            Assert.True(double.Abs(implicitResidual) <= 1e-11, string.Create(CultureInfo.InvariantCulture, $"t={t}: residual {implicitResidual} at ({point.X}, {point.Y})"));
+            Assert.True(point.X > 0d, string.Create(CultureInfo.InvariantCulture, $"t={t}: expected right branch X > 0, got {point.X}"));
+        }
+    }
+
+    [Theory]
+    [InlineData(0d, 1d)]
+    [InlineData(-2d, 1d)]
+    [InlineData(1d, 0d)]
+    [InlineData(double.NaN, 1d)]
+    [InlineData(1d, double.PositiveInfinity)]
+    public void HyperbolaRejectsInvalidSemiAxes(double a, double b) =>
+        Expect.FailedReason(RationalQuadratic.Hyperbola(a, b, ParameterSpan.Validated(-1d, 1d).ThrowIfFail()), GeometryRule.Range);
+
+    [Theory]
+    [InlineData(-800d, 800d)]
+    [InlineData(0d, 1500d)]
+    [InlineData(710d, 711d)]
+    public void HyperbolaRejectsSpansThatOverflowCoshOrBranchCoordinates(double start, double end) {
+        ParameterSpan span = ParameterSpan.Validated(start, end).ThrowIfFail();
+        Expect.FailedReason(RationalQuadratic.Hyperbola(2d, 3d, span), GeometryRule.Range);
+    }
+
+    // --- [PATCHES_AND_VOLUMES]
+
+    [Fact]
+    public void HomogeneousGridRejectsDegenerateOrMismatchedShapesAndClonesMatrices() {
+        Matrix<double> singleRow = Matrix<double>.Build.Dense(1, 2, 1d);
+        Matrix<double> twoByTwo = Matrix<double>.Build.Dense(2, 2, 1d);
+        Matrix<double> twoByThree = Matrix<double>.Build.Dense(2, 3, 1d);
+
+        Expect.FailedReason(HomogeneousGrid.Validated(singleRow, singleRow, singleRow, singleRow), GeometryRule.Shape);
+        Expect.FailedReason(HomogeneousGrid.Validated(twoByTwo, twoByThree, twoByTwo, twoByTwo), GeometryRule.Shape);
+
+        Matrix<double> x = Matrix<double>.Build.DenseOfRowArrays([1d, 2d], [3d, 4d]);
+        HomogeneousGrid grid = HomogeneousGrid.Validated(x, twoByTwo, twoByTwo, twoByTwo).ThrowIfFail();
+        x[0, 0] = 999d;
+        Assert.Equal(1d, grid.X[0, 0]);
+        Matrix<double> read = grid.X;
+        read[0, 0] = -999d;
+        Assert.Equal(1d, grid.X[0, 0]);
+    }
+
+    [Fact]
+    public void PolynomialPatchBernsteinNetMatchesPowerBasisEvaluation() {
+        Matrix<double> px = Matrix<double>.Build.DenseOfRowArrays([1d, -0.5d, 0.25d], [2d, 0.75d, -0.1d], [-0.5d, 0.3d, 0.2d]);
+        Matrix<double> py = Matrix<double>.Build.DenseOfRowArrays([-1d, 1.5d, 0.1d], [0.4d, -0.2d, 0.8d], [0.6d, -0.4d, 0.3d]);
+        Matrix<double> pz = Matrix<double>.Build.DenseOfRowArrays([0.5d, 0.2d, -0.3d], [-0.1d, 0.9d, 0.4d], [0.2d, 0.1d, -0.5d]);
+        Matrix<double> pw = Matrix<double>.Build.DenseOfRowArrays([1d, 0.1d, 0.05d], [0.05d, 0.02d, 0.01d], [0.02d, 0.01d, 0.005d]);
+
+        ParameterSpan uSpan = ParameterSpan.Validated(-0.5d, 1.5d).ThrowIfFail();
+        ParameterSpan vSpan = ParameterSpan.Validated(0.25d, 2.25d).ThrowIfFail();
+        PolynomialPatch patch = new(HomogeneousGrid.Validated(px, py, pz, pw).ThrowIfFail(), uSpan, vSpan);
+        HomogeneousGrid net = patch.Net;
+
+        for (int iu = 0; iu <= 4; iu++) {
+            double su = iu / 4d;
+            double u = uSpan.Start + (su * uSpan.Length);
+            for (int iv = 0; iv <= 4; iv++) {
+                double sv = iv / 4d;
+                double v = vSpan.Start + (sv * vSpan.Length);
+                Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, su, sv), 1e-11);
+                Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, su, sv), 1e-11);
+                Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, su, sv), 1e-11);
+                Assert.Equal(EvalPower(pw, u, v), EvalBernstein(net.W, su, sv), 1e-11);
+            }
+        }
+    }
+
+    [Fact]
+    public void BezierVolumeValidatesDegreesCountOverflowAndInterpolatesCorners() {
+        Seq<Vector3D<double>> cube = [
+            new(0d, 0d, 0d), new(2d, 0d, 0d),
+            new(0d, 3d, 0d), new(2d, 3d, 0d),
+            new(0d, 0d, 5d), new(2d, 0d, 5d),
+            new(0d, 3d, 5d), new(2d, 3d, 5d),
+        ];
+        Expect.FailedReason(BezierVolume.Validated(0, 1, 1, cube), GeometryRule.Range);
+        Expect.FailedReason(BezierVolume.Validated(1, 1, 1, cube.Take(7)), GeometryRule.Count);
+        Expect.FailedReason(BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, cube), GeometryRule.Count);
+
+        BezierVolume volume = BezierVolume.Validated(1, 1, 1, cube).ThrowIfFail();
+        TransformsTests.Close(new(0d, 0d, 0d), volume.At(new(0d, 0d, 0d)), 1e-12, "origin corner");
+        TransformsTests.Close(new(2d, 3d, 5d), volume.At(new(1d, 1d, 1d)), 1e-12, "far corner");
+        TransformsTests.Close(new(0.5d, 1.5d, 3.75d), volume.At(new(0.25d, 0.5d, 0.75d)), 1e-12, "trilinear interior");
+    }
+
+    // --- [ORACLES]
+
+    private static Vector3D<double> EvaluateRationalQuadratic(RationalQuadratic arc, double t) {
+        double oneMinus = 1d - t;
+        double b0 = oneMinus * oneMinus;
+        double b1 = 2d * oneMinus * t * arc.Weight;
+        double b2 = t * t;
+        return ((arc.Start * b0) + (arc.Apex * b1) + (arc.End * b2)) / (b0 + b1 + b2);
+    }
+
+    private static double EvalPower(Matrix<double> coefficients, double u, double v) {
+        double sum = 0d;
+        for (int i = 0; i < coefficients.RowCount; i++)
+            for (int j = 0; j < coefficients.ColumnCount; j++)
+                sum += coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j);
+        return sum;
+    }
+
+    private static double EvalBernstein(Matrix<double> control, double u, double v) {
+        int m = control.RowCount - 1;
+        int n = control.ColumnCount - 1;
+        double sum = 0d;
+        for (int i = 0; i <= m; i++) {
+            double bu = SpecialFunctions.Binomial(m, i) * double.Pow(u, i) * double.Pow(1d - u, m - i);
+            for (int j = 0; j <= n; j++) {
+                double bv = SpecialFunctions.Binomial(n, j) * double.Pow(v, j) * double.Pow(1d - v, n - j);
+                sum += control[i, j] * bu * bv;
+            }
+        }
+        return sum;
+    }
+}

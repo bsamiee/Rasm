@@ -1,5 +1,9 @@
 package headless;
 
+import module java.base;
+
+import com.google.common.collect.Maps;
+
 import ghidra.app.decompiler.DecompileOptions;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.decompiler.parallel.DecompilerCallback;
@@ -15,19 +19,6 @@ import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.util.task.TaskMonitor;
 
 import util.CollectionUtils;
-
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.SequencedMap;
-import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,9 +37,11 @@ public final class Functions {
 
     public static boolean isStub(Function function) {
         MemoryBlock block = function.getProgram().getMemory().getBlock(function.getEntryPoint());
-        return Stream.ofNullable(block)
-                .map(MemoryBlock::getName)
-                .anyMatch(Objc2Constants.OBJC2_STUBS::equals);
+        return block != null && Objects.equals(block.getName(), Objc2Constants.OBJC2_STUBS);
+    }
+
+    public static boolean isDecompilable(Function function) {
+        return !function.isThunk() && !function.isExternal() && !isStub(function);
     }
 
     public static Function thunked(Function function) {
@@ -165,16 +158,13 @@ public final class Functions {
             List<DecompileResults> completed =
                     ParallelDecompiler.decompileFunctions(callback, functions, monitor);
             monitor.checkCancelled();
-            Map<Function, DecompileResults> byFunction =
-                    completed.stream()
-                            .collect(
-                                    Collectors.toMap(
-                                            DecompileResults::getFunction, results -> results));
+            var byFunction = Maps.uniqueIndex(completed, DecompileResults::getFunction);
             return functions.stream()
                     .collect(
-                            Collectors.toMap(
-                                    function -> function,
-                                    function ->
+                            LinkedHashMap::new,
+                            (outcomes, function) ->
+                                    outcomes.put(
+                                            function,
                                             switch (byFunction.get(function)) {
                                                 case null ->
                                                         new Report.Failure<>(
@@ -185,15 +175,13 @@ public final class Functions {
                                                 case DecompileResults results
                                                         when results.isTimedOut() ->
                                                         new Report.Failure<>(
-                                                                "Decompile timed out after "
-                                                                        + timeout
-                                                                        + " s");
+                                                                "Decompile timed out after %s s"
+                                                                        .formatted(timeout));
                                                 case DecompileResults results ->
                                                         new Report.Failure<>(
                                                                 results.getErrorMessage().strip());
-                                            },
-                                    (first, _) -> first,
-                                    LinkedHashMap::new));
+                                            }),
+                            Map::putAll);
         } finally {
             callback.dispose();
         }

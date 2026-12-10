@@ -3,8 +3,10 @@
 import functools
 
 from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
+import msgspec
 
-from rasm_typography import Anchors, Contextual, Face, Joining, Lifts, Single, Source, TextNaskh
+from rasm_testing import settled
+from rasm_typography import Anchors, Binary, Component, Contextual, Corpus, Face, Joining, Lifts, Single, Source, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -66,3 +68,33 @@ def test_anchors_move_a_dot_group_no_further_than_its_height(font: functools.par
     source = rebuilt(NASKH, font(glyphs, {0x0627: "uni0627", 0x0628: "uni0628"}, features), Anchors)
     lowest = [box[1] for glyph in source.glyphs if glyph.name.text.startswith("uni0628.fina") for box in (source.bounds(glyph.name.text),) if box]
     assert min(lowest) >= -200 - 30
+
+
+def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_components(font: functools.partial[bytes], corpus: Corpus, rebuilt: functools.partial[Source]) -> None:
+    """Marks wider than the vowel tier attach to `_topwide`, two-arm ligatures place right-to-left component anchors with `caret_1` between their arms, and a composite mark snaps onto its base anchor."""
+    glyphs = {
+        "uni0627": (300, ((100, 0, 200, 700),)),
+        "uni0644": (300, ((100, 0, 200, 700),)),
+        "uni0644_uni0627": (700, ((50, 0, 650, 120), (100, 0, 180, 700), (500, 0, 580, 700))),
+        "uni064E": (0, ((-40, 0, 40, 40),)),
+        "uni0653": (0, ((-150, 0, 150, 40),)),
+        "uni0622": (300, ((100, 0, 200, 700),)),
+    }
+    features = "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;"
+    joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0622: (Joining.RIGHT, "ALEF"), 0x0644: (Joining.DUAL, "LAM")})
+    data = font(glyphs, {0x0627: "uni0627", 0x0644: "uni0644", 0x064E: "uni064E", 0x0653: "uni0653", 0x0622: "uni0622"}, features)
+    source = rebuilt(NASKH, data, Anchors, joinings=joinings)
+    assert source.named["uni064E"].anchor("_top").is_some()
+    assert source.named["uni0653"].anchor("_topwide").is_some()
+
+    liga = source.named["uni0644_uni0627"]
+    (top1,), (top2,), (caret,) = (liga.anchor(name).to_list() for name in ("top_1", "top_2", "caret_1"))
+    assert top1.x > caret.x > top2.x
+    assert (top1.x, top2.x, caret.x) == (540.0, 140.0, 340.0)
+
+    composite = source.replaced(msgspec.structs.replace(source.named["uni0622"], contours=(), components=(Component(name="uni0627"), Component(name="uni064E")), anchors=()))
+    rule = Anchors(script=NASKH.genre.script, stack=NASKH.genre.stack_gap, clearance=NASKH.genre.clearance)
+    anchored = settled(rule.applied(composite, original=Binary(data=data), corpus=corpus))
+    _, mark_part = anchored.named["uni0622"].components
+    assert (mark_part.transform[4], mark_part.transform[5]) == (150.0, 700.0)
+    assert anchored.named["uni0622"].anchor("top").is_some()

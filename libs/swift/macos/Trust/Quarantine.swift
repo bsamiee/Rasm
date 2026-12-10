@@ -1,7 +1,7 @@
 import CoreServices.LaunchServices
 package import Encoding
 package import Foundation
-internal import SystemSPI.Quarantine
+internal import DarwinC.Quarantine
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ package struct Quarantine: Encodable, Hashable, Sendable {
 
 extension Quarantine {
     package static var extendedAttributeName: String {
-        unsafe String(cString: rasm_quarantine_xattr_name_get())
+        unsafe quarantineExtendedAttributeName().map { pointer in unsafe String(cString: pointer) } ?? "com.apple.quarantine"
     }
 
     package static func isExtendedAttribute(_ name: String) -> Bool {

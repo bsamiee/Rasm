@@ -76,11 +76,11 @@ public abstract partial record Selection {
         Switch(
             (Ordered: ordered, Covered: covered, Modifiers: modifiers),
             one: static (held, _) => (Selection)new One(held.Ordered.Find(held.Covered.Contains)),
-            many: static (held, many) => held.Ordered.Filter(held.Covered.Contains) switch {
-                var enclosed => new Many((held.Modifiers.Primary, held.Modifiers.Shift) switch {
-                    (true, _) => many.Selected.SymmetricExcept(held.Covered),
-                    (_, true) => many.Selected.Union(held.Covered),
-                    _ => held.Covered,
+            many: static (held, many) => held.Ordered.Filter(held.Covered.Contains).Strict() switch {
+                var enclosed => new Many((held.Modifiers.Primary, held.Modifiers.Shift, toHashSet(enclosed)) switch {
+                    (true, _, var selected) => many.Selected.SymmetricExcept(selected),
+                    (_, true, var selected) => many.Selected.Union(selected),
+                    (_, _, var selected) => selected,
                 }) { Anchor = enclosed.Head | many.Anchor, Focus = enclosed.Last | many.Focus },
             });
 

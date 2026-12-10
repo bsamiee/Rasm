@@ -10,6 +10,7 @@
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
         "effect": "catalog:",
+        "postcss": "catalog:",
         "vitest": "catalog:"
     }
 }

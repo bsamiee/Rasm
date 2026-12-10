@@ -12,7 +12,9 @@ public sealed partial class ParameterSpan {
     public double Length => End - Start;
 
     public static Fin<ParameterSpan> Validated(double start, double end) =>
-        Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && start < end, GeometryRule.Order, (start, end)).Map(_ => new ParameterSpan(start, end));
+        (Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), GeometryRule.Range, (start, end)),
+         Fault.Unless(start < end, GeometryRule.Order, (start, end)))
+            .Apply((_, _) => new ParameterSpan(start, end)).As();
 }
 
 [SmartEnum]
@@ -53,11 +55,15 @@ public abstract partial record AnalyticCurve {
 
         public static Fin<Trochoid> Validated(Roll roll, double rollingRadius, double arm) =>
             (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryRule.Range, (rollingRadius, arm)), roll.Switch(
-                line: static line => Fault.Unless(line.Arches >= 1, GeometryRule.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
+                line: static line => Fault.Unless(line.Arches is >= 1 and < int.MaxValue, GeometryRule.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
                 circle: static circle =>
-                    (Fault.Unless(circle.Fixed >= 1 && circle.Rolling >= 1, GeometryRule.Count, (circle.Fixed, circle.Rolling)),
-                     Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && circle.Fixed != 2L * circle.Rolling), GeometryRule.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
-                        .Apply((_, _) => Euclid.GreatestCommonDivisor(circle.Fixed, circle.Rolling) switch { var gcd => toSeq(Generate.LinearSpaced((int)(circle.Fixed / gcd) + 1, 0d, double.Tau * circle.Rolling / gcd)) }).As()))
+                    from valid in (Fault.Unless(circle.Fixed >= 1 && circle.Rolling >= 1, GeometryRule.Count, (circle.Fixed, circle.Rolling)),
+                         Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && circle.Fixed != 2L * circle.Rolling), GeometryRule.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
+                            .Apply(static (_, _) => unit).As()
+                    let gcd = Euclid.GreatestCommonDivisor(circle.Fixed, circle.Rolling)
+                    let petals = circle.Fixed / gcd
+                    from count in Fault.Unless(petals < int.MaxValue, GeometryRule.Count, (circle.Fixed, circle.Rolling))
+                    select toSeq(Generate.LinearSpaced((int)petals + 1, 0d, double.Tau * circle.Rolling / gcd))))
                 .Apply((_, joins) => new Trochoid(roll, rollingRadius, arm, joins)).As();
     }
 
@@ -68,9 +74,9 @@ public abstract partial record AnalyticCurve {
             Terms.Fold(new Vector3D<double>(0d, 0d, 0d), (sum, term) => double.SinCos(term.Frequency * t) switch { var (sin, cos) => sum + (cos * term.Cosine) + (sin * term.Sine) });
 
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms) =>
-            terms.Filter(static term => term.Frequency > 0 && (term.Cosine.LengthSquared() > 0d || term.Sine.LengthSquared() > 0d)).Map(static term => (long)term.Frequency) switch {
+            terms.Filter(static term => term.Frequency > 0 && term.Cosine.IsFinite && term.Sine.IsFinite && (term.Cosine.IsNonZero || term.Sine.IsNonZero)).Map(static term => (long)term.Frequency) switch {
                 var moving => (
-                        terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0, GeometryRule.Range, term.Frequency, index)).Traverse(static held => held).As(),
+                        terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.Cosine.IsFinite && term.Sine.IsFinite, GeometryRule.Range, term, index)).Traverse(static held => held).As(),
                         Fault.Unless(!moving.IsEmpty, GeometryRule.Degenerate, moving))
                     .Apply((_, _) => new Harmonic(terms, Seq(0d, double.Tau / Euclid.GreatestCommonDivisor(moving.ToArray())))).As(),
             };
@@ -90,7 +96,7 @@ public abstract partial record AnalyticCurve {
 
         public static Fin<Superformula> Validated(int symmetryNumerator, int symmetryDenominator, double n1, double n2, double n3, double a, double b) =>
             (Fault.Unless(symmetryNumerator >= 1 && symmetryDenominator >= 1, GeometryRule.Count, (symmetryNumerator, symmetryDenominator)),
-             Fault.Unless(double.IsFinite(n1) && n1 is not 0d && n2 > 0d && n3 > 0d && a > 0d && b > 0d, GeometryRule.Range, (n1, n2, n3, a, b)))
+             Fault.Unless(double.IsFinite(n1) && n1 is not 0d && double.IsFinite(n2) && n2 > 0d && double.IsFinite(n3) && n3 > 0d && double.IsFinite(a) && a > 0d && double.IsFinite(b) && b > 0d, GeometryRule.Range, (n1, n2, n3, a, b)))
                 .Apply((_, _) => {
                     double step = double.Tau * symmetryDenominator / symmetryNumerator;
                     long count = 2L * symmetryNumerator / Euclid.GreatestCommonDivisor(symmetryNumerator, 2L * symmetryDenominator);

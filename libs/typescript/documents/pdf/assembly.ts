@@ -188,18 +188,22 @@ const Assembly = {
             object.put('Rotate', (((object.getInheritable('Rotate').asNumber() + rotation) % 360) + 360) % 360);
         }),
     setBoundaries: (document: PDFDocument, pages: readonly number[], boundaries: Partial<Readonly<Record<PageBox, Box>>>) =>
-        edit(document, pages, (page) => {
-            Struct.keys(BOUNDARIES).forEach((box) => {
-                Option.fromUndefinedOr(boundaries[box]).pipe(
-                    Option.match({
-                        onNone: Function.constVoid,
-                        onSome: (rect) => {
-                            page.setPageBox(box, Document.box.set(rect));
-                        },
-                    }),
-                );
-            });
-        }),
+        Effect.flatMap(Document.mupdf, (mupdf) =>
+            edit(document, pages, (page) => {
+                const inverse = mupdf.Matrix.invert(page.getTransform());
+                const owner = page.getObject();
+                Struct.keys(BOUNDARIES).forEach((box) => {
+                    Option.fromUndefinedOr(boundaries[box]).pipe(
+                        Option.match({
+                            onNone: Function.constVoid,
+                            onSome: (rect) => {
+                                owner.put(box, mupdf.Rect.transform(Document.box.set(rect), inverse));
+                            },
+                        }),
+                    );
+                });
+            }),
+        ),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

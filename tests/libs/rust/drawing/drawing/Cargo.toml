@@ -1,0 +1,41 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-drawing-tests"
+edition.workspace = true
+publish           = false
+autotests         = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "drawing"
+path = "main.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx               = { workspace = true }
+color                = { workspace = true }
+geo                  = { workspace = true }
+geo-types            = { workspace = true }
+insta                = { workspace = true }
+itertools            = { workspace = true }
+kurbo                = { workspace = true }
+linesweeper          = { workspace = true }
+nonempty-collections = { workspace = true }
+parlance             = { workspace = true }
+proptest             = { workspace = true }
+rasm-drawing         = { workspace = true }
+rasm-testing         = { workspace = true }
+rstest               = { workspace = true }
+stacksafe            = { workspace = true }
+strict-num           = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

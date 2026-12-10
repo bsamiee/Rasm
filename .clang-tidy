@@ -271,7 +271,7 @@ CustomChecks:
             Message: '`std::pair` or `std::tuple` in a field, declare an aggregate naming each field'
     - Name: sentinel-return
       Query: |-
-          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
+          let c anyOf(forCallable(functionDecl(isExternC())), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound"))))))), unless(c)).bind("return")
       Diagnostic:
           - BindName: return

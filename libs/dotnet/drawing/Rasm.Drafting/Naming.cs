@@ -46,10 +46,12 @@ public sealed partial class FieldRole {
 
 [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record NameLayout {
+    internal abstract (int Kind, char Symbol) OrderKey { get; }
     internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
     internal abstract Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text);
 
     public sealed record Delimited(char Separator) : NameLayout {
+        internal override (int Kind, char Symbol) OrderKey => (0, Separator);
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) =>
             string.Join(Separator, fields.Map(entries.Find).Somes());
         internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text) =>
@@ -61,6 +63,7 @@ public abstract partial record NameLayout {
     }
 
     public sealed record Positional(char Pad) : NameLayout {
+        internal override (int Kind, char Symbol) OrderKey => (1, Pad);
         internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) =>
             string.Concat(fields
                 .Map((field, index) => (Entry: entries.Find(field), Width: index == fields.Count - 1 ? 0 : field.MaxWidth.IfNone(0)))
@@ -169,7 +172,10 @@ public sealed partial class StandardName : IComparable<StandardName> {
             .Map(_ => new StandardName(standard, fields));
 
     public static Fin<StandardName> From(NamingStandard standard, string text) =>
-        standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text)).Bind(fields => Validated(standard, fields));
+        from fields in standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text))
+        from name in Validated(standard, fields)
+        from canonical in Fault.Unless(string.Equals(name.Text, text, StringComparison.Ordinal), DraftingReason.NameBroken, text)
+        select name;
 
     public static Fin<Seq<(TSheet Sheet, StandardName Number)>> Renumber<TSheet>(Seq<(TSheet Sheet, StandardName Number)> ordered, Seq<StandardName> others) {
         Seq<(TSheet Sheet, StandardName Number, (NamingStandard Standard, HashMap<NameField, string> Fields) Series, Option<(NameField Field, string Text, int Value)> Sequence)> rows =
@@ -192,9 +198,24 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     public int CompareTo(StandardName? other) =>
         other is null ? 1
-        : string.CompareOrdinal(Standard.Name, other.Standard.Name) is var standard and not 0 ? standard
+        : CompareStandard(Standard, other.Standard) is var standard and not 0 ? standard
         : Standard.Fields.Map(field => (Fields.Find(field).Case, other.Fields.Find(field).Case) switch { (string left, string right) => field.Role.Compare(left, right), (string, _) => 1, (_, string) => -1, _ => 0 })
             .Find(static order => order is not 0).IfNone(0);
+
+    private static int CompareStandard(NamingStandard left, NamingStandard right) =>
+        ReferenceEquals(left, right) ? 0
+        : string.CompareOrdinal(left.Name, right.Name) is var name and not 0 ? name
+        : left.Layout.OrderKey.CompareTo(right.Layout.OrderKey) is var layout and not 0 ? layout
+        : left.Fields.Count.CompareTo(right.Fields.Count) is var count and not 0 ? count
+        : left.Fields.Zip(right.Fields).Map(static pair => CompareField(pair.First, pair.Second)).Find(static order => order is not 0).IfNone(0);
+
+    private static int CompareField(NameField left, NameField right) =>
+        string.CompareOrdinal(left.Key, right.Key) is var key and not 0 ? key
+        : left.MinWidth.CompareTo(right.MinWidth) is var min and not 0 ? min
+        : left.MaxWidth.CompareTo(right.MaxWidth) is var max and not 0 ? max
+        : left.Required.CompareTo(right.Required) is var required and not 0 ? required
+        : string.CompareOrdinal(left.Characters, right.Characters) is var characters and not 0 ? characters
+        : FieldRole.Items.TakeWhile(item => item != left.Role).Count().CompareTo(FieldRole.Items.TakeWhile(item => item != right.Role).Count());
 
     public static bool operator <(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) < 0;
     public static bool operator <=(StandardName? left, StandardName? right) => Comparer<StandardName>.Default.Compare(left, right) <= 0;
