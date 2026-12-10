@@ -9,6 +9,7 @@ disable = ["ast-grep", "blender", "playwright", "uv"]
 enable_tools = [
     "aqua:rclone/rclone",
     "cargo:svg_to_ico",
+    "claude",
     "cmake",
     "conda:clang-tools",
     "conda:clangdev",
@@ -32,3 +33,8 @@ enable_tools = [
     "uv",
     "yq",
 ]
+
+# --- [TOOLS] ----------------------------------------------------------------------------
+
+[tools]
+claude = "latest"
