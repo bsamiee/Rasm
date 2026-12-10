@@ -30,6 +30,74 @@ import headless.Report;
 
 public class Decompile extends GhidraScript {
 
+    // --- [RESULTS]
+
+    private record Decompiled(
+            String body, List<Map.Entry<Address, String>> globals, List<DataType> types) {}
+
+    private Decompiled read(DecompileResults results) {
+        Iterable<ClangToken> tokens = () -> results.getCCodeMarkup().tokenIterator(true);
+        return new Decompiled(
+                results.getDecompiledFunction().getC().strip(),
+                Streams.stream(Iterables.filter(tokens, ClangVariableToken.class))
+                        .flatMap(token ->
+                                Stream.concat(
+                                                Stream.ofNullable(token.getVarnode())
+                                                        .map(Varnode::getAddress),
+                                                Stream.ofNullable(token.getPcodeOp())
+                                                        .filter(_ ->
+                                                                !(token.getHighVariable()
+                                                                        instanceof HighLocal))
+                                                        .map(op ->
+                                                                HighFunctionDBUtil
+                                                                        .getSpacebaseReferenceAddress(
+                                                                                getAddressFactory(),
+                                                                                op)))
+                                        .filter(Objects::nonNull)
+                                        .filter(Address::isMemoryAddress)
+                                        .limit(1)
+                                        .map(address -> Map.entry(address, token)))
+                        .collect(
+                                Collectors.toCollection(
+                                        () -> new TreeSet<>(Map.Entry.comparingByKey())))
+                        .stream()
+                        .map(entry -> {
+                            Address address = entry.getKey();
+                            ClangVariableToken token = entry.getValue();
+                            var data = Optional.ofNullable(getDataAt(address));
+                            DataType type =
+                                    Optional.ofNullable(
+                                                    token.getHighSymbol(
+                                                            token.getClangFunction()
+                                                                    .getHighFunction()))
+                                            .map(HighSymbol::getDataType)
+                                            .or(() -> data.map(Data::getDataType))
+                                            .orElse(DataType.DEFAULT);
+                            String declared =
+                                    "// %s %s %s"
+                                            .formatted(
+                                                    address,
+                                                    type.getDisplayName(),
+                                                    token.getText());
+                            return Map.entry(
+                                    address,
+                                    data.map(Data::getDefaultValueRepresentation)
+                                            .filter(Predicate.not(String::isEmpty))
+                                            .map(value -> declared + " = " + value)
+                                            .orElse(declared));
+                        })
+                        .toList(),
+                Streams.stream(Iterables.filter(tokens, ClangTypeToken.class))
+                        .map(ClangTypeToken::getDataType)
+                        .map(DataTypeUtilities::getBaseDataType)
+                        .filter(type ->
+                                type instanceof Composite
+                                        || type instanceof Enum
+                                        || type instanceof TypeDef)
+                        .distinct()
+                        .toList());
+    }
+
     // --- [SELECTION]
 
     private static Stream<Map.Entry<Function, String>> expand(
@@ -84,7 +152,7 @@ public class Decompile extends GhidraScript {
                                         "caller",
                                         Arguments.Setting.CALLERS.read(request.settings())))
                         .toList();
-        SequencedMap<Function, Report.Result<DecompileResults>> results =
+        SequencedMap<Function, Report.Result<Decompiled>> results =
                 Functions.decompile(
                         currentProgram,
                         roles.stream()
@@ -92,6 +160,7 @@ public class Decompile extends GhidraScript {
                                 .filter(Functions::isDecompilable)
                                 .toList(),
                         request.settings(),
+                        this::read,
                         monitor);
         List<Report.Result<String>> blocks =
                 roles.stream()
@@ -133,10 +202,7 @@ public class Decompile extends GhidraScript {
                                                                     : ": "
                                                                             + String.join(
                                                                                     ", ", names),
-                                                            decompiled
-                                                                    .getDecompiledFunction()
-                                                                    .getC()
-                                                                    .strip()));
+                                                            decompiled.body()));
                                 }
                                 case Report.Failure(var cause) ->
                                         new Report.Failure<>(
@@ -149,67 +215,22 @@ public class Decompile extends GhidraScript {
                             };
                         })
                         .toList();
-        Iterable<ClangToken> tokens =
-                () ->
-                        results.values().stream()
-                                .flatMap(Report.Result::values)
-                                .map(decompiled -> decompiled.getCCodeMarkup().tokenIterator(true))
-                                .flatMap(Streams::stream)
-                                .iterator();
         List<String> globals =
-                Streams.stream(Iterables.filter(tokens, ClangVariableToken.class))
-                        .flatMap(token ->
-                                Stream.concat(
-                                                Stream.ofNullable(token.getVarnode())
-                                                        .map(Varnode::getAddress),
-                                                Stream.ofNullable(token.getPcodeOp())
-                                                        .filter(_ ->
-                                                                !(token.getHighVariable()
-                                                                        instanceof HighLocal))
-                                                        .map(op ->
-                                                                HighFunctionDBUtil
-                                                                        .getSpacebaseReferenceAddress(
-                                                                                getAddressFactory(),
-                                                                                op)))
-                                        .filter(Objects::nonNull)
-                                        .filter(Address::isMemoryAddress)
-                                        .limit(1)
-                                        .map(address -> Map.entry(address, token)))
+                results.values().stream()
+                        .flatMap(Report.Result::values)
+                        .map(Decompiled::globals)
+                        .flatMap(List::stream)
                         .collect(
                                 Collectors.toCollection(
                                         () -> new TreeSet<>(Map.Entry.comparingByKey())))
                         .stream()
-                        .map(entry -> {
-                            ClangVariableToken token = entry.getValue();
-                            var data = Optional.ofNullable(getDataAt(entry.getKey()));
-                            DataType type =
-                                    Optional.ofNullable(
-                                                    token.getHighSymbol(
-                                                            token.getClangFunction()
-                                                                    .getHighFunction()))
-                                            .map(HighSymbol::getDataType)
-                                            .or(() -> data.map(Data::getDataType))
-                                            .orElse(DataType.DEFAULT);
-                            String declared =
-                                    "// %s %s %s"
-                                            .formatted(
-                                                    entry.getKey(),
-                                                    type.getDisplayName(),
-                                                    token.getText());
-                            return data.map(Data::getDefaultValueRepresentation)
-                                    .filter(Predicate.not(String::isEmpty))
-                                    .map(value -> declared + " = " + value)
-                                    .orElse(declared);
-                        })
+                        .map(Map.Entry::getValue)
                         .toList();
         SortedSet<DataType> types =
-                Streams.stream(Iterables.filter(tokens, ClangTypeToken.class))
-                        .map(ClangTypeToken::getDataType)
-                        .map(DataTypeUtilities::getBaseDataType)
-                        .filter(type ->
-                                type instanceof Composite
-                                        || type instanceof Enum
-                                        || type instanceof TypeDef)
+                results.values().stream()
+                        .flatMap(Report.Result::values)
+                        .map(Decompiled::types)
+                        .flatMap(List::stream)
                         .collect(
                                 Collectors.toCollection(() ->
                                         new TreeSet<>(

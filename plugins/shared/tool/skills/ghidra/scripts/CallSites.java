@@ -127,13 +127,7 @@ public class CallSites extends GhidraScript {
                                 currentProgram,
                                 callers.values().stream().distinct().toList(),
                                 request.settings(),
-                                monitor)
-                        .entrySet()
-                        .stream()
-                        .<Report.Result<Call>>flatMap(entry -> {
-                            Function caller = entry.getKey();
-                            return switch (entry.getValue()) {
-                                case Report.Success(var decompiled) ->
+                                decompiled ->
                                         Streams.stream(
                                                         Iterators.filter(
                                                                 decompiled
@@ -148,18 +142,28 @@ public class CallSites extends GhidraScript {
                                                                 .flatMap(List::stream)
                                                                 .map(callee ->
                                                                         Call.of(
-                                                                                callee, caller,
-                                                                                name)));
-                                case Report.Failure(var cause) ->
-                                        Stream.of(
-                                                new Report.Failure<>(
-                                                        "%s at %s: %s"
-                                                                .formatted(
-                                                                        caller.getName(true),
-                                                                        caller.getEntryPoint(),
-                                                                        cause)));
-                            };
-                        })
+                                                                                callee,
+                                                                                decompiled
+                                                                                        .getFunction(),
+                                                                                name)))
+                                                .toList(),
+                                monitor)
+                        .entrySet()
+                        .stream()
+                        .<Report.Result<Call>>flatMap(entry ->
+                                switch (entry.getValue()) {
+                                    case Report.Success(var found) -> found.stream();
+                                    case Report.Failure(var cause) ->
+                                            Stream.of(
+                                                    new Report.Failure<>(
+                                                            "%s at %s: %s"
+                                                                    .formatted(
+                                                                            entry.getKey()
+                                                                                    .getName(true),
+                                                                            entry.getKey()
+                                                                                    .getEntryPoint(),
+                                                                            cause)));
+                                })
                         .toList();
         ImmutableListMultimap<Function, Call> calls =
                 results.stream()

@@ -426,6 +426,7 @@ public class Apply extends GhidraScript {
                                 .distinct()
                                 .toList(),
                         Map.of(),
+                        java.util.function.Function.identity(),
                         monitor);
         List<Outcome> renamed =
                 functions.stream()

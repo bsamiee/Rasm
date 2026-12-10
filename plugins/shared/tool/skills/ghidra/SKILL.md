@@ -43,7 +43,7 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Keys: Renames replace the `FUN_<hex>` name, the entry address stays the key, printed with no `0x`
 - Analysis: `Apply Data Archives` applies `mac_osx.gdt` to a Mach-O at import, libc and CoreFoundation prototypes need no header
 - Analysis: `-process` without `-noanalysis` re-analyzes the whole program
-- Analysis: `Objective-C Message Analyzer` swallows cancellation and outruns `-analysisTimeoutPerFile`, imports skip it for `Stubs.java`
+- Analysis: `Objective-C Message Analyzer` decompiles every function of an import, imports skip it for `Stubs.java`
 - Memory: `GHIDRA_HEADLESS_MAXMEM=<size>` replaces the heap cap `MAXMEM_DEFAULT` sets in `analyzeHeadless`
 - Memory: Decompiles spawn up to min(cores + 1, 10) native `decompile` processes outside the heap, `-max-cpu <n>` caps one run at n + 1
 - Time: Imports and `Serve.java` run as background commands and end with a completion notice, `-process` script runs take the foreground
@@ -128,7 +128,7 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `<name>` or `<namespace>::<name>` names functions by plain or qualified name, `re:<regex>` those with a matching plain or qualified name
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
-- Setting: Both take `timeout=<seconds>` and `payload=<megabytes>`, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
+- Setting: Both raise `timeout=<seconds>` from 30 and `payload=<megabytes>` from 50, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
 
@@ -173,7 +173,7 @@ Edits from row files, one row per line with tabs between cells, apply names firs
 - Namespace: `<a>::<b>` creates the hierarchy and turns its innermost namespace into a class
 - Prototype: C declaration parsed against the program's types, its function name ignored, an absent type name rejects the row
 - Prototype: `struct <name> *` declares an absent struct
-- Locals: `<local>=<name>[:<type>]` renames and retypes a decompiled local or parameter, `<local>=` or `re:<regex>=` removes stored locals
+- Locals: `<local>=<name>[:<type>]` renames and retypes a local or parameter, `<local>=` or `re:<regex>=` removes stored ones, `;` between entries
 
 Types and prototypes absent from `mac_osx.gdt`, from C headers:
 1. Predefined macros of the target from clang without blocks, one file of `#define` lines

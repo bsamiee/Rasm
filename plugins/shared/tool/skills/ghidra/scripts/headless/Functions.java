@@ -2,7 +2,7 @@ package headless;
 
 import module java.base;
 
-import com.google.common.collect.Maps;
+import com.google.common.collect.ImmutableMap;
 
 import ghidra.app.decompiler.DecompileOptions;
 import ghidra.app.decompiler.DecompileResults;
@@ -124,17 +124,18 @@ public final class Functions {
 
     // --- [DECOMPILATION]
 
-    public static SequencedMap<Function, Report.Result<DecompileResults>> decompile(
+    public static <T> SequencedMap<Function, Report.Result<T>> decompile(
             Program program,
             List<Function> functions,
             Map<Arguments.Setting, Integer> settings,
+            java.util.function.Function<DecompileResults, T> reader,
             TaskMonitor monitor)
             throws Exception {
         int timeout = Arguments.Setting.TIMEOUT.read(settings);
         var options = new DecompileOptions();
         options.grabFromProgram(program);
         options.setMaxPayloadMBytes(Arguments.Setting.PAYLOAD.read(settings));
-        DecompilerCallback<DecompileResults> callback =
+        DecompilerCallback<Map.Entry<Function, Report.Result<T>>> callback =
                 new DecompilerCallback<>(
                         program,
                         decompiler -> {
@@ -148,39 +149,35 @@ public final class Functions {
                             }
                         }) {
                     @Override
-                    public DecompileResults process(
+                    public Map.Entry<Function, Report.Result<T>> process(
                             DecompileResults results, TaskMonitor taskMonitor) {
-                        return results;
+                        return Map.entry(
+                                results.getFunction(),
+                                results.decompileCompleted()
+                                        ? new Report.Success<>(reader.apply(results))
+                                        : new Report.Failure<>(
+                                                results.isTimedOut()
+                                                        ? "Decompile timed out after %s s"
+                                                                .formatted(timeout)
+                                                        : results.getErrorMessage().strip()));
                     }
                 };
         callback.setTimeout(timeout);
         try {
-            List<DecompileResults> completed =
-                    ParallelDecompiler.decompileFunctions(callback, functions, monitor);
+            var completed =
+                    ImmutableMap.copyOf(
+                            ParallelDecompiler.decompileFunctions(callback, functions, monitor));
             monitor.checkCancelled();
-            var byFunction = Maps.uniqueIndex(completed, DecompileResults::getFunction);
             return functions.stream()
                     .collect(
                             LinkedHashMap::new,
                             (outcomes, function) ->
                                     outcomes.put(
                                             function,
-                                            switch (byFunction.get(function)) {
-                                                case null ->
-                                                        new Report.Failure<>(
-                                                                "Decompiler returned no result");
-                                                case DecompileResults results
-                                                        when results.decompileCompleted() ->
-                                                        new Report.Success<>(results);
-                                                case DecompileResults results
-                                                        when results.isTimedOut() ->
-                                                        new Report.Failure<>(
-                                                                "Decompile timed out after %s s"
-                                                                        .formatted(timeout));
-                                                case DecompileResults results ->
-                                                        new Report.Failure<>(
-                                                                results.getErrorMessage().strip());
-                                            }),
+                                            completed.getOrDefault(
+                                                    function,
+                                                    new Report.Failure<>(
+                                                            "Decompiler returned no result"))),
                             Map::putAll);
         } finally {
             callback.dispose();
