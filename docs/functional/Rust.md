@@ -7,7 +7,7 @@ Functional, expression-oriented Rust on nightly edition 2024: shapes, signatures
 Each concept is one product of what every state shares, generic over a sum of its states, and the inherent `impl` is its namespace:
 
 ```rust
-#[derive(Debug, Clone, PartialEq, EnumDiscriminants, From, TryInto)]
+#[derive(EnumDiscriminants, From, TryInto)]
 #[strum_discriminants(name(Stage), derive(PartialOrd, Ord, Hash, Enum, VariantArray))]
 pub enum State {
     Draft,
@@ -15,14 +15,11 @@ pub enum State {
     Paid(Paid),
     Cancelled(Reason),
 }
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct Order<S = State> {
     pub id: Id<Order>,
     pub lines: NEVec<Line>,
     pub state: S,
 }
-
 impl<S> Order<S> {
     pub fn total(&self) -> Decimal { self.lines.iter().map(Line::total).sum() }
     pub fn advanced<E, T: From<(S, E)>>(self, event: E) -> Order<T> { Order { state: (self.state, event).into(), ..self } }
@@ -30,29 +27,29 @@ impl<S> Order<S> {
 }
 ```
 
-- Declared shapes hold an invariant, name variants a consumer matches, or own operations, and every other value is a tuple or a foreign type
-- State parameters replace a struct per state, payload enums replace a trait object hierarchy the crate closes, and `EnumMap<Key, V>` a field per key
-- `Order<Placed>` holds one state, `Order` holds any state, and `..self` retypes every field beside the state (`type_changing_struct_update`)
-- Transitions are `impl From<(S, E)> for T` items `advanced` accepts, and `narrowed` recovers a static state through derive_more `TryInto` impls
+- Declared shapes hold an invariant a constructor or decoder enforces, name cases consumers match, or own operations, and types read once are inferred
+- Mirrors of an owner go: checked fields validate in its own `Deserialize`, struct update replaces a `Patch`, and `default_field_values` an `Options`
+- `EnumDiscriminants` derives `Stage` in place of a hand-listed kind enum, and `EnumMap<Stage, V>` replaces a field per kind
+- One richer type replaces many thin ones: a state parameter a struct per state, and a payload enum a closed trait-object hierarchy
+- `Id<T>(NonZero<u64>, PhantomData<fn() -> T>)` replaces per-entity ids, `derive_where` adds no `T` bound, and the niche keeps `Option<Id<T>>` 8 bytes
+- `advanced` and `narrowed` retype `Order<S>` through `From<(S, E)>` and derived `TryFrom`, `..self` moving the rest (`type_changing_struct_update`)
 
 ## [02]-[FUNCTIONS]
 
-Signatures run from behavior through configuration to data, factories return closures, and each function's arity fits the slot it fills:
+Signatures run from behavior through configuration to data, so a closure capturing leading arguments applies the rest, and factories return closures:
 
 ```rust
 pub trait Rule = Fn(&Decimal) -> bool + Copy;
-
 pub fn above(limit: Decimal) -> impl Rule { move |total| limit < *total }
-
-pub fn totals(rule: impl Rule, Page { offset, limit }: Page, orders: &[Order]) -> impl Iterator<Item = Decimal> {
-    orders.iter().map(Order::total).filter(rule).skip(offset).take(limit.get())
+pub fn totals(rule: impl Rule, window: Range<usize>, orders: &[Order]) -> impl Iterator<Item = Decimal> {
+    orders.iter().map(Order::total).filter(rule).get(window)
 }
 ```
 
-- Closures capturing leading arguments apply the rest (`|orders| totals(rule, page, orders)`), and a trait alias names a bound signatures repeat
-- Paths fill slots of their arity: `Order::total` maps borrows, `filter(rule)` takes a returned closure, and `map(State::Paid)` constructs
-- Argument lists past 3 become a record with field defaults destructured in parameters (`Page { offset, limit }: Page`) or a `#[bon::builder]` fn
-- Overload sets are one trait with `type Out`, and chains over a foreign trait extend through one `<Name>Ext` blanket impl with provided methods
+- Paths fill slots of their arity: `Order::total` maps borrows, `map(State::Paid)` constructs, and `filter(rule)` takes a `trait_alias` bound
+- Returned `impl Trait` captures every lifetime in scope, `+ use<'a>` lists the borrows it holds, and `+ use<>` borrows none
+- `type Pricing = impl Fn(&Order) -> Decimal` (`type_alias_impl_trait`) names a `#[define_opaque]` factory's closure, so a field holds it unboxed
+- Arguments a caller could swap unnoticed or leave at a default take names through a `#[bon::builder]` fn, never a record
 
 ## [03]-[BRANCHING]
 
@@ -75,21 +72,21 @@ impl Order {
 ```
 
 - Refusal arms list each refused pair and bind `command @` for the error, so a new variant or a failed `if let` guard reaches one of them
-- Caller-named flags become an enum, choices match the fact a boolean hides (`a.cmp(&b)`, `0..18`), and `hint::select_unpredictable` picks 1 of 2
+- Flags a caller names become an enum, and a computed boolean gives way to the fact it hides (`a.cmp(&b)`, `0..18`, `Some(_)`)
+- Values a comparison picks come from `max`, `min`, `clamp`, `abs_diff`, `saturating_sub`, or `max_by_key`
+- Derived `Ord` ranks variants (`stage >= Stage::Placed`), and values no rank derives sit in one `EnumMap` keyed by the kind
 - Predicate algebras are leaves beside `Not(Box<Self>)` and `All(Vec<Self>)` folded by one `holds`, and `deref_patterns` match through each `Box`
 
 ## [04]-[ITERATION]
 
-Traversals are adapters, unfolds, folds, and recursion schemes, and recursion depth selects the form:
+Traversals are adapters, unfolds, folds, and recursion schemes, and direct recursion serves a proven-small depth alone:
 
 ```rust
 pub struct Bundle(pub Either<Decimal, Vec<Self>>);
-
 impl MappableFrame for Bundle {
     type Frame<X> = Either<Decimal, Vec<X>>;
     fn map_frame<A, B>(frame: Self::Frame<A>, f: impl FnMut(A) -> B) -> Self::Frame<B> { frame.map_right(|parts| parts.into_iter().map(f).collect()) }
 }
-
 pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
     try_expand_and_collapse::<Bundle, _, _, _>(
         bundle,
@@ -99,17 +96,22 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 }
 ```
 
-`MappableFrame` encodes a higher-kinded frame as a GAT with the recursive type as its own token, and `try_expand_and_collapse` collapses finished children on a heap stack, so tree depth never reaches the call stack. `become f(..)` (`explicit_tail_calls`) reuses the caller's frame for linear recursion of any depth when both signatures match, direct recursion holds a proven-small depth, and a cursor walk no adapter names is one `gen` block in place of a struct implementing `Iterator`:
+- `MappableFrame` encodes a higher-kinded frame as a GAT, and `try_expand_and_collapse` keeps pending children on a heap stack
+- Owned `Box` and `Vec` trees drop recursively and overflow at depths the heap stack serves, so deep trees keep nodes in an arena
+- `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
+- Cursors no adapter names are one `gen` block (`gen_blocks`) holding the one `while let` that yields on pull, in place of an `Iterator` struct
 
-| [INDEX] | [FAMILY]  | [MEMBERS]                                                          | [SELECTION]                                            |
-| :-----: | :-------- | :----------------------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Unfold    | `successors`, `itertools::iterate`, `gen` blocks                   | `successors` ends at the first `None` step             |
-|  [02]   | Thread    | `scan`, `map_while`, `try_fold` over `ControlFlow`                 | `scan` emits each state, `try_fold` returns at `Break` |
-|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`             | `coalesce` keeps a pair apart through `Err((a, b))`    |
-|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `multiunzip`              | One pass folds per key or fills every output           |
-|  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `tree_reduce`                        | Sorted inputs join by `Ordering`                       |
-|  [06]   | Select    | `exactly_one`, `at_most_one`, `collect_array`, `k_smallest_by_key` | Errors hold the surplus, `collect_array` checks length |
-|  [07]   | Parallel  | `map_init`, `fold` then `reduce`, `try_reduce`                     | `map_init` holds one scratch buffer per rayon worker   |
+Adapter families replace each loop shape:
+
+| [INDEX] | [FAMILY]  | [MEMBERS]                                                   | [SELECTION]                                            |
+| :-----: | :-------- | :---------------------------------------------------------- | :----------------------------------------------------- |
+|  [01]   | Unfold    | `successors`, `itertools::iterate`, `gen` blocks            | `successors` ends at the first `None` step             |
+|  [02]   | Thread    | `scan`, `map_while`, `try_fold` over `ControlFlow`          | `scan` emits each state, `try_fold` returns at `Break` |
+|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`      | `coalesce` keeps a pair apart through `Err((a, b))`    |
+|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `multiunzip`       | One pass folds per key or fills every output           |
+|  [05]   | Merge     | `merge_join_by`, `kmerge_by`                                | Sorted inputs join by `Ordering`                       |
+|  [06]   | Select    | `exactly_one`, `collect_array`, `k_smallest_relaxed_by_key` | Errors hold the surplus, `collect_array` checks length |
+|  [07]   | Parallel  | `map_init`, `fold` then `reduce`, `try_reduce`              | `map_init` builds scratch once per rayon job           |
 
 ## [05]-[FAILURE]
 
@@ -117,21 +119,18 @@ Absence is `Option`, an expected failure is a variant of one typed error, indepe
 
 ```rust
 pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
-    let id = try bikeshed Result<_, OrderError> { Id::from(NonZero::try_from(form.id.parse::<u64>()?)?) };
-    let (id, lines) = Validated::from(id).map2(form.lines.iter().enumerate().map(Line::read).collect(), |id, lines| (id, lines)).ok()?;
-    Ok(Order { id, lines: NEVec::try_from_vec(lines).ok_or(OrderError::Empty)?, state: State::Draft })
+    let (head, tail) = form.lines.split_first();
+    let id = form.id.parse::<NonZero<u64>>().map(Id::from).map_err(OrderError::from);
+    let tail = tail.iter().map(Line::read).collect();
+    Validated::from(id).map3(Line::read(head).into(), tail, |id, head, tail| Order { id, lines: NEVec::from((head, tail)), state: State::Draft }).ok()
 }
 ```
 
-`try bikeshed` (`try_blocks_heterogeneous`) scopes `?` to one expression with its own error type, `Validated` holds no `and_then`, so a step reading earlier values crosses through `ok()?`, one `impl From<E> for NEVec<E>` lets `?` lift a single error, and `Result<T, !>` binds as `let Ok(value) = result` with no panic path:
-
-| [INDEX] | [FAMILY] | [MEMBERS]                                                   | [SELECTION]                                               |
-| :-----: | :------- | :---------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Lift     | `then`, `then_some`, `bool::ok_or`, `is_none_or`            | `then` defers the value, `then_some` builds it eagerly    |
-|  [02]   | Combine  | `zip`, `zip_with`, `or_else`, `xor`, `Validated::map2`      | `zip` stops at the first `None`, `map2` keeps every error |
-|  [03]   | Swap     | `transpose`, `flatten`, `as_deref`, `copied`, `unzip`       | `then(step).transpose()?` runs an optional fallible step  |
-|  [04]   | Traverse | `try_collect`, `[T; N]::try_map`, `EnumMap::try_map`, `sum` | `Result` items stop at the first failure                  |
-|  [05]   | Convert  | `#[from]`, `#[source]`, `#[error(transparent)]`, `map_err`  | `#[from]` lets `?` wrap a foreign error at the boundary   |
+- `map3` joins every failure of independent steps into an `NEVec<E>` through `ok()`, and a step reading an earlier value crosses through `ok()?`
+- `Form` decodes its lines as an `NEVec`, so `split_first` and `NEVec::from((head, tail))` rebuild one with no `Empty` variant
+- `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`) scopes `?` to one expression, each `?` converting through a thiserror `#[from]`
+- Lifts name what a conditional decides: `then` defers a value, `then_some` builds it eagerly, and `bool::ok_or` names the failure `false` means
+- `try_collect`, `[T; N]::try_map`, and `EnumMap::try_map` traverse into a `Result`, stopping at the first failure
 
 ## [06]-[EFFECTS]
 
@@ -153,8 +152,9 @@ pub async fn run(
 }
 ```
 
-- `async |..|` closures lend captures to each future they return, and trait `async fn`s take bounds at use (`G: Gateway<apply(..): Send>`)
-- `run_until_cancelled` races a run, `DropGuard` pairs release with acquisition, and `stream::try_unfold` pages a source
+- `async |..|` closures lend captures to each future they return, and a trait's `async fn` takes `Send` at use (`G: Gateway<apply(..): Send>`)
+- Independent effects run concurrently: `try_join!` stops at the first `Err`, `buffered(n)` keeps input order, `buffer_unordered(n)` completion order
+- Scopes own their effects: a `JoinSet` aborts its tasks on drop, `thread::scope` lends borrows and joins on return, and `DropGuard` releases on drop
 
 ## [07]-[DENSITY]
 
@@ -165,35 +165,35 @@ macro_rules! Columns {
     derive() ($(#[$meta:meta])* $vis:vis struct $name:ident { $($field_vis:vis $field:ident: f64),+ $(,)? }) => {
         impl $name {
             pub const NAMES: [&str; ${count($field)}] = [$(stringify!($field)),+];
-            pub fn from_row(row: [f64; ${count($field)}]) -> Self { Self { $($field: row[${index()}]),+ } }
+            pub const fn from_row([$($field),+]: [f64; ${count($field)}]) -> Self { Self { $($field),+ } }
         }
     };
 }
-
-fn line(input: &mut &str) -> ModalResult<Line> {
-    seq! { Line { sku: alpha1.map(str::to_owned), _: ' ', quantity: dec_uint, _: " @ ", price: take_while(1.., ('0'..='9', '.')).parse_to() } }
-        .parse_next(input)
-}
 ```
 
-- `#[derive(Columns)]` (`macro_derive`) writes a name table and row constructor, and `${count}` and `${index}` replace counter recursion
-- `seq!` (winnow) builds a record from parsers in field order, `_:` discards a separator, and `parse_to` decodes a token through its `FromStr`
-- Derives replace hand impls (strum `EnumString`, `VariantArray`, `EnumTryAs`, derive_more `From`, `TryInto`), and `derive_where` adds no marker bound
+- `#[derive(Columns)]` (`macro_derive`) writes a name table and a row constructor, and `${count}` (`macro_metavar_expr`) sizes both arrays
+- `${index()}` and `${len()}` number repetitions, and `${concat(..)}` (`macro_metavar_expr_concat`) builds identifiers in place of `paste`
+- Generics over `const N: usize` or a `ConstParamTy` enum (`min_adt_const_params`) replace one type or function per arity or kind
+- Derives replace hand impls: strum `EnumString`, `VariantArray`, `EnumTryAs`, and derive_more `From`, `TryInto`, `IsVariant`, `Add`, `Sum`
 
 ## [08]-[SMELLS]
 
 Each smell rebuilds into the form its section states:
 
-| [INDEX] | [SMELL]                                                        | [REBUILD]                                                          |
-| :-----: | :------------------------------------------------------------- | :----------------------------------------------------------------- |
-|  [01]   | Struct per state repeating shared fields (`PaidOrder`)         | `Order<S>` over the state payload, `..self` retyping               |
-|  [02]   | Newtype with no invariant, read through `.0` at each use       | Foreign type (`Decimal`, `NonZero<u64>`) or a checked newtype      |
-|  [03]   | Trait with one implementor, struct holding a `Display` impl    | Inherent `impl`, `fmt::from_fn` closure                            |
-|  [04]   | Unit struct per ordering or strategy (`struct ByPrice`)        | `sort_by_key`, `cmp::Reverse`, closure parameter                   |
-|  [05]   | Record built once to pass values to the next step              | Tuple the next step destructures, or its input type                |
-|  [06]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }` | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
-|  [07]   | `if let .. { Some(x) } else { None }`, `let else` returning    | `?` on the `Option`, `find_map(Entity::try_as_line)`               |
-|  [08]   | `if a == b { x } else { y }`, `else if` chain over one value   | `match a.cmp(&b)`, range patterns, `select_unpredictable`          |
-|  [09]   | `loop` popping a hand-kept `parents` stack                     | `try_expand_and_collapse` over a `MappableFrame`                   |
-|  [10]   | `while` loop threading an accumulator through `let mut`        | `become` tail call, `try_fold`, `successors`                       |
-|  [11]   | `if cond { write(..)?; }` runs, `for_each` merges              | Plan of `then_some` items, one `try_for_each` runs it              |
+| [INDEX] | [SMELL]                                                          | [REBUILD]                                                          |
+| :-----: | :--------------------------------------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | Struct per state repeating shared fields (`PaidOrder`)           | `Order<S>` over the state payload, `..self` retyping               |
+|  [02]   | `RawOrder`, `OrderDto`, `OrderPatch` mirroring an owner          | Owner's `Deserialize` over checked fields, struct update           |
+|  [03]   | `OrderId`, `AccountId` newtypes around one carrier               | `Id<T>` branded by `PhantomData<fn() -> T>`                        |
+|  [04]   | Kind enum listed beside its payload enum, a getter per column    | `EnumDiscriminants`, `EnumMap<Column, f64>` built by `try_map`     |
+|  [05]   | Newtype with no invariant, read through `.0` at each use         | Foreign type (`Decimal`, `NonZero<u64>`) or a checked newtype      |
+|  [06]   | Trait with one implementor, unit struct per strategy (`ByPrice`) | Inherent `impl`, closure parameter, `cmp::Reverse`                 |
+|  [07]   | Record built once to pass arguments to the next call             | `#[bon::builder]` fn, or a tuple the next step destructures        |
+|  [08]   | Same `Option` field in each variant, `Option`s read together     | Field beside the sum, one `Option` of a record                     |
+|  [09]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }`   | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
+|  [10]   | `if let .. { Some(x) } else { None }`, `let else` returning      | `?` on the `Option`, `find_map(Entity::try_as_line)`               |
+|  [11]   | `if a == b { x } else { y }`, `else if` chain over one value     | `match a.cmp(&b)`, range patterns, `max`, `clamp`                  |
+|  [12]   | `loop` popping a hand-kept `parents` stack                       | `try_expand_and_collapse` over a `MappableFrame`                   |
+|  [13]   | `while` threading an accumulator, `fold` into `last_mut()`       | `become` tail call, `try_fold`, `coalesce`, `into_grouping_map_by` |
+|  [14]   | `&mut` out-parameters, `RefCell` scratch in a callback           | Returned record or `[T; N]`, rayon `map_init`                      |
+|  [15]   | `if cond { write(..)?; }` runs, `for_each` merges                | Plan of `then_some` items, one `try_for_each` runs it              |
