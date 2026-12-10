@@ -59,13 +59,7 @@ def test_endpoint_refuses_non_http_or_hostless_urls(url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "timeout, deadline",
-    [
-        (timedelta(0), timedelta(seconds=10)),
-        (timedelta(seconds=-1), timedelta(seconds=10)),
-        (timedelta(seconds=10), timedelta(0)),
-        (timedelta(seconds=10), timedelta(seconds=-1)),
-    ],
+    "timeout, deadline", [(timedelta(0), timedelta(seconds=10)), (timedelta(seconds=-1), timedelta(seconds=10)), (timedelta(seconds=10), timedelta(0)), (timedelta(seconds=10), timedelta(seconds=-1))]
 )
 def test_endpoint_refuses_nonpositive_durations(timeout: timedelta, deadline: timedelta) -> None:
     """Endpoint requires strictly positive timeout and retry deadline durations."""

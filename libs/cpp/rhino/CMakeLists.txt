@@ -29,4 +29,7 @@ file(GLOB private_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR
 list(REMOVE_ITEM private_headers ${runtime_headers})
 add_library(rasm-rhino SHARED ${units})
 target_sources(rasm-rhino PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES ${private_headers} PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ${headers})
-target_link_libraries(rasm-rhino PRIVATE rasm-rhino-runtime rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope "${app_kit}")
+target_link_libraries(
+    rasm-rhino
+    PRIVATE rasm-rhino-runtime rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope "${app_kit}"
+)

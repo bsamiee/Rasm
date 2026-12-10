@@ -66,13 +66,7 @@ def test_equatorial_declination_matches_equinoxes_and_solstices(moment: datetime
 
 @pytest.mark.parametrize(
     "rotation, elevation, expected",
-    [
-        (0.0, 0.0, (0.0, 1.0, 0.0)),
-        (math.pi / 2.0, 0.0, (1.0, 0.0, 0.0)),
-        (math.pi, 0.0, (0.0, -1.0, 0.0)),
-        (-math.pi / 2.0, 0.0, (-1.0, 0.0, 0.0)),
-        (0.0, math.pi / 2.0, (0.0, 0.0, 1.0)),
-    ],
+    [(0.0, 0.0, (0.0, 1.0, 0.0)), (math.pi / 2.0, 0.0, (1.0, 0.0, 0.0)), (math.pi, 0.0, (0.0, -1.0, 0.0)), (-math.pi / 2.0, 0.0, (-1.0, 0.0, 0.0)), (0.0, math.pi / 2.0, (0.0, 0.0, 1.0))],
 )
 def test_sun_position_toward_maps_clockwise_from_plus_y_with_plus_z_up(rotation: float, elevation: float, expected: tuple[float, float, float]) -> None:
     """Rotation 0 points along +Y (north), +pi/2 along +X (east), and elevation +pi/2 along +Z (zenith)."""
@@ -163,13 +157,7 @@ def test_solar_day_classifies_arctic_and_antarctic_polar_extremes(latitude_deg: 
     assert day.light is expected
 
 
-@pytest.mark.parametrize(
-    "latitude_deg, longitude_deg, zone",
-    [
-        (-36.8485, 174.7633, "Pacific/Auckland"),
-        (-14.2756, -170.7020, "Pacific/Pago_Pago"),
-    ],
-)
+@pytest.mark.parametrize("latitude_deg, longitude_deg, zone", [(-36.8485, 174.7633, "Pacific/Auckland"), (-14.2756, -170.7020, "Pacific/Pago_Pago")])
 def test_solar_day_handles_international_date_line_longitudes(latitude_deg: float, longitude_deg: float, zone: str) -> None:
     """Sites on both sides of the +/-180 deg meridian find noon on the requested local calendar date."""
     target = datetime.date(2024, 6, 15)
@@ -235,10 +223,7 @@ def test_study_subday_steps_advance_in_utc_elapsed_time_across_dst() -> None:
     spring_start = datetime.datetime.combine(datetime.date(2024, 3, 10), datetime.time(1, 0))
     spring = settled(Study(start=spring_start, step=datetime.timedelta(hours=1), frames=3).moments(zone))
     assert tuple((m.hour, m.minute) for m in spring) == ((1, 0), (3, 0), (4, 0))
-    assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(spring)) == (
-        datetime.timedelta(hours=1),
-        datetime.timedelta(hours=1),
-    )
+    assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(spring)) == (datetime.timedelta(hours=1), datetime.timedelta(hours=1))
 
     fall_start = datetime.datetime.combine(datetime.date(2024, 11, 3), datetime.time(0, 30))
     fall = settled(Study(start=fall_start, step=datetime.timedelta(hours=1), frames=4).moments(zone))

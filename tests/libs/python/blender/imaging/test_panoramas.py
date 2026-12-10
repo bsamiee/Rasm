@@ -50,10 +50,7 @@ ALL_PANORAMAS: tuple[Panoramas, ...] = (
 
 @pytest.mark.parametrize("projection", ALL_PANORAMAS, ids=lambda p: type(p).__name__)
 @settings(max_examples=40)
-@given(
-    az=strategies.floats(min_value=-0.45, max_value=0.45, allow_nan=False),
-    el=strategies.floats(min_value=-0.35, max_value=0.35, allow_nan=False),
-)
+@given(az=strategies.floats(min_value=-0.45, max_value=0.45, allow_nan=False), el=strategies.floats(min_value=-0.35, max_value=0.35, allow_nan=False))
 def test_all_projections_invert_ray_to_image_and_back_to_unit_ray(projection: Panoramas, az: float, el: float) -> None:
     """Every panorama projection round-trips covered forward unit rays to image coordinates and back."""
     ux = math.cos(el) * math.sin(az)
@@ -70,11 +67,7 @@ def test_all_projections_invert_ray_to_image_and_back_to_unit_ray(projection: Pa
     np.testing.assert_allclose([s2[0], t2[0], cov2[0]], [s[0], t[0], 1.0], atol=1e-11)
 
 
-@pytest.mark.parametrize(
-    "projection",
-    [p for p in ALL_PANORAMAS if not isinstance(p, (MirrorBall, Stereographic))],
-    ids=lambda p: type(p).__name__,
-)
+@pytest.mark.parametrize("projection", [p for p in ALL_PANORAMAS if not isinstance(p, (MirrorBall, Stereographic))], ids=lambda p: type(p).__name__)
 def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projection: Panoramas) -> None:
     """Projections defined over unnormalized rays map any positive scalar multiple identically."""
     unit = (np.array([0.2]), np.array([-0.15]), np.array([-0.9682458365518543]), np.array([1.0]))
@@ -180,10 +173,7 @@ def test_folded_exhibits_dihedral_symmetry_and_scales_radius_by_inverse_zoom() -
 
 
 @settings(max_examples=40)
-@given(
-    s=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False),
-    t=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False),
-)
+@given(s=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False), t=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False))
 def test_polar_transforms_invert_each_other_on_inscribed_disc(s: float, t: float) -> None:
     """to_polar and from_polar are exact inverses over the interior of the unit disc."""
     pt = (np.array([s]), np.array([t]), np.array([1.0]))
@@ -192,14 +182,7 @@ def test_polar_transforms_invert_each_other_on_inscribed_disc(s: float, t: float
     np.testing.assert_allclose([recovered[0][0], recovered[1][0], recovered[2][0]], [s, t, 1.0], atol=1e-12)
 
 
-@pytest.mark.parametrize(
-    "profile, expected",
-    [
-        ("SIN", [0.0, 0.5, 1.0, 0.5]),
-        ("SAW", [0.0, 0.25, 0.5, 0.75]),
-        ("TRI", [0.0, 0.5, 1.0, 0.5]),
-    ],
-)
+@pytest.mark.parametrize("profile, expected", [("SIN", [0.0, 0.5, 1.0, 0.5]), ("SAW", [0.0, 0.25, 0.5, 0.75]), ("TRI", [0.0, 0.5, 1.0, 0.5])])
 def test_periodic_profiles_satisfy_periodicity_range_and_quarter_cycle_values(profile: WaveProfile, expected: list[float]) -> None:
     """All three wave profiles stay in [0, 1], match quarter-cycle values, and repeat with period 1."""
     quarters = np.array([0.0, 0.25, 0.5, 0.75], dtype=np.float64)

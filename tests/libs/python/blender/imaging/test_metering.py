@@ -19,13 +19,7 @@ from rasm_testing import settled
 def test_samples_unassociates_color_tracks_coverage_and_computes_stops_peak_and_stats() -> None:
     """Samples strips premultiplication, drops alpha=0 and non-finite luminance, and computes exact stops and ST 2084 peak."""
     config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
-    plane = np.array(
-        [
-            [[0.09, 0.09, 0.09, 0.5], [0.36, 0.36, 0.36, 1.0]],
-            [[0.9, 0.9, 0.9, 0.0], [np.nan, 0.18, 0.18, 1.0]],
-        ],
-        dtype=np.float32,
-    )
+    plane = np.array([[[0.09, 0.09, 0.09, 0.5], [0.36, 0.36, 0.36, 1.0]], [[0.9, 0.9, 0.9, 0.0], [np.nan, 0.18, 0.18, 1.0]]], dtype=np.float32)
     samples = settled(Samples.of(config, plane))
     np.testing.assert_allclose(samples.color[0, 0], [0.18, 0.18, 0.18], atol=1e-6)
     assert samples.covered.tolist() == [[True, True], [False, True]]
@@ -95,13 +89,7 @@ def test_histogram_edges_clipping_counts_and_nan_mask_exclusion() -> None:
     assert edges.size == 255 + 256 * 4 + 1
     assert np.all(np.diff(edges) > 0.0)
 
-    plane = np.array(
-        [
-            [[-0.2, 0.5, 1.2, 1.0], [0.25, 0.25, 0.25, 1.0]],
-            [[-5.0, 5.0, 5.0, 0.0], [0.0, 1.0, 2.0, 1.0]],
-        ],
-        dtype=np.float32,
-    )
+    plane = np.array([[[-0.2, 0.5, 1.2, 1.0], [0.25, 0.25, 0.25, 1.0]], [[-5.0, 5.0, 5.0, 0.0], [0.0, 1.0, 2.0, 1.0]]], dtype=np.float32)
     hist = settled(Histogram.of(config, plane, clip=Some((0.0, 1.0))))
     assert int(hist.counts.sum()) == 3
     np.testing.assert_array_equal(hist.channels.sum(axis=1), [3, 3, 3])
@@ -119,13 +107,7 @@ def test_clipping_flags_endpoint_codes_on_covered_pixels_only(dtype: type[np.uin
     """Clipping marks exact 0 and dtype max on covered pixels while ignoring transparent pixels."""
     top = int(np.iinfo(dtype).max)
     mid = top // 2
-    codes = np.array(
-        [
-            [[0, mid, top, top], [mid, mid, mid, top]],
-            [[0, 0, top, 0], [0, 0, 0, 1]],
-        ],
-        dtype=dtype,
-    )
+    codes = np.array([[[0, mid, top, top], [mid, mid, mid, top]], [[0, 0, top, 0], [0, 0, 0, 1]]], dtype=dtype)
     clip = Clipping.of(codes)
     assert clip.low.tolist() == [[True, False], [False, True]]
     assert clip.high.tolist() == [[True, False], [False, False]]

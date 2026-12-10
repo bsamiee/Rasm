@@ -45,6 +45,6 @@ module-root = ""
 extend = "../../../pyproject.toml"
 
 [tool.ruff.lint.extend-per-file-ignores]
-"probe_extension/*.py"              = ["relative-imports"]                                 # Blender assigns the extension's package namespace during installation
+"probe_extension/*.py"              = ["relative-imports"]                                  # Blender assigns the extension's package namespace during installation
 "rasm_blender_testing/bootstrap.py" = ["import-outside-top-level", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
-"rasm_blender_testing/plugin.py"    = ["pytest-fixture-autouse"]                           # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"rasm_blender_testing/plugin.py"    = ["pytest-fixture-autouse"]                            # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown

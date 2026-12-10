@@ -47,16 +47,7 @@ def pixel_at(image: np.ndarray, x: int, y: int, /) -> tuple[float, ...]:
     return tuple(map(float, np.atleast_1d(image[row, x])))
 
 
-def assert_pixels_close(
-    actual: np.ndarray,
-    expected: np.ndarray,
-    /,
-    *,
-    rtol: float = 0.0,
-    atol: float = 1e-4,
-    artifacts: Path | None = None,
-    label: str = "pixels",
-) -> None:
+def assert_pixels_close(actual: np.ndarray, expected: np.ndarray, /, *, rtol: float = 0.0, atol: float = 1e-4, artifacts: Path | None = None, label: str = "pixels") -> None:
     """Asserts that `actual` matches `expected` within `(rtol, atol)`, writing a `.npz` evidence dump on mismatch."""
     if actual is expected:
         pytest.fail(f"{label}: actual and expected reference the same array object", pytrace=False)

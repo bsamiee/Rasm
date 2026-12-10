@@ -147,12 +147,7 @@ def _job(
 
 def _host(folder: Path, *, logs: logging.Handler | None = None) -> HostCommands:
     handler = logs if logs is not None else logging.NullHandler()
-    return HostCommands(
-        binary=sys.executable,
-        folder=str(folder),
-        commands={RunCommand.PREPARE: "prepare", RunCommand.SUPERVISE: "supervise", RunCommand.RENDER: "render"},
-        logs=lambda _: handler,
-    )
+    return HostCommands(binary=sys.executable, folder=str(folder), commands={RunCommand.PREPARE: "prepare", RunCommand.SUPERVISE: "supervise", RunCommand.RENDER: "render"}, logs=lambda _: handler)
 
 
 def _raw_control_exchange(port: int, payload: bytes) -> bytes:
@@ -280,11 +275,7 @@ def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles
 
     warmed = Progress(
         queue=queue.key,
-        marks=(
-            FrameTime(job=0, frame=1, elapsed=timedelta(seconds=999)),
-            FrameTime(job=0, frame=2, elapsed=timedelta(seconds=5)),
-            FrameTime(job=0, frame=3, elapsed=timedelta(seconds=7)),
-        ),
+        marks=(FrameTime(job=0, frame=1, elapsed=timedelta(seconds=999)), FrameTime(job=0, frame=2, elapsed=timedelta(seconds=5)), FrameTime(job=0, frame=3, elapsed=timedelta(seconds=7))),
     )
     (warmed_forecast,) = warmed.forecast(queue, now).to_list()
     assert warmed_forecast == Forecast(left=timedelta(seconds=1 * 6 + 2 * 24), finish=Some(now + timedelta(seconds=54)))
@@ -321,38 +312,12 @@ def test_observed_reads_absent_valid_and_corrupt_progress_files(tmp_path: Path) 
 def test_local_machine_schedule_distinguishes_sampled_and_sequential_order() -> None:
     """`sampled=True` interleaves two lead frames per ready job before tail frames; `sampled=False` runs job by job."""
     queue = RenderQueue(
-        jobs=(
-            _job(frames=Frames(start=1, end=4, step=1)),
-            _job(frames=Frames(start=10, end=13, step=1)),
-            _job(frames=Frames(start=20, end=21, step=1), prerequisites=(0,)),
-        ),
+        jobs=(_job(frames=Frames(start=1, end=4, step=1)), _job(frames=Frames(start=10, end=13, step=1)), _job(frames=Frames(start=20, end=21, step=1), prerequisites=(0,))),
         blender="5.0",
         extension="0.1",
     )
-    assert LocalMachine(sampled=False).schedule(queue) == (
-        (0, 1),
-        (0, 2),
-        (0, 3),
-        (0, 4),
-        (1, 10),
-        (1, 11),
-        (1, 12),
-        (1, 13),
-        (2, 20),
-        (2, 21),
-    )
-    assert LocalMachine(sampled=True).schedule(queue) == (
-        (0, 1),
-        (0, 2),
-        (1, 10),
-        (1, 11),
-        (0, 3),
-        (0, 4),
-        (2, 20),
-        (2, 21),
-        (1, 12),
-        (1, 13),
-    )
+    assert LocalMachine(sampled=False).schedule(queue) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
+    assert LocalMachine(sampled=True).schedule(queue) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
 
 
 @given(
@@ -428,14 +393,7 @@ def test_renderon_writes_jsonl_lines_for_unit_and_strided_steps(tmp_path: Path) 
 
 def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both(tmp_path: Path) -> None:
     """Renderon refuses queues with prerequisites or negative start frames and reports both faults together without writing."""
-    queue = RenderQueue(
-        jobs=(
-            _job(frames=Frames(start=-5, end=-1, step=1)),
-            _job(frames=Frames(start=1, end=2, step=1), prerequisites=(0,)),
-        ),
-        blender="5.0",
-        extension="0.1",
-    )
+    queue = RenderQueue(jobs=(_job(frames=Frames(start=-5, end=-1, step=1)), _job(frames=Frames(start=1, end=2, step=1), prerequisites=(0,))), blender="5.0", extension="0.1")
     host = _host(tmp_path)
     match Renderon().sent(queue, host):
         case Error((Fault(reason=Reason.OUTSIDE, member="jobs without prerequisites"), Fault(reason=Reason.OUTSIDE, member="nonnegative absolute frames"))):
@@ -450,10 +408,7 @@ def _local_machine_sent_check(tmp_path: Path) -> None:
         listener.settimeout(5.0)
         port = listener.getsockname()[1]
         capture_script = tmp_path / "capture_local.py"
-        capture_script.write_text(
-            f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n",
-            encoding="utf-8",
-        )
+        capture_script.write_text(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n", encoding="utf-8")
         host = _ScriptHost(binary=sys.executable, folder=str(tmp_path), commands={}, logs=lambda _: logging.NullHandler(), script=capture_script)
         queue = RenderQueue(jobs=(_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
 
@@ -480,10 +435,7 @@ def test_renderon_launches_detached_supervisor_when_executable_is_set(tmp_path: 
         listener.settimeout(5.0)
         port = listener.getsockname()[1]
         capture_script = tmp_path / "capture.py"
-        capture_script.write_text(
-            f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n",
-            encoding="utf-8",
-        )
+        capture_script.write_text(f"import socket, sys\nwith socket.create_connection(('127.0.0.1', {port})) as s:\n    s.sendall(sys.argv[1].encode())\n", encoding="utf-8")
         host = _ScriptHost(binary=sys.executable, folder=str(tmp_path), commands={}, logs=lambda _: logging.NullHandler(), script=capture_script)
         queue = RenderQueue(jobs=(_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
 
@@ -607,10 +559,7 @@ def test_worked_refuses_absent_dead_and_mismatched_control(tmp_path: Path) -> No
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         closed_port = unused.getsockname()[1]
-    dead_run = msgspec.json.decode(
-        msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}),
-        type=Run,
-    )
+    dead_run = msgspec.json.decode(msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}), type=Run)
     match supervision.worked(dead_run, queue.key, host, lambda: Ok(None)):
         case Error((Fault(reason=Reason.ABSENT),)):
             pass

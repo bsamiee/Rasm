@@ -162,13 +162,13 @@ public static class ObjectSelections {
             Prior: toHashSet(toSeq(document.Objects.PrimaryAndSecondary).Filter(static member => member.Selected).Map(static member => member.InstanceId)),
             Reached: toHashSet(relation.Reach(document, toSeq(document.Objects.SelectedObjects).Map(static member => Connectivity.GetConnectiveId(member)).Distinct(), depth, static _ => true)
                 .Map(static member => member.InstanceId))) switch {
-                var (prior, reached) => Selected(document, mode switch {
-                    SelectionMode.Promote => reached,
-                    SelectionMode.Include => prior.Union(reached),
-                    SelectionMode.Exclude => prior.Except(reached),
-                    SelectionMode.Inverse => prior.SymmetricExcept(reached),
-                }),
-            });
+                    var (prior, reached) => Selected(document, mode switch {
+                        SelectionMode.Promote => reached,
+                        SelectionMode.Include => prior.Union(reached),
+                        SelectionMode.Exclude => prior.Except(reached),
+                        SelectionMode.Inverse => prior.SymmetricExcept(reached),
+                    }),
+                });
 
     public static Seq<IDocumentObject> Find(Document document, string pattern) =>
         (pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*") switch {

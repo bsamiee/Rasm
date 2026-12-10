@@ -97,26 +97,11 @@ def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builti
 @pytest.mark.parametrize(
     "source, expected",
     [
-        (
-            "from __future__ import annotations\ndef f(a: int = 1, b: str) -> None: ...\n",
-            "def f(a: int, b: str) -> None: ...\n",
-        ),
-        (
-            "def g(m: dict[str, int] = ..., n: list[tuple[int, str]] = [], req: float) -> int: ...\n",
-            "def g(m: dict[str, int], n: list[tuple[int, str]], req: float) -> int: ...\n",
-        ),
-        (
-            "def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n",
-            "def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n",
-        ),
-        (
-            "class Box:\n    def method(self, x: int = 0, y: int) -> None: ...\n",
-            "class Box:\n    def method(self, x: int, y: int) -> None: ...\n",
-        ),
-        (
-            "VALUE: int = 1\n",
-            "VALUE: int = 1\n",
-        ),
+        ("from __future__ import annotations\ndef f(a: int = 1, b: str) -> None: ...\n", "def f(a: int, b: str) -> None: ...\n"),
+        ("def g(m: dict[str, int] = ..., n: list[tuple[int, str]] = [], req: float) -> int: ...\n", "def g(m: dict[str, int], n: list[tuple[int, str]], req: float) -> int: ...\n"),
+        ("def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n", "def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n"),
+        ("class Box:\n    def method(self, x: int = 0, y: int) -> None: ...\n", "class Box:\n    def method(self, x: int, y: int) -> None: ...\n"),
+        ("VALUE: int = 1\n", "VALUE: int = 1\n"),
     ],
 )
 def test_stubs_hook_reorders_defaults_and_strips_future_annotations(hook_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, source: str, expected: str) -> None:

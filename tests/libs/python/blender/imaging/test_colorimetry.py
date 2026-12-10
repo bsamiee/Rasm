@@ -34,15 +34,7 @@ def test_white_point_roundtrips_robertson_xyz_and_is_scale_invariant(temperature
     assert recovered.duv == pytest.approx(duv, abs=1e-4)
 
 
-@pytest.mark.parametrize(
-    "tristimulus",
-    [
-        np.array([0.0, 0.0, 0.0]),
-        np.array([-1.0, -1.0, -1.0]),
-        np.array([0.0, 0.0, 1.0]),
-        WhitePoint(temperature=WhitePoint.hottest, duv=0.0).xyz,
-    ],
-)
+@pytest.mark.parametrize("tristimulus", [np.array([0.0, 0.0, 0.0]), np.array([-1.0, -1.0, -1.0]), np.array([0.0, 0.0, 1.0]), WhitePoint(temperature=WhitePoint.hottest, duv=0.0).xyz])
 def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(tristimulus: np.ndarray) -> None:
     """Zero, negative-UCS, out-of-Duv, and hottest-isotherm inputs return NOTHING."""
     assert WhitePoint.of(tristimulus) is NOTHING
@@ -94,11 +86,7 @@ def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
 
 
 @pytest.mark.parametrize(
-    "space, expected_xy",
-    [
-        ("sRGB - Display", [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127, 0.3290]]),
-        ("Display P3 - Display", [[0.68, 0.32], [0.265, 0.690], [0.15, 0.06], [0.3127, 0.3290]]),
-    ],
+    "space, expected_xy", [("sRGB - Display", [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127, 0.3290]]), ("Display P3 - Display", [[0.68, 0.32], [0.265, 0.690], [0.15, 0.06], [0.3127, 0.3290]])]
 )
 def test_chromaticities_match_published_cie_primaries_and_d65_white(space: str, expected_xy: list[list[float]]) -> None:
     """Measured primaries and white of standard display spaces agree with published CIE xy coordinates."""
@@ -127,11 +115,7 @@ def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis() ->
     singular_config = PyOpenColorIO.Config()
     singular_config.setVersion(2, 0)
     interchange = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65")
-    singular = PyOpenColorIO.ColorSpace(
-        PyOpenColorIO.REFERENCE_SPACE_DISPLAY,
-        name="Singular",
-        toReference=PyOpenColorIO.MatrixTransform(matrix=[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
-    )
+    singular = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Singular", toReference=PyOpenColorIO.MatrixTransform(matrix=[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
     singular_config.addColorSpace(interchange)
     singular_config.addColorSpace(singular)
     singular_config.setRole(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, "CIE-XYZ-D65")

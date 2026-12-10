@@ -12,11 +12,7 @@ from rasm_testing import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_SAFE_CHARS = strategies.characters(
-    min_codepoint=33,
-    max_codepoint=126,
-    blacklist_characters='"*:<>?|/\\_-.{}',
-)
+_SAFE_CHARS = strategies.characters(min_codepoint=33, max_codepoint=126, blacklist_characters='"*:<>?|/\\_-.{}')
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -84,17 +80,7 @@ def test_output_name_exposes_parsed_fields_and_keys() -> None:
     frame=strategies.integers(min_value=-99999, max_value=99999),
     order=strategies.integers(min_value=0, max_value=999),
 )
-def test_compose_and_parse_form_an_exact_bijection(
-    project: str,
-    scene: str,
-    output: Output,
-    year: int,
-    month: int,
-    day: int,
-    version: int,
-    frame: int,
-    order: int,
-) -> None:
+def test_compose_and_parse_form_an_exact_bijection(project: str, scene: str, output: Output, year: int, month: int, day: int, version: int, frame: int, order: int) -> None:
     """For every valid field assignment, `parse(compose(fields)) == Ok(fields)` including repeated fields and negative frames."""
     name = settled(OutputName.of("{project}/{scene}/{scene}_{output}_{date}_v{version:3}_{order:2}_{frame:4}"))
     fields = Fields(
@@ -105,18 +91,7 @@ def test_compose_and_parse_form_an_exact_bijection(
     assert settled(name.parse(rendered)) == fields
 
 
-@pytest.mark.parametrize(
-    "width, value, expected",
-    [
-        (4, 0, "0000"),
-        (4, 7, "0007"),
-        (4, 12345, "12345"),
-        (4, -5, "-0005"),
-        (4, -12345, "-12345"),
-        (1, 0, "0"),
-        (1, -1, "-1"),
-    ],
-)
+@pytest.mark.parametrize("width, value, expected", [(4, 0, "0000"), (4, 7, "0007"), (4, 12345, "12345"), (4, -5, "-0005"), (4, -12345, "-12345"), (1, 0, "0"), (1, -1, "-1")])
 def test_frame_formatting_preserves_sign_and_minimum_digit_width(width: int, value: int, expected: str) -> None:
     """Negative frames zero-pad the digit count past the minus sign and round-trip through parse."""
     name = settled(OutputName.of(f"{{frame:{width}}}"))

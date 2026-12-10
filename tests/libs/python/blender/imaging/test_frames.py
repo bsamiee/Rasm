@@ -37,7 +37,7 @@ def test_region_mask_matches_strict_pixel_center_inclusion(region: Region, heigh
     """Window and mask include exactly the pixels whose centers lie strictly inside the region."""
     cx = (np.arange(width) + 0.5) / width
     cy = 1.0 - (np.arange(height) + 0.5) / height
-    expected = ((cx[None, :] > region.left) & (cx[None, :] < region.right) & (cy[:, None] > region.bottom) & (cy[:, None] < region.top))
+    expected = (cx[None, :] > region.left) & (cx[None, :] < region.right) & (cy[:, None] > region.bottom) & (cy[:, None] < region.top)
     np.testing.assert_array_equal(region.mask(height, width), expected)
     pts = np.array([[region.left, region.bottom, 5.0], [region.right, region.top, -2.0]])
     assert Region.bounding(pts) == region
@@ -63,13 +63,7 @@ def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
 # --- [QUAD_AND_HOMOGRAPHY]
 
 
-@pytest.mark.parametrize(
-    "corners",
-    [
-        ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)),
-        ((0.0, 0.0), (1.0, 0.0), (0.8, 1.0), (0.2, 1.0)),
-    ],
-)
+@pytest.mark.parametrize("corners", [((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)), ((0.0, 0.0), (1.0, 0.0), (0.8, 1.0), (0.2, 1.0))])
 def test_convex_quads_produce_a_homography(corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]) -> None:
     """CW and CCW strictly convex quads report convex=True and build a homography."""
     quad = Quad(corners=corners)
@@ -77,14 +71,7 @@ def test_convex_quads_produce_a_homography(corners: tuple[tuple[float, float], t
     assert settled(Homography.of(quad)).is_some()
 
 
-@pytest.mark.parametrize(
-    "corners",
-    [
-        ((0.0, 1.0), (1.0, 1.0), (0.3, 0.7), (0.0, 0.0)),
-        ((0.0, 1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)),
-        ((0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0)),
-    ],
-)
+@pytest.mark.parametrize("corners", [((0.0, 1.0), (1.0, 1.0), (0.3, 0.7), (0.0, 0.0)), ((0.0, 1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)), ((0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0))])
 def test_nonconvex_and_collinear_quads_return_nothing(corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]) -> None:
     """Concave darts, self-intersecting bowties, and collinear quads report convex=False and NOTHING."""
     quad = Quad(corners=corners)
@@ -93,10 +80,7 @@ def test_nonconvex_and_collinear_quads_return_nothing(corners: tuple[tuple[float
 
 
 @settings(max_examples=40)
-@given(
-    u=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False),
-    v=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False),
-)
+@given(u=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False), v=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False))
 def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u: float, v: float) -> None:
     """Homography maps unit corners to quad corners, inverts inside the quad, and drops points past the vanishing line."""
     quad = Quad(corners=((0.2, 0.9), (0.8, 0.85), (0.95, 0.1), (0.05, 0.15)))
@@ -120,10 +104,7 @@ def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u:
 # --- [WARPS_AND_FIELDS]
 
 
-@pytest.mark.parametrize(
-    "wrap",
-    [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror],
-)
+@pytest.mark.parametrize("wrap", [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror])
 def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> None:
     """Shifting coordinates outside [0, 1] produces exact Black, Clamp, Periodic, and Mirror samples."""
     height, width = 8, 8

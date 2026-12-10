@@ -35,16 +35,7 @@ def test_film_characteristic_is_c1_continuous_across_toe_and_shoulder_and_monoto
 def test_film_handles_negative_zero_hdr_and_extreme_values_without_nonfinite_outputs() -> None:
     """Negative, zero, HDR, and huge inputs remain finite and bounded inside [0, 1]."""
     film = Film()
-    probes = np.array(
-        [
-            [-10.0, -0.5, -1e-6],
-            [0.0, 0.0, 0.0],
-            [0.001, 0.18, 1.0],
-            [10.0, 100.0, 1e6],
-            [1e30, 1e30, 1e30],
-        ],
-        dtype=np.float32,
-    )
+    probes = np.array([[-10.0, -0.5, -1e-6], [0.0, 0.0, 0.0], [0.001, 0.18, 1.0], [10.0, 100.0, 1e6], [1e30, 1e30, 1e30]], dtype=np.float32)
     out = settled(film.developed(probes))
     assert np.all(np.isfinite(out))
     assert float(out.min()) >= 0.0

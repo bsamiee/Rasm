@@ -93,13 +93,7 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
 def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_and_codes(tmp_path: pathlib.Path) -> None:
     """ImageFile writes CICP/colorInteropID tags, falls back via UNTAGGED roles, slices channels, and reads native codes."""
     config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
-    plane = np.array(
-        [
-            [[0.2, 0.4, 0.6, 1.0], [0.5, 0.25, 0.125, 0.5]],
-            [[0.8, 0.2, 0.1, 0.0], [1.0, 0.5, 0.0, 1.0]],
-        ],
-        dtype=np.float32,
-    )
+    plane = np.array([[[0.2, 0.4, 0.6, 1.0], [0.5, 0.25, 0.125, 0.5]], [[0.8, 0.2, 0.1, 0.0], [1.0, 0.5, 0.0, 1.0]]], dtype=np.float32)
 
     png_path = tmp_path / "display.png"
     display_img = ImageFile(pixels=plane, colorspace="sRGB - Display")

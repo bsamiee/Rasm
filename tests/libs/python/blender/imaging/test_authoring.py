@@ -15,11 +15,7 @@ def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
     lattice = Lattice(size=5, spacing=Uniform())
     nodes = settled(lattice.samples())
     table = lattice.transform(np.power(np.clip(nodes, 0.0, 1.0), gamma).astype(np.float32))
-    return PyOpenColorIO.ViewTransform(
-        PyOpenColorIO.REFERENCE_SPACE_SCENE,
-        name=name,
-        fromReference=PyOpenColorIO.GroupTransform([table]),
-    )
+    return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
 
 
 def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evaluates_identically(tmp_path: pathlib.Path) -> None:

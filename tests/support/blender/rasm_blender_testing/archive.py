@@ -99,16 +99,7 @@ def _module_origin(module: ModuleType, /) -> Outcome[Path]:
             return Error(Fault.of(Reason.ABSENT, module.__name__, member="__file__"))
 
 
-def verify_installed_archive(
-    archive: Path,
-    installed: Path,
-    package: str,
-    /,
-    *,
-    blender_version: str,
-    blender_build_hash: str,
-    blender_binary: str,
-) -> Outcome[InstalledOrigins]:
+def verify_installed_archive(archive: Path, installed: Path, package: str, /, *, blender_version: str, blender_build_hash: str, blender_binary: str) -> Outcome[InstalledOrigins]:
     """Verifies that `package` is enabled from `installed`, matches `archive` byte-for-byte, and loads any vendored `rasm_extension` from `installed`."""
     root = installed.resolve()
     addon = sys.modules.get(package)

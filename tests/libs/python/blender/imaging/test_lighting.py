@@ -11,14 +11,7 @@ from rasm_testing import settled
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _reading(
-    *,
-    mean_luminance: float = 0.12,
-    contrast: float = 2.5,
-    split: float = 0.2,
-    direction: tuple[float, float] = (1.0, 0.0),
-    palette: tuple[PaletteEntry, ...] = (),
-) -> LightingReading:
+def _reading(*, mean_luminance: float = 0.12, contrast: float = 2.5, split: float = 0.2, direction: tuple[float, float] = (1.0, 0.0), palette: tuple[PaletteEntry, ...] = ()) -> LightingReading:
     unit = np.full(3, mean_luminance, dtype=np.float64)
     return LightingReading(
         key=unit,

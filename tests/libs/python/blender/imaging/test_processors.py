@@ -118,10 +118,7 @@ def test_basis_and_luma_match_bt709_and_reject_nonlinear_offset_and_bad_primarie
         case other:
             pytest.fail(f"Expected INVALID fault for offset matrix, got {other!r}")
 
-    for name, mat in (
-        ("NonPositiveLuma", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
-        ("Singular", [0.4, 0.4, 0.4, 0, 0.3, 0.3, 0.3, 0, 0.2, 0.2, 0.2, 0, 0, 0, 0, 1]),
-    ):
+    for name, mat in (("NonPositiveLuma", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), ("Singular", [0.4, 0.4, 0.4, 0, 0.3, 0.3, 0.3, 0, 0.2, 0.2, 0.2, 0, 0, 0, 0, 1])):
         bad_cfg = _display_config_with_matrix(name, mat)
         match rendering_basis(bad_cfg, name):
             case Error((Fault(reason=Reason.INVALID),)):

@@ -48,16 +48,16 @@ public static class Canvases {
             },
             held => held && next.AllowDrag)
         from guard in use(IO.lift(() => {
-                Interaction guard = new();
-                guard.KeyDownHook += e => Session.Run(IO.lift(() => e is { IsChar: true, Key: Keys.Delete or Keys.Backspace } ? Gated(canvas) : Response.Ignored), Response.Ignored);
-                guard.MouseDownHook += e => e.Buttons is MouseButtons.Primary
-                    && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
-                        || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(e.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
-                    ? Response.Handled
-                    : Response.Ignored;
-                canvas.PushFocus(guard);
-                return guard;
-            }),
+            Interaction guard = new();
+            guard.KeyDownHook += e => Session.Run(IO.lift(() => e is { IsChar: true, Key: Keys.Delete or Keys.Backspace } ? Gated(canvas) : Response.Ignored), Response.Ignored);
+            guard.MouseDownHook += e => e.Buttons is MouseButtons.Primary
+                && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
+                    || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(e.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
+                ? Response.Handled
+                : Response.Ignored;
+            canvas.PushFocus(guard);
+            return guard;
+        }),
             guard => IO.lift(() => canvas.PopFocus(guard)))
         from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
         from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>

@@ -84,7 +84,7 @@ def test_centered_gaussian_highlight_is_radially_symmetric_and_matches_analytic_
     assert np.allclose(plane, plane[::-1], atol=1e-6)
     assert np.allclose(plane, plane[:, ::-1], atol=1e-6)
     assert float(plane[4, 4, 0]) == pytest.approx(1.5, rel=1e-6)
-    corner_offset = (0.5 / 9.0 - 0.5)
+    corner_offset = 0.5 / 9.0 - 0.5
     expected_corner = 1.5 * math.exp(-4.0 * 2.0 * (2.0 * corner_offset**2))
     assert float(plane[0, 0, 0]) == pytest.approx(expected_corner, rel=1e-5)
     assert float(plane[4, 4, 0]) > float(plane[4, 6, 0]) > float(plane[0, 0, 0])

@@ -56,12 +56,7 @@ def _reading(
 
 @pytest.mark.parametrize(
     "emitter, expected_power",
-    [
-        (Disk(), math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0),
-        (Point(), 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0),
-        (Spot(), 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0),
-        (Sun(), 7.0),
-    ],
+    [(Disk(), math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0), (Point(), 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0), (Spot(), 4.0 * math.pi * (3.5**2) * (1.0 + 0.5**2) * 7.0), (Sun(), 7.0)],
 )
 def test_emitter_power_obeys_solid_angle_radiometry(emitter: Disk | Point | Spot | Sun, expected_power: float) -> None:
     """Disk uses pi, sphere emitters use 4*pi, and Sun preserves irradiance regardless of reach or subtended angle."""
@@ -88,13 +83,7 @@ def test_radiometric_ratios_hold_across_emitters(reach: float, size: float, irra
 
 @pytest.mark.parametrize(
     "azimuth, elevation, expected",
-    [
-        (0.0, 0.0, (0.0, 0.0, 1.0)),
-        (math.pi / 2.0, 0.0, (1.0, 0.0, 0.0)),
-        (-math.pi / 2.0, 0.0, (-1.0, 0.0, 0.0)),
-        (0.0, math.pi / 2.0, (0.0, 1.0, 0.0)),
-        (math.pi, 0.0, (0.0, 0.0, -1.0)),
-    ],
+    [(0.0, 0.0, (0.0, 0.0, 1.0)), (math.pi / 2.0, 0.0, (1.0, 0.0, 0.0)), (-math.pi / 2.0, 0.0, (-1.0, 0.0, 0.0)), (0.0, math.pi / 2.0, (0.0, 1.0, 0.0)), (math.pi, 0.0, (0.0, 0.0, -1.0))],
 )
 def test_light_direction_and_location_match_spherical_axes(azimuth: float, elevation: float, expected: tuple[float, float, float]) -> None:
     """Azimuth rotates right-to-back and elevation lifts along +Y, scaled by reach."""
@@ -138,14 +127,7 @@ def test_rim_light_places_opposite_key_with_combined_stops() -> None:
     assert rim_light.stops == pytest.approx(0.25, abs=1e-12)
 
 
-@pytest.mark.parametrize(
-    "rim_offset, reading_rim, reading_backlight",
-    [
-        (None, Some((0.9, 0.6, 0.3)), Some(-0.25)),
-        (0.5, NOTHING, Some(-0.25)),
-        (0.5, Some((0.9, 0.6, 0.3)), NOTHING),
-    ],
-)
+@pytest.mark.parametrize("rim_offset, reading_rim, reading_backlight", [(None, Some((0.9, 0.6, 0.3)), Some(-0.25)), (0.5, NOTHING, Some(-0.25)), (0.5, Some((0.9, 0.6, 0.3)), NOTHING)])
 def test_rim_light_is_omitted_when_any_input_is_absent(rim_offset: float | None, reading_rim: Option[tuple[float, float, float]], reading_backlight: Option[float]) -> None:
     """Omitting rim offset, reading rim color, or reading backlight alone suppresses the rim light."""
     reading = _reading(direction=(0.5, 0.25), rim=reading_rim, backlight=reading_backlight)

@@ -106,11 +106,7 @@ def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> No
     lattice = Lattice(size=9, spacing=Uniform())
     nodes = settled(lattice.samples())
     curve = np.power(np.clip(nodes, 0.0, 1.0), 1.2).astype(np.float32)
-    full = PyOpenColorIO.GroupTransform([
-        processors.matrix(np.diag([0.8, 0.9, 0.7])),
-        lattice.transform(curve),
-        processors.matrix(np.array([[0.9, 0.1, 0.0], [0.0, 0.95, 0.05], [0.05, 0.0, 0.95]])),
-    ])
+    full = PyOpenColorIO.GroupTransform([processors.matrix(np.diag([0.8, 0.9, 0.7])), lattice.transform(curve), processors.matrix(np.array([[0.9, 0.1, 0.0], [0.0, 0.95, 0.05], [0.05, 0.0, 0.95]]))])
     prefix, cube_part = settled(cube_split(config, full))
     (split_lattice, split_outputs) = cube_part.to_list()[0]
     rebuilt = PyOpenColorIO.GroupTransform([prefix, split_lattice.transform(split_outputs)])
