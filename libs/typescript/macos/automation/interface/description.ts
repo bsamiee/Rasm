@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, HashMap, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, flow, HashMap, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
 import { AutomationError } from '#/errors';
@@ -70,9 +70,9 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         Rpc.make('describe', { payload: { within: Schema.optionalKey(LocatorPath) }, success: InterfaceDescription, error: AutomationError.Thrown }),
         Rpc.make('operate', { payload: Operation, success: Schema.Union([Action.Route.cases.source, Schema.Void]), error: AutomationError.Thrown }),
     );
-    static readonly serve = <R = never, EP extends Error = never, RP = never>(source: Omit<Source<typeof AutomationError.Thrown.Type, R, EP, RP>, 'roots'>) => ({
-        handlers: InterfaceDescription.Rpcs.toLayer(Struct.pick(source, ['describe', 'operate'])),
-        pointer: Stream.map(source.pointer ?? Stream.empty, (pointer) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(Schema.encodeSync(Pointer)(pointer)) })),
+    static readonly serve = <E = never, R = never, EP extends Error = never, RP = never>({ describe, operate, pointer = Stream.empty }: Omit<Source<E, R, EP, RP>, 'roots'>) => ({
+        handlers: InterfaceDescription.Rpcs.toLayer({ describe: flow(describe, Effect.mapError(AutomationError.normalize)), operate: flow(operate, Effect.mapError(AutomationError.normalize)) }),
+        pointer: Stream.map(pointer, (held) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(Schema.encodeSync(Pointer)(held)) })),
     });
 
     // --- [SOURCES]
