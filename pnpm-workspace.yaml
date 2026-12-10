@@ -324,6 +324,10 @@ catalog:
 
     '@lume/kiwi': 0.4.4
 
+    # --- [STATISTICS]
+
+    simple-statistics: 8.0.0 # Non-parametric quantiles, MAD, error function, linear regression, and resampling
+
     # --- [GRAPHS]
 
     '@xyflow/system': 1.0.1

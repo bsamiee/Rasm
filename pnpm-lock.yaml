@@ -651,6 +651,9 @@ catalogs:
     sharp:
       specifier: 0.35.6
       version: 0.35.6
+    simple-statistics:
+      specifier: 8.0.0
+      version: 8.0.0
     spectral.js:
       specifier: 3.0.0
       version: 3.0.0
@@ -1659,6 +1662,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      simple-statistics:
+        specifier: 'catalog:'
+        version: 8.0.0
       which:
         specifier: 'catalog:'
         version: 7.0.0
@@ -3064,6 +3070,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/process
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
@@ -12011,6 +12020,9 @@ packages:
   simple-oauth2@5.1.0:
     resolution: {integrity: sha512-gWDa38Ccm4MwlG5U7AlcJxPv3lvr80dU7ARJWrGdgvOKyzSj1gr3GBPN1rABTedAYvC/LsGYoFuFxwDBPtGEbw==}
 
+  simple-statistics@8.0.0:
+    resolution: {integrity: sha512-LiiSF7yROeA/ppntYUT4u1BiSgRPyDktmuNXX6fWFGKMgD69BM7lTwfA8IYProO9BBXlNJNxtm++dIYdrO09Uw==}
+
   sirv@3.0.2:
     resolution: {integrity: sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==}
     engines: {node: '>=18'}
@@ -19663,6 +19675,8 @@ snapshots:
       joi: 17.13.9
     transitivePeerDependencies:
       - supports-color
+
+  simple-statistics@8.0.0: {}
 
   sirv@3.0.2:
     dependencies:
