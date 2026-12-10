@@ -838,6 +838,7 @@
         <PackageVersion Include="Testcontainers.PostgreSql"                               Version="4.17.0" />                              <!-- PostgreSQL container with its connection string -->
         <PackageVersion Include="Testcontainers.Redis"                                    Version="4.17.0" />                              <!-- Redis-protocol container with its connection string, Valkey through `WithImage` since no Valkey module exists -->
         <PackageVersion Include="Testcontainers.XunitV3"                                  Version="4.17.0" />                              <!-- Container lifetime bound to xunit v3 tests and fixtures, container logs written to test output -->
+        <PackageVersion Include="Verify.XunitV3"                                          Version="33.9.0" />                              <!-- Approved snapshot verification over structured text, XML, and binary dumps for xUnit v3 -->
         <PackageVersion Include="xunit.analyzers"                                         Version="2.4.0" />                               <!-- Roslyn analyzers for test correctness and style -->
         <PackageVersion Include="xunit.v3.assert"                                         Version="4.0.4" />                               <!-- Assertions for test support libraries without runner -->
         <PackageVersion Include="xunit.v3.extensibility.core"                             Version="4.0.4" />                               <!-- Attributes and TestContext for test support libraries without entry point or runner -->
@@ -878,6 +879,8 @@
         <PackageVersion Update="Microsoft.EntityFrameworkCore.Design"                     Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite"                     Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite"    Version="$(DotNetRuntimeLine)" />
+        <PackageVersion Update="Microsoft.Extensions.Caching.Abstractions"                Version="$(DotNetRuntimeLine)" />
+        <PackageVersion Update="Microsoft.Extensions.Caching.Memory"                      Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Configuration"                       Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Configuration.Abstractions"          Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Configuration.Binder"                Version="$(DotNetRuntimeLine)" />

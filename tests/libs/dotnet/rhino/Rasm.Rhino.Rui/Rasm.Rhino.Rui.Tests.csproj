@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Tests of Rasm.Rhino.Rui toolbar XML generation and localization tables</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Verify">
+        <SolutionDir>$(RepositoryRoot)</SolutionDir>
+        <SolutionName>Workspace</SolutionName>
+        <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>
+        <Verify_SponsorshipExemptionUntil>2027-12</Verify_SponsorshipExemptionUntil>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino">
+        <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="Verify.XunitV3" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

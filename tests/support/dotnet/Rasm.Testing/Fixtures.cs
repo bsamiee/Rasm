@@ -1,8 +1,4 @@
-using System.Data.Common;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using Microsoft.Data.Sqlite;
-using SQLitePCL;
 using Xunit;
 using Xunit.Sdk;
 using Xunit.v3;
@@ -45,30 +41,4 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
 
     public static IO<Fixture<DirectoryInfo>> Folder { get; } =
         IO.lift(static () => Directory.CreateTempSubdirectory()).Map(static folder => new Fixture<DirectoryInfo>(folder, _ => IO.lift(() => folder.Delete(recursive: true))));
-
-    public static IO<Fixture<SqliteConnection>> Sqlite { get; } =
-        from connection in IO.lift(static () => new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = ":memory:" }.ConnectionString))
-        from opened in IO.lift(() => {
-            connection.LoadVector();
-            connection.Open();
-        }) | @catch(K<IO, Unit> (error) => IO.lift(connection.Dispose) >> IO.fail<Unit>(error))
-        select new Fixture<SqliteConnection>(connection, result => when(result is TestResult.Failed,
-            IO.lift(Fin<(nint Image, long Size)> () => connection.Handle is { } handle && raw.sqlite3_serialize(handle, connection.Database, out long size, 0) is var image and not 0
-                ? (image, size)
-                : Error.New(new InsufficientMemoryException()))
-            .Bracket(
-                Use: static serialized => IO.lift(() => {
-                    byte[] copy = GC.AllocateUninitializedArray<byte>(int.CreateChecked(serialized.Size));
-                    Marshal.Copy(serialized.Image, copy, 0, copy.Length);
-                    TestContext.Current.AddAttachment($"{Guid.CreateVersion7()}.sqlite3", copy);
-                }),
-                Fin: static serialized => IO.lift(() => raw.sqlite3_free(serialized.Image)))).As().Finally(IO.lift(connection.Dispose)));
-
-    // --- [COMMANDS]
-
-    public static async Task<object?> ScalarAsync(Func<DbCommand> command) {
-        DbCommand asked = command();
-        await using (asked.ConfigureAwait(false))
-            return await asked.ExecuteScalarAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-    }
 }

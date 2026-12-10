@@ -65,9 +65,16 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     // --- [EFFECTS]
 
+    private sealed class TestSkin : Skin;
+
     public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Session.RunSafeAsync(effect, TestContext.Current.CancellationToken);
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
+
+    public static IO<T> Bound<T>(IO<T> body) =>
+        (from session in use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
+         from result in body
+         select result).Bracket().OnUiThread();
 
     // --- [DOCUMENTS]
 

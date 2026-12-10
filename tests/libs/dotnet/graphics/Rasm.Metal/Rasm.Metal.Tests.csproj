@@ -57,7 +57,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(_MetalHost)' == 'true'">
-        <AssemblyMetadata Include="RepositoryRoot" Value="$(RepositoryRoot)" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>

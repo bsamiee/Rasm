@@ -57,11 +57,11 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(TargetFramework)' != ''">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoHost.cs" Link="Host/RhinoHost.cs" />
-        <Compile Include="$(MSBuildThisFileDirectory)Expect.cs" Link="Host/Expect.cs" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))" Condition="'$(RhinoApplication)' != ''" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
+        <Using Include="Rasm.Testing" />
         <Using Include="Rasm.Testing.Rhino" />
         <Using Include="global::$(RootNamespace).SelfRegisteredExtensions" Alias="TestExtensions" />
     </ItemGroup>

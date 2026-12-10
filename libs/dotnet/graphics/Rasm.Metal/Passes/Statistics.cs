@@ -243,7 +243,7 @@ internal static class Statistics {
                 Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, top_stop = histogram.TopStop, bins = entries })
                     .Called("histogram_accumulate"),
                 target.Source, [], inputBuffer: Some(counts))
-            from written in target.Scope.Dispatch(Parameters.Of(entries).Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
+            from written in target.Scope.Dispatch(Parameters.Empty.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
             select written).Bracket();
     }
 

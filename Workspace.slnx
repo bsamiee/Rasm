@@ -49,6 +49,12 @@
     <Folder Name="/tests/" />
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
+    <Folder Name="/tests/libs/dotnet/drawing/">
+        <Project Path="tests/libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/geometry/">
+        <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging.Benchmarks/Rasm.Imaging.Benchmarks.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
@@ -63,10 +69,21 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Pure/Rasm.Rhino.Pure.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/runtime/">
+        <Project Path="tests/libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/ui/">
+        <Project Path="tests/libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.UI/Rasm.UI.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/" />
     <Folder Name="/tests/products/ai/" />
@@ -81,6 +98,7 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
+        <Project Path="tests/products/apps/rhino/Darkroom.Installed/Darkroom.Installed.Tests.csproj" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/" />

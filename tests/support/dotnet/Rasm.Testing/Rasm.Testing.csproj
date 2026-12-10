@@ -16,13 +16,12 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Data Storage">
-        <PackageReference Include="HiraokaHyperTools.sqlite-vec" />
-        <PackageReference Include="Microsoft.Data.Sqlite" />
-        <PackageReference Include="SQLitePCLRaw.core" />
+    <ItemGroup Label="Testing">
+        <PackageReference Include="xunit.v3.assert" />
+        <PackageReference Include="xunit.v3.extensibility.core" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
-        <PackageReference Include="xunit.v3.extensibility.core" />
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>
