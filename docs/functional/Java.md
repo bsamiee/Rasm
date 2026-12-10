@@ -6,8 +6,8 @@ Shapes, signatures, control flow, failure, effects, and derivation in Java 27 wi
 
 Each concept has one declaration: a sealed interface holds its cases and operations, records hold components, and processors write updates:
 - Declarations exist for an invariant a constructor or decoder enforces, a case consumers match, or operations they own
-- Types read once, argument-only records, owner mirrors (DTO, Raw, Patch, Options), and case lists beside an enum are deleted, inferred, or derived
-- Values consumers read together form one record component (a command and its arguments as one `List`) in place of fields split and rejoined
+- Types read once, argument-only records, derivable components, owner mirrors (DTO, Raw, Patch), and case lists beside an enum are deleted or inferred
+- Values consumers read together form one component or parameter (a command and its arguments as one `List`) in place of parts split and rejoined
 - One richer type replaces siblings differing by type (phantom type `Id<T>`), by payload (a sealed sum), or by behavior (an enum of method references)
 - Cases nested in a sealed interface infer `permits`, and a default method's `switch (this)` keeps each operation beside the cases it matches
 - Component types hold invariants before constructors do, so higher-kinded-j `NonEmptyList` makes an `Active` cart with no items unrepresentable
@@ -61,9 +61,9 @@ Branches are exhaustive `switch` expressions over a sealed sum, a `Pair` of sums
 - `Fault.within` refines inside `Either`, so `Pay` takes one arm in place of a guard and its negation
 - `case 200, 204 -> OK; case int code when code >= 500 -> RETRY; case int _ -> FAIL;` mixes constants with a primitive pattern
 - `switch (express) { case true -> AIR; case false -> GROUND; }` replaces a ternary, and `count instanceof int exact` binds a lossless narrowing
-- Code without preview keeps `?:` for a two-way choice, as a guarded `case T x` and a `case T _` on the selector's own type form an `if`/`else`
+- Ranked tests of unlike lookups chain `Option.when(a, x).orElse(() -> Option.when(b, y))`, as guards on the selector's own type form an `if` chain
 - `Either.cond`, `Validation.cond`, and `Option.when` build carriers from a test, and `Option.when(test, x).forEach(effect)` replaces a lone `if`
-- Without Vavr, around checked exceptions, or where `Option.when` is longer, a lone `if` stays in place of `Optional.of(x).filter(_ -> test)`
+- Two-way choices without preview keep `?:`, and one effect without Vavr, around a checked exception, or longer as `Option.when` keeps a lone `if`
 - Range chains become a `NavigableMap` from floor to enum constant built from `values()`, read by `floorEntry`
 
 ```java
@@ -81,6 +81,7 @@ static Either<Fault, Cart> step(Cart cart, Command command) {
 
 Core loops become Gatherer stages holding the state a loop kept in locals, Vavr sequence operations, or one fold method on a recursive sum:
 - `bundle.fold(Item::cents, Monoid.of(0L, Math::addExact)::combineAll)` totals a `Tree<Item>`, and the monoid's identity covers an empty node
+- One `groupBy(key)` before a pipeline replaces a scan per key, and `collect(BitSet::new, BitSet::set, BitSet::or)` fills a mutable set
 - `windowSliding(2)` pairs neighbors, `windowFixed(n)` chunks, `scan` emits each running state, `fold` the last, and `andThen` fuses stages
 - `Gatherer.ofSequential` replaces recursion over `subList` and `Stream.concat`, its state an `AtomicReference` or an `ArrayDeque` the finisher drains
 - `Stream.iterate(seed, hasNext, next)` and `List.unfoldRight(seed, next)` unfold, `iterate(x, f).gather(windowSliding(2))` meets a fixed point
@@ -103,13 +104,14 @@ sealed interface Tree<A> {
 
 ## [05]-[FAILURE]
 
-Expected failures are `Fault` cases in Vavr or local sealed carriers, defects stay unchecked, and checked exceptions convert where they throw:
+Expected failures are `Fault` cases in Vavr or local sealed carriers, defects propagate, and input and I/O exceptions convert where they throw:
 - Fault cases hold the values that failed, so consumers match `Exceeded(amount, bound)` and render messages from its fields at the boundary
 - `For(first, a -> next(a), (a, b) -> last(a, b)).yield(f)` chains dependent steps with every bound value in scope, in place of nested `flatMap`
-- `Either.traverse` and `sequence` collect every `Left`, and `traverseRight` and `sequenceRight` stop at the first one
+- `Either.traverse`, `sequence`, and a local carrier's `zip` and `all` collect every failure, `traverseRight` and `sequenceRight` stop at the first
+- Nullable results enter `Either` by `Option.of(x).toEither(fault)`, and a local carrier by `case null` and `case T found` arms of one `switch`
 - `Try` wraps one throwing call: `toEither(f)` or `toValidation(f)` leaves it, and `Try.withResources(open).of(use)` closes each resource
-- `attempt` converts `IOException` alone, as `recover(Class, f)` handles that class and `get()` rethrows every other cause
-- Lookups pass the owner's type filter in place of a downcast throwing `ClassCastException`, and a never-null result takes no fallback
+- Pipeline stages throwing a checked type take `CheckedFunction1.of(f).unchecked()` inside one `Try`, or commons-io `IOStream` inside one `catch`
+- Handlers name each type bad input raises, undeclared ones included (`ParseException | TokenMgrError`), and `recover(Class, f).get()` rethrows others
 - Transactions run in the owner's overload that commits on return and aborts on a throw, in place of hand-placed commit and abort marks
 
 ```java
@@ -167,9 +169,9 @@ Near-identical declarations collapse into one generic method, one table keyed by
 - `@GenerateAssembly` replaces `Validation.combine(a, b).ap(Item::new)`, positional and capped at 8 inputs, with stages in component order
 - Each stage prefixes its `FieldError` paths with its component name, and `assemble()` returns a constructor throw as a `FieldError`
 - `@GenerateMapping` derives `build` and accumulating `parse` against a wire record another system owns, with `StandardCodecs` leaves
-- Files open with `import module java.base;`, single-type imports name only types outside it, and import savings never offset a longer body
-- On-demand imports shadow `import module java.base;`, so `io.vavr.collection.*` turns unqualified `List`, `Stream`, and `TreeMap` into Vavr's
-- Calls take the member accepting the value held (`parse(String)` over a stream), and a library the file lacks joins only to delete code
+- Files open with `import module java.base;`, single-type imports name types outside it, and `io.vavr.collection.*` shadows its `List` and `Stream`
+- Calls take the member accepting the value held and returning the value read (`parse(String)`, `substringBefore`, a getter with a filter parameter)
+- Calls omit each cast, argument, and fallback the callee's source makes redundant, and a library the file lacks joins only to delete code
 - `var` declares a local whose initializer names its type (`new`, a cast, a static factory such as `List.of`), and other locals declare their type
 
 ```java
@@ -188,12 +190,10 @@ record Item(Id<Item> sku, long cents) {
 
 Each smell beside its rebuild:
 
-| [INDEX] | [SMELL]                                                  | [REBUILD]                                                    |
-| :-----: | :------------------------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Class hierarchy with a kind field and `instanceof` chain | Sealed interface of records                                  |
-|  [02]   | Boolean flag or protocol word selecting behavior         | Enum or sealed case matched by `switch`                      |
-|  [03]   | Local record or nested `Map.entry` pairing values        | Higher-kinded-j `Pair` and its record pattern                |
-|  [04]   | Parallel lists or accumulators filled by one loop        | One `Seq` of records and one pipeline over an accessor table |
-|  [05]   | `CompletableFuture` with `orTimeout` and `whenComplete`  | `StructuredTaskScope`, `Joiner`, `withTimeout` under preview |
-|  [06]   | Cache read with early returns and `put` in a lambda      | `memoized()`, or `Map.ofLazy` over known keys                |
-|  [07]   | Same first-wins `Collectors.toMap` repeated              | `distinctBy(key).toLinkedMap(key, value)`                    |
+| [INDEX] | [SMELL]                                                 | [REBUILD]                                                    |
+| :-----: | :------------------------------------------------------ | :----------------------------------------------------------- |
+|  [01]   | `instanceof` per result and a second pass over failures | Carrier's accumulating `zip`, `combine`, or `traverse`       |
+|  [02]   | Boolean flag or protocol word selecting behavior        | Enum or sealed case matched by `switch`                      |
+|  [03]   | Local record or nested `Map.entry` pairing values       | Higher-kinded-j `Pair` and its record pattern                |
+|  [04]   | Parallel lists or accumulators filled by one loop       | One `Seq` of records and one pipeline over an accessor table |
+|  [05]   | Same first-wins `Collectors.toMap` repeated             | `distinctBy(key).toLinkedMap(key, value)`                    |

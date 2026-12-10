@@ -9,8 +9,10 @@ import ghidra.app.util.cparser.CPP.DefineTable;
 import ghidra.app.util.cparser.CPP.PreProcessor;
 import ghidra.app.util.cparser.CPP.TokenMgrError;
 import ghidra.framework.Application;
+import ghidra.program.model.data.CategoryPath;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
+import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
@@ -252,7 +254,11 @@ public class Headers extends GhidraScript {
                 .distinct()
                 .sorted(Functions.BY_ENTRY)
                 .map(function ->
-                        definition.isEquivalentSignature(function.getSignature(true))
+                        definition.isEquivalentSignature(
+                                        new FunctionDefinitionDataType(
+                                                CategoryPath.ROOT,
+                                                definition.getName(),
+                                                function.getSignature(true)))
                                 ? new Report.Success<>(
                                         "%s %s"
                                                 .formatted(

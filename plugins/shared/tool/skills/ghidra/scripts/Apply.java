@@ -1,11 +1,15 @@
+import module java.base;
+
+import com.google.common.collect.ImmutableListMultimap;
+
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
 import ghidra.app.cmd.function.FunctionRenameOption;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
-import ghidra.app.services.DataTypeManagerService;
 import ghidra.app.util.NamespaceUtils;
 import ghidra.app.util.cparser.C.CParserUtils;
 import ghidra.app.util.cparser.C.ParseException;
+import ghidra.app.util.cparser.C.TokenMgrError;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeConflictHandler;
@@ -32,25 +36,10 @@ import headless.Arguments;
 import headless.Functions;
 import headless.Report;
 
-import util.CollectionUtils;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.SequencedMap;
-import java.util.function.IntFunction;
-import java.util.function.Predicate;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
-import java.util.stream.Stream;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.EnumUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.stream.Streams;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,68 +49,52 @@ public class Apply extends GhidraScript {
 
     enum Kind {
         FUNCTION,
-        LABEL;
-
-        static String listed(String delimiter) {
-            return Arrays.stream(values())
-                    .map(each -> each.name().toLowerCase(Locale.ROOT))
-                    .collect(Collectors.joining(delimiter));
-        }
+        LABEL
     }
 
-    enum Step {
+    enum Status {
         NAMED,
         LABELED,
         TYPED,
         REMOVED,
-        RENAMED
+        RENAMED,
+        REJECTED
     }
 
-    record Rename(String name, Optional<String> type) {
-        String text() {
-            return type.map(each -> name + ":" + each).orElse(name);
-        }
-    }
+    sealed interface Local {
+        record Removal(String local, Predicate<String> matcher) implements Local {}
 
-    record Local(String name, Predicate<String> matcher, Optional<Rename> rename) {
+        record Rename(String local, String name, Optional<String> type) implements Local {}
+
         static Report.Result<Local> of(String at, String entry) {
             int split = entry.lastIndexOf('=');
             if (split < 0) {
                 return new Report.Failure<>(
                         "%s local `%s` holds no `=`".formatted(at, entry.strip()));
             }
-            String name = entry.substring(0, split).strip();
-            List<String> named =
-                    Arrays.stream(entry.substring(split + 1).split(":", 2))
-                            .map(String::strip)
-                            .toList();
+            String local = entry.substring(0, split).strip();
+            String[] target = StringUtils.stripAll(entry.substring(split + 1).split(":", 2));
             try {
+                Predicate<String> matcher =
+                        local.startsWith("re:")
+                                ? Pattern.compile(local.substring("re:".length()))
+                                        .asMatchPredicate()
+                                : local::equals;
                 return new Report.Success<>(
-                        new Local(
-                                name,
-                                name.startsWith("re:")
-                                        ? Pattern.compile(name.substring(3)).asMatchPredicate()
-                                        : name::equals,
-                                Optional.of(named.getFirst())
-                                        .filter(Predicate.not(String::isEmpty))
-                                        .map(replacement ->
-                                                new Rename(
-                                                        replacement,
-                                                        named.stream()
-                                                                .skip(1)
-                                                                .filter(
-                                                                        Predicate.not(
-                                                                                String::isEmpty))
-                                                                .findFirst()))));
+                        switch (target[0]) {
+                            case "" -> new Removal(local, matcher);
+                            case String name ->
+                                    new Rename(
+                                            local,
+                                            name,
+                                            Optional.ofNullable(ArrayUtils.get(target, 1))
+                                                    .filter(Predicate.not(String::isEmpty)));
+                        });
             } catch (PatternSyntaxException exception) {
                 return new Report.Failure<>(
                         "%s locals regex `%s` did not parse (%s)"
-                                .formatted(at, name, exception.getDescription()));
+                                .formatted(at, local, exception.getDescription()));
             }
-        }
-
-        boolean removes() {
-            return rename.isEmpty();
         }
     }
 
@@ -134,47 +107,47 @@ public class Apply extends GhidraScript {
             List<Local> locals,
             Kind kind) {}
 
-    record Outcome(Step step, Address address, Report.Result<String> result) {
-        String row() {
+    record Outcome(Status status, String row) {
+        static Outcome of(Status status, Address address, Report.Result<String> result) {
             return switch (result) {
-                case Report.Success<String>(String text) -> address + " " + text;
-                case Report.Failure<String>(String cause) ->
-                        "%s %s: %s".formatted(address, step.name().toLowerCase(Locale.ROOT), cause);
+                case Report.Success(var text) -> new Outcome(status, address + " " + text);
+                case Report.Failure(var cause) ->
+                        new Outcome(
+                                Status.REJECTED,
+                                "%s %s: %s"
+                                        .formatted(
+                                                address,
+                                                status.name().toLowerCase(Locale.ROOT),
+                                                cause));
             };
         }
     }
 
-    private Report.Result<Row> row(Path file, int number, String line) {
-        String[] cells = line.split("\t", -1);
+    private Report.Result<Row> row(String at, String line) {
+        String[] cells = StringUtils.stripAll(line.split("\t", -1));
         IntFunction<Optional<String>> cell =
                 index ->
-                        Arrays.stream(cells)
-                                .skip(index)
-                                .findFirst()
-                                .map(String::strip)
+                        Optional.ofNullable(ArrayUtils.get(cells, index))
                                 .filter(text -> !text.isEmpty() && !Objects.equals(text, "-"));
-        String at = String.format(Locale.ROOT, "%s:%d", file, number);
+        IntFunction<Optional<String>> symbol =
+                index ->
+                        cell.apply(index)
+                                .map(text ->
+                                        SymbolUtilities.replaceInvalidChars(
+                                                text, SymbolUtilities.USE_UNDERSCORES));
         Report.Result<Address> address =
-                Optional.ofNullable(currentProgram.getAddressFactory().getAddress(cells[0].strip()))
-                        .<Report.Result<Address>>map(Report.Success::new)
-                        .orElseGet(() ->
-                                new Report.Failure<>(
-                                        "%s `%s` names no address".formatted(at, cells[0])));
+                switch (currentProgram.getAddressFactory().getAddress(cells[0])) {
+                    case null ->
+                            new Report.Failure<>(
+                                    "%s `%s` names no address".formatted(at, cells[0]));
+                    case Address start -> new Report.Success<>(start);
+                };
+        String named = cell.apply(6).orElseGet(Kind.FUNCTION::name);
         Report.Result<Kind> kind =
-                cell.apply(6)
-                        .map(text ->
-                                Arrays.stream(Kind.values())
-                                        .filter(each -> each.name().equalsIgnoreCase(text))
-                                        .findFirst()
-                                        .<Report.Result<Kind>>map(Report.Success::new)
-                                        .orElseGet(() ->
-                                                new Report.Failure<>(
-                                                        "%s kind `%s` is not %s"
-                                                                .formatted(
-                                                                        at,
-                                                                        text,
-                                                                        Kind.listed(" or ")))))
-                        .orElseGet(() -> new Report.Success<>(Kind.FUNCTION));
+                switch (EnumUtils.getEnumIgnoreCase(Kind.class, named)) {
+                    case null -> new Report.Failure<>("%s `%s` names no kind".formatted(at, named));
+                    case Kind known -> new Report.Success<>(known);
+                };
         Report.Result<List<Local>> locals =
                 Report.all(
                         cell.apply(5).stream()
@@ -187,14 +160,8 @@ public class Apply extends GhidraScript {
                         (start, parsed) ->
                                 new Row(
                                         start.getKey(),
-                                        cell.apply(1)
-                                                .map(text ->
-                                                        SymbolUtilities.replaceInvalidChars(
-                                                                text, true)),
-                                        cell.apply(2)
-                                                .map(text ->
-                                                        SymbolUtilities.replaceInvalidChars(
-                                                                text, true)),
+                                        symbol.apply(1),
+                                        symbol.apply(2),
                                         cell.apply(3),
                                         cell.apply(4),
                                         parsed,
@@ -203,17 +170,14 @@ public class Apply extends GhidraScript {
 
     // --- [NAMES]
 
-    private Outcome name(Row row) {
-        Step step = row.kind() == Kind.LABEL ? Step.LABELED : Step.NAMED;
+    private Report.Result<String> name(Row row) {
         try {
             Namespace created =
-                    row.namespace().isPresent()
-                            ? NamespaceUtils.createNamespaceHierarchy(
-                                    row.namespace().orElseThrow(),
-                                    null,
-                                    currentProgram,
-                                    SourceType.USER_DEFINED)
-                            : currentProgram.getGlobalNamespace();
+                    NamespaceUtils.createNamespaceHierarchy(
+                            row.namespace().orElse(null),
+                            null,
+                            currentProgram,
+                            SourceType.USER_DEFINED);
             Namespace namespace =
                     created.getSymbol().getSymbolType().equals(SymbolType.NAMESPACE)
                             ? NamespaceUtils.convertNamespaceToClass(created)
@@ -233,8 +197,7 @@ public class Apply extends GhidraScript {
                                             SourceType.USER_DEFINED);
                     label.setPrimary();
                     row.comment().ifPresent(text -> setPlateComment(row.address(), text));
-                    yield new Outcome(
-                            step, row.address(), new Report.Success<>(label.getName(true)));
+                    yield new Report.Success<>(label.getName(true));
                 }
                 case FUNCTION -> {
                     Function function =
@@ -252,117 +215,83 @@ public class Apply extends GhidraScript {
                         function.setName(row.name().orElseThrow(), SourceType.USER_DEFINED);
                     }
                     row.comment().ifPresent(function::setComment);
-                    yield new Outcome(
-                            step, row.address(), new Report.Success<>(function.getName(true)));
+                    yield new Report.Success<>(function.getName(true));
                 }
             };
         } catch (InvalidInputException
                 | DuplicateNameException
                 | CircularDependencyException exception) {
-            return new Outcome(
-                    step,
-                    row.address(),
-                    new Report.Failure<>(
-                            Optional.ofNullable(exception.getMessage())
-                                    .orElseGet(exception::toString)));
+            return new Report.Failure<>(
+                    Objects.requireNonNullElseGet(exception.getMessage(), exception::toString));
         }
     }
 
     // --- [LOCALS]
 
     private static Stream<Outcome> remove(Row row, Function function) {
-        return row.locals().stream()
-                .filter(Local::removes)
-                .flatMap(local -> {
-                    List<Variable> matched =
-                            Arrays.stream(function.getLocalVariables())
-                                    .filter(variable -> local.matcher().test(variable.getName()))
-                                    .toList();
+        return Streams.instancesOf(Local.Removal.class, row.locals())
+                .<Report.Result<String>>flatMap(removal -> {
+                    var matched =
+                            List.of(
+                                    function.getLocalVariables(variable ->
+                                            removal.matcher().test(variable.getName())));
                     List<String> names = matched.stream().map(Variable::getName).toList();
                     matched.forEach(function::removeVariable);
                     return names.isEmpty()
                             ? Stream.of(
-                                    new Outcome(
-                                            Step.REMOVED,
-                                            row.address(),
-                                            new Report.Failure<>(
-                                                    "Local `%s` matches no stored local"
-                                                            .formatted(local.name()))))
-                            : names.stream()
-                                    .map(name ->
-                                            new Outcome(
-                                                    Step.REMOVED,
-                                                    row.address(),
-                                                    new Report.Success<>(name)));
-                });
-    }
-
-    private Outcome rename(
-            Address address,
-            String local,
-            Rename target,
-            Report.Result<Map<String, HighSymbol>> symbols) {
-        DataTypeManager types = currentProgram.getDataTypeManager();
-        var parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
-        Report.Result<HighSymbol> symbol =
-                symbols.flatMap(found ->
-                        Optional.ofNullable(found.get(local))
-                                .<Report.Result<HighSymbol>>map(Report.Success::new)
-                                .orElseGet(() ->
-                                        new Report.Failure<>(
-                                                "Local `%s` matches no decompiled local"
-                                                        .formatted(local))));
-        Report.Result<Optional<DataType>> type =
-                target.type()
-                        .map(text -> {
-                            try {
-                                return new Report.Success<>(Optional.of(parser.parse(text)));
-                            } catch (InvalidDataTypeException | CancelledException exception) {
-                                return new Report.Failure<Optional<DataType>>(
-                                        Optional.ofNullable(exception.getMessage())
-                                                .orElseGet(exception::toString));
-                            }
-                        })
-                        .orElseGet(() -> new Report.Success<>(Optional.empty()));
-        return new Outcome(
-                Step.RENAMED,
-                address,
-                symbol.zip(type, Map::entry)
-                        .flatMap(found -> {
-                            try {
-                                HighFunctionDBUtil.updateDBVariable(
-                                        found.getKey(),
-                                        target.name(),
-                                        found.getValue().orElse(null),
-                                        SourceType.USER_DEFINED);
-                                return new Report.Success<>(
-                                        "%s -> %s".formatted(local, target.text()));
-                            } catch (InvalidInputException | DuplicateNameException exception) {
-                                return new Report.Failure<>(
-                                        Optional.ofNullable(exception.getMessage())
-                                                .orElseGet(exception::toString));
-                            }
-                        }));
+                                    new Report.Failure<>(
+                                            "Local `%s` matches no stored local"
+                                                    .formatted(removal.local())))
+                            : names.stream().map(Report.Success::new);
+                })
+                .map(result -> Outcome.of(Status.REMOVED, row.address(), result));
     }
 
     private Stream<Outcome> rename(Row row, Report.Result<DecompileResults> result) {
+        DataTypeManager types = currentProgram.getDataTypeManager();
+        var parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
         Report.Result<Map<String, HighSymbol>> symbols =
                 result.map(decompiled ->
-                        CollectionUtils.asStream(
-                                        decompiled
-                                                .getHighFunction()
-                                                .getLocalSymbolMap()
-                                                .getSymbols())
-                                .collect(
-                                        Collectors.toMap(
-                                                HighSymbol::getName,
-                                                symbol -> symbol,
-                                                (first, _) -> first)));
-        return row.locals().stream()
-                .flatMap(local ->
-                        local.rename().stream()
-                                .map(target ->
-                                        rename(row.address(), local.name(), target, symbols)));
+                        decompiled.getHighFunction().getLocalSymbolMap().getNameToSymbolMap());
+        return Streams.instancesOf(Local.Rename.class, row.locals())
+                .map(rename -> {
+                    Report.Result<HighSymbol> symbol =
+                            symbols.flatMap(found ->
+                                    switch (found.get(rename.local())) {
+                                        case null ->
+                                                new Report.Failure<>(
+                                                        "Local `%s` matches no decompiled local"
+                                                                .formatted(rename.local()));
+                                        case HighSymbol known -> new Report.Success<>(known);
+                                    });
+                    try {
+                        DataType type =
+                                rename.type().isPresent()
+                                        ? parser.parse(rename.type().orElseThrow())
+                                        : null;
+                        if (symbol instanceof Report.Success(var known)) {
+                            HighFunctionDBUtil.updateDBVariable(
+                                    known, rename.name(), type, SourceType.USER_DEFINED);
+                        }
+                        return symbol.map(_ ->
+                                "%s -> %s"
+                                        .formatted(
+                                                rename.local(),
+                                                rename.type()
+                                                        .map(text -> rename.name() + ":" + text)
+                                                        .orElseGet(rename::name)));
+                    } catch (InvalidDataTypeException
+                            | CancelledException
+                            | InvalidInputException
+                            | DuplicateNameException exception) {
+                        return symbol.<String, String>zip(
+                                new Report.Failure<>(
+                                        Objects.requireNonNullElseGet(
+                                                exception.getMessage(), exception::toString)),
+                                (_, text) -> text);
+                    }
+                })
+                .map(outcome -> Outcome.of(Status.RENAMED, row.address(), outcome));
     }
 
     // --- [EXECUTION]
@@ -378,7 +307,10 @@ public class Apply extends GhidraScript {
                         local: <local>=<name>[:<type>] | <local>= | re:<regex>=
                         kind: %s\
                         """
-                                .formatted(Kind.listed(" | ")));
+                                .formatted(
+                                        Arrays.stream(Kind.values())
+                                                .map(kind -> kind.name().toLowerCase(Locale.ROOT))
+                                                .collect(Collectors.joining(" | "))));
         String[] args = getScriptArgs();
         Path out = usage.out(args);
         List<String> files = usage.operands(args);
@@ -397,8 +329,7 @@ public class Apply extends GhidraScript {
                                                                 !lines.get(index).startsWith("#"))
                                                         .mapToObj(index ->
                                                                 row(
-                                                                        path,
-                                                                        index + 1,
+                                                                        path + ":" + (index + 1),
                                                                         lines.get(index)));
                                             } catch (IOException exception) {
                                                 return Stream.of(
@@ -409,7 +340,17 @@ public class Apply extends GhidraScript {
                                             }
                                         }),
                                 usage.require(!files.isEmpty(), "rows file")));
-        List<Outcome> named = rows.stream().map(this::name).toList();
+        List<Outcome> named =
+                rows.stream()
+                        .map(row ->
+                                Outcome.of(
+                                        switch (row.kind()) {
+                                            case FUNCTION -> Status.NAMED;
+                                            case LABEL -> Status.LABELED;
+                                        },
+                                        row.address(),
+                                        name(row)))
+                        .toList();
         List<Map.Entry<Row, Function>> functions =
                 rows.stream()
                         .filter(row -> row.kind() == Kind.FUNCTION)
@@ -421,67 +362,54 @@ public class Apply extends GhidraScript {
                 functions.stream()
                         .flatMap(entry ->
                                 entry.getKey().prototype().stream()
-                                        .map(prototype -> {
-                                            Address address = entry.getKey().address();
+                                        .<Report.Result<String>>map(prototype -> {
                                             try {
-                                                FunctionDefinitionDataType definition =
-                                                        CParserUtils.parseSignature(
-                                                                (DataTypeManagerService) null,
-                                                                currentProgram,
-                                                                prototype,
-                                                                false);
-                                                if (definition == null) {
-                                                    return new Outcome(
-                                                            Step.TYPED,
-                                                            address,
+                                                return switch (CParserUtils.parseSignature(
+                                                        null,
+                                                        currentProgram,
+                                                        prototype.replace("*", "* "),
+                                                        false)) {
+                                                    case null ->
                                                             new Report.Failure<>(
                                                                     "`%s` holds no function name"
-                                                                            .formatted(prototype)));
-                                                }
-                                                var command =
-                                                        new ApplyFunctionSignatureCmd(
-                                                                address,
-                                                                definition,
-                                                                SourceType.USER_DEFINED,
-                                                                definition
-                                                                        .hasUnknownCallingConventionName(),
-                                                                false,
-                                                                DataTypeConflictHandler
-                                                                        .DEFAULT_HANDLER,
-                                                                FunctionRenameOption.NO_CHANGE);
-                                                return new Outcome(
-                                                        Step.TYPED,
-                                                        address,
-                                                        runCommand(command)
+                                                                            .formatted(prototype));
+                                                    case FunctionDefinitionDataType definition -> {
+                                                        var command =
+                                                                new ApplyFunctionSignatureCmd(
+                                                                        entry.getKey().address(),
+                                                                        definition,
+                                                                        SourceType.USER_DEFINED,
+                                                                        false,
+                                                                        false,
+                                                                        DataTypeConflictHandler
+                                                                                .DEFAULT_HANDLER,
+                                                                        FunctionRenameOption
+                                                                                .NO_CHANGE);
+                                                        yield runCommand(command)
                                                                 ? new Report.Success<>(
                                                                         entry.getValue()
                                                                                 .getPrototypeString(
                                                                                         true,
                                                                                         false))
                                                                 : new Report.Failure<>(
-                                                                        command.getStatusMsg()));
-                                            } catch (ParseException exception) {
-                                                return new Outcome(
-                                                        Step.TYPED,
-                                                        address,
-                                                        new Report.Failure<>(
-                                                                Optional.ofNullable(
-                                                                                exception
-                                                                                        .getMessage())
-                                                                        .stream()
-                                                                        .flatMap(String::lines)
-                                                                        .findFirst()
-                                                                        .map(line ->
-                                                                                "`%s` did not parse (%s)"
-                                                                                        .formatted(
-                                                                                                prototype,
-                                                                                                line))
-                                                                        .orElseGet(() ->
-                                                                                "`%s` did not parse"
-                                                                                        .formatted(
-                                                                                                prototype))));
+                                                                        command.getStatusMsg());
+                                                    }
+                                                };
+                                            } catch (ParseException | TokenMgrError exception) {
+                                                String reason =
+                                                        StringUtils.substringBefore(
+                                                                exception.getMessage(),
+                                                                System.lineSeparator());
+                                                return new Report.Failure<>(
+                                                        "`%s` did not parse (%s)"
+                                                                .formatted(prototype, reason));
                                             }
-                                        }))
+                                        })
+                                        .map(result ->
+                                                Outcome.of(
+                                                        Status.TYPED,
+                                                        entry.getKey().address(),
+                                                        result)))
                         .toList();
         List<Outcome> removed =
                 functions.stream()
@@ -493,7 +421,7 @@ public class Apply extends GhidraScript {
                         functions.stream()
                                 .filter(entry ->
                                         entry.getKey().locals().stream()
-                                                .anyMatch(Predicate.not(Local::removes)))
+                                                .anyMatch(Local.Rename.class::isInstance))
                                 .map(Map.Entry::getValue)
                                 .distinct()
                                 .toList(),
@@ -505,34 +433,15 @@ public class Apply extends GhidraScript {
                                 Stream.ofNullable(decompiled.get(entry.getValue()))
                                         .flatMap(result -> rename(entry.getKey(), result)))
                         .toList();
-        List<Outcome> outcomes =
-                Stream.of(named, typed, removed, renamed).flatMap(List::stream).toList();
+        ImmutableListMultimap<Status, String> outcomes =
+                Stream.of(named, typed, removed, renamed)
+                        .flatMap(List::stream)
+                        .collect(
+                                ImmutableListMultimap.toImmutableListMultimap(
+                                        Outcome::status, Outcome::row));
         List<Report.Section> sections =
-                Stream.concat(
-                                Arrays.stream(Step.values())
-                                        .map(step ->
-                                                Report.Section.rows(
-                                                        step.name(),
-                                                        outcomes.stream()
-                                                                .filter(outcome ->
-                                                                        outcome.step() == step)
-                                                                .filter(outcome ->
-                                                                        outcome.result()
-                                                                                instanceof
-                                                                                Report.Success<
-                                                                                        String>)
-                                                                .map(Outcome::row)
-                                                                .toList())),
-                                Stream.of(
-                                        Report.Section.rows(
-                                                "REJECTED",
-                                                outcomes.stream()
-                                                        .filter(outcome ->
-                                                                outcome.result()
-                                                                        instanceof
-                                                                        Report.Failure<String>)
-                                                        .map(Outcome::row)
-                                                        .toList())))
+                Arrays.stream(Status.values())
+                        .map(status -> Report.Section.rows(status.name(), outcomes.get(status)))
                         .toList();
         println(Report.write(out, currentProgram, sections, files));
     }

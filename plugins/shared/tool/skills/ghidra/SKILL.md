@@ -25,47 +25,44 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - [15]-[REPORT](scripts/headless/Report.java): Result type, sections, and file writer every postscript shares
 
 [FACTS]:
-- Run: Postscripts take the output path as their first argument after the script name
-- Run: Runs exit 0 after a script error, `REPORT SCRIPT ERROR` in output and a missing `<out>` mark failure
-- Run: Decompilers that cannot open the program fail `Decompile.java` and `CallSites.java` with their message, one function's failure stays a row
-- Install: Releases ship no decompiler for some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
-- Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds one as `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile` with `<platform>` the folder Ghidra reads (`mac_arm_64`, `mac_x86_64`, `linux_x86_64`)
+- Run: Postscripts take the output path as their first argument, `Serve.java` none
+- Run: Runs name one program, as every program of a run writes the same `<out>`
+- Run: Runs exit 0 after a refused import or a script error, and later postscripts run on
+- Run: `REPORT: Import failed` or `REPORT SCRIPT ERROR` in output marks failure
+- Run: Decompilers that cannot open the program fail the script with their message, one function's failure stays a row
+- Install: Releases omit the decompiler of some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
+- Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile`
+- Install: Ghidra reads `<platform>` as `mac_arm_64`, `mac_x86_64`, or `linux_x86_64`
 - Help: `$GHIDRA_INSTALL_DIR/support/analyzeHeadlessREADME.md` lists every headless flag
-- Project: `$GHIDRA_PROJECT_DIR` names a folder in the per-user cache of the platform, as Ghidra rejects a project path with a dot-prefixed component
-- Project: Imports abort on a missing project folder
-- Project: `<name>/<folder>` as the project argument places an import under `/<folder>`, one folder per slice or release
+- Project: `$GHIDRA_PROJECT_DIR` names a folder in the platform's per-user cache, imports abort on a missing folder or a dot-prefixed path component
+- Project: `<name>/<folder>` as the project argument imports to `/<folder>` and processes programs there, one folder per slice or release
 - Project: `-deleteProject` on an `-import` deletes the project that run created with its analysis
-- Program: Repeated imports into one folder add `<file>.<n>`, `-process <file>` keeps reading the first
+- Program: Folders refuse a second import of one file name, `-overwrite` replaces the program and its edits
 - Lock: One JVM opens a project, `-readOnly` included, a second run aborts with `LockException` while that JVM lives
 - Lock: `lsof -t "$GHIDRA_PROJECT_DIR/<name>.lock~"` prints the holding JVM's pid, empty output means lock files a dead run left block nothing
 - Lock: Runs stop by that pid, killing the `analyzeHeadless` shell leaves its child JVM holding the lock
-- Lock: Imports into one project chain with `&&` in one Bash call, runs on other projects start in parallel
+- Lock: Imports into one project chain in one Bash call, runs on other projects start in parallel
 - Writes: Runs save every script change at exit and `-readOnly` discards them, `Serve.java` saves each changed program with or without `-readOnly`
-- Keys: Targets are a name, `0x<hex>`, or `FUN_<hex>`, rows print hex with no `0x`
-- Keys: Renames replace the `FUN_<hex>` name, the entry address stays the key
+- Keys: Renames replace the `FUN_<hex>` name, the entry address stays the key, printed with no `0x`
 - Analysis: `Apply Data Archives` applies `mac_osx.gdt` to a Mach-O at import, libc and CoreFoundation prototypes need no header
 - Analysis: `-process` without `-noanalysis` re-analyzes the whole program
-- Analysis: `Objective-C Message Analyzer` recurses with no cancellation check past `-analysisTimeoutPerFile`, imports skip it for `Stubs.java`
-- Memory: Every process caps its heap at the install's `MAXMEM_DEFAULT` and holds it until exit
+- Analysis: `Objective-C Message Analyzer` swallows cancellation and outruns `-analysisTimeoutPerFile`, imports skip it for `Stubs.java`
+- Memory: `GHIDRA_HEADLESS_MAXMEM=<size>` replaces the heap cap `MAXMEM_DEFAULT` sets in `analyzeHeadless`
 - Memory: Decompiles spawn up to min(cores + 1, 10) native `decompile` processes outside the heap, `-max-cpu <n>` caps one run at n + 1
 - Time: Imports and `Serve.java` run as background commands and end with a completion notice, `-process` script runs take the foreground
 - Bundle: `-scriptPath` compiles each listed directory as one bundle at the JDK `JAVA_HOME` names, subdirectories become packages
 - Bundle: Compile failures drop the failing file and every file referencing it
-- Parallel: Processes share Ghidra's settings folder and the cache and temp folders `GHIDRA_JAVA_OPTIONS` names
-- Parallel: Ghidra serializes bundle builds and loads across processes under `osgi/parallel.lock`
-- Parallel: Each process pays a JVM start, bundle load, and project open, a worker runs one process over its whole share of inputs
+- Parallel: Every process pays a JVM start, bundle load, and project open, a worker runs its whole share of a project through one `Serve.java`
 - Files: `<out>`, `<stubs>`, `<catalog>`, and `<report>` go under `<subject>/decompiled/<program>/` of the folder the caller names alone
 - Files: `<macros>`, `<plan>`, and `<rows>` go under `<work>/<name>/`, `<work>` and `<logs>` being ignored folders of the working repository
 - Files: Scripts and `-log` create their file's folder, `lipo` and redirects need `mkdir -p`
-- Logs: `<logs>/ghidra.log` appends each run's messages and printed lines, `<logs>/ghidra-script.log` the printed lines alone
-- Logs: Log4j size rollover is unreliable with concurrent runs appending to one file
-- Use `search:code` for a Ghidra API signature
+- Logs: `<logs>/<name>.log` appends each run's messages and printed lines, `<logs>/<name>-script.log` the printed lines alone
 
 Numbered steps consume the step before. Bulleted cases are alternatives, one per command line in order.
 
 ## [01]-[READ]
 
-Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project takes no second import or copy, a binary without one takes an import:
+Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project answers from its saved programs, a binary without one takes an import:
 
 ```!
 [ -n "$GHIDRA_PROJECT_DIR" ] && mkdir -p "$GHIDRA_PROJECT_DIR" && fd -d 1 -e gpr --format '{/.}' . "$GHIDRA_PROJECT_DIR" || echo 'GHIDRA_PROJECT_DIR: unset'
@@ -74,18 +71,18 @@ Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project takes no second imp
 `<headless>` opens project `<name>` with the scripts bundle:
 
 ```bash
-analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <logs>/ghidra.log -scriptlog <logs>/ghidra-script.log
+analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <logs>/<name>.log -scriptlog <logs>/<name>-script.log
 ```
 
 Program paths of project `<name>`, index files under `<name>.rep` belong to Ghidra alone:
 
 ```bash
-<headless> -process -recursive -readOnly -noanalysis 2>/dev/null | rg -or '$1' 'project file: (\S+)'
+<headless> -process -recursive -readOnly -noanalysis 2>/dev/null | rg -or '$1' 'project file: (.+) \('
 ```
 
 Imports:
 - Analysis with the Objective-C message analyzer off, stubs, then catalog
-- One architecture `lipo -archs <binary>` lists of a universal Mach-O as the file the first line imports
+- One architecture of a universal Mach-O, named by `lipo -archs <binary>`, as the file the first line imports
 - Headerless bytes, loader, base address without `0x`, and language named, then catalog
 
 ```bash
@@ -127,19 +124,15 @@ Alternative runs:
 Seeds come from the catalog:
 - `[STRINGS]` rows name the functions holding the feature their text belongs to, `[IMPORTS]` rows name the functions calling each library
 - `[FUNCTIONS]` rows separate a dispatcher from a leaf by size and callee count, `callers=0` marks a function no call reaches
-- Library `<EXTERNAL>` holds symbols no dylib exports
-- `_objc_msgSend_<selector>` calls in a block are the message sends
+- Library `<EXTERNAL>` holds symbols bound by flat or weak lookup, C++ `new` and `delete` included
 - Stub seeds of `CallSites.java` list one selector's sends, seed `_objc_msgSend` lists every send per selector
 
 Seeds and settings of `Decompile.java` and `CallSites.java`:
-- Seed: `0x<hex>` names the function containing the address, an `Apply.java` row creates a function where none starts
+- Seed: `0x<hex>` names the function containing the address
 - Seed: `<name>` or `<namespace>::<name>` names functions by plain or qualified name, `re:<regex>` those with a matching plain or qualified name
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
-- Seed: `tag:<tag>` names functions with the tag, `re:.` every non-external function
-- Setting: `callers=<depth>` and `callees=<depth>` take 0 or more and default to 0
-- Setting: `timeout=<seconds>` and `payload=<megabytes>` take 1 or more and default to 30 and 50
-- Setting: `CallSites.java` takes `timeout` and `payload` alone
-- Errors: Seeds matching no function and bad settings print together in one error before the usage text
+- Seed: `tag:<tag>` names functions with the tag
+- Setting: Both take `timeout=<seconds>` and `payload=<megabytes>`, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
 
@@ -184,7 +177,8 @@ Edits from row files, one row per line with tabs between cells, apply names firs
 - Cells: `<address> <namespace> <name> <prototype> <comment> <locals> <kind>`, `-` or an empty cell for none, `#` lines skipped
 - Kind: `function` (default) names, comments, and creates a function where none starts, `label` places a primary label and plate comment
 - Namespace: `<a>::<b>` creates the hierarchy and turns its innermost namespace into a class
-- Prototype: C declaration parsed against the program's types, its function name ignored, a missing type rejects the row
+- Prototype: C declaration parsed against the program's types, its function name ignored, an absent type name rejects the row
+- Prototype: `struct <name> *` declares an absent struct
 - Locals: `<local>=<name>[:<type>]` renames and retypes a decompiled local or parameter, `<local>=` or `re:<regex>=` removes stored locals
 
 Types and prototypes absent from `mac_osx.gdt`, from C headers:
@@ -199,7 +193,6 @@ clang -dM -E -x c /dev/null -target <triple> -fno-blocks -o <macros>
 `Headers.java`:
 - Defines: `-D<name>[=<value>]` on the command wins over a macro in the `-imacros` file
 - Defines: CParser rejects the `^` block pointers `__BLOCKS__` enables, `-fno-blocks` keeps the macro out of `<macros>`
-- Arguments: Every `-I<dir>` names a directory and every header a file
 - Include: CoreFoundation and C library headers parse under `-I` framework `Headers`, `usr/include`, and clang's `include`
 - Prototypes: Definitions apply to functions named with and without a leading underscore and follow a thunk to the thunked function
 
@@ -209,10 +202,10 @@ Types removed by path:
 <run> -postScript Drop.java <report> /<category>/<name>...
 ```
 
-`AutoVersionTrackingScript.java` copies names, comments, and prototypes from an analyzed earlier release in the same project:
+`AutoVersionTrackingScript.java` copies names, comments, and prototypes from an analyzed earlier release in the same project and saves `<session>` in `/`:
 
 ```bash
-<run> -postScript AutoVersionTrackingScript.java /<sessions> <session> /<folder>/<file>
+<run> -postScript AutoVersionTrackingScript.java / <session> /<folder>/<file>
 ```
 
 ## [05]-[EMULATE]
@@ -242,7 +235,7 @@ Types removed by path:
 <run> -readOnly -postScript Emu.java <out> <plan>
 ```
 
-- Entry: Seed matching one function or an address, `keep` runs on memory the previous run left
+- Entry: Seed matching one function or an address, `keep` runs on memory the previous run left, a run's `steps` replaces the plan's
 - Stubs: Thunks and pointer slots of an external function run the plan's Sleigh for its name or zero the return register, then return
 - Stubs: Sleigh writes registers and memory (`x0 = *[ram]:8 0x<hex>:8;`), a heap is a cell the stub advances
 - Layout: Sentinel return address, stub traps, and stack sit above the program's last block, inputs go outside program blocks and layout
@@ -264,7 +257,7 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 - Catalog: Callers of a thunk or stub count for the function it reaches, thunks and stubs hold no `[FUNCTIONS]` row
 - Graph: `[CALLS]` rows `<address> <name> -> <address> <name>`, `[REFERENCES]` rows `<address> <name> <- <from> <address> <name>|-`
 - Decompile: Blocks `// --- [<name>]` over `// <address> size=<bytes> <role> callers=<count>[: <names>]`
-- Decompile: `<role>` is `seed`, `caller:<depth>`, or `callee:<depth>`, `<names>` the callers with a block in the file by entry address
+- Decompile: `<role>` is `seed`, `caller:<depth>`, or `callee:<depth>`, `<count>` and `<names>` the callers with a block in the file by entry address
 - Decompile: `[FAILED]` rows `// <address> <name> <role>: <cause>`, thunk and stub seeds hold `// <address> thunk -> <name>` or `stub -> <name>`
 - Decompile: Decompiler prints `$` and `:` of a stub name as `_`, `_objc_msgSend$length` appears as `_objc_msgSend_length` in a block
 - Decompile: `[GLOBALS]` holds one row `// <address> <type> <name>[ = <value>]` per global the blocks reference
@@ -290,4 +283,6 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 
 Each new postscript is one `GhidraScript` file in the bundle, arguments through `Arguments.Usage` or `Arguments.parse`, lines through `Report.write`:
 - Checks: Every script compiles under `javac` against the jars under `$GHIDRA_INSTALL_DIR/Ghidra` and passes the project's Java checkers
-- Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed source
+- Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
+- Carriers: `Report.Result` holds expected failures, `Report.all` collects every one
+- Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath

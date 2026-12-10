@@ -1,10 +1,13 @@
+import module java.base;
+
+import com.google.common.collect.Streams;
+
 import ghidra.app.script.GhidraScript;
 import ghidra.app.util.bin.BinaryReader;
 import ghidra.app.util.bin.MemoryByteProvider;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
-import ghidra.program.model.address.AddressSpace;
-import ghidra.program.model.listing.Program;
+import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.Reference;
@@ -13,22 +16,9 @@ import ghidra.program.model.symbol.Symbol;
 import headless.Arguments;
 import headless.Report;
 
-import util.CollectionUtils;
+import org.apache.commons.io.function.IOStream;
 
-import java.io.IOException;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.function.BiFunction;
-import java.util.function.Function;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import util.CollectionUtils;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -56,42 +46,44 @@ public class Rtti extends GhidraScript {
         }
     }
 
-    record Image(Program program, BinaryReader reader, int pointer, AddressSpace space) {
-        static Image of(Program program) {
-            AddressSpace space = program.getAddressFactory().getDefaultAddressSpace();
-            return new Image(
-                    program,
-                    new BinaryReader(
-                            new MemoryByteProvider(program.getMemory(), space),
-                            !program.getLanguage().isBigEndian()),
-                    program.getDefaultPointerSize(),
-                    space);
+    private static <T> Report.Result<T> decode(
+            BinaryReader image,
+            Address address,
+            String subject,
+            BinaryReader.ReaderFunction<T> parse) {
+        try {
+            return new Report.Success<>(parse.get(image.clone(address.getOffset())));
+        } catch (IOException exception) {
+            return new Report.Failure<>(
+                    "%s %s reads unmapped memory: %s"
+                            .formatted(
+                                    address,
+                                    subject,
+                                    Objects.requireNonNullElseGet(
+                                            exception.getMessage(), exception::toString)));
         }
+    }
 
-        long word(Address address, long offset) throws IOException {
-            return reader.readValue(address.getOffset() + offset, pointer);
-        }
+    private Address target(BinaryReader reader) throws IOException {
+        long word = reader.readNextValue(currentProgram.getDefaultPointerSize());
+        return currentProgram
+                .getAddressFactory()
+                .getDefaultAddressSpace()
+                .getTruncatedAddress(word & Long.MAX_VALUE, true);
+    }
 
-        Address target(Address address, long offset) throws IOException {
-            return space.getTruncatedAddress(word(address, offset) & Long.MAX_VALUE, true);
-        }
-
-        Address point(Address vtable) {
-            return vtable.add(2L * pointer);
-        }
-
-        Stream<Address> referrers(Address address) {
-            return CollectionUtils.asStream(program.getReferenceManager().getReferencesTo(address))
-                    .map(Reference::getFromAddress)
-                    .filter(Address::isMemoryAddress);
-        }
+    private Stream<Address> referrers(Address address) {
+        return CollectionUtils.asStream(
+                        currentProgram.getReferenceManager().getReferencesTo(address))
+                .map(Reference::getFromAddress)
+                .filter(Address::isMemoryAddress);
     }
 
     // --- [TYPEINFO]
 
-    record Base(Address address, long offset, long flags) {}
+    record Base(Address address, long offsetFlags) {}
 
-    record TypeInfo(Address address, Kind kind, String name, List<Base> bases, long size) {
+    record TypeInfo(Address address, Address end, Kind kind, String name, List<Base> bases) {
         String row(Function<Address, String> names) {
             return "%s %s %s%s"
                     .formatted(
@@ -100,116 +92,164 @@ public class Rtti extends GhidraScript {
                             name,
                             bases.stream()
                                     .map(base ->
-                                            String.format(
-                                                    Locale.ROOT,
-                                                    " %s@%d/%d",
-                                                    names.apply(base.address()),
-                                                    base.offset(),
-                                                    base.flags()))
+                                            " %s@%s/%s"
+                                                    .formatted(
+                                                            names.apply(base.address()),
+                                                            base.offsetFlags() >> 8,
+                                                            base.offsetFlags() & 0xff))
                                     .collect(Collectors.joining()));
         }
     }
 
-    private static Report.Result<TypeInfo> typeinfo(Image image, Address address, Kind kind) {
-        long header = 2L * image.pointer();
-        try {
-            String name =
-                    image.reader()
-                            .readAsciiString(image.target(address, image.pointer()).getOffset());
-            List<Base> bases =
-                    switch (kind) {
-                        case CLASS -> List.of();
-                        case SI -> List.of(new Base(image.target(address, header), 0, 2));
-                        case VMI -> {
-                            long count =
-                                    image.reader()
-                                            .readUnsignedInt(address.getOffset() + header + 4);
-                            List<Base> entries = new ArrayList<>();
-                            for (long index = 0; index < count; index++) {
-                                long offset = header + 8 + index * header;
-                                long flags = image.word(address, offset + image.pointer());
-                                entries.add(
-                                        new Base(
-                                                image.target(address, offset),
-                                                flags >> 8,
-                                                flags & 0xff));
-                            }
-                            yield List.copyOf(entries);
-                        }
-                    };
-            long size =
-                    switch (kind) {
-                        case CLASS -> header;
-                        case SI -> header + image.pointer();
-                        case VMI -> header + 8 + bases.size() * header;
-                    };
-            return new Report.Success<>(new TypeInfo(address, kind, name, bases, size));
-        } catch (IOException exception) {
-            return new Report.Failure<>(
-                    "%s %s reads unmapped memory: %s"
-                            .formatted(
-                                    address,
-                                    kind.name().toLowerCase(Locale.ROOT),
-                                    Optional.ofNullable(exception.getMessage())
-                                            .orElseGet(exception::toString)));
-        }
+    private Report.Result<TypeInfo> typeinfo(BinaryReader image, Address address, Kind kind) {
+        int pointer = currentProgram.getDefaultPointerSize();
+        return decode(
+                image,
+                address,
+                kind.name().toLowerCase(Locale.ROOT),
+                reader -> {
+                    reader.setPointerIndex(address.getOffset() + pointer);
+                    String name = reader.readAsciiString(target(reader).getOffset());
+                    List<Base> bases =
+                            switch (kind) {
+                                case CLASS -> List.of();
+                                case SI -> List.of(new Base(target(reader), 2));
+                                case VMI -> {
+                                    reader.setPointerIndex(
+                                            reader.getPointerIndex() + BinaryReader.SIZEOF_INT);
+                                    yield IOStream.iterate(reader, _ -> reader)
+                                            .limit(reader.readNextUnsignedInt())
+                                            .map(entry ->
+                                                    new Base(
+                                                            target(entry),
+                                                            entry.readNextValue(pointer)))
+                                            .unwrap()
+                                            .toList();
+                                }
+                            };
+                    Address end = address.getNewAddress(reader.getPointerIndex() - 1);
+                    return new TypeInfo(address, end, kind, name, bases);
+                });
     }
 
     // --- [VTABLES]
 
-    record Slot(int index, Address target, Slot.Kind kind, String name) {
-        enum Kind {
-            FUNCTION,
-            IMPORT,
-            CODE;
+    record Vtable(Address address, TypeInfo type, long offset, List<String> slots) {}
 
-            static Optional<Kind> of(boolean function, MemoryBlock block) {
-                return function
-                        ? Optional.of(FUNCTION)
-                        : Optional.ofNullable(block)
-                                .flatMap(each ->
-                                        each.getName().startsWith(MemoryBlock.EXTERNAL_BLOCK_NAME)
-                                                ? Optional.of(IMPORT)
-                                                : Optional.of(CODE).filter(_ -> each.isExecute()));
-            }
-        }
+    private Optional<String> slot(Address target) {
+        var block = Optional.ofNullable(getMemoryBlock(target));
+        return Optional.ofNullable(getFunctionAt(target))
+                .map(_ -> "function")
+                .or(() -> block.filter(MemoryBlock::isExternalBlock).map(_ -> "import"))
+                .or(() -> block.filter(MemoryBlock::isExecute).map(_ -> "code"))
+                .map(kind ->
+                        "%s %s %s"
+                                .formatted(
+                                        target,
+                                        kind,
+                                        Optional.ofNullable(getSymbolAt(target))
+                                                .map(symbol -> symbol.getName(true))
+                                                .orElse("-")));
     }
-
-    record Vtable(
-            Address address, TypeInfo type, long offset, List<Slot> slots, List<Address> users) {}
 
     // --- [EXECUTION]
 
     @Override
     public void run() throws Exception {
         Path out = new Arguments.Usage(getScriptName(), "<out>").only(getScriptArgs());
-        var image = Image.of(currentProgram);
         Memory memory = currentProgram.getMemory();
+        AddressSetView code = memory.getExecuteSet();
+        int pointer = currentProgram.getDefaultPointerSize();
+        var image =
+                new BinaryReader(
+                        MemoryByteProvider.createDefaultAddressSpaceByteProvider(
+                                currentProgram, false),
+                        !memory.isBigEndian());
         List<Report.Result<TypeInfo>> parsed =
                 CollectionUtils.asStream(
                                 currentProgram
                                         .getSymbolTable()
                                         .getSymbolIterator("*__cxxabiv1*", true))
-                        .flatMap(symbol ->
-                                Kind.of(symbol).stream()
-                                        .flatMap(kind ->
-                                                Stream.concat(
-                                                                Stream.of(symbol.getAddress()),
-                                                                Stream.of(symbol.getAddress())
-                                                                        .filter(
-                                                                                Address
-                                                                                        ::isMemoryAddress)
-                                                                        .map(image::point))
-                                                        .flatMap(image::referrers)
-                                                        .filter(from ->
-                                                                !memory.getBlock(from).isExecute())
-                                                        .distinct()
-                                                        .map(from -> typeinfo(image, from, kind))))
+                        .flatMap(symbol -> {
+                            Address vtable = symbol.getAddress();
+                            Stream<Address> targets =
+                                    vtable.isMemoryAddress()
+                                            ? Stream.of(vtable, vtable.add(2L * pointer))
+                                            : Stream.of(vtable);
+                            return Kind.of(symbol).stream()
+                                    .flatMap(kind ->
+                                            targets.flatMap(this::referrers)
+                                                    .filter(from -> !code.contains(from))
+                                                    .distinct()
+                                                    .map(from -> typeinfo(image, from, kind)));
+                        })
                         .toList();
         List<TypeInfo> types =
                 parsed.stream()
                         .flatMap(Report.Result::values)
                         .sorted(Comparator.comparing(TypeInfo::address))
+                        .toList();
+        AddressSet occupied =
+                types.stream()
+                        .collect(
+                                () -> new AddressSet(code),
+                                (set, type) -> set.add(type.address(), type.end()),
+                                AddressSet::add);
+        List<Map.Entry<TypeInfo, Address>> headers =
+                types.stream()
+                        .flatMap(type ->
+                                referrers(type.address())
+                                        .filter(from -> !occupied.contains(from))
+                                        .map(from -> Map.entry(type, from)))
+                        .toList();
+        AddressSet ends =
+                headers.stream()
+                        .map(Map.Entry::getValue)
+                        .collect(
+                                () -> new AddressSet(occupied),
+                                (set, from) ->
+                                        set.add(from.subtract(pointer), from.add(pointer - 1L)),
+                                AddressSet::add);
+        List<Report.Result<Vtable>> read =
+                headers.stream()
+                        .flatMap(entry -> {
+                            Address from = entry.getValue();
+                            Address vtable = from.subtract(pointer);
+                            Address point = from.add(pointer);
+                            MemoryBlock block = memory.getBlock(from);
+                            Stream<Report.Result<String>> slots =
+                                    Stream.iterate(
+                                                    point,
+                                                    at -> block.contains(at) && !ends.contains(at),
+                                                    at -> at.add(pointer))
+                                            .map(at ->
+                                                    decode(image, at, "slot", this::target)
+                                                            .map(this::slot))
+                                            .takeWhile(slot ->
+                                                    slot.values().allMatch(Optional::isPresent))
+                                            .map(slot -> slot.map(Optional::orElseThrow));
+                            return Stream.of(
+                                            decode(
+                                                    image,
+                                                    vtable,
+                                                    "vtable",
+                                                    reader -> reader.readNextValue(pointer)))
+                                    .filter(top -> top.values().allMatch(offset -> offset <= 0))
+                                    .map(top ->
+                                            top.flatMap(offset ->
+                                                    Report.all(slots)
+                                                            .map(rows ->
+                                                                    new Vtable(
+                                                                            vtable,
+                                                                            entry.getKey(),
+                                                                            offset,
+                                                                            rows))));
+                        })
+                        .toList();
+        List<Vtable> vtables =
+                read.stream()
+                        .flatMap(Report.Result::values)
+                        .sorted(Comparator.comparing(Vtable::address))
                         .toList();
         Map<Address, String> named =
                 types.stream()
@@ -220,115 +260,13 @@ public class Rtti extends GhidraScript {
                 address ->
                         Optional.ofNullable(named.get(address))
                                 .or(() ->
-                                        Optional.ofNullable(
-                                                        currentProgram
-                                                                .getSymbolTable()
-                                                                .getPrimarySymbol(address))
+                                        Optional.ofNullable(getSymbolAt(address))
                                                 .map(Symbol::getName)
                                                 .map(name ->
                                                         TYPEINFO_SYMBOL
                                                                 .matcher(name)
                                                                 .replaceFirst("")))
-                                .orElse(address.toString());
-        var typeinfos = new AddressSet();
-        types.forEach(type -> typeinfos.add(type.address(), type.address().add(type.size() - 1)));
-        List<Map.Entry<TypeInfo, Address>> headers =
-                types.stream()
-                        .flatMap(type ->
-                                image.referrers(type.address())
-                                        .filter(from -> !memory.getBlock(from).isExecute())
-                                        .filter(from -> !typeinfos.contains(from))
-                                        .map(from ->
-                                                Map.entry(type, from.subtract(image.pointer()))))
-                        .toList();
-        var ends = new AddressSet(typeinfos);
-        headers.forEach(
-                entry -> ends.add(entry.getValue(), image.point(entry.getValue()).subtract(1)));
-        BiFunction<Address, Address, Report.Result<Optional<Slot>>> slotAt =
-                (point, at) -> {
-                    try {
-                        Address target = image.target(at, 0);
-                        return new Report.Success<>(
-                                Slot.Kind.of(getFunctionAt(target) != null, memory.getBlock(target))
-                                        .map(kind ->
-                                                new Slot(
-                                                        (int)
-                                                                (at.subtract(point)
-                                                                        / image.pointer()),
-                                                        target,
-                                                        kind,
-                                                        Optional.ofNullable(
-                                                                        currentProgram
-                                                                                .getSymbolTable()
-                                                                                .getPrimarySymbol(
-                                                                                        target))
-                                                                .map(each -> each.getName(true))
-                                                                .orElse("-"))));
-                    } catch (IOException exception) {
-                        return new Report.Failure<>(
-                                "%s slot reads unmapped memory: %s"
-                                        .formatted(
-                                                at,
-                                                Optional.ofNullable(exception.getMessage())
-                                                        .orElseGet(exception::toString)));
-                    }
-                };
-        List<Report.Result<Vtable>> read =
-                headers.stream()
-                        .<Report.Result<Vtable>>flatMap(entry -> {
-                            Address vtable = entry.getValue();
-                            Address point = image.point(vtable);
-                            MemoryBlock block = memory.getBlock(point);
-                            long offset;
-                            try {
-                                offset = image.word(vtable, 0);
-                            } catch (IOException exception) {
-                                return Stream.of(
-                                        new Report.Failure<>(
-                                                "%s vtable reads unmapped memory: %s"
-                                                        .formatted(
-                                                                vtable,
-                                                                Optional.ofNullable(
-                                                                                exception
-                                                                                        .getMessage())
-                                                                        .orElseGet(
-                                                                                exception
-                                                                                        ::toString))));
-                            }
-                            if (offset > 0) {
-                                return Stream.empty();
-                            }
-                            return Stream.of(
-                                    Report.all(
-                                                    Stream.iterate(
-                                                                    point,
-                                                                    at -> at.add(image.pointer()))
-                                                            .takeWhile(block::contains)
-                                                            .takeWhile(at -> !ends.contains(at))
-                                                            .map(at -> slotAt.apply(point, at))
-                                                            .takeWhile(slot ->
-                                                                    slot.values()
-                                                                            .allMatch(
-                                                                                    Optional
-                                                                                            ::isPresent)))
-                                            .map(slots ->
-                                                    new Vtable(
-                                                            vtable,
-                                                            entry.getKey(),
-                                                            offset,
-                                                            slots.stream()
-                                                                    .flatMap(Optional::stream)
-                                                                    .toList(),
-                                                            image.referrers(point)
-                                                                    .sorted()
-                                                                    .toList())));
-                        })
-                        .toList();
-        List<Vtable> vtables =
-                read.stream()
-                        .flatMap(Report.Result::values)
-                        .sorted(Comparator.comparing(Vtable::address))
-                        .toList();
+                                .orElseGet(address::toString);
         var sections =
                 List.of(
                         Report.Section.rows(
@@ -337,39 +275,33 @@ public class Rtti extends GhidraScript {
                                 "VTABLES",
                                 vtables.stream()
                                         .map(vtable ->
-                                                String.format(
-                                                        Locale.ROOT,
-                                                        "%s %s %s offset=%d slots=%d",
-                                                        vtable.address(),
-                                                        vtable.type().address(),
-                                                        vtable.type().name(),
-                                                        vtable.offset(),
-                                                        vtable.slots().size()))
+                                                "%s %s %s offset=%s slots=%s"
+                                                        .formatted(
+                                                                vtable.address(),
+                                                                vtable.type().address(),
+                                                                vtable.type().name(),
+                                                                vtable.offset(),
+                                                                vtable.slots().size()))
                                         .toList()),
                         Report.Section.rows(
                                 "SLOTS",
                                 vtables.stream()
                                         .flatMap(vtable ->
-                                                vtable.slots().stream()
-                                                        .map(slot ->
-                                                                String.format(
-                                                                        Locale.ROOT,
-                                                                        "%s %d %s %s %s",
-                                                                        vtable.address(),
-                                                                        slot.index(),
-                                                                        slot.target(),
-                                                                        slot.kind()
-                                                                                .name()
-                                                                                .toLowerCase(
-                                                                                        Locale
-                                                                                                .ROOT),
-                                                                        slot.name())))
+                                                Streams.mapWithIndex(
+                                                        vtable.slots().stream(),
+                                                        (slot, index) ->
+                                                                "%s %s %s"
+                                                                        .formatted(
+                                                                                vtable.address(),
+                                                                                index,
+                                                                                slot)))
                                         .toList()),
                         Report.Section.rows(
                                 "USERS",
                                 vtables.stream()
                                         .flatMap(vtable ->
-                                                vtable.users().stream()
+                                                referrers(vtable.address().add(2L * pointer))
+                                                        .sorted()
                                                         .map(from ->
                                                                 "%s %s %s"
                                                                         .formatted(
