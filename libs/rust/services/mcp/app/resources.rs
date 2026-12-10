@@ -1,6 +1,6 @@
 use core::iter;
 use core::num::NonZero;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bytes::Bytes;
 use data_encoding::BASE64;
@@ -8,7 +8,7 @@ use derive_where::derive_where;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, Stream, StreamExt as _, TryFuture, TryFutureExt as _};
-use itertools::{Itertools as _, chain};
+use itertools::Itertools as _;
 use percent_encoding::percent_decode_str;
 use rmcp::model::{ArgumentInfo, CompletionContext, Resource, ResourceContents, ResourceTemplate};
 use rmcp::transport::common::http_header::JSON_MIME_TYPE;
@@ -123,7 +123,7 @@ where A: 'static
 }
 
 pub(super) struct Resources<A> {
-    patterns: matchit::Router<(Route<A>, Vec<(String, Option<String>)>)>,
+    patterns: matchit::Router<(Route<A>, Vec<(String, String)>, HashSet<String>)>,
     pub(super) lists: Vec<List<A>>,
     pub(super) declared: HashMap<String, (Resource, Route<A>)>,
     pub(super) templates: HashMap<String, (ResourceTemplate, Completer<A>)>,
@@ -143,8 +143,8 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
         let templates = templates
             .into_iter()
             .map(|(template, complete, route)| {
-                let (pattern, query) = translate(&template.uri_template)?;
-                patterns.insert(&pattern, (route, query)).map_err(|source| DeclarationError::Route { pattern, source })?;
+                let (pattern, literals, names) = translate(&template.uri_template)?;
+                patterns.insert(&pattern, (route, literals, names)).map_err(|source| DeclarationError::Route { pattern, source })?;
                 Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
             })
             .collect::<Validated<HashMap<_, _>, _>>();
@@ -161,11 +161,11 @@ impl<A> Resources<A> {
         let (route, variables) = if let Some((_, route)) = self.declared.get(uri) {
             (route, String::new())
         } else {
-            let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
-            let matchit::Match { value: (route, parts), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
-            let pairs = form_urlencoded::parse(query.as_bytes()).collect_vec();
-            parts.iter().all(|(name, literal)| literal.as_ref().is_none_or(|literal| pairs.contains(&(name.into(), literal.into())))).ok_or_else(refuse)?;
-            let query_variables = pairs.iter().filter(|(key, _)| parts.iter().any(|(name, literal)| literal.is_none() && key == name));
+            let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
+            let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
+            let pairs = query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec();
+            literals.iter().all(|(name, value)| pairs.contains(&(name.into(), value.into()))).ok_or_else(refuse)?;
+            let query_variables = pairs.iter().filter(|(name, _)| names.contains(&**name));
             let variables = params
                 .iter()
                 .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
@@ -191,41 +191,38 @@ where
     Route {
         read: Box::new(move |app, uri, variables| {
             let params = decode(uri, variables)?;
-            let (uri, mime) = (uri.to_owned(), mime.clone());
+            let uri = uri.to_owned();
+            let mime = mime.clone();
             Ok(read(app, params).map(move |contents| contents.into_resource_contents(uri, mime)).boxed())
         }),
         subscribe: Box::new(move |app, uri, variables| decode(uri, variables).map(|params| subscribe(app, params).boxed())),
     }
 }
 
-fn translate(template: &str) -> Result<(String, Vec<(String, Option<String>)>), DeclarationError> {
+fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<String>), DeclarationError> {
     let refuse = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
-    let operators = ['+', '#', '.', '/', ';', '?', '&'];
     let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
     let is_single = |names: &str| is_list(names) && !names.contains(',');
     let mut pieces = template.split('{');
     let head = pieces.next().map(|literal| Ok((None, literal)));
     let tokens = iter::chain(head, pieces.map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece))));
-    let (mut pattern, mut query, mut previous) = (String::new(), Vec::new(), None);
+    let (mut pattern, mut literals, mut variables) = (String::new(), Vec::new(), HashSet::new());
+    let mut closed = None::<&str>;
     for token in tokens {
-        let (braced, literal) = token?;
-        let operator = braced.and_then(|expression| expression.chars().next()).filter(|first| operators.contains(first));
-        match (braced.map(|expression| (expression, expression.trim_prefix(operators))), operator, previous) {
+        let (expression, literal) = token?;
+        let (operator, names) = expression.map_or_default(|expression| expression.split_at(usize::from(expression.starts_with(['+', '#', '.', '/', ';', '?', '&']))));
+        match (expression, operator, closed) {
             (None, _, _) => {}
-            (Some((_, name)), None | Some('/' | '.'), None | Some('/' | '.')) if is_single(name) => pattern.extend(chain!(operator, ['{'], name.chars(), ['}'])),
-            (Some((_, name)), Some('+'), None | Some('/' | '.')) if is_single(name) && literal.is_empty() => pattern.extend(["{*", name, "}"]),
-            (Some((_, names)), Some('?'), None | Some('/' | '.' | '+')) | (Some((_, names)), Some('&'), Some('?')) if is_list(names) =>
-                query.extend(names.split(',').map(|name| (name.to_owned(), None))),
-            (Some((expression, _)), _, _) => return Err(refuse(expression)),
+            (_, "" | "/" | ".", None) if is_single(names) => pattern.extend([operator, "{", names, "}"]),
+            (_, "+", None) if is_single(names) && literal.is_empty() => pattern.extend(["{*", names, "}"]),
+            (_, "?", None | Some("+")) | (_, "&", Some("?")) if is_list(names) => variables.extend(names.split(',').map(str::to_owned)),
+            (Some(expression), _, _) => return Err(refuse(expression)),
         }
-        let (path, pairs) = match (operator, literal.split_once('?')) {
-            (Some('?' | '&'), _) => ("", Some(literal)),
-            (_, Some((path, pairs))) => (path, Some(pairs)),
-            (_, None) => (literal, None),
-        };
+        let opened = matches!(operator, "?" | "&").then_some(("", literal)).or_else(|| literal.split_once('?'));
+        let (path, pairs) = opened.unwrap_or((literal, ""));
         pattern.push_str(&path.replace('}', "}}"));
-        query.extend(pairs.into_iter().flat_map(|pairs| form_urlencoded::parse(pairs.as_bytes()).into_owned()).map(|(name, value)| (name, Some(value))));
-        previous = pairs.and(Some('?')).or(operator);
+        literals.extend(form_urlencoded::parse(pairs.as_bytes()).into_owned());
+        closed = opened.and(Some("?")).or((operator == "+").then_some("+"));
     }
-    Ok((pattern, query))
+    Ok((pattern, literals, variables))
 }

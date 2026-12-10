@@ -32,7 +32,7 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
     let [[first_row, last_row], [first_column, last_column]] = spans.map(|[start, end]| cmp::minmax(start, end).map(i32::cast_unsigned));
     let (row_span, column_span) = block.start().zip(block.end()).map_or_default(|((top, left), (bottom, right))| (bottom - top, right - left));
     (column_span <= last_column - first_column).ok_or_else(|| refused(Refusal::Width))?;
-    let epoch = book.date1904().then(|| civil::date(1904, 1, 1).at(0, 0, 0, 0));
+    let epoch = book.date1904().then(|| civil::DateTime::from(civil::date(1904, 1, 1)));
     let values = crate::values(block, (first_row, first_column))
         .map(|placed| -> Result<_, WorkbooksError> {
             let (at, value) = placed?;
@@ -51,10 +51,15 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
             Ok((at, cell))
         })
         .try_collect::<Vec<_>>()?;
-    let sheet = book.sheet_by_name_mut(&sheet_name)?;
+    let template = book.sheet_by_name_mut(&sheet_name)?;
     let bottom = first_row.checked_add(row_span).filter(|row| is_valid_row(row.cast_signed())).ok_or_else(|| refused(Refusal::Height))?.max(last_row);
-    let styles = (first_column..=last_column).filter_map(|column| sheet.cell((column, first_row)).map(|cell| (column, cell.style().clone()))).collect::<Vec<_>>();
-    sheet.insert_new_row(last_row, bottom - last_row);
+    let extra = bottom - last_row;
+    template.highest_row().max(last_row).checked_add(extra).filter(|row| is_valid_row(row.cast_signed())).ok_or_else(|| refused(Refusal::Height))?;
+    let styles = (first_column..=last_column).filter_map(|column| template.cell((column, first_row)).map(|cell| (column, cell.style().clone()))).collect::<Vec<_>>();
+    if extra > 0 {
+        book.insert_new_row(&sheet_name, last_row, extra)?;
+    }
+    let sheet = book.sheet_by_name_mut(&sheet_name)?;
     for (row, (column, style)) in (last_row..bottom).flat_map(|row| styles.iter().map(move |styled| (row, styled))) {
         sheet.cell_mut((*column, row)).set_style(style.clone());
     }
@@ -64,7 +69,7 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
     for ((row, column), value) in values {
         sheet.cell_mut((column, row)).set_cell_value(value);
     }
-    if bottom > last_row {
+    if extra > 0 {
         let names = match scope {
             Some(local_sheet) => book.sheet_mut(local_sheet)?.defined_names_mut(),
             None => book.defined_names_mut(),
@@ -72,8 +77,7 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
         let grown = names.get_mut(index).ok_or_else(|| refused(Refusal::Missing))?;
         let stated = mem::take(grown);
         let corners = [(first_column, first_row), (last_column, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
-        grown.set_name(stated.name()).set_address(join_address(&sheet_name, &corners.join(":")));
-        grown.set_hidden(stated.hidden());
+        grown.set_name(stated.name()).set_address(join_address(&sheet_name, &corners.join(":"))).set_hidden(stated.hidden());
         if stated.has_local_sheet_id() {
             grown.set_local_sheet_id(stated.local_sheet_id());
         }

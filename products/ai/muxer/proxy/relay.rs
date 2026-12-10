@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
-use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -83,7 +82,7 @@ impl Relay {
     pub(super) fn follow(&self, filter: SubscriptionFilter) -> impl Future<Output = ()> + Send + 'static {
         let notifier = self.notifier.clone();
         let uplinks = stream::unfold((self.state.subscribe(), None), async |(mut state, kept)| {
-            let served = state.wait_for(|held| held.serving().is_some_and(|uplink| Some(uplink.start) != kept)).await;
+            let served = state.wait_for(|held| held.serving().map(|uplink| uplink.start) > kept).await;
             let uplink = served.map_or_else(|watch::error::RecvError { .. }| None, |held| held.serving().cloned())?;
             let start = uplink.start;
             Some((uplink, (state, Some(start))))
@@ -134,9 +133,7 @@ impl Relay {
             else {
                 return Err(refuse(ServiceError::UnexpectedResponse));
             };
-            let inputs = required.input_requests.unwrap_or_default();
-            OptionFuture::from(inputs.is_empty().then(|| time::sleep(pause))).await;
-            let answers = inputs.into_iter().map(async |(name, input)| {
+            let answers = required.input_requests.into_iter().flatten().map(async |(name, input)| {
                 let asked = match input {
                     InputRequest::CreateMessage(message) => ServerRequest::CreateMessageRequest(message),
                     InputRequest::Elicitation(elicitation) => ServerRequest::ElicitRequest(elicitation),
@@ -146,8 +143,10 @@ impl Relay {
                 let answered = context.peer.send_request(asked).await.map_err(refuse)?;
                 serde_json::to_value(answered).map(|answered| (name, answered)).map_err(fail)
             });
-            let responses = answers.collect::<FuturesUnordered<_>>().try_collect::<InputResponses>().await?;
-            *input_responses = (!responses.is_empty()).then_some(responses);
+            *input_responses = match answers.collect::<FuturesUnordered<_>>().try_collect::<InputResponses>().await? {
+                responses if responses.is_empty() => time::sleep(pause).map(|()| None).await,
+                responses => Some(responses),
+            };
             *request_state = required.request_state;
         }
         Err(refuse(ServiceError::InputRequiredRoundsExceeded { max_rounds: DEFAULT_MRTR_MAX_ROUNDS }))

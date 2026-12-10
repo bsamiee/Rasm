@@ -44,10 +44,10 @@ pub fn totals(rule: impl Rule, window: Range<usize>, orders: &[Order]) -> impl I
 }
 ```
 
-- Choices a traversal repeats are made once ahead of it, arms coerced to one `fn(&T) -> U`, and a `type_alias_impl_trait` field holds a capturing one
+- Choices a traversal repeats precede it (`LazyCell` if a branch skips one), arms coerced to `fn(&T) -> U`, or a `type_alias_impl_trait` if capturing
 - Parameters state what no other argument holds, and those a caller could swap or leave at a default take names through a `#[bon::builder]` fn
-- Each `let` binds one step: a value read twice, a read ahead of a write, a state-advancing `next()`, or one operation on a pair (`[a, b].map(f)`)
-- Closures more than one site calls bind by `let`, the fn's lifetime on each parameter they return, and a body called once stays at its call
+- Each `let` binds one step: a value read twice, a read ahead of a write, a state-advancing `next()`, or a pair (`<[_; 2]>::from(pair).map(f)`)
+- Closures called twice bind by `let`, the fn's lifetime on a parameter they return, a nested `fn` holds a generic body, and one call stays inline
 - Copies cover only what a result keeps: `into_iter()` moves owned sources, `Cow` borrows until its first write, `mem::replace` reads a slot it sets
 - Formats are literals with data as arguments, writing to their output: `collect_str(&format_args!(..))` in `Serialize`, `fmt::from_fn` as a `Display`
 
@@ -71,12 +71,12 @@ impl Order {
 }
 ```
 
-- Arms over an owned enum list each refused pair, `command @` binding the error and a failed guard reaching one, and `_` holds a foreign enum's rest
+- Arms over an owned enum list each refused pair (`command @` binds the error), `_` a foreign enum's rest, and `read => read?` follows `Err(Absent)`
 - Facts a value in scope proves are read from it in place of a second query, and an arm an earlier test rules out goes with each value it reads
 - Tests on a binding move into its arm (`X(v) => test(v).then_some(v)`) when failure yields `None`, and a flag adjusting a value is a guard arm
-- Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`, `Some(_)`), and a threshold a derived `Ord` rank
-- Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec` (`Not(All([first, ..]))`), and guards derive the rest by `&& let`
-- Cases of one shape are one arm or table row while each input keeps its result: an `if let` guard derives what they differ by, a row holds it as data
+- Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`), and a threshold an `Ord` rank (`None < Some(n)`)
+- Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_array` an iterator, and guards derive the rest by `&& let`
+- Cases of one shape are one arm: `(0..n).fold(..)` repeats a counted step, an `if let` guard derives a difference, and a row holds data no rule gives
 
 ## [04]-[ITERATION]
 
@@ -99,11 +99,11 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 
 - `try_expand_and_collapse` folds `MappableFrame` layers on a heap stack, and deep trees sit in an arena, as `Box` and `Vec` drops recurse
 - Searches open with `seen.insert(node).then(|| ..)?` and recurse through `find_map`, marks staying, while a path walk removes its node on exit
-- Ordered events append to one `Vec`, where `len()` marks a position and a range an interval, in place of a counter and a set or list per key
+- Ordered events append to one `Vec`, where `len()` marks a position, a range an interval, and `truncate(mark)` undoes a failed append
 - Cursors no adapter names are a `gen` block (`gen_blocks`) owning its state in place of an `Iterator` struct, yielding each item before expanding it
 - `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
 
-Adapter families replace each loop shape:
+Adapter families replace each loop shape, and a `for` runs one effect over items an adapter selected:
 
 | [INDEX] | [FAMILY]  | [MEMBERS]                                                     | [SELECTION]                                                  |
 | :-----: | :-------- | :------------------------------------------------------------ | :----------------------------------------------------------- |
@@ -118,7 +118,7 @@ Adapter families replace each loop shape:
 
 ## [05]-[FAILURE]
 
-Absence is `Option`, an expected failure is a variant of one typed error, independent failures accumulate, and a broken invariant panics:
+Absence is `Option`, an expected failure one error variant, failures handled apart nest (`Result<Result<T, A>, B>`), a broken invariant panics:
 
 ```rust
 pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
@@ -129,7 +129,7 @@ pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
 }
 ```
 
-- `map3` and `collect::<Validated<_, _>>` join every failure into an `NEVec<E>`, `try_collect` and `try_map` stop at one, `ok()?` feeds a later step
+- `map3` and `collect::<Validated<_, _>>` over `Result` items join every failure, `try_collect` and `try_map` stop at one, `ok()?` feeds a later step
 - Checks finish before any copy or allocation, in an order callers rely on, and a factory returns the work as `Result<impl FnOnce(A) -> B, E>`
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
 - Lifts name what a conditional decides: `test.then(|| work)?` defers work, `bool::ok_or` a failure, `then_some(v).map_or_else(f, Ok)` a fallback
@@ -155,7 +155,7 @@ pub async fn run(
 ```
 
 - `async |..|` closures lend captures to each future they return, and a trait's `async fn` takes `Send` at use (`G: Gateway<apply(..): Send>`)
-- Independent effects run concurrently: `try_join!` stops at the first `Err`, `buffered(n)` keeps input order, `buffer_unordered(n)` completion order
+- Independent effects run concurrently: `join!` returns every outcome, `buffered(n)` keeps input order, `buffer_unordered(n)` completion order
 - Scopes own their effects: a `JoinSet` aborts its tasks on drop, `thread::scope` lends borrows and joins on return, and `DropGuard` releases on drop
 
 ## [07]-[DENSITY]

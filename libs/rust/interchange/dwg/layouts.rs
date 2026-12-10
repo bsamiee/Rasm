@@ -9,12 +9,12 @@ use acadrust::sheet_set::{CUSTOM_SHEET_PROP, LayoutReference, SheetSetDatabase, 
 use acadrust::tables::normalize_name;
 use acadrust::{CadDocument, Handle, Vector3};
 use itertools::Itertools as _;
-use kurbo::{Affine, Point, Rect, Shape as _, Size, Vec2};
+use kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use rasm_drawing::pages::{self, Page};
 use rasm_drawing::{Placement, PositiveLength, Region};
-use strum::VariantArray as _;
+use strum::VariantNames as _;
 use uom::si::f64::Length;
 use uom::si::length::millimeter;
 use uom::si::ratio::ratio;
@@ -25,7 +25,7 @@ use crate::{CadError, Operation, Refusal, Subject, Unit};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, strum::IntoStaticStr, strum::EnumString, strum::VariantArray)]
+#[derive(strum::IntoStaticStr, strum::VariantNames)]
 enum SheetField {
     Number,
     Title,
@@ -51,21 +51,24 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
         })
         .sorted_by_key(|layout| layout.tab_order);
     layouts
-        .map(|layout| -> Result<(Arc<str>, Page), NEVec<CadError>> {
-            let unit = match PlotPaperUnits::from_code(layout.plot_paper_units) {
+        .map(|layout| {
+            let printed = match PlotPaperUnits::from_code(layout.plot_paper_units) {
                 PlotPaperUnits::Inches => Some(Unit::Inches),
                 PlotPaperUnits::Millimeters => Some(Unit::Millimeters),
                 PlotPaperUnits::Pixels => None,
-            }
-            .and_then(|unit| PositiveLength::try_new(Length::from(unit)).ok())
-            .ok_or_else(|| NEVec::new(CadError::Refused { subject: Subject::Record { handle: layout.handle, kind: "LAYOUT" }, reason: Refusal::Units }))?;
+            };
+            let (Some(printed), Ok(unit)) = (printed, PositiveLength::try_new(Length::from(Unit::Millimeters))) else {
+                return Validated::fail(CadError::Refused { subject: Subject::Record { handle: layout.handle, kind: "LAYOUT" }, reason: Refusal::Units });
+            };
             let factor = (*model / *unit).get::<ratio>();
-            let size = if layout.plot_rotation.rem_euclid(2) == 1 { Size::new(layout.paper_height, layout.paper_width) } else { Size::new(layout.paper_width, layout.paper_height) };
+            let turn = (0..layout.plot_rotation.rem_euclid(4)).fold(Affine::IDENTITY, |turned, _| Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]) * turned);
+            let plotted = turn.transform_rect_bbox(Rect::from_origin_size(Point::ORIGIN, (layout.paper_width, layout.paper_height)));
             let paper = Context {
-                frame: Affine::translate((0.0, size.height))
+                frame: Affine::translate((-plotted.x0, plotted.y1))
                     * Affine::FLIP_Y
+                    * turn
                     * Affine::translate((layout.plot_margin_left + layout.plot_origin_x, layout.plot_margin_bottom + layout.plot_origin_y))
-                    * Affine::scale(layout.plot_scale_numerator / layout.plot_scale_denominator),
+                    * Affine::scale((Length::from(printed) / *unit).get::<ratio>() * layout.plot_scale_numerator / layout.plot_scale_denominator),
                 unit,
                 table: projection.plot_styles.iter().find(|table| table.name.eq_ignore_ascii_case(&layout.plot_style_sheet)),
                 viewport: None,
@@ -87,8 +90,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
             let fields = sheet.map_or_default(|sheet| {
                 SheetField::VARIANTS
                     .iter()
-                    .map(<&str>::from)
-                    .filter_map(|field| sheet.prop(field).map(|value| (Arc::from(field), Arc::from(value))))
+                    .filter_map(|&field| sheet.prop(field).map(|value| (Arc::from(field), Arc::from(value))))
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
@@ -113,13 +115,12 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                     }
                     .and_then(|mapped| {
                         let geometric = mapped.determinant().abs().sqrt();
-                        let whole = |value: f64| NonZero::new(value.to_int_saturating::<u32>()).filter(|whole| f64::from(whole.get()).total_cmp(&value).is_eq());
                         let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
                         let scale = match document.viewport_annotation_scale(viewport.common.handle).and_then(|handle| document.objects.get(&handle)) {
                             Some(ObjectType::Scale(stated))
                                 if (stated.paper_units / stated.drawing_units - geometric).abs() <= f64::EPSILON * 64.0 * geometric
-                                    && let Some(paper_units) = whole(stated.paper_units)
-                                    && let Some(drawing_units) = whole(stated.drawing_units) =>
+                                    && let [Some(paper_units), Some(drawing_units)] = [stated.paper_units, stated.drawing_units]
+                                        .map(|value| NonZero::new(value.to_int_saturating::<u32>()).filter(|whole| f64::from(whole.get()).total_cmp(&value).is_eq())) =>
                                 pages::Scale { paper: paper_units, model: drawing_units },
                             _ => pages::Scale { paper: nearest(geometric), model: nearest(geometric.recip()) },
                         };
@@ -143,9 +144,8 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                     Validated::from(mapped).map3(Validated::from(boundary), layers, |(placement, scale), boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
-            drawn.map2(viewports, |layers, viewports| (Arc::from(layout.name), Page { size, unit, viewports, layers, fields, .. })).ok()
+            drawn.map2(viewports, |layers, viewports| (Arc::<str>::from(layout.name), Page { size: plotted.size(), unit, viewports, layers, fields, .. }))
         })
-        .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
         .collect::<Validated<Vec<_>, _>>()
         .ok()
 }
@@ -170,32 +170,29 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
             viewports
                 .into_iter()
                 .enumerate()
-                .map(|(index, viewport)| -> Result<(Option<Region>, Placement, HashSet<usize>), NEVec<CadError>> {
+                .map(|(index, viewport)| {
                     let misshapen = |source| CadError::Geometry { subject: Subject::Viewport { layout: Arc::clone(&key), index }, source };
-                    let affine = pages::affine(&viewport).map_err(|source| NEVec::new(misshapen(source)))?;
-                    viewport
-                        .layers
-                        .into_iter()
-                        .map(|layer| {
-                            rasm_drawing::rebase(layer.elements, affine)
-                                .map_err(|errors| errors.into_nonempty_iter().map(misshapen).collect())
-                                .map_or_else(Validated::Fail, Validated::Good)
-                                .map(|elements| indexed((pages::Layer { elements, ..layer }, unit)))
-                        })
-                        .collect::<Validated<HashSet<_>, _>>()
-                        .ok()
-                        .map(|shown| (viewport.boundary, affine, shown))
+                    match pages::affine(&viewport) {
+                        Ok(affine) => viewport
+                            .layers
+                            .into_iter()
+                            .map(|layer| {
+                                rasm_drawing::rebase(layer.elements, affine).map_or_else(
+                                    |errors| Validated::Fail(errors.into_nonempty_iter().map(misshapen).collect()),
+                                    |elements| Validated::Good(indexed((pages::Layer { elements, ..layer }, unit))),
+                                )
+                            })
+                            .collect::<Validated<HashSet<_>, _>>()
+                            .map(|shown| (viewport.boundary, affine, shown)),
+                        Err(source) => Validated::fail(misshapen(source)),
+                    }
                 })
-                .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
                 .collect::<Validated<Vec<_>, _>>()
                 .map(|viewports| (key, size, unit, layers, viewports))
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?;
-    let first = document.objects.values().find_map(|object| match object {
-        ObjectType::Layout(layout) if layout.block_record == document.header.paper_space_block_handle => Some(layout.handle),
-        _ => None,
-    });
+    let first = document.block_records.iter().find(|record| record.is_paper_space()).map(|record| record.layout);
     iter::zip(&sheets, iter::chain([first], iter::repeat(None)))
         .map(|((key, size, unit, ..), existing)| -> Result<(), CadError> {
             let (factor, millimeters) = ((insertion / **unit).get::<ratio>(), (**unit).get::<millimeter>());
@@ -247,9 +244,9 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                         .map(|(index, element)| {
                             let misshapen = |source| CadError::Geometry { subject: Subject::Element { space: Arc::clone(&key), layer: Arc::clone(&layer.name), index }, source };
                             Placement::try_new(flip)
-                                .map_err(|source| NEVec::new(misshapen(source)))
-                                .and_then(|flip| rasm_drawing::transform(vec![element], flip).map_err(|errors| errors.into_nonempty_iter().map(misshapen).collect()))
-                                .map_or_else(Validated::Fail, Validated::Good)
+                                .map_err(NEVec::new)
+                                .and_then(|flip| rasm_drawing::transform(vec![element], flip))
+                                .map_or_else(|errors| Validated::Fail(errors.into_nonempty_iter().map(misshapen).collect()), Validated::Good)
                         })
                         .collect::<Validated<Vec<_>, _>>()
                         .map(|placed| pages::Layer { elements: placed.into_iter().flatten().collect(), ..layer })
@@ -261,9 +258,9 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
             let ports = viewports
                 .into_iter()
                 .enumerate()
-                .map(|(index, (boundary, affine, shown))| -> Result<(), NEVec<CadError>> {
-                    let refused = |reason| NEVec::new(CadError::Refused { subject: Subject::Viewport { layout: Arc::clone(&key), index }, reason });
-                    let authored = |source| NEVec::new(CadError::Drawing { operation: Operation::Layout(Arc::clone(&key)), source });
+                .map(|(index, (boundary, affine, shown))| -> Result<(), CadError> {
+                    let refused = |reason| CadError::Refused { subject: Subject::Viewport { layout: Arc::clone(&key), index }, reason };
+                    let authored = |source| CadError::Drawing { operation: Operation::Layout(Arc::clone(&key)), source };
                     let paper = Affine::scale(factor.recip()) * flip;
                     let mapped = paper * *affine * Affine::scale(factor);
                     let [across, up, sideways, upright, _, _] = mapped.as_coeffs();
@@ -281,9 +278,8 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                     let center = frame.center();
                     let clip = outline
                         .map(|outline| {
-                            <[EntityType; 1]>::try_from(curves::curves(&(paper * outline)))
-                                .map_err(|Vec { .. }| refused(Refusal::Boundary))
-                                .and_then(|[entity]| document.add_entity_to_layout(entity, &key).map_err(authored))
+                            let [entity] = <[EntityType; 1]>::try_from(curves::curves(&(paper * outline))).map_err(|Vec { .. }| refused(Refusal::Boundary))?;
+                            document.add_entity_to_layout(entity, &key).map_err(authored)
                         })
                         .transpose()?;
                     let view = Affine::rotate(twist) * mapped.inverse() * center;
@@ -299,7 +295,6 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                     viewport.set_scale(scale);
                     document.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), &key).map(|_| ()).map_err(authored)
                 })
-                .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
                 .collect::<Validated<(), _>>();
             drawn.map2(ports, |_, ()| ())
         })
@@ -323,7 +318,7 @@ pub fn set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>
             && database.set_layout_reference(&sheet, REFERENCE, &reference)
             && let Some(element) = database.find_mut(&sheet)
         {
-            for (field, value) in page.fields.iter().filter(|(field, _)| matches!(field.parse::<SheetField>(), Err(strum::ParseError::VariantNotFound))) {
+            for (field, value) in page.fields.iter().filter(|(field, _)| !SheetField::VARIANTS.contains(&&***field)) {
                 set_custom_property(element, field, value, CUSTOM_SHEET_PROP);
             }
         }
