@@ -18,7 +18,7 @@
 - `KeyValueStore.prefix(store, prefix)` scopes keys, its `keys`, `size`, and `isEmpty` scanning the whole store
 - `layerFileSystem` keeps one file per key and deletes its folder on `clear`, so each store takes its own folder
 - `Persistence.layerSqlMultiTable` puts the store id in a table name unescaped, and `layerSql` takes any id
-- `UserDirectories.layer` resolves `config`, `data`, `cache`, and `state` folders of an app from XDG variables, then from the platform
+- `UserDirectories.layer` resolves app folders from XDG variables, then the platform, and macOS gives `config`, `data`, and `state` one folder
 
 Buffered writes flush on an interval and once more as their scope closes:
 
@@ -53,14 +53,14 @@ const makeWriter = Effect.fn('makeWriter')(function* <A, E, R>(
 `PersistedCache` reads memory, then a `Persistence` store, then runs its lookup and stores the `Exit`. Inputs a lookup discovers are checked by a stamp stored in the entry:
 
 ```ts
-import { Boolean, Duration, Effect, Exit, Schema } from 'effect';
+import { Duration, Effect, Exit, Schema } from 'effect';
 import { Persistable, PersistedCache } from 'effect/persistence';
 
-const Entry = Schema.Struct({ value: Schema.Json, inputs: Schema.Array(Schema.String), stamp: Schema.String });
+class Entry extends Schema.Opaque<Entry>()(Schema.Struct({ value: Schema.Json, inputs: Schema.Array(Schema.String), stamp: Schema.String })) {}
 class Computed extends Persistable.Class<{ payload: { readonly path: string } }>()('Computed', { primaryKey: ({ path }) => path, success: Entry }) {}
 
 const makeCache = Effect.fnUntraced(function* (
-    lookup: (request: Computed) => Effect.Effect<typeof Entry.Type>,
+    lookup: (request: Computed) => Effect.Effect<Entry>,
     stamp: (inputs: ReadonlyArray<string>) => Effect.Effect<string>,
 ) {
     const cache = yield* PersistedCache.make(lookup, {
@@ -70,10 +70,7 @@ const makeCache = Effect.fnUntraced(function* (
     return Effect.fnUntraced(function* (request: Computed) {
         const entry = yield* cache.get(request);
         const current = yield* stamp(entry.inputs);
-        return yield* Boolean.match(current === entry.stamp, {
-            onTrue: () => Effect.succeed(entry),
-            onFalse: () => Effect.andThen(cache.invalidate(request), cache.get(request)),
-        });
+        return current === entry.stamp ? entry : yield* Effect.andThen(cache.invalidate(request), cache.get(request));
     });
 });
 ```
@@ -92,14 +89,14 @@ const makeCache = Effect.fnUntraced(function* (
 import { Effect, Schema } from 'effect';
 import { PersistedQueue } from 'effect/persistence';
 
-const Job = Schema.Struct({ order: Schema.String, total: Schema.Finite });
+class Job extends Schema.Opaque<Job>()(Schema.Struct({ order: Schema.String, total: Schema.Finite })) {}
 
 const makeJobs = Effect.fnUntraced(function* <E, R>(
-    process: (job: typeof Job.Type, delivery: { readonly id: string; readonly attempts: number }) => Effect.Effect<void, E, R>,
+    process: (job: Job, delivery: { readonly id: string; readonly attempts: number }) => Effect.Effect<void, E, R>,
 ) {
     const queue = yield* PersistedQueue.make({ name: 'jobs', schema: Job });
     yield* queue.take(process).pipe(Effect.ignoreCause({ log: 'Warn', message: 'Job failed' }), Effect.forever, Effect.forkScoped);
-    return (job: typeof Job.Type) => queue.offer(job, { id: job.order });
+    return (job: Job) => queue.offer(job, { id: job.order });
 });
 ```
 

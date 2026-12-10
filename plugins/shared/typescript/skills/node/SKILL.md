@@ -13,7 +13,7 @@ Use `typescript:coding` for Effect and Schema, `typescript:effect` for domain mo
 - [01]-[PACKAGES_AND_BUILD](references/packages-and-build.md): Source-first ESM manifests, `tsconfig`, Rolldown, Vite, `node:sea`
 - [02]-[V8_AND_HOSTS](references/v8-and-hosts.md): Live V8 globals, absent `esnext` traps, and multi-host capability matrix
 - [03]-[BUILTINS](references/builtins.md): `node:sqlite`, `node:ffi`, `node:vfs`, `node:zlib`, `node:crypto`, and built-in modules
-- [04]-[FLAGS_AND_RUNTIME](references/flags-and-runtime.md): Process timeouts, `--config-file`, permission gates, and ECMA-426 source maps
+- [04]-[FLAGS_AND_RUNTIME](references/flags-and-runtime.md): Process timeouts, reports, `--config-file`, and permission gates
 - [05]-[PLATFORM_NODE](references/platform-node.md): `@effect/platform-node/*` subpaths, layer boundaries, and HTTP engines
 
 ## [01]-[DECISION_ROUTE]

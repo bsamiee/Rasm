@@ -14,17 +14,17 @@ Middleware wraps every request but `initialize`, and on a list it runs around `v
 
 ```ts
 import { ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI } from '@opentelemetry/semantic-conventions/incubating';
-import { UndefinedOr } from 'effect';
+import { Array, Record } from 'effect';
 import { McpServer } from 'effect/ai';
 
-const targets: { readonly [K in McpServer.MiddlewareMethod]?: string } = {
+const targets: Partial<Record.ReadonlyRecord<McpServer.MiddlewareMethod, string>> = {
     'tools/call': ATTR_GEN_AI_TOOL_NAME,
     'resources/read': ATTR_MCP_RESOURCE_URI,
 };
 const metrics = McpServer.middleware((effect, { method, target }) =>
     measured(effect, {
         [ATTR_MCP_METHOD_NAME]: method,
-        ...UndefinedOr.match(targets[method], { onUndefined: () => ({}), onDefined: (name) => ({ [name]: target }) }),
+        ...Record.fromIterableWith(Array.fromNullishOr(targets[method]), (name) => [name, target]),
     }),
 );
 ```
@@ -99,21 +99,19 @@ import { Effect } from 'effect';
 import { McpClient, McpProtocol } from 'effect/ai';
 
 const connect = (url: string) =>
-    Effect.flip(
-        Effect.forEach([McpProtocol.v2026_07_28, McpProtocol.v2025_11_25], (protocol) =>
-            Effect.flip(
-                McpClient.make({ name: 'client', version: '1.0.0' }).pipe(
-                    Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url, protocol })),
-                ),
+    Effect.firstSuccessOf(
+        [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25].map((protocol) =>
+            McpClient.make({ name: 'client', version: '1.0.0' }).pipe(
+                Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url, protocol })),
             ),
         ),
     );
 ```
 
-`Effect.flip` stops the loop at the first connection, and a full refusal fails with one error per protocol:
+Full refusals fail with the error of the last protocol tried:
 - `McpClient.ProtocolVersion` starts at `2025-03-26`
 - `McpClient.http` reads `HttpClient` and `McpClient.stdio` spawns by `ChildProcessSpawner`, their `layer` forms fixing one protocol
-- `timeout` on `make` bounds connection and discovery, `discoveryLimits` caps pages and items, and each later call takes its own `timeout`
+- `timeout` on `make` bounds connection and discovery, `discoveryLimits` caps pages and items, and a later call has no deadline but its own `timeout`
 - `callTool({ tool, arguments })` returns a result with `isError`, and with `schema` fails with `ToolError` and decodes `structuredContent`
 - `listToolsWithCacheHint` returns freshness hints, and `listSkills` needs `extensions: { skills: true }`
 - `McpClient.toolkit(client, options)` builds a `LanguageModel` toolkit, rebuilt as the remote tools change

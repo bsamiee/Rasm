@@ -62,7 +62,8 @@ const lines = (csv: Stream.Stream<string>) =>
 - `SchemaBinary.toCodec(S, { fingerprint: true })` drops field names for a smaller frame that another schema version cannot read
 - `SchemaBinary` bytes can share a buffer, so `bytes.slice()` copies them before they outlive the call
 - `Schema.Uint8ArrayFromHex` and `Schema.Uint8ArrayFromBase64` decode bytes inside a struct
-- Channels cap a record or event by option (`maxRecordSize`, `maxEventSize`), and `Ndjson` reads lines of any length until `maxLineBytes`
+- `Csv` caps a record at 1 MiB (`maxRecordSize`), `Sse` an event at 10 (`maxEventSize`), and `Ndjson` reads lines of any length until `maxLineBytes`
+- `Sse` decoders fail with `Sse.Retry` at a `retry:` line, its `duration` and `lastEventId` being what a reconnect takes
 - `Zip.fileStream(name, fs.stream(file), { mode })` adds an entry to `Zip.encode()` without buffering it
 - Entries of `Zip.decode()` and `Tar.decode()` pass `path.resolveWithin(root, header.path)` before a write
 

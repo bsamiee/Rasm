@@ -8,15 +8,13 @@ Tools are schema contracts, and one `Toolkit` binds their handlers for language 
 import { Context, Effect, Schema } from 'effect';
 import { LanguageModel, Tool, Toolkit } from 'effect/ai';
 
-const Order = Schema.Struct({ id: Schema.String, total: Schema.Finite });
-const NotFound = Schema.TaggedStruct('NotFound', {});
-class Orders extends Context.Service<Orders, { readonly find: (id: string) => Effect.Effect<typeof Order.Type, typeof NotFound.Type> }>()(
-    '@app/Orders',
-) {}
+class Order extends Schema.Opaque<Order>()(Schema.Struct({ id: Schema.String, total: Schema.Finite })) {}
+class NotFound extends Schema.TaggedError<NotFound>()('NotFound', {}) {}
+class Orders extends Context.Service<Orders, { readonly find: (id: string) => Effect.Effect<Order, NotFound> }>()('@app/Orders') {}
 
 const FindOrder = Tool.make('FindOrder', {
     description: 'Finds one order by id',
-    parameters: Schema.Struct({ id: Schema.NonEmptyString }),
+    parameters: Schema.Struct({ id: Order.fields.id }),
     success: Order,
     failure: NotFound,
     failureMode: 'return',
@@ -50,9 +48,9 @@ Provider packages supply the model services:
 | :-----: | :-------------------------- | :-------------------- | :------------------------------------------------------ |
 |  [01]   | `@effect/ai-anthropic`      | Anthropic             | `LanguageModel` with `AnthropicStructuredOutput`        |
 |  [02]   | `@effect/ai-openai`         | OpenAI                | `LanguageModel`, `EmbeddingModel`, `TranscriptionModel` |
-|  [03]   | `@effect/ai-openai-compat`  | OpenAI-compatible API | Generic OpenAI-compatible `LanguageModel`               |
-|  [04]   | `@effect/ai-openrouter`     | OpenRouter            | Multi-vendor routing `LanguageModel`                    |
-|  [05]   | `@effect/ai-amazon-bedrock` | Amazon Bedrock        | AWS Bedrock `LanguageModel`                             |
+|  [03]   | `@effect/ai-openai-compat`  | OpenAI-compatible API | `LanguageModel`                                         |
+|  [04]   | `@effect/ai-openrouter`     | OpenRouter            | `LanguageModel`                                         |
+|  [05]   | `@effect/ai-amazon-bedrock` | Amazon Bedrock        | `LanguageModel`                                         |
 |  [06]   | `@effect/ai-cloudflare`     | Cloudflare Workers AI | `DecisionModel`                                         |
 |  [07]   | `@effect/ai-typesafe`       | TypeSafe              | `DecisionModel`                                         |
 

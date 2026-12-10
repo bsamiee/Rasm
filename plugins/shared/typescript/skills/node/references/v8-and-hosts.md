@@ -6,25 +6,18 @@ Language features by the host that runs them.
 
 Node runs these without a flag:
 
-| [INDEX] | [GLOBAL]                                 | [BEHAVIOR]                                                                      |
-| :-----: | :--------------------------------------- | :------------------------------------------------------------------------------ |
-|  [01]   | `Temporal`                               | `Instant`, `ZonedDateTime`, `PlainDate`, `PlainTime`, `Duration`, `Now`         |
-|  [02]   | `Date.prototype.toTemporalInstant`       | Converts existing `Date` instances directly into `Temporal.Instant`             |
-|  [03]   | `Iterator` helpers                       | `Iterator.from`, `.map`, `.filter`, `.take`, `.drop`, `.flatMap`, `.toArray`    |
-|  [04]   | `Iterator.prototype.{join,includes}`     | Joins or searches lazy iterators without intermediate array allocation          |
-|  [05]   | `Iterator.{zip,zipKeyed,concat}`         | Lazy multi-iterable pairing, keyed pairing, and sequential concatenation        |
-|  [06]   | `Map` / `WeakMap.prototype.getOrInsert*` | `getOrInsert(k, v)` and lazy `getOrInsertComputed(k, fn)` without double lookup |
-|  [07]   | `Math.sumPrecise`                        | Shewchuk exact floating-point summation over any numeric iterable               |
-|  [08]   | `Float16Array` / `Math.f16round`         | IEEE 754 binary16 typed arrays and DataView `getFloat16` / `setFloat16`         |
-|  [09]   | `Error.isError`                          | Cross-context error brand check immune to prototype forgery                     |
-|  [10]   | `RegExp.escape`                          | Escapes arbitrary user strings for safe `new RegExp(...)` interpolation         |
-|  [11]   | `Promise.try`                            | Wraps sync-or-async callbacks, turning throws into rejections                   |
-|  [12]   | `Uint8Array` base64 and hex              | `fromBase64`, `toBase64`, `fromHex`, `toHex`, `setFromBase64`, `setFromHex`     |
-|  [13]   | `using` / `DisposableStack`              | Explicit resource management (`using`, `await using`, `AsyncDisposableStack`)   |
-|  [14]   | `Array.fromAsync`                        | Collects async or sync iterables with optional async mapper                     |
-|  [15]   | `Set` algebra                            | `union`, `intersection`, `difference`, `symmetricDifference`, subset predicates |
-|  [16]   | `Object.groupBy` / `Map.groupBy`         | Single-pass partitioning into null-prototype object or `Map`                    |
-|  [17]   | `Intl.DurationFormat`                    | Locale-aware duration formatting compatible with `Temporal.Duration`            |
+| [INDEX] | [GLOBAL]                                 | [BEHAVIOR]                                                                             |
+| :-----: | :--------------------------------------- | :------------------------------------------------------------------------------------- |
+|  [01]   | `Temporal`                               | Instants, dates, and durations, `Date.prototype.toTemporalInstant` converting a `Date` |
+|  [02]   | `Iterator.prototype.{join,includes}`     | Reads a lazy iterator without an array                                                 |
+|  [03]   | `Iterator.{zip,zipKeyed,concat}`         | Lockstep tuples, lockstep records, and sequences of iterables                          |
+|  [04]   | `Map` / `WeakMap.prototype.getOrInsert*` | Reads or inserts in one lookup, `getOrInsertComputed` building the value               |
+|  [05]   | `Math.sumPrecise`                        | Exact floating-point sum of an iterable                                                |
+|  [06]   | `Float16Array` / `Math.f16round`         | Binary16 arrays, with `getFloat16` and `setFloat16` on `DataView`                      |
+|  [07]   | `Error.isError`                          | Error test across contexts                                                             |
+|  [08]   | `Uint8Array` base64 and hex              | `fromBase64`, `toBase64`, `fromHex`, `toHex`, `setFromBase64`, `setFromHex`            |
+|  [09]   | `using` / `DisposableStack`              | Release at block end, `AsyncDisposableStack` for `await using`                         |
+|  [10]   | `Intl.DurationFormat`                    | Locale text of a `Temporal.Duration`                                                   |
 
 ## [02]-[ABSENT_TRAPS]
 
@@ -56,4 +49,4 @@ Modules shared across hosts use what each target holds:
 |  [10]   | `fetch` / `WebSocket`            |  Full  |   Full    |    Full    | Partial | None  |
 
 - Shared libraries take `DateTime` over `Temporal`, `Predicate.isError` over `Error.isError`, and `effect/encoding` over `Uint8Array` base64 and hex
-- `workerd` under `nodejs_compat` lacks `node:sqlite`, `node:ffi`, `node:vfs`, `node:sea`, and threads of `node:worker_threads`
+- `workerd` lacks `node:ffi`, `node:vfs`, and `node:sea`, and constructors of `node:sqlite` and `node:worker_threads` throw

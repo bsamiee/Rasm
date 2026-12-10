@@ -72,7 +72,7 @@ class Rates extends Context.Service<Rates>()('@app/Rates', {
 |  [09]   | `HttpMiddleware.searchParamsParser`         | Query parameters as `HttpServerRequest.ParsedSearchParams`     |
 
 - Event streams and responses mixing secrets with caller input set `Cache-Control: no-transform`, which compression skips
-- `HttpMiddleware.SpanNameGenerator` names spans, and `Headers.CurrentRedactedNames` hides headers in them
+- `Headers.CurrentRedactedNames` hides header values in spans
 - `HttpStaticServer.layer` serves a folder with `Etag`, `304`, byte ranges, and a single-page fallback
 - `request.upgradeWith({ headers })` adds headers to the `101` of a protocol other than WebSocket
 - `HttpRouter.toWebHandler` hosts a router on any runtime with a `fetch` entry

@@ -61,4 +61,4 @@ const upgraded = (context: ExecutionContext, session: (socket: Socket.Socket) =>
 |  [03]   | `IpInterface`     | Host IP paired with its network prefix length                                        |
 |  [04]   | `Host`            | Validated `DomainName` and `IpAddress` host union                                    |
 |  [05]   | `Dns`             | `A`, `AAAA`, `CAA`, `CNAME`, `MX`, `NAPTR`, `NS`, `PTR`, `SOA`, `SRV`, `TLSA`, `TXT` |
-|  [06]   | `AddressResolver` | Hostname-to-IP address resolution backed by `NodeAddressResolver.layer` on Node      |
+|  [06]   | `AddressResolver` | Addresses the OS resolver returns for a host name                                    |

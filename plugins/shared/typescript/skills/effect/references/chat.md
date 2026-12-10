@@ -47,7 +47,7 @@ const RepliesLive = ChatHandler.layer(
 - Platforms deliver an event at least once, so handlers drop repeats by `ChatEvent.dedupeKey`
 - `NotAccepted` holds no reason, so a handler logs its own before failing
 - `ChatHandler.layer` drops a bot's own messages unless `deliverSelf: true`
-- Commands slower than the platform's acknowledgement return `ChatInteraction.defer`, and follow up before `limits.followUpAge`
+- Commands slower than the 3 seconds a platform waits return `ChatInteraction.defer`, and follow up before `limits.followUpAge`
 
 ## [02]-[CAPABILITIES_AND_ERRORS]
 

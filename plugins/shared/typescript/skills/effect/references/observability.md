@@ -15,6 +15,7 @@ Libraries emit logs, spans, and metrics, and the entry point provides one layer 
 - `Otlp.layerFromConfig` exports a signal when `OTEL_EXPORTER_OTLP_ENDPOINT` or its signal form is set and `OTEL_<SIGNAL>_EXPORTER` lists `otlp`
 - Endpoints without a signal gain `/v1/<signal>`, and an inactive setup provides a `Flusher` that does nothing
 - Headers, resources, intervals, and queue sizes read their `OTEL_*` variables, and `OTEL_SDK_DISABLED` stops export
+- `OTEL_*` names resolve through the installed `ConfigProvider`, so a `nested` one adds `ConfigProvider.orElse(ConfigProvider.fromEnv())`
 - `OTEL_EXPORTER_OTLP_PROTOCOL` picks `OtlpSerialization.layerJson` or `layerProtobuf` at the entry point, as no layer reads it
 - `OtlpExporter.Flusher` `flush` drains batches without a deadline, so a short-lived host bounds it with `Effect.timeoutOption`
 - `Metric.enableRuntimeMetricsLayer` adds fiber runtime metrics
@@ -40,10 +41,13 @@ Loggers are one list the entry point sets:
 Metrics that depend on an outcome record after `Effect.exit`:
 
 ```ts
-import { ATTR_ERROR_TYPE } from '@opentelemetry/semantic-conventions';
+import { ATTR_ERROR_TYPE, METRIC_HTTP_CLIENT_REQUEST_DURATION } from '@opentelemetry/semantic-conventions';
 import { Duration, Effect, Exit, Metric, type Record } from 'effect';
 
-const requestDuration = Metric.mapInput(Metric.histogram('http.client.request.duration', { boundaries: [0.01, 0.1, 1, 10, 60] }), Duration.toSeconds);
+const requestDuration = Metric.mapInput(
+    Metric.histogram(METRIC_HTTP_CLIENT_REQUEST_DURATION, { boundaries: [0.01, 0.1, 1, 10, 60] }),
+    Duration.toSeconds,
+);
 const measured = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>, attributes: Record.ReadonlyRecord<string, string>) {
     const [elapsed, exit] = yield* effect.pipe(Effect.exit, Effect.timed);
     const failure = Exit.match(exit, { onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: errorType(cause) }), onSuccess: () => ({}) });
@@ -55,7 +59,7 @@ const measured = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, 
 `errorType` names a cause by its error's `_tag`, an interruption, or a defect:
 - `Effect.track`, `trackDuration`, `trackErrors`, and `trackSuccesses` cover metrics with attributes known at the start
 - `Metric.timer` records milliseconds, and conventions in seconds take `Duration.toSeconds`
-- Names come from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating`)
+- Experimental names import from `@opentelemetry/semantic-conventions/incubating`
 - Spans take `{ attributes, links, parent, root, kind, sampled, level }`, and `Tracer.MinimumTraceLevel` leaves lower ones unsampled
 - `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator` name spans `<method> <route>`, concrete values going in attributes
 - `HttpTraceContext.toHeaders` and `fromHeaders` pass W3C headers, and `TRACEPARENT` passes them to a child process

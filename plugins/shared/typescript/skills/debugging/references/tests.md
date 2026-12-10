@@ -4,7 +4,6 @@
 
 Runner evidence comes before a debugger. Use `typescript:testing` for diagnostic configuration:
 - `vitest run <file> --detectAsyncLeaks` names timers, sockets, and handles a file that hangs at exit left open
-- `traceTimeline` output shows polls that timed out, `traceView` ARIA snapshots a locator that missed
 - `playwright trace` reads `trace.zip` from a scratch folder, where `trace open` writes `.playwright-cli/`:
 
 ```bash

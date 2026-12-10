@@ -52,15 +52,18 @@ Disposable handles (`DatabaseSync`, `ZipFile`, `mkdtempDisposableSync`, `Dynamic
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 
 class DatabaseError extends Schema.TaggedError<DatabaseError>()('DatabaseError', { cause: Schema.Defect() }) {}
 const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: (cause) => new DatabaseError({ cause }) });
 
-const Count = Schema.Struct({ total: Schema.Natural });
-const countDocuments = Effect.fnUntraced(function* (file: string) {
-    const database = yield* Effect.acquireDisposable(attempt(() => new DatabaseSync(file, { readOnly: true })));
-    const row = yield* attempt(() => database.prepare('SELECT count(*) AS total FROM document').get());
-    return yield* Effect.map(Schema.decodeUnknownEffect(Count)(row), ({ total }) => total);
-}, Effect.scoped);
+const countDocuments = Effect.fnUntraced(
+    function* (file: string) {
+        const database = yield* Effect.acquireDisposable(attempt(() => new DatabaseSync(file, { readOnly: true })));
+        return yield* attempt(() => database.prepare('SELECT count(*) AS total FROM document').get());
+    },
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ total: Schema.Natural }))),
+    Effect.map(Struct.get('total')),
+    Effect.scoped,
+);
 ```

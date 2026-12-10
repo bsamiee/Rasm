@@ -15,7 +15,6 @@ type Order = Data.TaggedEnum<{
 const Order = Data.taggedEnum<Order>();
 ```
 
-- Paired booleans and nullable siblings (`loading`, `error`, `data`) become one case per state
 - Types are declared for an invariant, matched cases, or owned operations, and a shape read once stays inline or inferred
 - `Data.TaggedEnum` marks variant fields `readonly`, and collections inside them state it themselves (`ReadonlyArray`, `ReadonlyMap`)
 
@@ -27,7 +26,7 @@ Nominal forms separate values sharing one runtime representation, each by the ch
 | :-----: | :-------------- | :------------------------------------------------------------------------ | :------------------------------------ |
 |  [01]   | `Newtype`       | Not assignable to its carrier, erased at runtime                          | Ids over one carrier, no check        |
 |  [02]   | `Brand`         | Subtype of its carrier, constructor with `.option`, `.result`, `.is`      | Checked scalars                       |
-|  [03]   | `Schema.Opaque` | Plain object, nominal once its brand argument holds a `unique symbol` key | Records edited by `Optic`, `Struct`   |
+|  [03]   | `Schema.Opaque` | Plain object, nominal by its brand argument                               | Records edited by `Optic`, `Struct`   |
 |  [04]   | `Schema.Class`  | Instance of a class with methods, branded by its own second type argument | Entities read by method, `instanceof` |
 
 ```ts
@@ -86,19 +85,17 @@ Types derive from the declaration owning them:
 Type parameters state how a container uses its type, which argument fixes inference, and how each key's type maps:
 
 ```ts
-import { Array, Option, Struct } from 'effect';
+import { Option, Schema, Struct, flow } from 'effect';
 
 interface Port<in Input, out Output> {
     readonly send: (input: Input) => Output;
 }
 
-const oneOf =
-    <const K extends string>(allowed: ReadonlyArray<K>, fallback: NoInfer<K>) =>
-    (raw: string) =>
-        Option.getOrElse(
-            Array.findFirst(allowed, (key) => key === raw),
-            () => fallback,
-        );
+const oneOf = <const K extends string>(allowed: ReadonlyArray<K>, fallback: NoInfer<K>) =>
+    flow(
+        Schema.decodeUnknownOption(Schema.Literals(allowed)),
+        Option.getOrElse(() => fallback),
+    );
 
 interface AsOption extends Struct.Lambda {
     <A>(self: A): Option.Option<A>;

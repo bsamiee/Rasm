@@ -51,6 +51,6 @@ Stops inside a running fiber read its spans innermost first (`<name>:<status>`):
 
 ## [04]-[DEVTOOLS]
 
-DevTools record a running program where a pause hides the fault. Use `typescript:effect` for `effect/devtools` setup and `typescript:ui` for `@effect/ui-devtools` authoring:
-- `effect/devtools` streams fiber spans, metrics, and runtime dumps
-- `effect-ui-devtools` holds `effect/ui` messages and model diffs, and steps through history
+DevTools record a running program where a pause hides the fault:
+- Use `typescript:effect` for `effect/devtools`, which streams fiber spans, metrics, and runtime dumps
+- Use `typescript:ui` for `@effect/ui-devtools`, which records component messages and model diffs

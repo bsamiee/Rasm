@@ -24,7 +24,7 @@ Operations against a GraphQL server, each typed by schemas for its variables and
 Clients come from a group once, inside a service that names what callers ask for:
 
 ```ts
-import { Context, Effect, flow, Layer, Schema } from 'effect';
+import { Context, Effect, Layer, Schema } from 'effect';
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLResolver } from 'effect/graphql';
 
 const Order = Schema.Struct({ id: Schema.String, total: Schema.Finite });

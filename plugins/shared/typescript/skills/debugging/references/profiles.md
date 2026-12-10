@@ -10,9 +10,6 @@ Hanging processes abort at a deadline and print what keeps them alive. Use `type
 node --process-timeout=30s --process-timeout-worker-stacks --report-on-process-timeout --report-dir=<dir> <entry>
 ```
 
-- `--process-timeout` takes a unit (`ms`, `s`, `m`, `h`) and aborts with exit `124`
-- `--process-timeout-worker-stacks` adds stacks of live `worker_threads`, and `--report-on-process-timeout` a JSON report
-
 ## [02]-[CRASH_REPORTS]
 
 Reports hold stacks, heap statistics, and libuv handles at a crash:
@@ -31,9 +28,9 @@ CPU profiles rank functions by self time in milliseconds:
 
 ```bash
 node --cpu-prof --cpu-prof-dir=<dir> --cpu-prof-name=cpu.cpuprofile <entry>
-jq -r '.nodes as $n | ([.samples, .timeDeltas] | transpose | group_by(.[0]) | map({id: .[0][0], us: (map(.[1]) | add)})) as $t
-    | ($n | map({key: (.id | tostring), value: "\(.callFrame.functionName) \(.callFrame.url | split("/") | last):\(.callFrame.lineNumber + 1)"}) | from_entries) as $f
-    | $t | map({f: $f[.id | tostring], us}) | group_by(.f) | map({f: .[0].f, ms: ((map(.us) | add) / 1000 | round)}) | sort_by(-.ms) | .[:10][] | "\(.ms)\t\(.f)"' <dir>/cpu.cpuprofile
+jq -r 'INDEX(.nodes[]; .id) as $nodes | reduce ([.samples, .timeDeltas] | transpose[]) as [$id, $us] ({};
+    .[$nodes["\($id)"].callFrame | "\(.functionName) \(.url | split("/") | last):\(.lineNumber + 1)"] += $us / 1000)
+    | to_entries | sort_by(-.value) | limit(10; .[]) | "\(.value | round)\t\(.key)"' <dir>/cpu.cpuprofile
 ```
 
 Growing memory narrows from allocation to retainer:

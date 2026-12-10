@@ -102,7 +102,7 @@ Each primitive answers one question about who holds a value or a permit, and for
 |  [05]   | `PartitionedSemaphore` | Permits shared fairly across keys                                      |
 |  [06]   | `PubSub`               | Broadcast with capacity and replay                                     |
 |  [07]   | `Cache`                | Lookup per key with capacity and time to live                          |
-|  [08]   | `ScopedCache`          | `Cache` of values with a scope, closed as an entry expires or leaves   |
+|  [08]   | `ScopedCache`          | `Cache` of scoped values, an expired one closed at the next key access |
 |  [09]   | `RcRef`, `RcMap`       | Resource shared by count, kept for `idleTimeToLive` after the last use |
 |  [10]   | `Pool`                 | Instances of one resource lent out one by one                          |
 |  [11]   | `RequestResolver`      | Concurrent lookups answered as one batch                               |
@@ -116,9 +116,11 @@ Each primitive answers one question about who holds a value or a permit, and for
 Retry, recurrence, and fallback are values an effect takes at its call:
 
 ```ts
-import { Context, Data, Duration, Effect, ExecutionPlan, Layer, Schedule } from 'effect';
+import { Context, Effect, ExecutionPlan, Layer, Schedule, Schema } from 'effect';
 
-class ModelError extends Data.TaggedError('ModelError')<{ reason: Data.TaggedEnum<{ Throttled: { after: Duration.Duration }; Refused: object }> }> {}
+class ModelError extends Schema.TaggedError<ModelError>()('ModelError', {
+    reason: Schema.TaggedUnion({ Throttled: { after: Schema.Duration }, Refused: {} }),
+}) {}
 class Model extends Context.Service<Model, { readonly complete: (prompt: string) => Effect.Effect<string, ModelError> }>()('@app/Model') {}
 
 const backoff = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('10 seconds')]).pipe(

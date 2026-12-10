@@ -55,7 +55,7 @@ import { Html } from 'effect/ui/html';
 
 const Filter = Schema.Literals(['all', 'open', 'done']);
 
-const filterAtom = Atom.make<typeof Filter.Type>('all').pipe(Atom.keepAlive);
+const filterAtom = Atom.make(Filter.make('all')).pipe(Atom.keepAlive);
 
 const SharedFilter = UiAtom.share(filterAtom, { name: 'items/Filter', schema: Filter });
 

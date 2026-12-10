@@ -6,14 +6,14 @@ One `HttpApi` value is the contract its server, client, and OpenAPI document der
 
 `effect/http-api` splits contract, implementation, and documentation:
 
-| [INDEX] | [MODULE]                                     | [ROLE]                                                                        |
-| :-----: | :------------------------------------------- | :---------------------------------------------------------------------------- |
-|  [01]   | `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint` | Composable API root, endpoint groups, path/query/header/body/response specs   |
-|  [02]   | `HttpApiSchema`                              | Status annotations, headers, streams, SSE, NDJSON, multipart, upgrade codecs  |
-|  [03]   | `HttpApiError`, `HttpApiClientError`         | Standard HTTP error schemas and `HttpApiClientError.wrap` client error mapper |
-|  [04]   | `HttpApiSecurity`, `HttpApiMiddleware`       | Bearer/basic/API-key security schemes, server and client middleware layers    |
-|  [05]   | `HttpApiBuilder`, `HttpApiClient`            | Router handler layers (`group`, `handle`, `layer`) and typed `make` clients   |
-|  [06]   | `OpenApi`, `HttpApiScalar`, `HttpApiSwagger` | OpenAPI document generation with Scalar and Swagger UI router layers          |
+| [INDEX] | [MODULE]                                     | [ROLE]                                                                       |
+| :-----: | :------------------------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint` | Composable API root, endpoint groups, path/query/header/body/response specs  |
+|  [02]   | `HttpApiSchema`                              | Status annotations, headers, streams, SSE, NDJSON, multipart, upgrade codecs |
+|  [03]   | `HttpApiError`, `HttpApiClientError`         | Standard HTTP error schemas and failures of a derived client                 |
+|  [04]   | `HttpApiSecurity`, `HttpApiMiddleware`       | Bearer/basic/API-key security schemes, server and client middleware layers   |
+|  [05]   | `HttpApiBuilder`, `HttpApiClient`            | Router handler layers (`group`, `handle`, `layer`) and typed `make` clients  |
+|  [06]   | `OpenApi`, `HttpApiScalar`, `HttpApiSwagger` | OpenAPI document generation with Scalar and Swagger UI router layers         |
 
 ## [02]-[DECLARATION_AND_PARSE_OPTIONS]
 
@@ -107,6 +107,6 @@ class Catalog extends Context.Service<Catalog>()('@app/Catalog', {
 }
 ```
 
-- `HttpRouter.serve(CatalogRoutes)` hosts the routes, and `HttpRouter.toWebHandler` turns them into a `fetch` handler
+- `HttpRouter.serve(CatalogRoutes)` hosts the routes
 - `OpenApi.fromApi(CatalogApi)` returns the document for a generator or a committed file
 - `HttpApiClient.urlBuilder(CatalogApi)` writes links from the same paths

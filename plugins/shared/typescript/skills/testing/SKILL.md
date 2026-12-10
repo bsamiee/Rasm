@@ -64,22 +64,23 @@ class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { key: Schema.
 class Ledger extends Context.Service<Ledger>()('test/Ledger', {
     make: Effect.gen(function* () {
         const totals = yield* Ref.make(HashMap.empty<string, number>());
-        const find = (key: string) => Effect.map(Ref.get(totals), HashMap.get(key));
-        const open = (key: string, total: number) =>
-            Ref.getAndUpdate(
-                totals,
-                HashMap.modifyAt(
-                    key,
-                    Option.orElseSome(() => total),
+        return {
+            find: (key: string) => Effect.map(Ref.get(totals), HashMap.get(key)),
+            open: (key: string, total: number) =>
+                Ref.getAndUpdate(
+                    totals,
+                    HashMap.modifyAt(
+                        key,
+                        Option.orElseSome(() => total),
+                    ),
+                ).pipe(
+                    Effect.filterOrFail(
+                        (held) => !HashMap.has(held, key),
+                        () => new Conflict({ key }),
+                    ),
+                    Effect.asVoid,
                 ),
-            ).pipe(
-                Effect.filterOrFail(
-                    (held) => !HashMap.has(held, key),
-                    () => new Conflict({ key }),
-                ),
-                Effect.asVoid,
-            );
-        return { find, open };
+        };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
@@ -113,19 +114,14 @@ layer(Ledger.layer, { buildPerTest: true })('Ledger', (it) => {
 
 ```ts
 import { assert, it } from '@effect/vitest';
-import { Effect, Fiber, Ref, Schedule } from 'effect';
+import { Effect, Fiber, Number, Ref, Schedule } from 'effect';
 import { TestClock } from 'effect/testing';
 
 it.effect(
     'polls each minute',
     Effect.fnUntraced(function* () {
         const polls = yield* Ref.make(0);
-        const polling = yield* Effect.forkChild(
-            Effect.repeat(
-                Ref.update(polls, (count) => count + 1),
-                Schedule.spaced('1 minute'),
-            ),
-        );
+        const polling = yield* Effect.forkChild(Effect.repeat(Ref.update(polls, Number.increment), Schedule.spaced('1 minute')));
         yield* TestClock.adjust('3 minutes');
         assert.strictEqual(yield* Ref.get(polls), 4);
         yield* Fiber.interrupt(polling);

@@ -11,7 +11,7 @@ Work that leaves the fiber selects its form by process boundary and reply:
 |  [03]   | Program, exit code alone        | `ChildProcessSpawner` `exitCode`                        | Leader exit, descendant pipes ignored     |
 |  [04]   | Program, typed requests         | RPC socket protocol over handle pipes                   | Scope close signals process group         |
 |  [05]   | Own module, one reply           | `Worker` or `fork` under `Effect.acquireDisposable`     | `terminate()` or `SIGTERM` at scope close |
-|  [06]   | Own module, many typed requests | `RpcClient.layerProtocolWorker` over `NodeWorker.layer` | Close message, then termination           |
+|  [06]   | Own module, many typed requests | `RpcClient.layerProtocolWorker` over `NodeWorker.layer` | Close message, `terminate()` after 5 s    |
 
 Worker threads share the process: `process.env` is a copy, `process.chdir` and signal listeners are absent, and `process.exit` ends the thread. Work with its own working directory, signal handlers, or crash boundary runs in a `fork` child under `NodeWorker.layer`.
 
@@ -23,16 +23,18 @@ Worker threads share the process: `process.env` is a copy, `process.chdir` and s
 import { Cause, Effect, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
-const ignored = Effect.fn('ignored')(function* (cwd: string, paths: ReadonlyArray<string>) {
-    const handle = yield* ChildProcess.make({ cwd, stdin: 'ignore', stdout: 'ignore' })`git check-ignore --no-index -q -- ${paths}`;
-    const [, code] = yield* Effect.all([Stream.mkString(Stream.decodeText(handle.stderr)), handle.exitCode], { concurrency: 'unbounded' }).pipe(
-        Effect.filterOrFail(
-            ([, code]) => code <= 1,
-            ([said, code]) => new Cause.UnknownError(said, `git check-ignore exited ${code}`),
-        ),
-    );
-    return code === 0;
-}, Effect.scoped);
+const ignored = Effect.fn('ignored')(
+    function* (cwd: string, paths: ReadonlyArray<string>) {
+        const handle = yield* ChildProcess.make({ cwd, stdin: 'ignore', stdout: 'ignore' })`git check-ignore --no-index -q -- ${paths}`;
+        return yield* Effect.all({ said: Stream.mkString(Stream.decodeText(handle.stderr)), code: handle.exitCode }, { concurrency: 'unbounded' });
+    },
+    Effect.filterOrFail(
+        ({ code }) => code <= 1,
+        ({ said, code }) => new Cause.UnknownError(said, `git check-ignore exited ${code}`),
+    ),
+    Effect.map(({ code }) => code === 0),
+    Effect.scoped,
+);
 ```
 
 - Full pipes block a command, so each piped stream is read and the others take `'inherit'` or `'ignore'`
@@ -109,7 +111,7 @@ RpcServer.layer(Items, { disableFatalDefects: true }).pipe(
 
 `ItemsLive` is `Items.toLayer(handlers)`:
 - `{ size }` fixes the pool, `{ minSize, maxSize, timeToLive }` scales it, and `concurrency` bounds requests per worker
-- Crashed workers respawn and fail open requests with `RpcClientError`, and `disableFatalDefects: true` keeps one alive past a defect
+- Crashed workers respawn and fail open requests with `RpcClientError`
 - `Transferable.Uint8Array` moves a buffer without a copy, and `SharedMemory.schema(Int32Array)` shares one
 - `RpcWorker.layerInitialMessage(schema, build)` sends startup state, read inside by `RpcWorker.initialMessage(schema)`
 
@@ -124,7 +126,7 @@ import { Argument, Command, Flag, GlobalFlag } from 'effect/cli';
 const Retention = GlobalFlag.Setting('retention')({
     flag: Flag.String('retention').pipe(
         Flag.withSchema(Schema.DurationFromString),
-        Flag.withFallbackConfig(Config.schema(Schema.DurationFromString, 'retention')),
+        Flag.withFallbackConfig(Config.Duration('retention')),
         Flag.withDefault(Duration.hours(1)),
     ),
 });

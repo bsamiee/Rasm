@@ -25,7 +25,7 @@ Modules are designed and rebuilt in dependency order:
 3. Write branches and transforms as total expressions (`flow`, `Match`, `Filter`, `Option`, `Result`)
 4. Return expected failures as `Schema.TaggedError` reason unions, and keep defects for violated invariants
 5. Hold resources and external dependencies behind `Context.Service`, `Scope`, and `Layer`, run once at the entry point
-6. Export one primary symbol per file under its own name
+6. Export one class, service, schema, or record per module
 
 ## [02]-[BASELINE]
 
@@ -35,7 +35,7 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 | :-----: | :------------------------------------------------ | :-------------------------------------------------------------------- |
 |  [01]   | `typeof X.Type` alias beside a record schema      | `Schema.Opaque` or `Schema.Class`, its instance the only type         |
 |  [02]   | DTO, `Input`, or `Patch` copy of an owner         | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
-|  [03]   | Discriminant field beside optional siblings       | One `Schema.TaggedUnion` case per state with its own fields           |
+|  [03]   | Paired booleans, or a tag beside optional fields  | One `Schema.TaggedUnion` case per state with its own fields           |
 |  [04]   | `key?: T \| undefined`                            | `Schema.optionalKey`, or a case where absence names a state           |
 |  [05]   | `as unknown as T`, `any`, `!`                     | Decoder, refinement, or signature that proves the type                |
 |  [06]   | String compared or split to choose behavior       | Literal union or `Schema.TemplateLiteralParser`, decoded once         |
@@ -50,15 +50,15 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 
 ## [03]-[CONTROL_FLOW]
 
-Each native conditional has one member stating its rule:
+Conditionals fitting a row take its member, and other two-arm choices stay one ternary:
 
 | [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                     |
 | :-----: | :----------------------------------------- | :------------------------------------------------------------------------------- |
 |  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
 |  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
 |  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
-|  [04]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`                                                  |
-|  [05]   | `flag ? a : b`                             | `Boolean.match`, or a table where the flag names a mode                          |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` without absent keys |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`                                   |
 |  [06]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect                        |
 |  [07]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                 |
 |  [08]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
@@ -79,12 +79,10 @@ Absence, failure, and termination each have a type in the signature:
 ## [05]-[MODULES]
 
 Module boundaries stay flat, erasable, and free of side effects:
-- Modules export one class, service, schema, or record, and a companion type shares its name
-- Imports name members of a package root (`import { Effect } from 'effect'`), and `import type` marks type-only ones
+- Imports name members of a package root (`import { Effect } from 'effect'`)
 - Evaluation declares values alone, IO and caches starting inside a service's `make`
 - Erasable declarations: unions and `const` records for enums, modules for namespaces, class fields for parameter properties
 - Shared modules take product facts, schemas, and paths as arguments
-- Refactors change every caller in the same edit
 
 [SIBLING_SKILLS]:
 - Use `typescript:node` for the Node runtime, configuration files, and `@effect/platform-node`

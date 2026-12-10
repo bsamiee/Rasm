@@ -17,35 +17,34 @@ Doubles enter where code under test reads, the first matching row winning:
 
 ## [02]-[PLATFORM]
 
-Package constructors derive the rest of a service from its primitives:
+Service constructors take the calls a test reaches and keep package behavior around them:
 
-| [INDEX] | [SERVICE]             | [CONSTRUCTOR]                         | [DEFAULT_BEHAVIOR]                                       |
-| :-----: | :-------------------- | :------------------------------------ | :------------------------------------------------------- |
-|  [01]   | `FileSystem`          | `FileSystem.make` over `makeNoop({})` | Derived reads and writes, `NotFound` for an omitted call |
-|  [02]   | `FileSystem`, unused  | `FileSystem.layerNoop({})`            | `NotFound` for reads, a defect for temporary paths       |
-|  [03]   | `Stdio`               | `Stdio.layerTest(fields)`             | Empty args/stdin, draining sinks, non-TTY                |
-|  [04]   | `Terminal`            | `TestTerminal.layer(options)`         | Scripted keys and text, recorded output                  |
-|  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`     | Derived `exitCode`, `string`, `lines`, and streams       |
-|  [06]   | `Path`                | `Path.layer`                          | Real POSIX path operations                               |
+| [INDEX] | [SERVICE]             | [CONSTRUCTOR]                        | [DEFAULT_BEHAVIOR]                                 |
+| :-----: | :-------------------- | :----------------------------------- | :------------------------------------------------- |
+|  [01]   | `FileSystem`          | `FileSystem.make(makeNoop(reached))` | `NotFound` for an omitted call                     |
+|  [02]   | `FileSystem`, unused  | `FileSystem.layerNoop({})`           | `NotFound` for reads, a defect for temporary paths |
+|  [03]   | `Stdio`               | `Stdio.layerTest(fields)`            | Empty args/stdin, draining sinks, non-TTY          |
+|  [04]   | `Terminal`            | `TestTerminal.layer(options)`        | Scripted keys and text, recorded output            |
+|  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`    | Outcome of `spawn` for every command               |
+|  [06]   | `Path`                | `Path.layer`                         | Real POSIX path operations                         |
 
-`FileSystem.make` derives `exists`, `readFileString`, `glob`, and `stream` from the primitives beside it:
+Held text answers `readFileString` through one `readFile`:
 
 ```ts
 import { assert, it } from '@effect/vitest';
 import { Effect, FileSystem, PlatformError, Record } from 'effect';
 
 const holding = (files: Record.ReadonlyRecord<string, string>) =>
-    FileSystem.make({
-        ...FileSystem.makeNoop({}),
-        readFile: (path) =>
-            Effect.fromOption(Record.get(files, path)).pipe(
-                Effect.mapBoth({
+    FileSystem.make(
+        FileSystem.makeNoop({
+            readFile: (path) =>
+                Effect.mapBoth(Effect.fromOption(Record.get(files, path)), {
                     onFailure: () =>
                         PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFile', pathOrDescriptor: path }),
                     onSuccess: (text) => new TextEncoder().encode(text),
                 }),
-            ),
-    });
+        }),
+    );
 
 it.effect(
     'reads a held file and refuses any other',

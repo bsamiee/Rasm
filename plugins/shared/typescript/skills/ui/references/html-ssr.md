@@ -17,13 +17,13 @@ Barrel `effect/ui/html` holds every module except those only a build or an HTTP 
 
 ## [02]-[SSR_HYDRATION_AND_HEAD]
 
-Server renders wait for queries and layers until `budget` ends, then encode what the browser adopts:
+Server renders wait for queries and layers until `budget` (500 ms) ends, then encode what the browser adopts:
 - `HtmlServerHttp.layerHttp` serves a routed app, with `404` and redirects from its routes
 - `HtmlServer.renderToHtml` serves a render that needs a service of its request (signed-in user)
 - `HtmlHydrate.hydrate` adopts the markup with `Router.props`, or with props `includeProps: true` encoded and `decodeProps` reads
 - Encoded state is public, so a secret stays in `Schema.Redacted` or behind the server
 - `static: true` marks data of prerendered and cached pages stale, which refetches each entry once after hydration
-- Queries with `server: false` start after hydration
+- Commands, mounts, subscriptions, and queries with `server: false` start after hydration, so data a server renders comes from a `Query`
 - `HtmlHead` owns title, metadata, and the attributes of `<html>` and `<body>`, which a template leaves out
 - `compilerOptions.types` lists `MarkdownContent` for Markdown imports and `HtmlServerViteDocument` for the virtual document
 - Bundles take the `production` import condition, which drops development checks and hot reload
@@ -34,6 +34,7 @@ Server renders wait for queries and layers until `budget` ends, then encode what
 
 ```ts
 import { Effect, Layer, Schema } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { Route } from 'effect/ui';
 import { Html, HtmlServer } from 'effect/ui/html';
@@ -52,23 +53,27 @@ const App = Html.component({
     view: (h) => AppRoute.match(h.props.route, { Home: () => h.h1('Home'), NotFound: () => h.h1('Page not found') }),
 });
 
-const Nonced = HttpRouter.middleware((respond) =>
-    Effect.gen(function* () {
-        const nonce = yield* Effect.sync(() => crypto.randomUUID());
-        const response = yield* Effect.provideService(respond, HtmlServer.Nonce, nonce);
-        return HttpServerResponse.setHeader(
-            response,
-            'content-security-policy',
-            `script-src 'nonce-${nonce}' 'strict-dynamic'; style-src-elem 'self' 'nonce-${nonce}'; object-src 'none'; base-uri 'none'`,
-        );
-    }),
+const Nonced = HttpRouter.middleware(
+    Effect.map(
+        SecureRandom.SecureRandom,
+        (random) => (respond) =>
+            Effect.flatMap(random.uuidV4(), (nonce) =>
+                Effect.map(
+                    Effect.provideService(respond, HtmlServer.Nonce, nonce),
+                    HttpServerResponse.setHeader(
+                        'content-security-policy',
+                        `script-src 'nonce-${nonce}' 'strict-dynamic'; style-src-elem 'self' 'nonce-${nonce}'; object-src 'none'; base-uri 'none'`,
+                    ),
+                ),
+            ),
+    ),
 );
 
 const pages = (template: string) =>
     layerHttp(App, {
         routes: AppRoute,
         document: (page) => HtmlServer.document(template, page, { noncePlaceholder: '__NONCE__' }),
-    }).pipe(Layer.provide(Nonced.layer));
+    }).pipe(Layer.provide(Layer.provide(Nonced.layer, SecureRandom.layerWebCrypto)));
 ```
 
 - `HtmlServer.document` replaces the placeholder in the template alone, so rendered content never receives a nonce

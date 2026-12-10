@@ -98,11 +98,7 @@ const ItemsPage = Html.component({
             onInitial: () => h.p('Loading'),
             onFailure: () => h.p('Unavailable'),
             onSuccess: ({ value }) =>
-                h.ul(
-                    Record.values(value).map((item) =>
-                        ItemRow(h, { key: item.id, props: { item }, onEmit: { Changed: ({ item }) => PageMessage.Changed({ item }) } }),
-                    ),
-                ),
+                h.ul(Record.values(value).map((item) => ItemRow(h, { key: item.id, props: { item }, onEmit: { Changed: PageMessage.Changed } }))),
         }),
 });
 ```

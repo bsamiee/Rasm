@@ -5,12 +5,10 @@
 State transitions take their inputs first and return `(state) => next`, the shape `pipe`, `Ref.update`, and `SubscriptionRef.update` apply:
 
 ```ts
-import { HashMap, HashSet, Option } from 'effect';
+import { HashMap, HashSet, Option, flow } from 'effect';
 
 const recordRead = (key: string, source: string) =>
-    HashMap.modifyAt(key, (held: Option.Option<HashSet.HashSet<string>>) =>
-        Option.some(HashSet.add(Option.getOrElse(held, HashSet.empty<string>), source)),
-    );
+    HashMap.modifyAt(key, flow(Option.match({ onNone: () => HashSet.make(source), onSome: HashSet.add(source) }), Option.some));
 ```
 
 `HashMap.modifyAt` inserts, updates, or deletes in one lookup, its function mapping the held `Option` to the stored one:

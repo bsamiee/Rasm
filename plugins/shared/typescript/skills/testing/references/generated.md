@@ -101,13 +101,13 @@ import { it } from '@effect/vitest';
 import { Effect, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
 
-const Port = new TestSchema.Asserts(Schema.FiniteFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65_535 })));
+const Port = new TestSchema.Asserts(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Port)));
 
 it.effect(
-    'reads a port and refuses zero',
+    'reads a port and refuses a negative one',
     Effect.fnUntraced(function* () {
         yield* Port.decoding().succeedEffect('443', 443);
-        yield* Port.decoding().failEffect('0', 'Expected a value between 1 and 65535');
+        yield* Port.decoding().failEffect('-1', 'Expected a port number');
         yield* Port.verifyRoundTripEffect();
     }),
 );

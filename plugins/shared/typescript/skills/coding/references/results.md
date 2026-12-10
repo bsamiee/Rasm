@@ -7,21 +7,21 @@
 ```ts
 import { Array, Result, Schema } from 'effect';
 
+class OverLimit extends Schema.TaggedError<OverLimit>()('OverLimit', { limit: Schema.Finite }) {}
+
 const Quantity = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural));
 const total = (offers: ReadonlyArray<{ readonly price: number; readonly quantity: string }>, limit: number) =>
     Result.gen(function* () {
         const { price, quantity } = yield* Result.fromOption(
-            Array.findFirst(offers, ({ price }) => price <= limit),
-            () => 'over limit' as const,
+            Array.findFirst(offers, (offer) => offer.price <= limit),
+            () => new OverLimit({ limit }),
         );
         return price * (yield* Schema.decodeResult(Quantity)(quantity));
     });
 ```
 
-- Nullable host values lift once through `Option.fromNullishOr` or `UndefinedOr.match`, tested values through `Option.liftPredicate`
 - `Result.all` and `Option.all` join tuples and records, so one `match` over the joined value replaces nested matches
-- `Effect.fromResult` and `Effect.fromOption` lift into effects, and `Effect.transposeOption` and `Result.transposeOption` swap the nesting
-- `Result.filterOrFail` and `Effect.filterOrFail` replace a guard clause with a typed failure
+- `Effect.fromResult` and `Effect.fromOption` lift into effects, and `Result.transposeOption` turns an `Option<Result>` into a `Result<Option>`
 
 ## [02]-[DOMAIN_ERRORS_AND_REASONS]
 

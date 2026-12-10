@@ -18,7 +18,7 @@ const commission = flow(Number.sumAll, share(0.15));
 - `flow` opens on a step with a fixed input type (`String.split(',')`), as an opening `Array.map` widens its input to `any`
 - Subjects come first and one destructured options record last, with defaults in its pattern, as same-typed positions swap unnoticed
 - `Function.dual(isDataFirst, body)` reads `arguments` where an optional tail makes arity ambiguous
-- Data-last members partially apply as they are (`Array.map(f)`, `Record.get(key)`, `Struct.get('id')`), no lambda around them
+- Data-last members partially apply in place of a lambda (`Array.map(f)`, `Record.get(key)`, `Struct.get('id')`)
 
 ## [02]-[PATTERN_MATCHING]
 
@@ -62,7 +62,7 @@ const urgent = pipe(
 const labels = (entries: ReadonlyArray<Entry>) => Array.filterMap(entries, urgent);
 ```
 
-- `Array.partition` and `Effect.catchFilter` take the same filter, `Filter.reason` selecting one error reason
+- `Array.partition` and `Effect.catchFilter` take the same filter
 - `Filter.compose` keeps each step's failure, `composePassthrough` fails with the original input
 - `Filter.zip`, `andLeft`, and `andRight` join filters over one input, and `Filter.or` tries the next once one fails
 - `Filter.makeEffect` tests by an effect, and `toOption`, `toResult`, and `toPredicate` convert a filter for other callers
@@ -92,7 +92,6 @@ const band = (count: number) =>
 ```
 
 - Tables own their key union (`keyof typeof Quotas`), and `Tier` decodes a raw string into one
-- `Array.findFirst` also takes a mapper returning `Option`, joining test and projection of a rule
 - Choices over a pair nest `Record<A, Record<B, Row>>`, read by both keys
 
 ## [05]-[EFFECT_FUNCTIONS_AND_ITERATION]

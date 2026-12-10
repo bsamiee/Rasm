@@ -116,17 +116,15 @@ interface Node {
     readonly kind: string;
     readonly children: ReadonlyArray<Node>;
 }
-const links = (node: Node, parent: Option.Option<Node> = Option.none()): IteratorObject<readonly [Node, Option.Option<Node>]> =>
-    Iterator.concat(
-        [[node, parent]] as const,
-        node.children.values().flatMap((child) => links(child, Option.some(node))),
-    );
+const links = (node: Node): IteratorObject<readonly [child: Node, parent: Node]> =>
+    node.children.values().flatMap((child) => Iterator.concat([[child, node]] as const, links(child)));
 
-const ancestors = (parents: ReadonlyMap<Node, Option.Option<Node>>) => (node: Node) =>
-    Array.unfold(node, (at) => Option.map(Option.flatten(Option.fromUndefinedOr(parents.get(at))), (up) => [up, up]));
+const ancestors = (parents: ReadonlyMap<Node, Node>) => (node: Node) =>
+    Array.unfold(node, (at) => Option.map(Option.fromUndefinedOr(parents.get(at)), (up) => [up, up]));
 ```
 
 - `new Map(links(root))` indexes a tree, and `Array.reduceRight` over the same links derives facts from the leaves up
+- Trees deeper than the call stack fold into `Effect` with children through `Effect.forEach`, as the fiber holds each level
 - `Array.mapAccum` threads an environment through child lists as `(state, node) => [next, value]`
 - `HashSet` of visited names stops recursive name resolution at a cycle, which becomes a refusal
 
@@ -168,4 +166,3 @@ const splice = (source: string, edits: ReadonlyArray<Edit>) => {
 
 - `Iterable.scan` in place of `Iterable.reduce` keeps a value per round
 - Steps that can oscillate hold a `HashSet` of earlier states and end on a repeat
-- `Stream.paginate` takes the same shape where a step is an effect

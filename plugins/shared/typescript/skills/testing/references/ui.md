@@ -97,17 +97,13 @@ End-to-end suites run a built app or extension, with `trace: 'retain-on-failure'
 
 ```ts
 import { test } from '@playwright/test';
-import { Effect, Exit, Scope } from 'effect';
+import { Effect } from 'effect';
 
 type Server = Effect.Success<typeof startServer>;
 
 const appTest = test.extend<{ readonly resetState: void }, { readonly server: Server }>({
     server: [
-        async ({}, use) => {
-            const scope = Scope.makeUnsafe();
-            await use(await Effect.runPromise(Scope.provide(startServer, scope)));
-            await Effect.runPromise(Scope.close(scope, Exit.void));
-        },
+        ({}, use) => Effect.runPromise(Effect.scoped(Effect.flatMap(startServer, (server) => Effect.promise(() => use(server))))),
         { scope: 'worker' },
     ],
     baseURL: ({ server }, use) => use(server.origin),

@@ -8,7 +8,6 @@ Manifests export each module as a `.ts` subpath, and `publishConfig` points the 
 - Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
 - `"#/*"` in `imports` resolves files of the package itself
 - `null` entries close internal folders
-- `sideEffects` and `engines.node` state what bundlers and installers read
 
 ```json
 {
