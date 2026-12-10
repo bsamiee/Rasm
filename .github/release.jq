@@ -5,41 +5,40 @@ include "format";
 # --- [VERSION]
 
 def classify($commit; $graph):
-    $graph as {nodes: $n, dependencies: $d}
-    | def tech($t): $n[.].data.metadata.technologies // [] | index($t) != null;
-      def closure: (. + [.[] | $d[.][]?.target | select($n[.])] | unique) as $next | if $next == . then . else $next | closure end;
-    [.[] | {tag: .} + capture("^(?<project>.+)@(?<version>[^@]+)$")
-        | .targets = [$n[.project].data.targets // {} | keys[] | select(. == "attach" or . == "nx-release-publish")]
-        | .job = (.project as $p | if $p | tech("unreal") then "unreal" elif $p | tech("chrome") then "browser" elif .targets != [] then "deliver" else "version" end)] as $rows
-    | def list(f): $rows | map(select(f) | .project) | join(",");
-    ($rows | map(select(.job == "deliver") | .project) | closure) as $built
-    | {
-        $commit,
-        tags: ($rows | map(.tag)),
-        browser: list(.job == "browser"),
-        attach: list(.job == "deliver" and (.targets | index("attach"))),
-        publish: list(.job == "deliver" and (.targets | index("nx-release-publish"))),
-        publishers: [$rows[] | select(.job == "deliver") | $n[.project].data.targets["nx-release-publish"].metadata.technologies[]?] | unique,
-        cmake: ($built | any(tech("cpp"))),
-        codesign: ($built | any(tech("swift") or tech("xcode"))),
-        engines: [$rows[] | select(.job == "unreal") | .project as $p | $n[$p].data.metadata.engines[]? | {engine: ., project: $p}] | group_by(.engine) | map({engine: .[0].engine, projects: map(.project) | join(",")}),
-        rows: $rows
-      };
+    $graph as {$nodes, $dependencies}
+    | {attach: "attach", publish: "nx-release-publish"} as $targets
+    | def names(rows): [rows.project] | join(",");
+      map({tag: .} + capture("^(?<project>.+)@(?<version>[^@]+)$")
+        | $nodes[.project].data as {metadata: {$technologies}, targets: $declared}
+        | .targets = [$targets[] | select($declared[.])]
+        | .job = first((select(IN($technologies[]?; "unreal")) | "unreal"), (select(IN($technologies[]?; "chrome")) | "browser"), (select(.targets != []) | "deliver"), "version"))
+    | INDEX(group_by(.job)[]; .[0].job) as {$browser, $deliver, $unreal}
+    | ([[], [$deliver[]?.project]]
+        | until(last == []; [add, ([$dependencies[last[]][]?.target | select($nodes[.])] | unique) - add])
+        | [$nodes[first[]].data.metadata.technologies[]?]) as $built
+    | {$commit, tags: map(.tag), browser: names($browser[]?)}
+        + ($targets | map_values(. as $target | names($deliver[]? | select(IN(.targets[]; $target)))))
+        + {
+            publishers: [$nodes[$deliver[]?.project].data.targets[$targets.publish].metadata.technologies[]?] | unique,
+            cmake: IN($built[]; "cpp"),
+            codesign: IN($built[]; "swift", "xcode"),
+            engines: [$unreal[]? | {engine: $nodes[.project].data.metadata.engines[]?, project}] | group_by(.engine) | map({engine: .[0].engine, projects: names(.[])}),
+            rows: .
+        };
 
-def outputs: del(.rows) | to_entries[] | "\(.key)=\(.value | if type == "string" then . else tojson end)";
+def outputs: del(.rows) | to_entries[] | "\(.key)=\(.value)";
 
-def summary:
-    "\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)" as $repo
-    | "### [RELEASE]", "",
-      "Projects released at commit [`\(.commit[:7])`](\($repo)/commit/\(.commit)):", "",
-      (.rows | sort_by(.job, .project) | map({project: "`\(.project)`", version: "[`\(.version)`](\($repo)/releases/tag/\(.tag | @uri))", job: "`\(.job)`", targets: (.targets | map("`\(.)`") | join(", ") | if . == "" then "None" end)}) | table({}));
+def summary($repository):
+    "### [RELEASE]", "",
+    "Projects released at commit [`\(.commit[:7])`](\($repository)/commit/\(.commit)):", "",
+    (.rows | sort_by(.job, .project) | map({project: "`\(.project)`", version: "[`\(.version)`](\($repository)/releases/tag/\(.tag | @uri))", job: "`\(.job)`", targets: ((.targets | select(length > 0) | "`\(join("`, `"))`") // "None")}) | table({}));
 
 # --- [ATTEST]
 
-def assets_query: "{ repository(owner: \"{owner}\", name: \"{repo}\") { \(to_entries | map("r\(.key): release(tagName: \(.value | tojson)) { tagName url releaseAssets(first: 100) { nodes { name size digest } } }") | join(" ")) } }";
+def assets_query: "{ repository(owner: \"{owner}\", name: \"{repo}\") { \(to_entries | map(@json "r\(.key): release(tagName: \(.value)) { tagName url releaseAssets(first: 100) { nodes { name size digest } } }") | join(" ")) } }";
 
 def assets_summary:
     "### [RELEASE_ASSETS]", "",
-    if length == 0 then "No release asset has a digest, and the job attests nothing."
-    else "Release assets with a digest:", "",
-        (map({release: "[`\(.tag)`](\(.url))", asset: "`\(.name)`", size: (.size | iec), digest: "`\(.digest[7:19])`"}) | table({size: "-:"})) end;
+    (map({release: "[`\(.tag)`](\(.url))", asset: "`\(.name)`", size: (.size | iec), digest: "`\((.digest / ":")[1][:12])`"})
+        | select(length > 0) | "Release assets with a digest:", "", table({size: "-:"}))
+    // "No release asset has a digest, and the job attests nothing.";

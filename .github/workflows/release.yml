@@ -107,7 +107,7 @@ jobs:
                   commit="$(git rev-parse HEAD)"
                   jq -L .github -nR --arg commit "${commit}" --slurpfile graph .cache/nx/workspace-data/project-graph.json 'include "release"; [inputs] | classify($commit; $graph[0])' <<< "${tags}" > "${RUNNER_TEMP}/release.json"
                   jq -L .github -r 'include "release"; outputs' "${RUNNER_TEMP}/release.json" | tee -a "${GITHUB_OUTPUT}"
-                  jq -L .github -r 'include "release"; summary' "${RUNNER_TEMP}/release.json" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -r --arg repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" 'include "release"; summary($repository)' "${RUNNER_TEMP}/release.json" | tee -a "${GITHUB_STEP_SUMMARY}"
             - &reports
               name: Upload failure reports
               if: ${{ failure() }}

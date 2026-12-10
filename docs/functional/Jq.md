@@ -5,7 +5,6 @@ Expression-oriented jq: generators as the list monad, path expressions as optics
 ## [01]-[SHAPES]
 
 Objects are products, a `kind` tag closes a sum, and a def exists only to refine a shape, eliminate a sum, or name a path other code reuses:
-- Defs read once, records only carrying arguments, copies of an owner's fields (`raw`, `input`, `patch`), and tag lists beside their eliminator go
 - `{$sku, $qty, $price}` builds a record from bound names and `$defaults * .` fills defaults deeply, so constructor defs and field lists go
 - One generic def replaces a def per shape: tag and payload variants take one `kind` eliminator, field variants one path table, keyed rows one `INDEX`
 - Object construction emits one object per generator output and none on `empty`, so `{rule: "positive", path: path(p)}` reports each failing path
@@ -47,6 +46,7 @@ def tally(key): tally(.[]; key);
 ```
 
 Signature rules:
+- `as $x` binds a value read twice or after `.` changes, and every other value flows through `|`
 - Closures bind names in caller scope and run at callee input, so a callee hands a closure data through `.` alone, as `$x | key`
 - `f("a", "b"; 1, 2)` over `def f($a; $b)` emits 4 results with the first argument varying slowest, so `$` parameters form products
 - `map(f)` returns an array from either container, `map_values(f)` keeps keys, takes the first output, and drops a member on `empty`
@@ -56,16 +56,16 @@ Signature rules:
 
 Each decision takes the narrowest form that decides it:
 
-| [INDEX] | [DECIDES]    | [FORM]                                                                                    |
-| :-----: | :----------- | :---------------------------------------------------------------------------------------- |
-|  [01]   | Key to value | `{left: ":-", right: "-:"}[$k] // error({kind: "unknown", $k})`, `getpath([$os, $cpu])`   |
-|  [02]   | First rule   | `first(rules \| select(<match>)).then` over generator table, `[rules \| ...]` for all     |
-|  [03]   | Type         | `(arrays \| f), (objects \| g), (scalars \| h)`, disjoint type filters emitting one arm   |
-|  [04]   | Shape        | `. as [$k, $v] ?// {key: $k, value: $v} \| ...`                                           |
-|  [05]   | Membership   | `IN("a", "b")`, `IN($ctx[.key]; .value[])`, `any(.tags[]; startswith("x"))`               |
-|  [06]   | Conjunction  | `all(.qty > 0, .sku != null; .)` over predicate stream, `any(...; .)` as disjunction      |
-|  [07]   | Update       | `select(c) \|= f` and `(select(c) \| .a) = v`, writing where `c` holds and passing `.` on |
-|  [08]   | Emission     | `select(c) \| "", x` emitting both or none                                                |
+| [INDEX] | [DECIDES]    | [FORM]                                                                                                           |
+| :-----: | :----------- | :--------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Key to value | `{left: ":-", right: "-:"}[$k] // error({kind: "unknown", $k})`, `getpath([$os, $cpu])`                          |
+|  [02]   | First rule   | `first((select(p) \| x), (select(q) \| y), z)`, `first(rules \| select(<match>)).then`, `[rules \| ...]` for all |
+|  [03]   | Type         | `(arrays \| f), (objects \| g), (scalars \| h)`, disjoint type filters emitting one arm                          |
+|  [04]   | Shape        | `. as [$k, $v] ?// {key: $k, value: $v} \| ...`                                                                  |
+|  [05]   | Membership   | `IN("a", "b")`, `IN($ctx[.key]; .value[])`, `any(.tags[]; startswith("x"))`                                      |
+|  [06]   | Conjunction  | `all(.qty > 0, .sku != null; .)` over predicate stream, `any(...; .)` as disjunction                             |
+|  [07]   | Update       | `select(c) \|= f` and `(select(c) \| .a) = v`, writing where `c` holds and passing `.` on                        |
+|  [08]   | Emission     | `select(c) \| "", x` emitting both or none                                                                       |
 
 ```jq
 def rules:
@@ -76,7 +76,7 @@ def decide($ctx): first(rules | select(all(.when | to_entries[]; IN($ctx[.key]; 
 ```
 
 Branch rules:
-- Empty `when` sets hold vacuously, so a final catch-all row makes `decide` total
+- Arm order under `first` sets priority, where `{a: x, b: y}[$keys[]]` follows `$keys` order, and an unconditional last arm makes it total
 - `a // b` emits every truthy output of `a`, else `b`, and raises errors from `a`, so `false` counts as absent and `first(a | values, b)` keeps it
 - Negative repeat counts yield `null`, so `"0" * ($w - length) + .` pads to width `$w` and leaves a longer string unchanged
 - `?//` retries the next pattern on a destructuring or body error, binds unmatched variables to `null`, matches no literals, and raises the last error
@@ -85,31 +85,32 @@ Branch rules:
 
 Pipes over generators form the list monad (`|` binds, `,` concatenates, `empty` is zero, `select` guards), and loops become consumers:
 
-| [INDEX] | [SHAPE]   | [FORM]                                                                                                   |
-| :-----: | :-------- | :------------------------------------------------------------------------------------------------------- |
-|  [01]   | Fold      | `reduce .[] as {$sku, $qty} ({}; .[$sku] += $qty)`, patterns and `?//` in the binding                    |
-|  [02]   | Scan      | `foreach g as $x (init; update; extract)`, `extract` emitting zero or more values per step               |
-|  [03]   | Unfold    | `recurse(f; cond)`, `while(cond; f)`, `until(cond; f)`, `range($from; $upto; $by)`, `limit($n; g)`       |
-|  [04]   | Stop      | `first`, `nth`, `limit`, `skip`, `isempty`, `any(g; p)`, `all(g; p)`, `label $out \| ... break $out`     |
-|  [05]   | Zip       | `[$a, $b] \| transpose` padding with `null`, pairs as `[.[:-1], .[1:]] \| transpose`                     |
-|  [06]   | Window    | `[range(0; length; $n) as $i \| .[$i:$i + $n]]` chunking, `range(length - $n + 1)` sliding               |
-|  [07]   | Group     | `group_by(.a, .b)` sorting by key tuple, `bucket(key)` in first-seen order, `.[$k] //= $x` keeping first |
-|  [08]   | Structure | `walk(f)` bottom-up, `path(.. \| scalars)` per leaf, as `paths(scalars)` drops `null` and `false` leaves |
+| [INDEX] | [SHAPE]   | [FORM]                                                                                                                 |
+| :-----: | :-------- | :--------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Fold      | `reduce .[] as {$sku, $qty} ({}; .[$sku] += $qty)`, patterns and `?//` in the binding                                  |
+|  [02]   | Scan      | `foreach g as $x (init; update; extract)`, `extract` emitting zero or more values per step                             |
+|  [03]   | Unfold    | `recurse(f; cond)`, `while(cond; f)`, `until(cond; f)`, `range($from; $upto; $by)`, `limit($n; g)`                     |
+|  [04]   | Stop      | `first`, `nth`, `limit`, `skip`, `isempty`, `any(g; p)`, `all(g; p)`, `label $out \| ... break $out`                   |
+|  [05]   | Zip       | `[$a, $b] \| transpose` padding with `null`, pairs as `[.[:-1], .[1:]] \| transpose`                                   |
+|  [06]   | Window    | `[range(0; length; $n) as $i \| .[$i:$i + $n]]` chunking, `range(length - $n + 1)` sliding                             |
+|  [07]   | Group     | `_by` builtins on a key tuple (`.a, .b`), `INDEX(group_by(f)[]; .[0] \| f)` by group key, `.[$k] //= $x` keeping first |
+|  [08]   | Structure | `walk(f)` bottom-up, `path(.. \| scalars)` per leaf, as `paths(scalars)` drops `null` and `false` leaves               |
 
 ```jq
 def fix(f): [., f] | until(.[0] == .[1]; .[1] | [., f]) | .[0];
-def bucket(key): reduce .[] as $x ({}; ($x | key | tostring) as $k | .[$k][.[$k] | length] = $x);
+def reach(next): [[], unique] | until(last == []; [add, ([last[] | next] | unique) - add]) | first;
 def within($cap): [label $out | foreach .[] as $x (0; . + $x.qty; (select(. > $cap) | break $out), $x)];
 ```
 
 Iteration rules:
+- Stages per element share one collect (`[.[] | f | g]`), and a second array starts at a step reading all of it (`sort_by`, `max`, `transpose`)
 - `reduce` and `foreach` keep the last output of an update as state and reset it to `null` on `empty`, and `foreach` extracts every output
 - `reduce` owns its state, so `. + [$x]` and `=` through key and index paths (`.[$k][.[$k] | length] = $x`) write in place
 - `|=` and `+=` hold the old value at their path, and `. as $s`, `[.[], $x]`, and an extracted `foreach` state hold the state, so folds turn quadratic
 - `[tostream | select(length == 2)] - [$old | tostream | select(length == 2)]` lists leaves added or changed, dropping `[path]` closing events
-- `{"true": [], "false": []} + bucket(p)` partitions in one pass with both keys present
+- Groups destructured by key (`as {$paid, $open}`) feed every consumer from one pass, and an absent group is `null`, which `[]?` reads as no rows
 - `break` out of `reduce` discards the accumulator, so `within` stops a `foreach` under `label` and keeps what it emitted
-- `repeat(f)` reruns `f` on an unchanged input until `f` raises, and `recurse(f)` feeds each output back into `f`
+- `recurse(f)` feeds each output back into `f`, `repeat(f)` reruns `f` on one input until it raises, and `reach` expands each graph node once
 
 ## [05]-[FAILURE]
 
@@ -159,9 +160,9 @@ jq has no macros, so tables of paths, generator literals, and one interpreting d
 - `(.[0] | keys_unsorted) as $c | ($c, (.[] | [.[$c[]]])) | format($fmt)` derives a header and renders `@csv`, `@tsv`, or `@sh` by value
 - `(.a, .lines[].price) |= f`, `(.. | strings) |= trim`, `(.[] | select(p)) |= empty`, `del(.[$ks[]])` act on every path named
 - `INDEX(.id)` builds a lookup (stringified keys, last row wins), and `JOIN($idx; .[]; .ref | tostring; add)` joins on it
-- `sort_by(.a, .b)` and every `_by` builtin compare the key tuple `[.a, .b]`, so one call orders, groups, or deduplicates on a compound key
+- `first(([3600, "%Hh"], [60, "%Mm"]) as [$least, $format] | select(. >= $least) | strftime($format))` runs one body over literal rows in order
 - `capture` parses named groups into a record, and `sub` and `gsub` read them as `"\(.name)"` in the replacement
-- Format strings (`@sh`, `@csv`, `@tsv`, `@json`, `@uri`, `@urid`, `@base64d`) apply to each interpolation, never the template
+- `"\(x)"` writes strings raw and other values as JSON, and a format before it (`@sh`, `@json`, `@uri`, `@base64d`) converts each interpolation alone
 - `import "<m>" as m` qualifies defs as `m::f`, `include` splices them, and `modulemeta` lists their `defs`
 - `{search: "./"}` import metadata resolves a module beside the importing file, so a program runs from any directory without `-L`
 - `import "<data>" as $d` binds `$d` and `$d::d` to an array of the file's documents, so lookup tables stay JSON data
@@ -182,18 +183,17 @@ Each smell beside its rebuild:
 |  [02]   | Def copying an owner's fields under new names (`raw`, `input`)    | Owner value through `pick(p)`, `del(p)`, or `$defaults * .`        |
 |  [03]   | Record built only to pass arguments into one def (`$opts`)        | Arity overloads for defaults, `$` parameters for values            |
 |  [04]   | Validator per shape repeating its raise and copying tag list      | One `valid(problems)`, rule `tag` running the eliminator           |
-|  [05]   | Def wrapping one operator or builtin (`def on(p; f): p \|= f`)    | Operator or builtin at call site                                   |
+|  [05]   | Def read once or wrapping one builtin (`def on(p; f): p \|= f`)   | Its body at call site                                              |
 |  [06]   | Getter and setter defs per field                                  | Path expression, or one `fields` table for `getpath` and `setpath` |
 |  [07]   | `elif` arms, each a hand-written predicate over shared fields     | Rule rows of `when` sets read by `first(rules \| select(...))`     |
 |  [08]   | Tag `if` chains per consumer, flag fields switching a computation | Flag as a sum tag, one eliminator, consumers passing closures      |
 |  [09]   | `if type == "array" then f elif ...` per node                     | `(arrays \| f), (objects \| g), (scalars \| h)`                    |
 |  [10]   | `if c then f else . end`, `if c then x else empty end`            | `select(c) \|= f`, `select(c) \| x`                                |
-|  [11]   | `select(p)` and `select(p \| not)` recomputed per consumer        | One `bucket(p)` read by both consumers                             |
+|  [11]   | `select(p)` and `select(p \| not)` recomputed per consumer        | One `group_by(p)` destructured by key                              |
 |  [12]   | `// []` or `// 0` sentinel, then `!= []` and `== []` guards       | `empty` for absence, `null` as `+` identity, `isempty`, `first`    |
 |  [13]   | `def f($n)` recursion carrying a counter                          | Local arity-0 def threading `.`, or `until`, `limit`, `range`      |
-|  [14]   | `.[$k] += [$x]` or `[.[], $x]` growing a fold                     | `.[$k][.[$k] \| length] = $x`, `. + [$x]` on state                 |
-|  [15]   | `map` over object, then `from_entries` rebuilding keys            | `map_values(f)`, `with_entries(f)`                                 |
-|  [16]   | `if . < 0 then -. end`, `[f] \| add`, `[f][$n:]`                  | `abs`, `add(f)`, `[skip($n; f)]`                                   |
-|  [17]   | `error("bad qty: \(.)")` on first problem                         | Problem records through `valid`, `traverse(f)` reporting each      |
-|  [18]   | `2>/dev/null \|\| true` around jq                                 | `catch` per `kind` inside program, `halt_error($code)`             |
-|  [19]   | Shell loop starting jq per item, separate runs per output         | One `jq -n` over `inputs` emitting `@sh` lines                     |
+|  [14]   | `map` over object, then `from_entries` rebuilding keys            | `map_values(f)`, `with_entries(f)`                                 |
+|  [15]   | `if . < 0 then -. end`, `[f] \| add`, `[f][$n:]`                  | `abs`, `add(f)`, `[skip($n; f)]`                                   |
+|  [16]   | `error("bad qty: \(.)")` on first problem                         | Problem records through `valid`, `traverse(f)` reporting each      |
+|  [17]   | `2>/dev/null \|\| true` around jq                                 | `catch` per `kind` inside program, `halt_error($code)`             |
+|  [18]   | Shell loop starting jq per item, separate runs per output         | One `jq -n` over `inputs` emitting `@sh` lines                     |
