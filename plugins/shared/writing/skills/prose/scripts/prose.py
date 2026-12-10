@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = [
-#     "anyio", "msgspec", "pyromark", "regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-java", "tree-sitter-javascript",
+#     "anyio", "msgspec", "pyromark", "regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-json",
 #     "tree-sitter-lua", "tree-sitter-nix", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-typescript", "tree-sitter-yaml",
 # ]
 #
@@ -566,6 +566,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
         ".tsx": ecma("typescript:language_tsx"),
         **dict.fromkeys((".js", ".jsx"), ecma("javascript")),
+        **dict.fromkeys((".json", ".jsonc"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
         ".java": code("java", "(line_comment) @comment"),
         ".swift": code("swift", "[(comment) (shebang_line)] @comment", gaps=(beside(r"\{$"),)),
         ".sql": _Grammar("sql", marker="--"),
