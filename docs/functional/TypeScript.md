@@ -24,6 +24,7 @@ class Order extends Schema.Opaque<Order, { readonly Order: unique symbol }>()(
 - `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce `Order`
 - Consumers index the owner (`Order['lines'][number]`, `Pick<Order, 'note'>`), and read a union as `typeof U.Type`, as no class instance is a union
 - `TaggedUnion` derives `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and `Schema.toTaggedUnion('kind')` derives them over another key
+- `Option.none<A>()` and `HashSet.empty<A>()` type the empty slots of an initial value, so a fold or `Ref` infers its whole state from that value
 - `Optic` paths cross keys, `.tag` cases, and `.forEach` elements, and `replace` copies the path alone, sharing untouched branches
 
 ## [02]-[FUNCTIONS]
@@ -44,11 +45,10 @@ const settle = flow(Number.sumAll, discount(Policy.make({ rate: 0.1 })), Number.
 | [INDEX] | [INPUTS]                   | [SHAPE]                                                                                        |
 | :-----: | :------------------------- | :--------------------------------------------------------------------------------------------- |
 |  [01]   | Subject and one argument   | `Function.dual<DataLast, DataFirst>(2, body)`, or a predicate over `args` for an optional tail |
-|  [02]   | Subject and further inputs | One destructured record with defaults in the pattern, as same-typed positions swap             |
+|  [02]   | Subject and further inputs | Owner or one record passed whole, destructured with defaults, as same-typed positions swap     |
 |  [03]   | Literal argument           | `const` type parameter keeps it narrow, `NoInfer<K>` stops a later position widening it        |
 |  [04]   | Test that narrows          | `Refinement` joined by `Predicate.and`, `Predicate.compose`, `Predicate.Struct`                |
 |  [05]   | Same body across carriers  | `HKT.TypeLambda` parameter with `HKT.Kind` in the signature                                    |
-|  [06]   | Generic container type     | `in` and `out` on its type parameters, checked against each use                                |
 
 ## [03]-[BRANCHING]
 
@@ -67,35 +67,37 @@ const fee = Payment.match({
 ```
 
 - Conditions past the tag take `Match.type<typeof Payment.Type>()`, with `Match.when({ amount: Number.isLessThan(0) }, f)` before `tagsExhaustive`
-- `Match.withReturnType<R>()` opens a matcher with tuple arms, and `Match.discriminatorsExhaustive('type')` closes a union keyed by `type`
+- `Match.withReturnType<R>()` opens a matcher with tuple or literal arms, and `Match.discriminatorsExhaustive('type')` closes a union keyed by `type`
+- Object patterns over `unknown` accept any key, so a guard (`Match.when(Schema.is(Payment), f)`) narrows the value before a field is read
 
 Conditionals fitting a row take its member, other two-arm choices stay one ternary, and `Match` joins arms of different types:
 
-| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                            |
-| :-----: | :----------------------------------------- | :-------------------------------------------------------------------------------------- |
-|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                  |
-|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                         |
-|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, or `Option.fromNullishOr` once a filter follows |
-|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` omitting an absent key     |
-|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, `Array.filterMap` over `Filter.map`     |
-|  [06]   | `switch` on a literal, flag naming a mode  | Table keyed by the case, `keyof typeof Table` its union, nested for a pair of keys      |
-|  [07]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect and the result an `Option`    |
-|  [08]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                        |
-|  [09]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail`        |
+| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                                |
+| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                      |
+|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                             |
+|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `owner.f?.(x) ?? z`, or `Option.fromNullishOr` once a filter follows   |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` omitting an absent key         |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`                                                             |
+|  [06]   | `switch` on a literal, flag naming a mode  | Table keyed by the case, `keyof typeof Table` its union, nested for a pair of keys          |
+|  [07]   | `if (test) yield* run`                     | `Effect.when(run, Effect.succeed(test))`, a ternary to `Effect.succeedNone` for an `Option` |
+|  [08]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                            |
+|  [09]   | Guard clause and early return              | `Result.liftPredicate` yielded in `Result.gen`, `Effect.filterOrFail`, `Schema.makeFilter`  |
 
 ## [04]-[ITERATION]
 
 Each loop shape has one member naming it, threading state or stopping early without a mutable cell:
 
-| [INDEX] | [SHAPE]                       | [MEMBER]                                                                                   |
-| :-----: | :---------------------------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | Running value, threaded state | `Array.scan`, `Array.mapAccum`, `Stream.scan`, `Stream.mapAccum`                           |
-|  [02]   | Generate until stop           | `Array.unfold`, `Iterable.unfold`, `Stream.paginate`                                       |
-|  [03]   | Prefixes, runs, windows       | `Array.span`, `Array.chop`, `Array.groupWith`, `Array.chunksOf`, `Array.window`            |
-|  [04]   | Buckets, counts, splits       | `Array.groupBy`, `Array.countBy`, `Array.partition` over `Filter.tagged`, `Array.separate` |
-|  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper, `Iterable.filterMapWhile`                       |
-|  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.flatMap`, `.take`, `.toArray`    |
-|  [07]   | Fixed point                   | `Iterable.unfold` until `Equal.equals`, last state by `Iterable.reduce` with `Function.SK` |
+| [INDEX] | [SHAPE]                       | [MEMBER]                                                                                 |
+| :-----: | :---------------------------- | :--------------------------------------------------------------------------------------- |
+|  [01]   | Running value, threaded state | `Array.scan`, `Array.mapAccum`, `Stream.scan`, `Stream.mapAccum`                         |
+|  [02]   | Generate to stop, fixed point | `Array.unfold`, `Stream.paginate`, `Iterable.unfold` until `Equal.equals`                |
+|  [03]   | Prefixes, runs, windows       | `Array.span`, `Array.chop`, `Array.groupWith`, `Array.chunksOf`, `Array.window`          |
+|  [04]   | Buckets, counts, splits       | `Array.groupBy`, `Array.countBy`, one `Array.partition` to a `Result` per item           |
+|  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper, `Iterable.filterMapWhile`                     |
+|  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.flatMap`, `.take`, `.toArray`  |
+|  [07]   | Filter, map, and flatten      | One `flatMap` returning `[]` for a dropped item, `Array.filterMap` over a `Filter`       |
+|  [08]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list |
 
 ```ts
 const extent = UndefinedOr.makeReducer(Struct.makeCombiner({ low: Number.ReducerMin, high: Number.ReducerMax, total: Number.ReducerSum }));
@@ -155,7 +157,7 @@ Each family pairs its members with the fact that selects one:
 
 | [INDEX] | [FAMILY]   | [MEMBERS]                                                  | [SELECTION]                                                   |
 | :-----: | :--------- | :--------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Define     | `fn`, `fnUntraced`                                         | Trailing `fn` pipeables get the effect and arguments          |
+|  [01]   | Define     | `fn`, `fnUntraced`                                         | Callbacks take `fnUntraced`, trailing steps get the arguments |
 |  [02]   | Chain      | `andThen`, `tap`                                           | Effect argument builds at once, function after the prior step |
 |  [03]   | Resource   | `acquireRelease`, `acquireDisposable`, `forkScoped`        | Finalizers and fibers end with their `Scope`                  |
 |  [04]   | Transact   | `tx`, `txRetry`, `TxRef`, `TxHashMap`, `TxQueue`           | `tx` reruns on conflicting commits, `txRetry` on read changes |
@@ -175,11 +177,10 @@ const parse = <K extends keyof typeof Formats>(raw: string, format: K) => Schema
 
 - `parse(raw, 'span')` returns a `Result` of `Duration`, as the decoder keeps `(typeof Formats)[K]` generic in place of one overload per row
 - `Table` declared `as const satisfies Record<keyof typeof Row.fields, number>` fails compilation when a key lacks its row and keeps each literal
-- Arms sharing a body become rows holding the function they differ in, and a step only some arms take an optional column (`settles?: Predicate`)
+- Arms sharing a body become rows of what they differ in, with an optional column for a step some take, and `Record.map` makes each row a handler
 - Values a rule produces come from the rule (`Array.makeBy(steps, (step) => base * ratio ** step)`), never a list of its outputs
-- Per-key transforms declare a `Struct.Lambda` with `~lambda.out` reading `this['~lambda.in']`, so `Struct.map` keeps each key's type
-- One schema derives `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toDifferJsonPatch`, `toCodecJson`, and `Arbitrary.schema`
-- `Struct.makeOrder`, `Struct.makeEquivalence`, `Struct.makeCombiner`, and `Struct.evolve` lift per-key members to the whole record
+- Module-level schemas compile once and derive `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toCodecJson`, and `Arbitrary.schema`
+- `Struct.makeOrder`, `Struct.makeCombiner`, and `Struct.evolve` lift per-key members to a record, and `Struct.Lambda` types keys of `Struct.map`
 
 ## [08]-[SMELLS]
 
@@ -188,12 +189,11 @@ Each smell beside its rebuild:
 | [INDEX] | [SMELL]                                                        | [REBUILD]                                                               |
 | :-----: | :------------------------------------------------------------- | :---------------------------------------------------------------------- |
 |  [01]   | `readonly key?: T \| undefined` on a data record               | `Schema.optionalKey`, while option records accept forwarded `undefined` |
-|  [02]   | Discriminant field beside optional siblings it governs         | One `TaggedUnion` case per state holding its own fields                 |
-|  [03]   | Type, schema, and class declared for one concept               | One `Schema.Opaque` or `Schema.Class`, its instance the only type       |
-|  [04]   | DTO, `Raw`, `Input`, `Patch`, or `Options` copy of an owner    | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`          |
-|  [05]   | Wrapper class around one field without an invariant            | Field's own type, or `Newtype` when same-carrier ids must not mix       |
-|  [06]   | String compared, split, or matched by regex to choose behavior | Literal union or `Schema.TemplateLiteralParser` decoded once            |
-|  [07]   | Getter returning a fresh value on a data class                 | Method, as `Equal.equals` and `Hash` read getters                       |
-|  [08]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
-|  [09]   | Same test run once per output list                             | One `Result` per item holding each fact, split by `Array.separate`      |
-|  [10]   | `find`, `includes`, or a name lookup inside a loop             | `Map` or `Set` built once before it, an object as its own key           |
+|  [02]   | Flag or discriminant beside fields it restates or governs      | One `TaggedUnion` case per state, or a test on the value it restates    |
+|  [03]   | Type, schema, class for one concept, class around one field    | One `Schema.Opaque`, the field's own type, or a `Newtype` for an id     |
+|  [04]   | `Raw` or `Patch` copy of an owner, fields copied one by one    | `mapFields` for schemas, `Struct.pick` or rest destructuring for values |
+|  [05]   | String compared, split, or matched by regex to choose behavior | Literal union or `Schema.TemplateLiteralParser` decoded once            |
+|  [06]   | Getter returning a fresh value on a data class                 | Method, as `Equal.equals` and `Hash` read getters                       |
+|  [07]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
+|  [08]   | Readiness flag or `Deferred` tested in every handler           | Opening step run to its result before the loop starts                   |
+|  [09]   | `find`, `includes`, or a name lookup inside a loop             | `Map` or `Set` built once before it, an object as its own key           |
