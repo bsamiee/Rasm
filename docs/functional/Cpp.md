@@ -72,7 +72,7 @@ C++26 has no match expression, so branches become sums visited exhaustively, pre
 - Alternatives sharing a body take one arm, `const One_of<Cash, Voucher> auto&`, over `concept One_of = (std::same_as<Value, Cases> || ...)`
 - `every(tests...)` returns `[=](const auto& value) { return (std::invoke(tests, value) && ...); }` over predicates and `bool` members alike
 - Choices on a `bool` take `?:` (`holds ? std::optional{value} : std::nullopt`), and choices by comparison `ranges::min`, `max`, or `clamp`
-- Held `optional` and `expected` values take `transform(arm).value_or(fallback)`, and effects over an `optional` `for (Item& item : found)`
+- Held `optional` and `expected` values take `transform(arm).value_or(fallback)`, effects one `for (Item& item : found)` over `and_then` steps
 - Lookups one arm reads stay inside it (`exact ? find(key).transform(arm).value_or(0) : scan(key)`), as a name above the branch runs them for both
 - Behavior per enumerator takes a `switch` returning from every `case` with no `default`, so a new enumerator warns, and ends in `std::unreachable()`
 - Modes enter as `std::cw<Mode::exact>`, and overloads taking `std::constant_wrapper<Mode::exact>` select while compiling, so no body tests a flag
