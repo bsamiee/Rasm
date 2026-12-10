@@ -4,15 +4,15 @@ Functional Bash 5.3: string records, `REPLY` returns, command-array partial appl
 
 ## [01]-[RUNTIME]
 
-Scripts open with one prelude of the `set` flags, `shopt` options, and loadables a line exercises, and a lone `&&` list opens without one:
+Scripts open with `set` flags, `shopt` options, and loadables a line exercises (`-u` a name `:?` leaves unchecked), a lone `&&` list with none:
 ```bash
 set -Eeuo pipefail
 shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
 enable dsv fltexpr kv stat strptime
 ```
-- Under `inherit_errexit`, a failure inside `${ ...;}` or `${|...;}` exits the shell even beneath `!`, `||`, `case`, `local`, or a tested caller
+- Under `inherit_errexit`, a failure inside `${ ...;}` or `${|...;}` exits the shell even in an argument, `local`, `case`, or a call `!` or `||` tests
 - `$(...)` forks a subshell inheriting errexit only when untested, `$(<f)` reads a file or `/dev/stdin` without the fork, and `${ <f;}` reads nothing
-- Plain `x=$(<f)` and `x=${ cmd;}` keep a failed status that `local`, `[[ ]]`, and arguments drop, `${|REPLY=$(<f);}` exiting under `inherit_errexit`
+- Plain `x=$(<f)` and `x=${ cmd;}` keep a failed status without `inherit_errexit`, and `${|REPLY=$(<f);}` exits where `local` or an argument drops it
 - `extglob` enables `@(...)` patterns, and `array_expand_once` keeps `unset "m[${key}]"`, `printf -v`, and `read` from running a key as code
 - Loadables replace forks in loops and hooks, and a script run once calls commands, as `enable` fails on hosts without them in `BASH_LOADABLES_PATH`
 
@@ -35,7 +35,7 @@ declare -A j="(${ jq -r '[to_entries[] | .key, "\(.value)"] | @sh' <<<"${json}";
 - `declare -A o="(${r} status held)"` reparses pairs with later keys winning, while `declare -A o=("${kv[@]}")` joins the expansion into one key
 - JSON enters as `jq` `@sh` pairs and leaves as `"${o[@]@k}"` words a `jq -n --args` reduce folds, and JSON that ends as JSON stays in one filter
 - Files a writer can leave truncated take `rg -q "\"${id}\""` on a quoted value, atomic writes `jq -n inputs`, as `jq` reads operands as one stream
-- Paths derive from a tool's naming rule (`${n:0:2}/${n:2:2}/${n}`), a glob under its output root, or the cwd relative paths read until a `cd`
+- Paths and ids derive from a tool's naming rule (`${n:0:2}/${n:2:2}/${n}`, `${id}.${f##*/}`), a glob under its output root, or the cwd until a `cd`
 
 ## [03]-[FUNCTIONS]
 
@@ -53,7 +53,7 @@ price=${|Price.final 9;}
 - `${1:?usage}` fails a call missing a required argument, `${2-d}` defaults an optional one, and past 3 positionals a function takes one `@K` record
 - `${ref@a}` through a nameref reads `A`, `a`, or nothing, and one table keyed by it lets one function serve maps, arrays, and scalars
 - Combinator locals take `_`, as callers' locals are visible by dynamic scope and a nameref to a same-named local is circular
-- `${|declare -i w=3 h=4; REPLY=$((w * h));}` is a let-expression: its locals end with it and the positional parameters stay shared
+- `${|local p=${path%/}; REPLY=${p%/*}:${p##*/};}` is a let-expression for a name read twice, its locals ending with it, positional parameters shared
 - `local -` scopes `set` options and `local IFS` a `${a[*]}` join, and one `local` expands all words before assigning, so dependents need a later one
 
 ## [04]-[BRANCHING]
@@ -99,7 +99,7 @@ wait $!
 - `printf` reuses its format until arguments run out, a 2-slot format zipping `@k` pairs and `[%q]= ` building a set that drops duplicates
 - `compgen -X '!pat' -V` filters into an array without a subshell, `-W` honors `@Q` quoting, and no match returns 1
 - Globs with a valid empty result take `nullglob`, required matches `failglob`, and readers falling back to stdin neither, failing on a literal path
-- Batch renames evaluate `${ printf 'mv -- %q.{a,b}\n' "${paths[@]%.a}";}`, brace expansion writing both names from one quoted stem
+- Batch renames evaluate `${|printf -v REPLY 'mv -- %q\n' *.a && REPLY=${REPLY//.a/'.{a,b}'};}` where paths hold one `.a`, braces writing both names
 - `mapfile -s` drops, `-n` takes, `-d ''` splits on NUL, and `-C f -c 1` calls `f index line` per record, a failing `f` exiting under errexit
 - `lastpipe` keeps a `producer | mapfile` array in the shell, `wait $!` reads a `< <(producer)` status, and both give 141 if `mapfile -n` stops early
 - Function recursion grows the C stack until the shell segfaults, and `FUNCNEST` turns runaway depth into a fatal error
@@ -148,7 +148,7 @@ trap "${ trap -P EXIT;}"$'\n''rm -f -- run.lock' EXIT
 ```
 - `Tmp.with` ends cwd, options, traps, and the directory with its subshell, its `EXIT` trap running after a failing step that `set -E` reports twice
 - Scripts end in `exec cmd` only while no `EXIT` trap is pending, which `exec` skips, saving a fork and giving `cmd` the script's parent as `$PPID`
-- Flags restating a default go (`tar -z` on extraction), and one flag skipping user config replaces overrides (`rg --no-config`, `sqlite3 -noinit`)
+- Flags and goals a tool derives or a later flag overrides go (`shasum -a` under `-c`), and one switch skips user config (`rg --no-config`)
 - Paths sharing a folder go relative after one `cd` (`env -C` for one command), as absolute ones can enter output, `${OLDPWD}` naming the start folder
 - Callers rebind a dependency for one call tree with `local -a Http=(Fake.http)` or a prefix assignment (`CLOCK=fixed Report.daily`)
 - `${|local GLOBSORT=-mtime; local -a l=(*.log); REPLY=${l[0]-};}` names the newest log (`-` reverses it), and `GLOBIGNORE="d/${id}/*"` drops a tree
