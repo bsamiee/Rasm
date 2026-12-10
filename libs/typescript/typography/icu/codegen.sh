@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 shopt -s globstar inherit_errexit lastpipe nullglob
-enable ln mkdir mktemp rm
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s in %s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" "${BASH_SOURCE[0]}" "${LINENO}" "${FUNCNAME[*]-main}" >&2' ERR
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

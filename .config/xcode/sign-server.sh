@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
-label="${PRODUCT_BUNDLE_IDENTIFIER:?}.server"
-url="$(plutil -extract "mcpServers.${PRODUCT_BUNDLE_IDENTIFIER##*.}.url" raw -o - "${SCRIPT_INPUT_FILE_2:?}")"
-authority="${url#*//}"
-authority="${authority%%/*}"
-output_entitlements="${SCRIPT_OUTPUT_FILE_0:?}"
-output_plist="${SCRIPT_OUTPUT_FILE_1:?}"
-plutil -convert xml1 -o "${output_entitlements}" "${SCRIPT_INPUT_FILE_1:?}"
-plutil -insert 'com\.apple\.security\.cs\.allow-jit' -bool YES "${output_entitlements}"
-if [[ ${DEPLOYMENT_POSTPROCESSING:-} != "YES" ]]; then
-    plutil -insert 'com\.apple\.security\.get-task-allow' -bool YES "${output_entitlements}"
-fi
-codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:?}" --identifier "${label}" --options runtime --entitlements "${output_entitlements}" "${SCRIPT_INPUT_FILE_0:?}"
-mkdir -p "${output_plist%/*}"
-printf '{"Label":"%s","ProcessType":"Interactive","KeepAlive":true,"ExitTimeOut":30,"Sockets":{"Listeners":{"SockNodeName":"%s","SockServiceName":%s}},"BundleProgram":"Contents/Helpers/server","SpawnConstraint":{"signing-identifier":"%s","team-identifier":"%s"}}' \
-    "${label}" "${authority%:*}" "${authority##*:}" "${label}" "${DEVELOPMENT_TEAM:?}" | plutil -convert xml1 -o "${output_plist}" -
+label=${PRODUCT_BUNDLE_IDENTIFIER:?}.server
+plutil -convert json -o - "${SCRIPT_INPUT_FILE_1:?}" |
+    jq '(."com.apple.security.cs.allow-jit", (select($ENV.DEPLOYMENT_POSTPROCESSING != "YES") | ."com.apple.security.get-task-allow")) = true' |
+    plutil -convert xml1 -o "${SCRIPT_OUTPUT_FILE_0:?}" -
+codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:?}" --identifier "${label}" --options runtime --entitlements "${SCRIPT_OUTPUT_FILE_0}" "${SCRIPT_INPUT_FILE_0:?}"
+jq --arg Label "${label}" --arg BundleProgram "${SCRIPT_INPUT_FILE_0#"${CODESIGNING_FOLDER_PATH:?}/"}" \
+    --arg server "${PRODUCT_BUNDLE_IDENTIFIER##*.}" --arg team "${DEVELOPMENT_TEAM:?}" '{
+        $Label, $BundleProgram, ProcessType: "Interactive", KeepAlive: true, ExitTimeOut: 30,
+        Sockets: {Listeners: (.mcpServers[$server].url | capture("//(?<SockNodeName>[^/]+):(?<SockServiceName>[0-9]+)") | .SockServiceName |= tonumber)},
+        SpawnConstraint: {"signing-identifier": $Label, "team-identifier": $team}
+    }' "${SCRIPT_INPUT_FILE_2:?}" | plutil -convert xml1 -o "${SCRIPT_OUTPUT_FILE_1:?}" -

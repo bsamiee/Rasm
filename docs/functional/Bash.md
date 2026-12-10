@@ -4,17 +4,17 @@ Functional Bash 5.3: string records, `REPLY` returns, command-array partial appl
 
 ## [01]-[RUNTIME]
 
-Scripts open with one prelude fixing errexit, expansion, and loadable semantics, listing only the `shopt` options and loadables a line exercises:
+Scripts open with one prelude fixing errexit, expansion, and loadables, listing only `set` flags, `shopt` options, and loadables a line exercises:
 ```bash
 set -Eeuo pipefail
 shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
-enable dsv fltexpr kv ln mktemp rm stat strptime
+enable dsv fltexpr kv stat strptime
 ```
 - Under `inherit_errexit`, a failure inside `${ ...;}` or `${|...;}` exits the shell even beneath `!`, `||`, `case`, `local`, or a tested caller
 - `$(...)` forks a subshell that inherits errexit only outside a tested context, `$(<f)` reads a file without the fork, and `${ <f;}` reads nothing
 - `local x=$(<f)` returns `local`'s 0 over a missing file, while `local x=${|REPLY=$(<f);}` exits on it under `inherit_errexit`
 - `extglob` enables `@(...)` patterns, and `array_expand_once` keeps `unset "m[${key}]"`, `printf -v`, and `read` from running a key as code
-- `enable` loads each named loadable from `BASH_LOADABLES_PATH`, and loadables replace `cut`, `stat`, `seq`, `bc`, and `date` forks with builtins
+- Loadables replace forks in loops and hooks, and a script run once calls commands, as `enable` fails on hosts without them in `BASH_LOADABLES_PATH`
 
 ## [02]-[SHAPES]
 
@@ -30,10 +30,10 @@ declare -A j="(${ jq -r '[to_entries[] | .key, "\(.value)"] | @sh' <<<"${json}";
 ```
 - One regex is the schema: its groups refine and split a line in one match, and `${f[*]/*/& %q}` zips producer field names with `BASH_REMATCH`
 - Ids decoded to their documented shape (`[[:xdigit:]-]{36}`) by one regex enter SQL, regexes, and paths unescaped, and other ids fail the decode
-- Schemas are command arrays holding a partially applied `Rec.read`, `"${Order[@]}" "${line}"` decodes, and a schema read once stays inline
+- Names read once go inline: a schema, a constant its flag names (`--revision <sha>`), or a function without arguments, locals, or a tested status
 - Every value is one string (a scalar, an `@Q` list, an `@K` record), and `REPLY`, array cells, and arguments nest as `ledger[${o[id]}]=${o[*]@K}`
 - `declare -A o="(${r} status held)"` reparses pairs with later keys winning, while `declare -A o=("${kv[@]}")` joins the expansion into one key
-- JSON enters as `jq` `@sh` pairs and leaves as `"${o[@]@k}"` words a `jq -n --args` reduce folds, and `kv -A cfg -s ' ='` reads `key = value` files
+- JSON enters as `jq` `@sh` pairs and leaves as `"${o[@]@k}"` words a `jq -n --args` reduce folds, and JSON that ends as JSON stays in one filter
 - Files a writer can leave truncated take a per-file `rg -q` of a decoded value, atomic writes `jq -n inputs`, as `jq` reads operands as one stream
 - Paths derive from a tool's naming rule (`${n:0:2}/${n:2:2}/${n}`), a glob under its output root, or the cwd relative paths read until a `cd`
 
@@ -75,7 +75,7 @@ tags=(${ case ${path##*/} in
 ```
 - `fltexpr` reads a missing `s[k]` as 0 under `nounset` and fails on a zero result, and `Shape.area` appends `, 1` after decoding proves each field
 - `fltexpr` reads a scalar `e`, `pi`, `inf`, or `nan` as a constant before any variable and can parse a name starting `ga` as `gamma`
-- `${Stock[n > 0]}` indexes by a boolean, `${v:+w}` keeps a word or nothing, `${t[k]:?w}` fails a miss, and `b + (c) * (a - b)` selects a number
+- `${Stock[n > 0]}` indexes by a boolean, `${v:+w}` keeps a word or nothing, `${t[k]:?w}` fails a miss, and `b + (c) * (a - b)` replaces `?:`
 - `case` arms printing words make `${ case ...;}` an expression, `;;&` resumes matching at the next arm, and `;&` falls through to its body untested
 - `case` returns 0 when no arm matches, so an empty `*) ;;` arm changes nothing and goes, as does any checker rule demanding a default arm
 - `a && b || c` runs `c` after `b` fails and is no if-else, and a function ending in `[[ c ]] && b` returns 1 whenever `c` is false
@@ -118,6 +118,7 @@ body=${ Http.get "${url}" || case $? in "${Fault[noinput]}") echo '{}' ;; *) ret
 export -f Order.sync
 printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 ```
+- ERR traps go in scripts with a step that fails silently (a test, `rg -q`), taking `-E` and `FUNCNAME` for functions and `PIPESTATUS` for pipelines
 - Errexit is off inside a function that `if`, `&&`, `||`, or `!` tests, and a partial function joins fallible steps with `&&` or `|| return`
 - `case $?` arms see the tested status until a command runs, and a bare `return` propagates it, ending `${ ...;}` as it ends a function
 - `PIPESTATUS` holds each stage's status in an `||` arm and the ERR trap, which sees the last alone when an external last stage fails under `lastpipe`
@@ -127,8 +128,7 @@ printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 - Unmapped foreign statuses fail the `:?` expansion, an error fatal even inside a tested function
 - Reads of another program's state map a fault to the fallback arm in `${ cmd 2>/dev/null || :;}`, `sqlite3 -readonly` failing on a missing file
 - `[[ -v m[${k}] ]]` tests presence, `${m[${k}]-d}` defaults absence, and `${x+set}` separates unset from empty
-- `main` alone calls `exit`, and every other function returns a status
-- `exit $((128 + BASH_TRAPSIG))` in a signal trap sets the conventional status and still runs the `EXIT` trap
+- `main` and signal traps alone call `exit`, and `exit $((128 + BASH_TRAPSIG))` sets the conventional status and still runs the `EXIT` trap
 
 ## [07]-[EFFECTS]
 
@@ -149,6 +149,7 @@ trap "${ trap -P EXIT;}"$'\n''rm -f -- run.lock' EXIT
 - `Tmp.with` ends cwd, options, traps, and the directory with its subshell, its `EXIT` trap running after a failing step that `set -E` reports twice
 - Scripts end in `exec cmd` only while no `EXIT` trap is pending, which `exec` skips, saving a fork and giving `cmd` the script's parent as `$PPID`
 - Flags restating a tool default go (`tar -z` on extraction, `sqlite3 -batch`), and flags overriding user config files stay (`rg -N`, `sqlite3 -list`)
+- Tools run at a scratch tree's root (`env -C "${dir}" cmd`) write default paths one `mv` collects, as paths passed in can enter their output
 - Callers rebind a dependency for one call tree with `local -a Http=(Fake.http)` or a prefix assignment (`CLOCK=fixed Report.daily`)
 - `${|local GLOBSORT=-mtime; local -a l=(*.log); REPLY=${l[0]-};}` names the newest log, and a `-` reverses any `GLOBSORT` key
 - `varredir_close` closes a `{log}` descriptor when its command ends, and `trap -P` prints an action that a newline-joined trap extends
@@ -180,20 +181,19 @@ Each smell maps to the construct that removes it:
 |  [04]   | Parallel arrays, option bags, values threaded through calls    | One `@K` record, `"$@"`, or caller `local`s read by scope               |
 |  [05]   | `if`/`elif` over a tag, or `for` over stages on every call     | `${t[${tag}]}` arm, `"Cmd.${tag}"` dispatch, or `Fn.def` compiled once  |
 |  [06]   | Lone `if [[ ${flag} ]]; then args+=(--x); fi`                  | `args=(${flag:+--x})`                                                   |
-|  [07]   | `$((c ? a : b))` or `[[ c ]] && x=a \|\| x=b`                  | `${t[c]}` index or `b + (c) * (a - b)`                                  |
-|  [08]   | `for` or `while read` mapping, summing, or taking a max        | `[@]` expansions, `$((${xs[*]/%/+}0))`, nested `fmax`, `mapfile -C`     |
-|  [09]   | Shell loop grouping keyed lines or JSON fields                 | One `jq` filter (`reduce`, `group_by`, `paths`)                         |
-|  [10]   | Hand-rolled job pool of `&`, `wait`, and counters              | `parallel -0 --halt` over NUL-delimited items                           |
-|  [11]   | `cleanup` function, temp path passed down as an argument       | `Tmp.with` per command, `mktemp` and `EXIT` trap beside the `main` call |
-|  [12]   | Function per table row, `cat <<'EOF'` or `eval` per fixed file | One `printf` template over the table, `printf '%s\n' "<text>" >file`    |
-|  [13]   | `$(cmd \|\| true)` or `a && b \|\| true` hiding a defect       | Defect to ERR, fault to `case $?`, `2>/dev/null \|\| :` to a fallback   |
-|  [14]   | Nested `if` over pre-initialized empty variables               | Straight-line total steps, `${x:?}` and `${x:-d}` expansions            |
-|  [15]   | JSON assembled by a `printf` format                            | `jq -n '$ARGS.named'` with `--arg` and `--argjson`                      |
-|  [16]   | `failed=1` mutated inside `while read`                         | `PIPESTATUS`, `parallel` failed count, or `wait $!` on a producer       |
-|  [17]   | `find \| while read` forking `grep` per item                   | `[[ -v keep[${p##*/}] ]]` set lookup, one `rm --` over the array        |
-|  [18]   | `x=$(f)` returning a scalar, `local x=$(f)` masking its status | `${\|f;}` for a total `f`, `f \|\| case $? in` for a partial one        |
-|  [19]   | `((count[k]++))` aborting on the first key                     | `declare -Ai count` and `count[${k}]+=1`                                |
-|  [20]   | `$(date +%s)`, `$(basename "$p")`, `ls -t \| head -1`          | `${EPOCHSECONDS}`, `${p##*/}`, a `GLOBSORT=-mtime` glob                 |
-|  [21]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`              | `stat -A st "$f"` then `${st[size]}`, `${ strptime -f %F "$d";}`        |
-|  [22]   | `echo "$x" \| bc`, `awk -F,` or `cut -d` per line              | `fltexpr`, `dsv -a f "${line}"`                                         |
-|  [23]   | `declare -i n=${in}`, `((x == ${in}))`, `local -n r=${in}`     | `[[ =~ ]]` first: arithmetic and namerefs run `$(...)` in subscripts    |
+|  [07]   | `for` or `while read` mapping, summing, or taking a max        | `[@]` expansions, `$((${xs[*]/%/+}0))`, nested `fmax`, `mapfile -C`     |
+|  [08]   | Shell loop grouping keyed lines or JSON fields                 | One `jq` filter (`reduce`, `group_by`, `paths`)                         |
+|  [09]   | Job pool of `&`, `wait`, and counters, or a `failed=1` flag    | `parallel -0 --halt`, `PIPESTATUS`, or `wait $!` on a producer          |
+|  [10]   | `cleanup` function, temp path passed down as an argument       | `Tmp.with` per command, `mktemp` and `EXIT` trap beside the `main` call |
+|  [11]   | Function per table row, `cat <<'EOF'` or `eval` per fixed file | One `printf` template over the table, `printf '%s\n' "<text>" >file`    |
+|  [12]   | `$(cmd \|\| true)` or `a && b \|\| true` hiding a defect       | Defect to ERR, fault to `case $?`, `2>/dev/null \|\| :` to a fallback   |
+|  [13]   | Nested `if` over pre-initialized empty variables               | Straight-line total steps, `${x:?}` and `${x:-d}` expansions            |
+|  [14]   | JSON assembled by `printf`, its fields split in shell          | `jq -n '$ARGS.named'`, one filter with `{$Id}` and `capture` groups     |
+|  [15]   | Written file edited in place, one command per key under `if`   | `jq '(.a, (select($ENV.M == "x") \| .b)) = 1'` before one write         |
+|  [16]   | Loop forking `grep`, `cat >>`, or `rm` per file                | `keep[${p##*/}]` lookup, `awk '{ print >>(d "/" FILENAME) }'`, one `rm` |
+|  [17]   | `x=$(f)` returning a scalar, `local x=$(f)` masking its status | `${\|f;}` for a total `f`, `f \|\| case $? in` for a partial one        |
+|  [18]   | `((count[k]++))` aborting on the first key                     | `declare -Ai count` and `count[${k}]+=1`                                |
+|  [19]   | `$(date +%s)`, `$(basename "$p")`, `ls -t \| head -1`          | `${EPOCHSECONDS}`, `${p##*/}`, a `GLOBSORT=-mtime` glob                 |
+|  [20]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`              | `stat -A st "$f"` then `${st[size]}`, `${ strptime -f %F "$d";}`        |
+|  [21]   | `echo "$x" \| bc`, `cut -d` per line, `IFS='=' read` loop      | `fltexpr`, `dsv -a f "${line}"`, `kv -A cfg -s ' ='`                    |
+|  [22]   | `declare -i n=${in}`, `((x == ${in}))`, `local -n r=${in}`     | `[[ =~ ]]` first: arithmetic and namerefs run `$(...)` in subscripts    |
