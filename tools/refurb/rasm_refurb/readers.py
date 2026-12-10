@@ -2,9 +2,8 @@
 
 import ast
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import cache
-from importlib.util import resolve_name
 from itertools import chain
 from pathlib import Path
 import tomllib
@@ -16,6 +15,7 @@ import msgspec
 from mypy.find_sources import create_source_list
 from mypy.nodes import (
     AssignmentStmt,
+    Block,
     BytesExpr,
     CallExpr,
     ClassDef,
@@ -73,7 +73,7 @@ class _Project(msgspec.Struct, frozen=True, kw_only=True, rename="kebab"):
 
 
 class _SourceRead(msgspec.Struct, frozen=True, kw_only=True):
-    """A reference from the source tree, including the position of a field annotation that may be evaluated during class creation."""
+    """A read from mypy's typed tree or the source tree: its module, reading unit, nesting, use as a value or comparison operand, and the line of a field annotation class creation may evaluate."""
 
     module: str
     reader: str
@@ -140,11 +140,16 @@ class _Walk(Traverser):
         self.found: list[tuple[NameExpr | MemberExpr, int]] = []
         self.callees: set[int] = set()
         self.operands: set[int] = set()
-        self.flat: set[int] = {id(root.func if isinstance(root, Decorator) else root)}
+        self.flat: set[int] = {id(root)}
         self.level = 0
         self.depth = 0
 
-    def _nested[N: Node](self, o: N, visit: Callable[[N], None], /) -> None:
+    def _nested[N: Node](self, visit: Callable[[N], None], o: N, /) -> None:
+        match o:
+            case IfStmt(else_body=Block(body=[IfStmt() as chained])) | ConditionalExpr(else_expr=ConditionalExpr() as chained):
+                self.flat.add(id(chained))
+            case _:
+                pass
         step = id(o) not in self.flat
         self.level += step
         self.depth = max(self.depth, self.level)
@@ -153,34 +158,31 @@ class _Walk(Traverser):
 
     @override
     def visit_if_stmt(self, o: IfStmt) -> None:
-        chained = o.else_body.body if o.else_body is not None else []
-        self.flat.update(id(held) for held in chained if len(chained) == 1 and isinstance(held, IfStmt))
-        self._nested(o, super().visit_if_stmt)
+        self._nested(super().visit_if_stmt, o)
 
     @override
     def visit_conditional_expr(self, o: ConditionalExpr) -> None:
-        self.flat.update((id(o.else_expr),) if isinstance(o.else_expr, ConditionalExpr) else ())
-        self._nested(o, super().visit_conditional_expr)
+        self._nested(super().visit_conditional_expr, o)
 
     @override
     def visit_for_stmt(self, o: ForStmt) -> None:
-        self._nested(o, super().visit_for_stmt)
+        self._nested(super().visit_for_stmt, o)
 
     @override
     def visit_while_stmt(self, o: WhileStmt) -> None:
-        self._nested(o, super().visit_while_stmt)
+        self._nested(super().visit_while_stmt, o)
 
     @override
     def visit_match_stmt(self, o: MatchStmt) -> None:
-        self._nested(o, super().visit_match_stmt)
+        self._nested(super().visit_match_stmt, o)
 
     @override
     def visit_lambda_expr(self, o: LambdaExpr) -> None:
-        self._nested(o, super().visit_lambda_expr)
+        self._nested(super().visit_lambda_expr, o)
 
     @override
     def visit_func_def(self, o: FuncDef) -> None:
-        self._nested(o, super().visit_func_def)
+        self._nested(super().visit_func_def, o)
 
     @override
     def visit_comparison_expr(self, o: ComparisonExpr) -> None:
@@ -207,34 +209,35 @@ class _Walk(Traverser):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _dotted(node: ast.expr, bound: dict[str, str], /) -> str | None:
+def _dotted(bound: Mapping[str, str], node: ast.expr, /) -> str | None:
     match node:
         case ast.Name(id=name):
             return bound.get(name)
-        case ast.Attribute(value=value, attr=attribute):
-            return None if (head := _dotted(value, bound)) is None else f"{head}.{attribute}"
+        case ast.Attribute(value=value, attr=attribute) if (head := _dotted(bound, value)) is not None:
+            return f"{head}.{attribute}"
         case _:
             return None
 
 
 def _class_annotation_loads(definition: ast.ClassDef, /) -> Iterator[ast.Name]:
     """Yields loads in field annotations that can access the enclosing class namespace. Lambda defaults and the first iterable of a comprehension evaluate in that namespace too."""
-    pending: list[tuple[ast.AST, bool]] = [(statement, False) for statement in definition.body]
-    while pending:
-        node, annotated = pending.pop()
+    pending: list[ast.AST | None] = [None, *definition.body]
+    for node in iter(pending.pop, None):
         match node:
             case ast.ClassDef() | ast.FunctionDef() | ast.AsyncFunctionDef():
                 continue
             case ast.AnnAssign(annotation=annotation, simple=1):
-                pending.append((annotation, True))
-            case ast.Name(ctx=ast.Load()) as load if annotated:
-                yield load
+                pending.append(annotation)
+            case ast.Name(ctx=ast.Load()):
+                yield node
             case ast.Lambda(args=arguments):
-                pending.append((arguments, annotated))
+                pending.append(arguments)
             case ast.ListComp(generators=generators) | ast.SetComp(generators=generators) | ast.DictComp(generators=generators) | ast.GeneratorExp(generators=generators):
-                pending.append((generators[0].iter, annotated))
+                pending.append(generators[0].iter)
+            case ast.stmt() | ast.ExceptHandler() | ast.match_case():
+                pending.extend(child for child in ast.iter_child_nodes(node) if isinstance(child, ast.stmt | ast.ExceptHandler | ast.match_case))
             case _:
-                pending.extend((child, annotated) for child in ast.iter_child_nodes(node) if annotated or isinstance(child, ast.stmt | ast.ExceptHandler | ast.match_case))
+                pending.extend(ast.iter_child_nodes(node))
 
 
 @cache
@@ -282,17 +285,19 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
 
     def leveled(root: ast.AST, /) -> Iterator[tuple[ast.AST, int]]:
         """Yields each node under a reading unit with its nesting: one level per enclosing branch, loop, match, lambda, or local function, a chained `elif` or conditional alternative adding none."""
-        pending: list[tuple[ast.AST, int, bool]] = [(root, 0, True)]
-        while pending:
-            node, outer, flat = pending.pop()
+        pending: list[tuple[ast.AST, int, bool] | None] = [None, (root, 0, True)]
+        for node, outer, flat in iter(pending.pop, None):
             level = outer + (not flat and isinstance(node, ast.If | ast.IfExp | ast.For | ast.AsyncFor | ast.While | ast.Match | ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef))
             yield node, level
-            chained = node.orelse[0] if isinstance(node, ast.If) and len(node.orelse) == 1 else node.orelse if isinstance(node, ast.IfExp) else None
-            pending.extend((child, level, child is chained and type(child) is type(node)) for child in ast.iter_child_nodes(node))
+            match node:
+                case ast.If(orelse=[ast.If() as chained]) | ast.IfExp(orelse=ast.IfExp() as chained):
+                    pending.extend((child, level, child is chained) for child in ast.iter_child_nodes(node))
+                case _:
+                    pending.extend((child, level, False) for child in ast.iter_child_nodes(node))
 
     walked = tuple((module, label, held, tuple(node for node, _ in found), {id(node): level for node, level in found}) for module, label, unit, held in units for found in (tuple(leveled(unit)),))
     sources = {
-        id(found): resolve_name("." * found.level + (found.module or ""), module if paths[module].name == "__init__.py" else module.rpartition(".")[0])
+        id(found): correct_relative_import(module, found.level, found.module or "", paths[module].name == "__init__.py")[0]
         for module, _, _, nodes, _ in walked
         for found in nodes
         if isinstance(found, ast.ImportFrom)
@@ -337,7 +342,7 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
                 (found, key, None)
                 for found in nodes
                 if isinstance(found, ast.Name | ast.Attribute) and isinstance(found.ctx, ast.Load) and id(found) not in inner
-                if (dotted := _dotted(found, bound[module])) is not None
+                if (dotted := _dotted(bound[module], found)) is not None
                 for parts in (dotted.split("."),)
                 if (key := next(((prefix, parts[index]) for index in range(len(parts) - 1, 0, -1) if (prefix := ".".join(parts[:index])) in modules), None)) is not None
             ),
@@ -367,11 +372,11 @@ def _rebuilt(expression: Expression, /) -> bool:
         case MemberExpr(expr=MemberExpr() as owner):
             return _rebuilt(owner)
         case UnaryExpr(expr=operand):
-            parts: tuple[Expression, ...] = (operand,)
+            parts: Sequence[Expression] = (operand,)
         case OpExpr(left=left, right=right):
             parts = (left, right)
         case TupleExpr(items=items):
-            parts = tuple(items)
+            parts = items
         case _:
             return True
     return any(_rebuilt(part) or isinstance(part, MemberExpr) for part in parts)
@@ -434,16 +439,16 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
                     ),
                 ))
                 declared.extend(
-                    ((info.fullname, name), member, isinstance(member, FuncDef | Decorator), inexact, rebuilt)
-                    for member, name, inexact, rebuilt in (
-                        *((member, member.name, False, False) for member in block.body if isinstance(member, FuncDef)),
+                    ((info.fullname, name), member, function, inexact, rebuilt)
+                    for member, name, function, inexact, rebuilt in (
+                        *((member, member.name, True, False, False) for member in block.body if isinstance(member, FuncDef)),
                         *(
-                            (member, member.func.name, False, False)
+                            (member, member.func.name, True, False, False)
                             for member in block.body
                             if isinstance(member, Decorator)
                             and all(isinstance(decorator, RefExpr) and decorator.fullname in {"builtins.staticmethod", "builtins.classmethod"} for decorator in member.decorators)
                         ),
-                        *((target, target.name, _inexact(value), _rebuilt(value)) for target, value in held if single[target.name] == 1),
+                        *((target, target.name, False, _inexact(value), _rebuilt(value)) for target, value in held if single[target.name] == 1),
                     )
                     if not info.is_enum and name.startswith("_") and not name.endswith("_") and not info.names[name].plugin_generated and not any(name in base.names for base in info.mro[1:])
                 )
@@ -451,22 +456,22 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
                 units.append(("", statement, True))
             case _:
                 units.append((f"{module}:{statement.line}", statement, False))
-    reads: defaultdict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
+    reads: defaultdict[tuple[str, str], list[_SourceRead]] = defaultdict(list)
     depths: defaultdict[str, int] = defaultdict(int)
     outside: dict[tuple[str, str], Node] = {
         (correct_relative_import(module, found.relative, found.id, entry)[0], name): found for found in node.imports if isinstance(found, ImportFrom) for name, _ in found.names
     }
-    values: set[tuple[str, str]] = set()
-    compared: set[tuple[str, str]] = set()
     for label, unit, held in units:
-        walk = _Walk(unit)
+        match unit:
+            case Decorator(func=body) | (FuncDef() as body):
+                steps = tuple(step for step in body.body.body if not (isinstance(step, ExpressionStmt) and isinstance(step.expr, StrExpr)))
+            case body:
+                steps = ()
+        walk = _Walk(body)
         walk.accept(unit)
-        body = unit.func if isinstance(unit, Decorator) else unit
-        steps = tuple(held for held in body.body.body if not (isinstance(held, ExpressionStmt) and isinstance(held.expr, StrExpr))) if isinstance(body, FuncDef) else ()
-        depths[label] = max(depths[label], walk.depth + (len(steps) > 1 or not all(isinstance(held, ReturnStmt) for held in steps)))
+        depths[label] = max(depths[label], walk.depth + (len(steps) > 1 or not all(isinstance(step, ReturnStmt) for step in steps)))
         for reference, level in walk.found:
-            typed = get_mypy_type(reference.expr) if isinstance(reference, MemberExpr) and not reference.fullname else None
-            proper = get_proper_type(typed) if isinstance(typed, Type) else typed
+            proper = get_proper_type(typed) if isinstance(typed := get_mypy_type(reference.expr) if isinstance(reference, MemberExpr) and not reference.fullname else None, Type) else typed
             match reference.fullname, proper:
                 case str(name), _ if name:
                     key = (name.rpartition(".")[0], reference.name)
@@ -476,13 +481,9 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
                     key = (next((base.fullname for base in info.mro if reference.name in base.names), ""), reference.name)
                 case _:
                     key = ("", reference.name)
-            reads[key].append((label, level))
+            reads[key].append(_SourceRead(module=module, reader=label, level=level, value=held or id(reference) not in walk.callees, compared=id(reference) in walk.operands))
             outside.update(() if isinstance(reference, NameExpr) or key in outside else ((key, reference),))
-            values.update((key,) if held or not label or id(reference) not in walk.callees else ())
-            compared.update((key,) if id(reference) in walk.operands else ())
-    deferred = settings.get_python_version() >= (3, 14) or any(
-        isinstance(found, ImportFrom) and found.id == "__future__" and any(name == "annotations" for name, _ in found.names) for found in node.imports
-    )
+    deferred = settings.get_python_version() >= (3, 14) or node.is_future_flag_set("annotations")
     source_reads = {
         key: tuple(
             read for read in index.readers.get(key, ()) if read.annotation_line is None or (read.module == module and key[0] != module and (deferred or declaration.line < read.annotation_line))
@@ -491,17 +492,16 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
     }
     errors.extend((
         *(
-            ErrorNameReadersError.from_node(declaration, f"`{key[1]}` has one reader, move it into `{reader}`")
+            ErrorNameReadersError.from_node(declaration, f"`{key[1]}` has one reader, move it into `{site.reader}`")
             for key, declaration, function, inexact, rebuilt in (() if entry else declared)
             if key not in index.public
-            and not (function and (key in values or any(read.value for read in source_reads[key])))
-            and not (inexact and (key in compared or any(read.compared for read in source_reads[key])))
+            and not (function and any(read.value for read in chain(reads[key], source_reads[key])))
+            and not (inexact and any(read.compared for read in chain(reads[key], source_reads[key])))
             if (index.loads[module][key[1]] <= len(reads[key]) if key[0] == module else not index.members.get(key[1], frozenset()) - {module})
-            for sites in ((*reads[key], *((read.reader, read.level) for read in source_reads[key] if read.module != module or read.annotation_line is not None)),)
-            if len(sites) == 1 and "" not in (found := frozenset(label for label, _ in sites)) and f"{key[0]}.{key[1]}" not in found
-            for reader in found
-            if not rebuilt or ":" in reader
-            if max(level for _, level in sites) + depths[f"{key[0]}.{key[1]}" if function else f"{module}:{declaration.line}"] <= 3
+            if len(sites := (*reads[key], *(read for read in source_reads[key] if read.module != module or read.annotation_line is not None))) == 1
+            for site in sites
+            if site.reader not in {"", f"{key[0]}.{key[1]}"} and (not rebuilt or ":" in site.reader)
+            if site.level + depths[f"{key[0]}.{key[1]}" if function else f"{module}:{declaration.line}"] <= 3
         ),
         *(
             ErrorNameReadersError.from_node(declaration, f"`{key[1]}` has no reader, delete it")

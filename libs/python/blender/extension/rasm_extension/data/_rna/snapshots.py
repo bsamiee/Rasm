@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
+import copy
 from functools import partial
 from itertools import groupby
 from types import MappingProxyType
@@ -80,13 +81,15 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
         """Classifies one member write as written, unchanged, or refused, each fault naming the member by its full path."""
 
         def renamed(fault: Fault) -> Fault:
-            return msgspec.structs.replace(fault, subject=rna(path))
+            return copy.replace(fault, subject=rna(path))
 
-        return answer.map(lambda prior: cls(written=(path,)) if prior.is_some() else cls(unchanged=(path,))).default_with(lambda faults: cls.refused((renamed(faults[0]), *map(renamed, faults[1:]))))
+        return answer.map(lambda prior: prior.map(lambda _: cls(written=(path,))).default_with(lambda: cls(unchanged=(path,)))).default_with(
+            lambda faults: cls.refused((renamed(faults[0]), *map(renamed, faults[1:])))
+        )
 
     def then(self, step: Callable[[], Self]) -> Self:
         """Joins the outcome of a step that runs once this one holds."""
-        return type(self).join((self, step())) if self.outcome.is_ok() else self
+        return self.outcome.map(lambda _: type(self).join((self, step()))).default_value(self)
 
 
 class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
@@ -133,9 +136,11 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def stored(descriptor: Descriptor, struct: Native, _: frozenset[tuple[int, str]], _compound: Option[Tree[Value, RnaPath, RnaPath]]) -> Option[Value]:
-            return Some(descriptor.read(struct)).filter(
-                lambda value: not (isinstance(descriptor.prop, bpy.types.EnumProperty) and not descriptor.prop.is_enum_flag and isinstance(value, str) and not value)
-            )
+            match descriptor.prop, descriptor.read(struct):
+                case bpy.types.EnumProperty(is_enum_flag=False), "":
+                    return NOTHING
+                case _, value:
+                    return Some(value)
 
         return (
             catch(Capture[Value](owner, stored, selection, owned=owned, inactive=inactive).tree, exception=ReferenceError)()
@@ -197,8 +202,8 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
                 for previous in (base.get(key, Owner[Value, RnaPath, RnaPath]()),)
             }
             nested = frozenset(child for held in values.values() for child in held.children)
-            sparse = msgspec.structs.replace(self, tree=Tree(roots=tuple(key for key in self.tree.roots if key in free), rows=tuple(free.items())))
-            matching = msgspec.structs.replace(self, tree=Tree(roots=tuple(dict.fromkeys(key for key in (*current.tree.roots, *sparse.tree.roots) if key not in nested)), rows=tuple(values.items())))
+            sparse = copy.replace(self, tree=Tree(roots=tuple(key for key in self.tree.roots if key in free), rows=tuple(free.items())))
+            matching = copy.replace(self, tree=Tree(roots=tuple(dict.fromkeys(key for key in (*current.tree.roots, *sparse.tree.roots) if key not in nested)), rows=tuple(values.items())))
             return sparse, matching
 
         return accumulated(
@@ -236,7 +241,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
                 lambda found: accumulated(
                     Snapshot
                     .capture(owner)
-                    .map(lambda target: msgspec.structs.replace(found[0], tree=merge(target.tree, transfer(target.tree, found[0].tree))).apply(owner))
+                    .map(lambda target: copy.replace(found[0], tree=merge(target.tree, transfer(target.tree, found[0].tree))).apply(owner))
                     .bind(lambda applied: applied.outcome.map(lambda _: applied))
                     for owner in found[1]
                 )
@@ -290,7 +295,7 @@ class Capture[W]:
         walk: tuple[Native, Option[Descriptor], frozenset[tuple[int, str]]] = nested.map(lambda held: (held[0], Some(held[1]), held[2])).default_value((owner, NOTHING, frozenset[tuple[int, str]]()))
         self.source, self.expanded, self.enclosing = walk
         self.selection = nested.map(lambda held: Some((held[1],))).default_value(selection)
-        self.roots = tuple(root for tree in prior.to_list() for root in tree.roots)
+        self.roots: tuple[RnaPath, ...] = prior.map(lambda tree: tree.roots).default_value(())
         self.owners: dict[RnaPath, Owner[W, RnaPath, RnaPath]] = prior.map(lambda tree: dict(tree.rows)).default_with(dict)
         self.seen: set[tuple[int, str]] = set(self.enclosing)
 
@@ -304,7 +309,11 @@ class Capture[W]:
     @staticmethod
     def address(struct: Native) -> tuple[int, str]:
         """Returns the walk identity of a struct or collection."""
-        return (struct.as_pointer() if isinstance(struct, bpy.types.bpy_struct) else id(struct), rna_definition(struct).identifier)
+        match struct:
+            case bpy.types.bpy_struct():
+                return (struct.as_pointer(), rna_definition(struct).identifier)
+            case _:
+                return (id(struct), rna_definition(struct).identifier)
 
     @staticmethod
     def arrayed(prop: bpy.types.Property, names: Collection[RnaPath]) -> TypeIs[bpy.types.BoolProperty | bpy.types.IntProperty | bpy.types.FloatProperty]:
@@ -313,24 +322,24 @@ class Capture[W]:
 
     def keyed(self, struct: Native, path: RnaPath) -> RnaPath:
         """Returns the row key of a struct, a native top-level walk keying by session and path or by pointer."""
-        if not (self.native and self.expanded.is_none()):
-            return path
-        block, at = referenced(self.owner, struct, path)
-        return (block.session_uid, *at) if isinstance(block, bpy.types.ID) else (self.address(struct)[0],)
+        match self.native and self.expanded.is_none() and referenced(self.owner, struct, path):
+            case False:
+                return path
+            case bpy.types.ID() as block, at:
+                return (block.session_uid, *at)
+            case _:
+                return (self.address(struct)[0],)
 
     # --- [WALKS]
 
     def _read(self, descriptor: Descriptor, struct: Native, inside: frozenset[tuple[int, str]], values: list[W]) -> _Walk:
         """Expands native compounds before reading one member into values."""
-        enclosing = self.enclosing | inside
-        compound: Option[Tree[W, RnaPath, RnaPath]] = NOTHING
+        enclosing, trees = self.enclosing | inside, list[Tree[W, RnaPath, RnaPath]]()
         if self.native and descriptor.compound:
-            trees: list[Tree[W, RnaPath, RnaPath]] = []
             yield Capture(
                 self.owner, self.read, nested=Some((struct, Descriptor(root=type(struct), prop=descriptor.prop), enclosing)), owned=self.owned, valued=Some(self.valued), inactive=self.inactive
             ).captured(trees)
-            compound = Some(trees[0])
-        values.extend(self.read(descriptor, struct, enclosing, compound).to_list())
+        values.extend(self.read(descriptor, struct, enclosing, Block(trees).try_head()).to_list())
 
     def _branched(self, struct: Native, key: RnaPath, prop: bpy.types.Property, inside: frozenset[tuple[int, str]], keys: list[RnaPath]) -> _Walk:
         """Appends pointer or collection child keys in native order."""
@@ -371,41 +380,32 @@ class Capture[W]:
         )
         held = self.owners.setdefault(key, Owner())
         previous = held.values
-        values: dict[RnaPath, W] = {}
-        for descriptor in members:
-            if self.valued(descriptor) and (descriptor.prop.identifier,) not in previous and not self.arrayed(descriptor.prop, previous):
-                read: list[W] = []
-                yield self._read(descriptor, struct, inside, read)
-                values.update(((descriptor.prop.identifier,), value) for value in read)
-        branches: list[tuple[bpy.types.Property, list[RnaPath]]] = []
-        for descriptor in members:
-            if not (self.native and descriptor.compound):
-                children: list[RnaPath] = []
-                branches.append((descriptor.prop, children))
-                yield self._branched(struct, path, descriptor.prop, inside, children)
+        reads = tuple((descriptor, list[W]()) for descriptor in members if self.valued(descriptor) and (descriptor.prop.identifier,) not in previous and not self.arrayed(descriptor.prop, previous))
+        yield from (self._read(descriptor, struct, inside, read) for descriptor, read in reads)
+        branches = tuple((descriptor.prop, list[RnaPath]()) for descriptor in members if not (self.native and descriptor.compound))
+        yield from (self._branched(struct, path, prop, inside, children) for prop, children in branches)
         nested: list[RnaPath] = []
         for prop, children in branches:
-            if isinstance(prop, bpy.types.CollectionProperty) and not issubclass(type(prop.fixed_type), bpy.types.ID) and (children or not getattr(struct, prop.identifier)):
-                self.owners.setdefault(row := (*path, prop.identifier), Owner(children=tuple(children)))
-                nested.append(row)
-            else:
-                nested.extend(children)
-        merged: dict[RnaPath, W] = {**previous, **values}
-        self.owners[key] = Owner(rows=tuple(merged.items()), children=tuple(dict.fromkeys((*held.children, *nested))))
-        for descriptor in members:
-            if self.arrayed(descriptor.prop, previous):
-                yield from (
-                    self._picked(Descriptor(root=type(self.source), owner=path, prop=descriptor.prop, coordinates=at), inside, []) for at in np.ndindex(*Descriptor.dimensions(descriptor.prop))
-                )
+            match prop:
+                case bpy.types.CollectionProperty(fixed_type=fixed) if not issubclass(type(fixed), bpy.types.ID) and (children or not getattr(struct, prop.identifier)):
+                    self.owners.setdefault(row := (*path, prop.identifier), Owner(children=tuple(children)))
+                    nested.append(row)
+                case _:
+                    nested.extend(children)
+        values: dict[RnaPath, W] = {**previous, **{(descriptor.prop.identifier,): value for descriptor, read in reads for value in read}}
+        self.owners[key] = Owner(rows=tuple(values.items()), children=tuple(dict.fromkeys((*held.children, *nested))))
+        yield from (
+            self._picked(Descriptor(root=type(self.source), owner=path, prop=descriptor.prop, coordinates=at), inside, [])
+            for descriptor in members
+            if self.arrayed(descriptor.prop, previous)
+            for at in np.ndindex(*Descriptor.dimensions(descriptor.prop))
+        )
         keys.append(key)
 
     def _picked(self, descriptor: Descriptor, above: frozenset[tuple[int, str]], keys: list[RnaPath]) -> _Walk:
         """Reads selected members, expanding array elements and enclosing native compounds through child walks."""
-        match descriptor.owner_of(self.source, inactive=self.inactive):
-            case Some(struct):
-                pass
-            case _:
-                return
+        if (struct := descriptor.owner_of(self.source, inactive=self.inactive).to_optional()) is None:
+            return
         inside = above | {self.address(struct)}
         if self.native and self.expanded.is_none() and isinstance(self.source, bpy.types.bpy_struct) and isinstance(struct, bpy.types.bpy_struct):
             enclosing = (
@@ -418,42 +418,41 @@ class Capture[W]:
                 for prefix in ((*at, found.prop.identifier),)
                 if self.beneath(prefix, base) and self.beneath(path, prefix)
             )
-            match Block.of_seq(enclosing).try_head():
-                case Some(found):
-                    yield self._picked(found, above, keys)
-                    return
-                case _:
-                    pass
+            if (found := next(enclosing, None)) is not None:
+                yield self._picked(found, above, keys)
+                return
         if self.expanded != Some(descriptor) and self.valued(descriptor):
             key = self.keyed(struct, descriptor.owner)
             name: RnaPath = (descriptor.prop.identifier, *descriptor.coordinates)
             held = self.owners.get(key, Owner[W, RnaPath, RnaPath]())
             values = held.values
-            if self.native and any(self.beneath(key, (*at, *held_name)) for at, kept in self.owners.items() for held_name in kept.values):
-                return
-            if name in values or (descriptor.prop.identifier,) in values:
-                keys.append(key)
-                return
-            if not descriptor.coordinates and self.arrayed(descriptor.prop, values):
-                yield from (self._picked(msgspec.structs.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in np.ndindex(*Descriptor.dimensions(descriptor.prop)))
-                return
-            read: list[W] = []
-            yield self._read(descriptor, struct, inside, read)
-            for value in read:
-                self.owners[key] = Owner(rows=(*held.rows, (name, value)), children=held.children)
-                keys.append(key)
+            match self.native and any(self.beneath(key, (*at, *held_name)) for at, kept in self.owners.items() for held_name in kept.values), name in values or (descriptor.prop.identifier,) in values:
+                case True, _:
+                    pass
+                case _, True:
+                    keys.append(key)
+                case _ if not descriptor.coordinates and self.arrayed(descriptor.prop, values):
+                    yield from (self._picked(copy.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in np.ndindex(*Descriptor.dimensions(descriptor.prop)))
+                case _:
+                    read: list[W] = []
+                    yield self._read(descriptor, struct, inside, read)
+                    for value in read:
+                        self.owners[key] = Owner(rows=(*held.rows, (name, value)), children=held.children)
+                        keys.append(key)
             return
         children: list[RnaPath] = []
         yield self._branched(struct, descriptor.owner, descriptor.prop, inside, children)
-        nested = tuple(children)
-        if isinstance(descriptor.prop, bpy.types.CollectionProperty):
-            self.owners.setdefault(descriptor.path, Owner(children=nested))
-            nested = (descriptor.path,)
-        elif self.expanded != Some(descriptor):
-            keys.extend(nested)
-            return
+        match descriptor.prop:
+            case bpy.types.CollectionProperty():
+                self.owners.setdefault(descriptor.path, Owner(children=tuple(children)))
+                nested: tuple[RnaPath, ...] = (descriptor.path,)
+            case _ if self.expanded != Some(descriptor):
+                keys.extend(children)
+                return
+            case _:
+                nested = tuple(children)
         parent = self.owners.setdefault(descriptor.owner, Owner())
-        self.owners[descriptor.owner] = msgspec.structs.replace(parent, children=tuple(dict.fromkeys((*parent.children, *nested))))
+        self.owners[descriptor.owner] = copy.replace(parent, children=tuple(dict.fromkeys((*parent.children, *nested))))
         keys.append(descriptor.owner)
 
     def captured(self, trees: list[Tree[W, RnaPath, RnaPath]]) -> _Walk:
@@ -553,23 +552,25 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                     return struct
 
         def member(struct: Native, key: RnaPath, descriptor: Descriptor, value: W, answers: list[Applied]) -> _Walk:
-            desired, holder = projected(descriptor, value), current(struct)
-            if isinstance(desired, Tree):
-                yield application(holder, desired, answers)
-            else:
-                answers.append(Applied.reported((*key, *descriptor.path), descriptor.write(holder, desired)))
+            match projected(descriptor, value), current(struct):
+                case Tree() as desired, holder:
+                    yield application(holder, desired, answers)
+                case desired, holder:
+                    answers.append(Applied.reported((*key, *descriptor.path), descriptor.write(holder, desired)))
 
         @catch(exception=RuntimeError)
-        def changed(items: _Elements, path: RnaPath, rows: tuple[Mapping[str, object], ...], adding: Callable[[_Elements, Mapping[str, object]], object], *, indexed: bool) -> Applied:
-            report = Applied(written=(path,) if len(items) != len(rows) else ())
+        def changed(
+            items: _Elements, path: RnaPath, rows: tuple[Mapping[str, object], ...], adding: Callable[[_Elements, Mapping[str, object]], object], last: Callable[[_Elements], object]
+        ) -> Applied:
+            report = Applied(written=tuple(Some(path).filter(lambda _: len(items) != len(rows)).to_list()))
             for values in rows[len(items) :]:
                 adding(items, values)
             for _ in range(len(items) - len(rows)):
-                items.remove(len(items) - 1 if indexed else items[-1])
+                items.remove(last(items))
             return report
 
         def resized(struct: Native, path: RnaPath, prop: bpy.types.CollectionProperty, fixed: Struct) -> Applied:
-            if path not in owners:
+            if (collection := owners.get(path)) is None:
                 return Applied()
             held = rna_definition(fixed).properties
             rows = tuple(
@@ -579,39 +580,29 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                     for identifier in name[:1]
                     if len(name) == 1 and isinstance(identifier, str) and identifier in held
                 }
-                for at in owners[path].children
+                for at in collection.children
             )
             items = getattr(struct, prop.identifier)
             subject = f"{struct!r}.{prop.identifier}"
             match _ADDED.get(type(fixed)), fixed:
                 case None, bpy.types.PropertyGroup() if prop.is_runtime:
-                    return changed(items, path, rows, lambda grown, _: grown.add(), indexed=True).map_error(partial(Fault.of, Refusal.REFUSED, subject)).default_with(Applied.refused)
+                    return changed(items, path, rows, lambda grown, _: grown.add(), lambda grown: len(grown) - 1).map_error(partial(Fault.of, Refusal.REFUSED, subject)).default_with(Applied.refused)
+                case None, _ if (present := sum(item is not None for item in items)) != len(rows):
+                    return Applied.refused(Fault.of(Reason.OUTSIDE, subject, len(rows), member=present))
                 case None, _:
-                    present = sum(item is not None for item in items)
-                    return Applied() if present == len(rows) else Applied.refused(Fault.of(Reason.OUTSIDE, subject, len(rows), member=present))
+                    return Applied()
                 case adding, _:
-                    return changed(items, path, rows, adding, indexed=False).map_error(partial(Fault.of, Refusal.REFUSED, subject)).default_with(Applied.refused)
+                    return changed(items, path, rows, adding, lambda grown: grown[-1]).map_error(partial(Fault.of, Refusal.REFUSED, subject)).default_with(Applied.refused)
 
         def members(struct: Native, key: RnaPath, names: tuple[tuple[RnaPath, W], ...], answers: list[Applied]) -> _Walk:
-            written: list[Applied] = []
-            while True:
-                found = tuple((name, value, Descriptor.resolve(struct, name, bpy.types.Property).to_option()) for name, value in names)
-                ordered = sequenced(
-                    (descriptor.owner, holder, descriptor, value) for _, value, held in found for descriptor in held.to_list() for holder in struct_at(struct, descriptor.owner).to_list()
-                )
-                rest = tuple[tuple[RnaPath, W], ...]((name, value) for name, value, held in found if held.is_none())
-                batch: list[Applied] = []
-                yield from (member(holder, key, descriptor, value, batch) for _, holder, descriptor, value in ordered)
-                report = Applied.join(batch)
-                written.append(report)
-                if not report.outcome.is_ok():
-                    break
-                if rest and len(rest) < len(names):
-                    struct, names = current(struct), rest
-                    continue
-                written.append(Applied(skipped=tuple((*key, *name) for name, _ in rest)))
-                break
-            answers.append(Applied.join(written))
+            found = tuple((name, value, Descriptor.resolve(struct, name, bpy.types.Property).to_option()) for name, value in names)
+            ordered = sequenced((descriptor.owner, holder, descriptor, value) for _, value, held in found for descriptor in held.to_list() for holder in struct_at(struct, descriptor.owner).to_list())
+            rest = tuple[tuple[RnaPath, W], ...]((name, value) for name, value, held in found if held.is_none())
+            batch, retried = list[Applied](), list[Applied]()
+            yield from (member(holder, key, descriptor, value, batch) for _, holder, descriptor, value in ordered)
+            if (report := Applied.join(batch)).outcome.is_ok() and 0 < len(rest) < len(names):
+                yield members(current(struct), key, rest, retried)
+            answers.append(report.then(lambda: Block(retried).try_head().default_with(lambda: Applied(skipped=tuple((*key, *name) for name, _ in rest)))))
 
         def wrote(struct: Native, key: RnaPath, answers: list[Applied]) -> _Walk:
             written: list[Applied] = []
@@ -627,8 +618,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                 )
             )
             answers.append(result)
-            if result.outcome.is_ok():
-                yield from (located(child, answers) for child in owners[key].children)
+            yield from (located(child, answers) for child in result.outcome.map(lambda _: owners[key].children).default_value(()))
             if isinstance(refined, bpy.types.CurveMapping | bpy.types.CurveProfile):
                 refined.update()
 
