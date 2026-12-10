@@ -3,7 +3,7 @@ use datasketches::tdigest::{TDigest, TDigestMut};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelIterator as _};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_with::{Bytes, DeserializeAs};
+use serde_with::{Bytes, DeserializeAs as _};
 
 use crate::StatsError;
 
@@ -19,7 +19,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn new(compression: u16) -> Result<Self, StatsError> { Ok(Self { moments: Variance::new(), digest: TDigestMut::new(compression)?, non_finite: 0 }) }
+    pub fn new(compression: u16) -> Result<Self, StatsError> { Ok(Self { digest: TDigestMut::new(compression)?, ..Self::default() }) }
 
     #[must_use]
     pub const fn non_finite(&self) -> u64 { self.non_finite }
@@ -32,14 +32,14 @@ impl From<Summary> for TDigest {
 impl Extend<f64> for Summary {
     fn extend<T>(&mut self, iter: T)
     where T: IntoIterator<Item = f64> {
-        iter.into_iter().for_each(|value| {
+        for value in iter {
             if value.is_finite() {
                 self.moments.add(value);
                 self.digest.update(value);
             } else {
                 self.non_finite += 1;
             }
-        });
+        }
     }
 }
 
@@ -63,16 +63,15 @@ impl Merge for Summary {
 impl FromIterator<Self> for Summary {
     fn from_iter<T>(iter: T) -> Self
     where T: IntoIterator<Item = Self> {
-        let (mut moments, mut non_finite) = (Variance::new(), 0_u64);
+        let mut merged = Self::default();
         let digest = iter
             .into_iter()
-            .inspect(|summary| {
-                moments.merge(&summary.moments);
-                non_finite += summary.non_finite;
+            .map(|Self { moments, digest, non_finite }| {
+                merged.merge(&Self { moments, non_finite, ..Self::default() });
+                digest
             })
-            .map(|summary| summary.digest)
             .collect();
-        Self { moments, digest, non_finite }
+        Self { digest, ..merged }
     }
 }
 
@@ -105,5 +104,5 @@ where S: Serializer {
 
 fn decode<'de, D>(deserializer: D) -> Result<TDigestMut, D::Error>
 where D: Deserializer<'de> {
-    <Bytes as DeserializeAs<'de, Vec<u8>>>::deserialize_as(deserializer).and_then(|bytes| TDigestMut::deserialize(&bytes).map_err(D::Error::custom))
+    Bytes::deserialize_as(deserializer).and_then(|bytes: Vec<u8>| TDigestMut::deserialize(&bytes).map_err(D::Error::custom))
 }

@@ -1,3 +1,4 @@
+use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use validated::Validated;
@@ -55,38 +56,35 @@ pub struct File {
     pub ifc_spatial_structure_element: Option<IfcGuid>,
     pub filename: Option<Text>,
     pub date: Option<DateTime>,
-    pub reference: Option<Resource>,
+    pub reference: Option<Resource<true>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BimSnippet {
     pub snippet_type: Text,
-    pub reference: Resource,
+    pub reference: Resource<false>,
     pub reference_schema: Text,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Resource {
+pub struct Resource<const EXTERNAL: bool> {
     pub reference: Text,
     pub content: Option<Box<[u8]>>,
 }
 
-impl Codec for Resource {
+impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        let holder = reader.xot.parent(node).unwrap_or(node);
-        let stated_external = reader
-            .attribute::<Option<bool>>(holder, &[], IS_EXTERNAL)
-            .map2(Text::read(reader, node), |external, reference| (external.unwrap_or_else(|| reader.xot.node_name(holder).is_some_and(|name| reader.xot.local_name_str(name) == FILE)), reference));
-        stated_external
+        reader
+            .attribute::<Option<bool>>(reader.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL)
+            .map2(Text::read(reader, node), |external, reference| (!external.unwrap_or(EXTERNAL)).then(|| reader.file(&reference)).transpose().map(|content| Self { reference, content }))
             .ok()
-            .map_or_else(Validated::Fail, |(external, reference)| Validated::from(if external { Ok(None) } else { reader.file(&reference).map(Some) }.map(|content| Self { reference, content })))
+            .map_or_else(Validated::Fail, Validated::from)
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { reference, content } = self;
-        let holder = writer.xot.parent(node).unwrap_or(node);
-        let (external, file) = (content.is_none(), writer.xot.add_name(FILE));
-        writer.attribute(holder, &[], IS_EXTERNAL, &(external != (writer.xot.node_name(holder) == Some(file))).then_some(external))?;
+        let external = content.is_none();
+        writer.attribute(writer.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL, &(external != EXTERNAL).then_some(external))?;
         reference.write(writer, node)?;
         content.iter().try_for_each(|content| writer.file(reference, content, zip::CompressionMethod::Deflated))
     }
@@ -167,12 +165,11 @@ codec! {
 
 impl Codec for Target {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        match reader.element::<Option<DocumentUuid>>(node, &[], DOCUMENT_GUID).map2(reader.element::<Option<Text>>(node, &[], URL), |guid, link| (guid, link)) {
-            Validated::Good((Some(guid), _)) => Validated::Good(Self::Left(guid)),
-            Validated::Good((None, Some(link))) => Validated::Good(Self::Right(link)),
-            Validated::Good((None, None)) => Validated::fail(reader.refused(DOCUMENT_GUID, None)),
-            Validated::Fail(failures) => Validated::Fail(failures),
-        }
+        reader
+            .element::<Option<DocumentUuid>>(node, &[], DOCUMENT_GUID)
+            .map2(reader.element::<Option<Text>>(node, &[], URL), |guid, link| guid.map(Self::Left).or_else(|| link.map(Self::Right)).ok_or_else(|| reader.refused(DOCUMENT_GUID, None)))
+            .ok()
+            .map_or_else(Validated::Fail, Validated::from)
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -187,13 +184,9 @@ impl Codec for Remark {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        if let Some(text) = self.as_ref().left() {
-            writer.element(node, &[], COMMENT, text)?;
-        }
-        if let Some(viewpoint) = self.as_ref().right() {
-            writer.attribute(node, &[VIEWPOINT], GUID, viewpoint)?;
-        }
-        Ok(())
+        let (text, viewpoint) = self.as_ref().left_and_right();
+        text.into_iter().try_for_each(|text| writer.element(node, &[], COMMENT, text))?;
+        viewpoint.into_iter().try_for_each(|viewpoint| writer.attribute(node, &[VIEWPOINT], GUID, viewpoint))
     }
 }
 
@@ -203,9 +196,9 @@ impl Keyed<ViewpointUuid> for Viewpoint {
             .element::<Option<Text>>(node, &[], VIEWPOINT)
             .ok()
             .map_or_else(Validated::Fail, |file| {
-                file.map_or(Validated::Good(None), |name| match resolve(reader.entry, &name) {
-                    Ok(entry) => required(document(reader.open, reader.upgrade, (&entry, VISUALIZATION_INFO), Visualization::read), &entry).map(Some),
-                    Err(error) => Validated::fail(error),
+                file.map_or(Validated::Good(None), |name| {
+                    resolve(reader.entry, &name)
+                        .map_or_else(Validated::fail, |entry| required(document(reader.open, reader.upgrade, (&entry, VISUALIZATION_INFO), Visualization::read), &entry).map(Some))
                 })
             })
             .map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
@@ -213,14 +206,14 @@ impl Keyed<ViewpointUuid> for Viewpoint {
 
     fn write_keyed(&self, key: ViewpointUuid, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { visualization, snapshot } = self;
-        if let Some(shown) = visualization {
+        visualization.iter().try_for_each(|shown| {
             let name = format!("{key}.bcfv");
             writer.text(node, VIEWPOINT, &name)?;
             stored(writer.store, (&resolve(writer.entry, &name)?, VISUALIZATION_INFO), |nested, root| {
                 shown.write(nested, root)?;
                 nested.attribute(root, &[], GUID, &key)
-            })?;
-        }
+            })
+        })?;
         writer.element(node, &[], SNAPSHOT, snapshot)
     }
 }
@@ -230,23 +223,18 @@ impl Keyed<ViewpointUuid> for Viewpoint {
 #[must_use]
 pub fn newest(left: Topic, right: Topic) -> Topic {
     let later = |held: Option<DateTime>, stated: Option<DateTime>| match (held, stated) {
-        (Some(Either::Left(held)), Some(Either::Left(stated))) => stated > held,
-        (Some(Either::Right(held)), Some(Either::Right(stated))) => stated > held,
-        (None, Some(_)) => true,
-        (Some(Either::Left(_)), Some(Either::Right(_)) | None) | (Some(Either::Right(_)), Some(Either::Left(_)) | None) | (None, None) => false,
+        (Some(Either::Left(_)), Some(Either::Right(_))) | (Some(Either::Right(_)), Some(Either::Left(_))) => false,
+        _ => held < stated,
     };
-    let (newer, older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
-    let mut comments = older.comments;
-    newer.comments.into_iter().for_each(|(guid, comment)| {
-        if comments.get(&guid).is_none_or(|held| !later(comment.modified_date, held.modified_date)) {
-            comments.insert(guid, comment);
+    let (newer, mut older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
+    for (guid, comment) in newer.comments {
+        match older.comments.entry(guid) {
+            Entry::Occupied(held) if later(comment.modified_date, held.get().modified_date) => (),
+            entry => _ = entry.insert_entry(comment),
         }
-    });
-    let mut viewpoints = older.viewpoints;
-    viewpoints.extend(newer.viewpoints);
-    let mut document_references = older.document_references;
-    document_references.extend(newer.document_references);
-    let mut related_topics = older.related_topics;
-    related_topics.extend(newer.related_topics);
-    Topic { document_references, related_topics, comments, viewpoints, ..newer }
+    }
+    older.viewpoints.extend(newer.viewpoints);
+    older.document_references.extend(newer.document_references);
+    older.related_topics.extend(newer.related_topics);
+    Topic { document_references: older.document_references, related_topics: older.related_topics, comments: older.comments, viewpoints: older.viewpoints, ..newer }
 }

@@ -1,4 +1,4 @@
-#![feature(error_iter, error_reporter, float_conversions, gen_blocks, iterator_try_collect, try_blocks_heterogeneous)]
+#![feature(error_iter, error_reporter, float_conversions, iterator_try_collect, try_blocks_heterogeneous)]
 
 use core::any::Any;
 use core::error::Error;

@@ -1,6 +1,5 @@
 use core::fmt::{self, Write as _};
-use core::ops::ControlFlow;
-use core::{iter, mem};
+use core::mem;
 use std::io::{self, IsTerminal as _, Write as _};
 
 use anstream::{AutoStream, ColorChoice};
@@ -12,7 +11,7 @@ use futures::stream::TakeUntil;
 use futures::{Stream, StreamExt as _, executor};
 use minus::Pager;
 use minus::hooks::Hook;
-use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
+use nonempty_collections::NEVec;
 use serde::Serialize;
 use serde_json::Serializer;
 use serde_json::ser::{Formatter as _, PrettyFormatter};
@@ -24,8 +23,6 @@ use crate::cells::{self, Columns, Field, Row};
 use crate::{OutputError, theme};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Out = EitherWriter<IndicatifWriter<writer::Stdout>, io::Stdout>;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
@@ -63,66 +60,15 @@ pub(crate) struct Options {
 }
 
 enum Sink {
-    Jsonl { out: Out, scratch: Vec<u8> },
-    Json { out: Out, scratch: Vec<u8>, formatter: PrettyFormatter<'static>, first: bool },
-    Csv { out: Out, writer: Box<csv::Writer<Vec<u8>>>, columns: Columns, width: Option<usize> },
-    Grid { table: Option<(Box<Table>, bool)>, columns: Columns },
+    Jsonl,
+    Json { formatter: PrettyFormatter<'static>, first: bool },
+    Csv { writer: Box<csv::Writer<Vec<u8>>>, columns: Columns, width: Option<usize> },
+    Grid { table: Box<Table>, named: bool, columns: Columns },
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn failed(source: impl Into<io::Error>) -> OutputError { OutputError::Write { source: source.into() } }
-
-fn cell(text: &str) -> Cell {
-    Cell::new(fmt::from_fn(|formatter| {
-        text.chars().try_for_each(|character| if character.is_control() && character != '\n' { fmt::Display::fmt(&character.escape_default(), formatter) } else { formatter.write_char(character) })
-    }))
-}
-
-fn delivered(out: &mut Out, scratch: &[u8]) -> io::Result<usize> {
-    let lines = scratch.iter().rposition(|byte| *byte == b'\n').map_or_default(|end| &scratch[..=end]);
-    out.write_all(lines)?;
-    out.flush()?;
-    Ok(lines.len())
-}
-
-fn finished(sink: Sink, header: Style, paging: Paging, unpaged: bool) -> Result<(), OutputError> {
-    match sink {
-        Sink::Jsonl { .. } | Sink::Csv { .. } | Sink::Grid { table: None, .. } => Ok(()),
-        Sink::Json { mut out, mut scratch, mut formatter, .. } => (try bikeshed io::Result<()> {
-            formatter.end_array(&mut scratch)?;
-            scratch.push(b'\n');
-            delivered(&mut out, &scratch)?;
-        })
-        .map_err(failed),
-        Sink::Grid { table: Some((mut table, named)), columns } => {
-            let style = match AutoStream::choice(&io::stdout()) {
-                ColorChoice::Never => Style::new(),
-                ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => {
-                    table.enforce_styling();
-                    header
-                }
-            };
-            if named {
-                table.set_header(columns.names.values().map(|name| theme::styled(cell(name), &style)));
-            }
-            suspend_tracing_indicatif(|| match (paging, unpaged) {
-                (Paging::Never, _) | (Paging::Auto | Paging::Always, true) => writeln!(anstream::stdout(), "{table}").map_err(failed),
-                (requested @ (Paging::Auto | Paging::Always), false) => {
-                    let pager = Pager::new();
-                    try bikeshed Result<(), OutputError> {
-                        pager.remove_hook(Hook::PostPagerExit, 1)?;
-                        pager.set_run_no_overflow(matches!(requested, Paging::Always))?;
-                        pager.set_text(table.to_string())?;
-                        minus::page_all(pager)?
-                    }
-                }
-            })
-        }
-    }
-}
-
-pub(crate) fn written<R, E, S, F>(Options { format, paging }: Options, header: Style, progress: IndicatifWriter<writer::Stdout>, items: TakeUntil<S, F>) -> Result<ExitCode, NEVec<E>>
+pub(crate) fn written<R, E, S, F>(Options { format, paging }: Options, header: Style, progress: IndicatifWriter<writer::Stdout>, mut items: TakeUntil<S, F>) -> Result<ExitCode, NEVec<E>>
 where
     R: Serialize,
     E: From<OutputError>,
@@ -130,106 +76,108 @@ where
     F: Future + Unpin,
 {
     const BATCH: usize = 256;
-    fn appended(sink: &mut Sink, row: usize, value: &impl Serialize) -> Result<(), OutputError> {
-        let flattened = |columns: &mut Columns| cells::flattened(value, columns).map_err(|source| OutputError::Encode { row, source });
+    let failed = |source| OutputError::Write { source };
+    let cell = |text: &str| {
+        Cell::new(fmt::from_fn(|formatter| {
+            text.chars().try_for_each(|character| if character.is_control() && character != '\n' { fmt::Display::fmt(&character.escape_default(), formatter) } else { formatter.write_char(character) })
+        }))
+    };
+    let appended = |sink: &mut Sink, scratch: &mut Vec<u8>, row: usize, item: Result<R, E>| -> Result<io::Result<()>, E> {
+        let value = item?;
+        let unencoded = |source| OutputError::Encode { row, source };
         match sink {
-            Sink::Jsonl { scratch, .. } => {
-                let mark = scratch.len();
-                serde_json::to_writer(&mut *scratch, value)
-                    .inspect(|()| scratch.push(b'\n'))
-                    .inspect_err(|_| scratch.truncate(mark))
-                    .map_err(|source| OutputError::Encode { row, source: source.into() })
+            Sink::Jsonl => {
+                serde_json::to_writer(&mut *scratch, &value).map_err(|source| unencoded(source.into()))?;
+                Ok(writeln!(scratch))
             }
-            Sink::Json { scratch, formatter, first, .. } => {
-                let (mark, mut next) = (scratch.len(), formatter.clone());
-                let encoded = try bikeshed Result<(), serde_json::Error> {
-                    next.begin_array_value(&mut *scratch, *first).map_err(serde_json::Error::io)?;
-                    value.serialize(&mut Serializer::with_formatter(&mut *scratch, next.clone()))?;
-                    next.end_array_value(&mut *scratch).map_err(serde_json::Error::io)?
-                };
-                encoded.inspect(|()| (*formatter, *first) = (next, false)).inspect_err(|_| scratch.truncate(mark)).map_err(|source| OutputError::Encode { row, source: source.into() })
+            Sink::Json { formatter, first } => {
+                let opened = formatter.begin_array_value(scratch, *first).map_err(serde_json::Error::io);
+                opened.and_then(|()| value.serialize(&mut Serializer::with_formatter(&mut *scratch, formatter.clone()))).map_err(|source| unencoded(source.into()))?;
+                *first = false;
+                Ok(formatter.end_array_value(scratch))
             }
-            Sink::Csv { writer, columns, width, .. } => {
-                let Row { named, fields } = flattened(columns)?;
-                let first = width.is_none();
+            Sink::Csv { writer, columns, width } => {
+                let Row { named, fields } = cells::flattened(&value, columns).map_err(unencoded)?;
+                let labels = if width.is_none() && named { writer.write_record(columns.names.values().map(Box::as_ref)) } else { Ok(()) };
                 let width = *width.get_or_insert(columns.names.len());
-                if first && named {
-                    writer.write_record(columns.names.values().map(Box::as_ref)).map_err(failed)?;
-                }
-                if let Some(name) = columns.names.values().zip(&fields).skip(width).find_map(|(name, field)| field.as_ref().map(|_| name.to_string())) {
-                    columns.names.truncate(width);
-                    return Err(OutputError::Column { row, name });
-                }
-                (0..width)
-                    .try_for_each(|index| writer.write_field(fields.get(index).and_then(Option::as_ref).map_or_default(|field| field.text.as_str())))
-                    .and_then(|()| writer.write_record(iter::empty::<&str>()))
-                    .map_err(failed)
+                let stray = columns.names.values().zip(&fields).skip(width).find_map(|(name, field)| field.as_ref().map(|_| name.to_string()));
+                stray.map_or(Ok(()), |name| Err(OutputError::Column { row, name })).inspect_err(|_| columns.names.truncate(width))?;
+                let record = (0..width).map(|index| fields.get(index).and_then(Option::as_ref).map_or_default(|field| field.text.as_str()));
+                Ok(labels.and_then(|()| writer.write_record(record)).map_err(io::Error::from))
             }
-            Sink::Grid { table, columns } => {
-                let Row { named: row_named, fields } = flattened(columns)?;
-                let (table, named) = table.get_or_insert_with(|| {
-                    let mut grid = Box::new(Table::new());
-                    grid.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic);
-                    (grid, false)
-                });
-                *named |= row_named;
+            Sink::Grid { table, named, columns } => {
+                let Row { named: labeled, fields } = cells::flattened(&value, columns).map_err(unencoded)?;
+                *named |= labeled;
                 table.add_row(fields.into_iter().map(|field| match field {
                     Some(Field { text, numeric }) => cell(&text).set_alignment(if numeric { CellAlignment::Right } else { CellAlignment::Left }),
                     None => Cell::new(""),
                 }));
-                Ok(())
+                Ok(Ok(()))
             }
         }
-    }
-    let flushed = |sink: &mut Sink| {
-        match sink {
-            Sink::Jsonl { out, scratch } | Sink::Json { out, scratch, .. } => delivered(out, scratch).map(|lines| {
-                scratch.drain(..lines);
-            }),
-            Sink::Csv { out, writer, .. } =>
-                mem::replace(&mut **writer, csv::Writer::from_writer(Vec::new())).into_inner().map_err(IntoInnerError::into_error).and_then(|scratch| delivered(out, &scratch)).map(|_lines| ()),
-            Sink::Grid { .. } => Ok(()),
-        }
-        .map_err(failed)
     };
     let terminal = io::stdout().is_terminal();
-    let out = || if terminal { EitherWriter::A(progress) } else { EitherWriter::B(io::stdout()) };
-    let opened = match (format, terminal) {
-        (Some(Format::Grid), _) | (None, true) => Sink::Grid { table: None, columns: Columns::default() },
-        (Some(Format::Csv), _) => Sink::Csv { out: out(), writer: Box::new(csv::Writer::from_writer(Vec::new())), columns: Columns::default(), width: None },
-        (Some(Format::Json), _) => {
-            let (mut scratch, mut formatter) = (Vec::new(), PrettyFormatter::new());
-            formatter.begin_array(&mut scratch).map_err(failed)?;
-            Sink::Json { out: out(), scratch, formatter, first: true }
+    let mut out = if terminal { EitherWriter::A(progress) } else { EitherWriter::B(io::stdout()) };
+    let mut delivered = |scratch: &mut Vec<u8>| {
+        let complete = scratch.iter().rposition(|byte| *byte == b'\n');
+        complete.map_or(Ok(()), |end| out.write_all(scratch.drain(..=end).as_slice()).and_then(|()| out.flush()))
+    };
+    let (mut scratch, mut failures) = (Vec::new(), Vec::new());
+    let mut sink = match (format, terminal) {
+        (Some(Format::Grid), _) | (None, true) => {
+            let mut table = Box::new(Table::new());
+            table.load_style(presets::UTF8_FULL_CONDENSED).set_content_arrangement(ContentArrangement::Dynamic).enforce_styling();
+            Sink::Grid { table, named: false, columns: Columns::default() }
         }
-        (Some(Format::Jsonl), _) | (None, false) => Sink::Jsonl { out: out(), scratch: Vec::new() },
+        (Some(Format::Csv), _) => Sink::Csv { writer: Box::new(csv::Writer::from_writer(Vec::new())), columns: Columns::default(), width: None },
+        (Some(Format::Json), _) => {
+            let mut formatter = PrettyFormatter::new();
+            formatter.begin_array(&mut scratch).map_err(failed)?;
+            Sink::Json { formatter, first: true }
+        }
+        (Some(Format::Jsonl), _) | (None, false) => Sink::Jsonl,
     };
-    let (flow, stopped) = {
-        let mut items = items;
-        let flow = executor::block_on_stream((&mut items).enumerate().ready_chunks(BATCH)).try_fold((opened, Vec::new()), |state, batch| {
-            let (mut sink, failures) = batch.into_iter().try_fold(state, |(mut sink, mut failures), (row, item)| match item.map(|value| appended(&mut sink, row, &value)) {
-                Ok(Ok(())) => ControlFlow::Continue((sink, failures)),
-                Ok(Err(error @ OutputError::Write { .. })) => ControlFlow::Break((failures, Err(error))),
-                Ok(Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Pager(_) | OutputError::Prompt(_)))) => {
-                    failures.push(E::from(error));
-                    ControlFlow::Continue((sink, failures))
-                }
-                Err(failure) => {
-                    failures.push(failure);
-                    ControlFlow::Continue((sink, failures))
-                }
+    let flow = executor::block_on_stream(items.by_ref().enumerate().ready_chunks(BATCH)).try_for_each(|batch| {
+        for (row, item) in batch {
+            let mark = scratch.len();
+            appended(&mut sink, &mut scratch, row, item).unwrap_or_else(|failure| {
+                scratch.truncate(mark);
+                failures.push(failure);
+                Ok(())
             })?;
-            match flushed(&mut sink) {
-                Ok(()) => ControlFlow::Continue((sink, failures)),
-                Err(error) => ControlFlow::Break((failures, Err(error))),
+        }
+        if let Sink::Csv { writer, .. } = &mut sink {
+            scratch = mem::replace(&mut **writer, csv::Writer::from_writer(mem::take(&mut scratch))).into_inner().map_err(IntoInnerError::into_error)?;
+        }
+        delivered(&mut scratch)
+    });
+    let stopped = items.take_result().is_some();
+    drop(items);
+    let ended = flow.map_err(failed).and_then(|()| match sink {
+        Sink::Jsonl | Sink::Csv { .. } => Ok(()),
+        Sink::Json { mut formatter, .. } => formatter.end_array(&mut scratch).and_then(|()| writeln!(scratch)).and_then(|()| delivered(&mut scratch)).map_err(failed),
+        Sink::Grid { table, .. } if table.is_empty() => Ok(()),
+        Sink::Grid { mut table, named, columns } => {
+            let style = match AutoStream::choice(&io::stdout()) {
+                ColorChoice::Never => Style::new(),
+                ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
+            };
+            if named {
+                table.set_header(columns.names.values().map(|name| theme::styled(cell(name), &style)));
             }
-        });
-        (flow, items.take_result().is_some())
-    };
-    let (failures, ended) = flow.map_continue(|(sink, failures)| (failures, finished(sink, header, paging, stopped || !terminal))).into_value();
-    let closed = |error: &OutputError| matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe);
-    iter::chain(failures, ended.err().filter(|error| !closed(error)).map(E::from))
-        .try_into_nonempty_iter()
-        .map(NonEmptyIterator::collect::<NEVec<_>>)
-        .map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
+            suspend_tracing_indicatif(|| match paging {
+                Paging::Auto | Paging::Always if terminal && !stopped =>
+                    try bikeshed Result<(), OutputError> {
+                        let pager = Pager::new();
+                        pager.remove_hook(Hook::PostPagerExit, 1)?;
+                        pager.set_run_no_overflow(matches!(paging, Paging::Always))?;
+                        pager.set_text(table.to_string())?;
+                        minus::page_all(pager)?
+                    },
+                Paging::Auto | Paging::Always | Paging::Never => writeln!(anstream::stdout(), "{table}").map_err(failed),
+            })
+        }
+    });
+    failures.extend(ended.err().filter(|error| !matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe)).map(E::from));
+    NEVec::try_from_vec(failures).map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
 }

@@ -7,11 +7,11 @@ use itertools::Itertools as _;
 use merman::svg::export::{NativeFontContext, NativeFontLimits};
 use merman::{OperationControl, RenderError, RenderEvidence, RenderOutput, RenderRequest, Renderer, SvgOutput, SvgRequest};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use rayon::iter::{Either, IntoParallelIterator, ParallelIterator, walk_tree_prefix};
 use typst::diag::Warned;
 use typst::foundations::{Bytes, Output, Repr as _};
 use typst::syntax::ast::{Raw, Text};
-use typst::syntax::{FileId, RootedPath, Source, SyntaxKind, SyntaxNode, VirtualRoot};
+use typst::syntax::{FileId, RootedPath, Source, SyntaxNode, VirtualRoot};
 use typst::utils::hash128;
 use typst_kit::files::FileStore;
 use typst_kit::fonts::FontStore;
@@ -40,12 +40,7 @@ where I: IntoIterator<Item = &'family str> {
             }
             indices
         })
-        .filter_map(|index| {
-            fonts.font(index).or_else(|| {
-                tracing::warn!(index, "font index holds no readable face");
-                None
-            })
-        })
+        .filter_map(|index| fonts.font(index).ok_or(index).inspect_err(|index| tracing::warn!(index, "font index holds no readable face")).ok())
         .map(|font| font.data().clone())
         .unique()
         .map(Bytes::into_vec);
@@ -55,19 +50,11 @@ where I: IntoIterator<Item = &'family str> {
 
 #[must_use]
 pub fn blocks(source: &Source) -> Vec<(FileId, String)> {
-    gen move {
-        let mut pending = vec![source.root()];
-        while let Some(node) = pending.pop() {
-            if node.kind() != SyntaxKind::Raw {
-                pending.extend(node.children().rev());
-            }
-            yield node;
-        }
-    }
-    .filter_map(SyntaxNode::cast::<Raw<'_>>)
-    .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == "mermaid"))
-    .map(|raw| block(source, raw.lines().map(Text::get).join("\n")))
-    .collect()
+    walk_tree_prefix(source.root(), |node| node.children())
+        .filter_map(SyntaxNode::cast::<Raw<'_>>)
+        .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == "mermaid"))
+        .map(|raw| block(source, raw.lines().map(Text::get).join("\n")))
+        .collect()
 }
 
 fn block(source: &Source, text: String) -> (FileId, String) { (RootedPath::new(VirtualRoot::Project, source.id().vpath().with_extension(&format!("{:032x}.svg", hash128(&text)))).intern(), text) }
@@ -79,14 +66,11 @@ where
     S: AsRef<str>,
 {
     sources.into_par_iter().map(move |(id, source)| {
-        (
-            id,
-            renderer.render(RenderRequest::svg(source.as_ref(), control.child(), request.clone())).and_then(|output| match output {
-                RenderOutput::Svg(Some(output)) => Ok(output),
-                RenderOutput::Svg(None) => Err(RenderError::NoDiagram),
-                _ => Err(RenderError::UnsupportedTarget("svg")),
-            }),
-        )
+        let outcome = renderer.render(RenderRequest::svg(source.as_ref(), control.child(), request.clone())).and_then(|output| match output {
+            RenderOutput::Svg(output) => output.ok_or(RenderError::NoDiagram),
+            _ => Err(RenderError::UnsupportedTarget("svg")),
+        });
+        (id, outcome)
     })
 }
 
@@ -96,14 +80,15 @@ where
     F: DerefMut<Target = FileStore<Files>> + Send + Sync,
 {
     let main = project.main;
-    let accessed = |files: &mut F| -> Vec<FileId> { files.dependencies().1.filter(|id| *id != main && matches!(id.vpath().extension(), Some("typ" | "mmd"))).chain(iter::once(main)).collect() };
+    let accessed = |files: &mut F| -> Vec<FileId> { files.dependencies().1.filter(|id| *id != main).chain(iter::once(main)).collect() };
     let present = |sources: Vec<FileId>, files: &F| -> HashMap<FileId, String> {
+        let read = |id: FileId| files.source(id).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = id.vpath().get_without_slash(), "diagram source refused")).ok();
         sources
             .into_iter()
-            .filter_map(|id| files.source(id).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = id.vpath().get_without_slash(), "diagram source refused")).ok())
-            .flat_map(|source| match source.id().vpath().extension() {
-                Some("mmd") => vec![block(&source, source.text().to_owned())],
-                _ => blocks(&source),
+            .flat_map(|id| match id.vpath().extension() {
+                Some("mmd") => read(id).map_or_default(|source| vec![block(&source, source.text().to_owned())]),
+                extension if id == main || extension == Some("typ") => read(id).map_or_default(|source| blocks(&source)),
+                _ => Vec::new(),
             })
             .collect()
     };
@@ -117,19 +102,14 @@ where
     let mut failures = HashMap::new();
     loop {
         let pending = current.iter().filter(|&(&id, _)| !settled(project.files.loader(), &failures, id)).map(|(&id, text)| (id, text.as_str())).collect::<Vec<_>>();
-        for (id, result) in svg(renderer, request, control, pending).collect::<Vec<_>>() {
-            match result {
-                Ok(output) => {
-                    let (svg, report) = output.into_parts();
-                    project.files.loader_mut().diagrams.insert(id, Bytes::from_string(svg));
-                    evidence.push((id, report));
-                }
-                Err(source) => {
-                    failures.insert(id, source);
-                }
-            }
-        }
+        let ((images, reports), refused): ((Vec<_>, Vec<_>), Vec<_>) = svg(renderer, request, control, pending).partition_map(|(id, result)| match result.map(SvgOutput::into_parts) {
+            Ok((svg, report)) => Either::Left(((id, Bytes::from_string(svg)), (id, report))),
+            Err(source) => Either::Right((id, source)),
+        });
+        evidence.extend(reports);
+        failures.extend(refused);
         let files = project.files.loader_mut();
+        files.diagrams.extend(images);
         files.diagrams.retain(|id, _| current.contains_key(id));
         let table = current
             .iter()
@@ -148,7 +128,7 @@ where
         let compiled = crate::compile::<T>(&*project);
         current = present(accessed(&mut project.files), &project.files);
         if current.keys().all(|&id| settled(project.files.loader(), &failures, id)) {
-            return Compilation { output: compiled, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source: Box::new(source) }).collect() };
+            break Compilation { output: compiled, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source: Box::new(source) }).collect() };
         }
     }
 }

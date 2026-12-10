@@ -1,4 +1,4 @@
-#![feature(control_flow_into_value, deref_patterns, try_blocks_heterogeneous)]
+#![feature(deref_patterns, try_blocks_heterogeneous)]
 
 use core::pin::pin;
 use std::{io, panic, process};
