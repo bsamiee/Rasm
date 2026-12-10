@@ -1,14 +1,12 @@
-import { Array, Effect, Function, Match, Number, Option, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Effect, Function, Match, Number, Option, Predicate, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Prompt, type Response, type Tool } from 'effect/ai';
 import { Chat, type ChatAdapter, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread } from 'effect/chat';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ approvalId: Schema.NonEmptyString })) {}
-
 class Decision extends Schema.Opaque<Decision>()(
     Schema.Struct({
-        ...Payload.fields,
+        approvalId: Schema.NonEmptyString,
         ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']),
         ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']),
     }),
@@ -61,24 +59,20 @@ const hydratePrompt = Effect.fn('Agent.hydratePrompt')(function* (
     const { system, from, maxMessages = 50, includeOpener = true, fallbackMessages = [], attachments, formatUserMessage = ({ author: { id, name = id }, text }) => (String.isNonEmpty(name) ? `[${name}]: ${text}` : text) } = options;
     const chat = yield* Chat.Chat;
     const { capabilities } = yield* chat.descriptor(thread.platform);
-    const history = yield* chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect, Effect.when(Effect.succeed(capabilities.has('history'))));
-    const { source, collected } = Option.match(history, { onNone: () => ({ source: 'fallback' as const, collected: fallbackMessages }), onSome: (read) => ({ source: 'history' as const, collected: Array.reverse(read) }) });
-    const opener = yield* chat.opener(thread).pipe(Effect.when(Effect.succeed(includeOpener && capabilities.has('opener'))), Effect.map(Option.flatten));
+    const source = capabilities.has('history') ? ('history' as const) : ('fallback' as const);
+    const collected = yield* source === 'history' ? Effect.map(chat.history(thread, { direction: 'backward', from }).pipe(Stream.take(maxMessages), Stream.runCollect), Array.reverse) : Effect.succeed(fallbackMessages);
+    const opener = yield* includeOpener && capabilities.has('opener') ? chat.opener(thread) : Effect.succeedNone;
     const messages = [...Array.fromOption(opener).filter((root) => !collected.some(({ id }) => id === root.id)), ...collected];
     const budget = yield* Ref.make(attachments?.maxFiles ?? Infinity);
     const hydrateFiles = UndefinedOr.match(attachments, {
         onUndefined: () => () => Effect.succeed<[never[], never[]]>([[], []]),
         onDefined: ({ maxBytes, accept = Function.constTrue }) =>
             Effect.partition((attachment: ChatMessage.Attachment) =>
-                Effect.succeed(attachment).pipe(
-                    Effect.filterOrFail(Function.constant(capabilities.has('download')), () => ({ _tag: 'Unsupported' as const })),
-                    Effect.filterOrFail(accept, () => ({ _tag: 'Filtered' as const })),
-                    Effect.filterOrFail(
-                        ({ size = 0 }) => size <= maxBytes,
-                        () => ({ _tag: 'TooLarge' as const }),
-                    ),
-                    Effect.andThen(Ref.getAndUpdate(budget, Number.decrement)),
-                    Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })),
+                Match.value(attachment).pipe(
+                    Match.when(Function.constant(!capabilities.has('download')), () => Effect.fail({ _tag: 'Unsupported' as const })),
+                    Match.when(Predicate.not(accept), () => Effect.fail({ _tag: 'Filtered' as const })),
+                    Match.when({ size: Number.isGreaterThan(maxBytes) }, () => Effect.fail({ _tag: 'TooLarge' as const })),
+                    Match.orElse(() => Ref.getAndUpdate(budget, Number.decrement).pipe(Effect.filterOrFail(Number.isGreaterThan(0), () => ({ _tag: 'OverLimit' as const })))),
                     Effect.andThen(() => Stream.mkUint8Array(chat.download(thread, attachment, { maxBytes })).pipe(Effect.mapError((error) => ({ _tag: 'Failed' as const, error })))),
                     Effect.mapBoth({
                         onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', fileName: attachment.name, data }),
@@ -105,12 +99,12 @@ const hydratePrompt = Effect.fn('Agent.hydratePrompt')(function* (
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Payload });
-const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: Payload });
+const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Decision.mapFields(Struct.pick(['approvalId'])) });
+const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: approve.value });
 const actions = (approvalId: string, labels?: { readonly approve?: string | undefined; readonly reject?: string | undefined }) => [approve.of({ approvalId }, { label: labels?.approve }), reject.of({ approvalId }, { label: labels?.reject })] as const;
 
 const Approval = {
-    Payload,
+    Payload: approve.value,
     Decision,
     approve,
     reject,
@@ -128,20 +122,17 @@ const Approval = {
         const chat = yield* Chat.Chat;
         const descriptor = yield* chat.descriptor(thread.platform);
         const subject = UndefinedOr.match(request.toolName, { onUndefined: () => `Tool call \`${request.toolCallId}\``, onDefined: (name) => `Tool \`${name}\` (\`${request.toolCallId}\`)` });
-        const { degraded, ...rendered } = degradeContent(descriptor, { markdown: [`${subject} requires approval.`, ...Array.fromNullishOr(request.summary)].join('\n\n'), actions: actions(request.approvalId, request.labels) });
-        const messageId = yield* Option.fromUndefinedOr(request.edit).pipe(
-            Option.filter(() => descriptor.capabilities.has('edit')),
-            Option.match({
-                onNone: () => Effect.map(chat.post(thread, rendered), ({ id }) => id),
-                onSome: ({ messageId: id, markdownPrefix }) => Effect.as(chat.edit(thread, id, { markdown: [...Array.fromNullishOr(markdownPrefix), rendered.markdown].join('\n\n'), actions: rendered.actions }), id),
-            }),
-        );
+        const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
+        const { degraded, ...rendered } = degradeContent(descriptor, { markdown: [...Array.fromNullishOr(edit?.markdownPrefix), `${subject} requires approval.`, ...Array.fromNullishOr(request.summary)].join('\n\n'), actions: actions(request.approvalId, request.labels) });
+        const messageId = yield* UndefinedOr.match(edit, {
+            onUndefined: () => Effect.map(chat.post(thread, rendered), ({ id }) => id),
+            onDefined: ({ messageId: id }) => Effect.as(chat.edit(thread, id, rendered), id),
+        });
         return { messageId, degraded };
     }),
     group: <R = never>(onDecision: (decision: Decision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
         const group = ChatInteraction.group(approve, reject);
-        const toDecision = (approved: boolean) => (click: ChatInteraction.Click<Payload>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) });
-        return { group, layer: group.toLayer({ [approve.id]: toDecision(true), [reject.id]: toDecision(false) }) };
+        return { group, layer: group.toLayer(Record.map({ [approve.id]: true, [reject.id]: false }, (approved) => (click: ChatInteraction.Click<Pick<Decision, 'approvalId'>>) => onDecision({ ...click.value, approved, ...Struct.pick(click, ['userId', 'thread', 'messageId']) }))) };
     },
 };
 
@@ -154,10 +145,10 @@ const Agent = {
         parts: Stream.Stream<Response.StreamPart<Tools, Mode>, E, R>,
         { stopSignal, ...options }: ChatMarkdown.Options<RPart> & { readonly recipient?: string | undefined; readonly stopSignal?: Effect.Effect<void> | undefined } = {},
     ) {
-        const recorded = yield* Ref.make(Array.empty<Response.StreamPart<Tools, Mode>>());
-        const deltas = Stream.filterMapEffect(parts, (part) => (part.type === 'text-delta' ? Effect.succeed(Result.succeed(part.delta)) : Ref.update(recorded, Array.append(part)).pipe(Effect.as(Result.failVoid))));
+        const recorded = yield* Ref.make(Chunk.empty<Response.StreamPart<Tools, Mode>>());
+        const deltas = Stream.filterMapEffect(parts, (part) => (part.type === 'text-delta' ? Effect.succeed(Result.succeed(part.delta)) : Ref.update(recorded, Chunk.append(part)).pipe(Effect.as(Result.failVoid))));
         const markdown = yield* ChatMarkdown.stream(thread, UndefinedOr.match(stopSignal, { onUndefined: () => deltas, onDefined: (signal) => Stream.interruptWhen(deltas, signal) }), options);
-        const seen = yield* Ref.get(recorded);
+        const seen = Chunk.toReadonlyArray(yield* Ref.get(recorded));
         return {
             markdown,
             approvalRequests: seen.filter((part) => part.type === 'tool-approval-request'),
