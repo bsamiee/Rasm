@@ -122,7 +122,7 @@ enum Fault {
     Host { program: Utf8PathBuf, folder: Utf8PathBuf },
     #[error("{name} absent from the PATH of {folder}")]
     Missing { name: &'static str, folder: Utf8PathBuf, source: which::Error },
-    #[error("{CODE} absent, whose Code Helper (Plugin) runs the ExtendScript adapter")]
+    #[error("{} absent, whose Helper (Plugin) runs the ExtendScript adapter", CODE.iter().format(" and "))]
     Helper,
     #[error("CoreCLR debugger pipe of process {pid} absent from {folder}: {}", fmt::from_fn(|text| match disabled {
         Some(variable) => write!(text, "{variable}=0 disables it; restart the process without {variable}"),

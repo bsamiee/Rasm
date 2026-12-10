@@ -144,7 +144,7 @@ type Image<'data> = object::File<'data, ReadCacheRange<'data, std::fs::File>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub(crate) const CODE: &str = "com.microsoft.VSCode";
+pub(crate) const CODE: [&str; 2] = ["com.microsoft.VSCodeInsiders", "com.microsoft.VSCode"];
 const RUSTC: &str = "/rustc/";
 const PYTHON_MAIN: &[u8] = b"Py_BytesMain";
 const NODE_START: &[u8] = cfg_select! {
@@ -485,9 +485,11 @@ impl Environment {
                 Invocation::new(installed.join("extension/adapter/codelldb").as_str(), iter::empty::<&str>())
             }
             Language::Extendscript => {
-                let code = format!("$.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier('{CODE}')");
-                let plugin = "$.NSBundle.bundleWithURL(code).privateFrameworksURL.URLByAppendingPathComponent('Code Helper (Plugin).app')";
-                let script = format!("ObjC.import('AppKit'); const code = {code}; code.isNil() ? '' : $.NSBundle.bundleWithURL({plugin}).executablePath.js");
+                let codes = CODE.iter().format_with(", ", |code, write| write(&format_args!("'{code}'")));
+                let urls = format!("[{codes}].map((code) => $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(code))");
+                let bundle = format!("{urls}.filter((url) => !url.isNil()).map((url) => $.NSBundle.bundleWithURL(url))[0]");
+                let plugin = "bundle.privateFrameworksURL.URLByAppendingPathComponent(`${bundle.executableURL.lastPathComponent.js} Helper (Plugin).app`)";
+                let script = format!("ObjC.import('AppKit'); const bundle = {bundle}; bundle ? $.NSBundle.bundleWithURL({plugin}).executablePath.js : ''");
                 let helper = Invocation::new("osascript", ["-l", "JavaScript", "-e", script.as_str()]).run(self).await?;
                 let helper = helper.is_empty().not().then_some(helper).ok_or(Fault::Helper)?;
                 let spec = concat!(
