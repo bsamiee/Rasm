@@ -119,6 +119,10 @@ if (process.platform === 'darwin') {
             const subtitle = typeof parsed?.title === 'string' && parsed.title.trim().length > 0 ? parsed.title.trim() : 'Swarm';
             const members = parsed?.members && typeof parsed.members === 'object' ? parsed.members : {};
             const swarmId = dirname(dirname(dirname(relative(root, boardPath))));
+            const coordinatorId = typeof members.coordinator?.conversation_id === 'string' ? members.coordinator.conversation_id : '';
+            if (coordinatorId.length > 0 && coordinatorId !== swarmId) {
+                return;
+            }
             candidates
                 .map(({ agent, text, isStall, isDone }) => {
                     const role = typeof members[agent]?.role === 'string' ? members[agent].role : '';

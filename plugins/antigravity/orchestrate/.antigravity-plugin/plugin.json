@@ -2,8 +2,16 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "orchestrate",
     "displayName": "Orchestrate",
-    "description": "Antigravity engineering standards, Goldfish plan audits, swarm hygiene, benchmark ratchets, Teamwork routing, and swarm notifications",
+    "version": "0.1.0",
+    "description": "Antigravity engineering standards, Goldfish plan audits, swarm coordination hygiene, benchmark ratchets, Teamwork routing, hooks, and swarm notifications",
     "author": {
         "name": "Bardia Samiee"
-    }
+    },
+    "license": "MIT",
+    "logo": "../../assets/orchestrate.svg",
+    "suggestedPrompts": [
+        "/plan Design the library architecture and run a cold plan-critic audit before editing",
+        "/swarm Coordinate parallel Neon slices with concise board pointers and a low-tier monitor",
+        "/teamwork [skip-interview] Optimize the canonical benchmark command with Duo-Discover verification"
+    ]
 }

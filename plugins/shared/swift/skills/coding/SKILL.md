@@ -67,7 +67,7 @@ Current instant, user locale, host settings, and random source (`inout some Rand
 
 ## [02]-[EXPRESSIONS]
 
-`if` and `switch` are expressions when each branch is one expression, and a binding, `return`, or property takes it whole. Branches needing statements make the `if` or `switch` a statement. Closures nest one level, and a decision over a discriminant becomes a tuple `switch` or a table:
+`if` and `switch` stay expressions returning a value or tuple of values, and any shared boundary effect runs once afterward. Statement `if`/`else` assignment chains and `reduce(into:)` closures disguising `filter`, `compactMap`, `partitioned(by:)`, or `grouped(by:)` are defects (read `docs/functional/Swift.md` in full). Closures nest one level, and a decision over a discriminant becomes a tuple `switch` or a table:
 - `let <name>: <Type> = switch <subject> { ... }` binds a value each arm selects, a `throw` arm stays in place
 - Arms select one complete tuple of what differs per case, and one statement sequence after the `switch` does the shared work (`let (tag, key, error): (String, Key, any Error) = switch self` in an `encode(to:)`)
 - `count(where:)` counts, `indices(where:)` returns a `RangeSet` that `removeSubranges` and the `subranges` subscript take whole
