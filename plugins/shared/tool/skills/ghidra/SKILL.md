@@ -132,7 +132,7 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `<name>` or `<namespace>::<name>` names functions by plain or qualified name, `re:<regex>` those with a matching plain or qualified name
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
-- Setting: Both take `timeout=<seconds>` and `payload=<megabytes>`, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
+- Setting: Both raise `timeout=<seconds>` from 30 and `payload=<megabytes>` from 50, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
 

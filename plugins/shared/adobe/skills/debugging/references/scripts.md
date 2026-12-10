@@ -4,7 +4,12 @@ ExtendScript and Acrobat JavaScript run in host engines outside UXP.
 
 ## [01]-[EXTENDSCRIPT]
 
-`<package>` is the `extension` folder of Adobe's unpacked ExtendScript Debugger VSIX (`adobe.extendscript-debug`), and its `dist/core` modules load in plain Node without a host or editor.
+`<package>` is the `extension` folder of Adobe's ExtendScript Debugger VSIX (`adobe.extendscript-debug`), and its `dist/core` modules load in plain Node without a host or editor:
+
+```bash
+curl -fsSL 'https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/latest/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage' \
+    | bsdtar -xf - -C '<dir>' extension
+```
 
 Diagnose ExtendScript failures in order:
 1. Run failing snippets through `osascript` (`do javascript` or `do script`) to read reported error number and body line
