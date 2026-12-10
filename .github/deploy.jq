@@ -8,36 +8,33 @@ def task: "@rasm/infra:deploy";
 
 # --- [PLAN]
 
-def reasons: .affected[task] // [];
+def reasons: .affected[task] | select(length > 0);
 
-def verdict: "affected=\($ENV.NX_BASE == "" or reasons != [])";
+def verdict: "affected=\($ENV.NX_BASE == "" or (isempty(reasons) | not))";
 
 def plan:
-    reasons as $why
-    | $ENV as {NX_BASE: $base, GITHUB_SHA: $head}
+    $ENV as {NX_BASE: $base, GITHUB_SHA: $head}
     | "[`\($base[:7])...\($head[:7])`](\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)/compare/\($base)...\($head))" as $range
     | "### [DEPLOY_PLAN]", "",
-      if $base == "" then "No green Deploy push run precedes `\($head[:7])`, and `deploy` runs."
-      elif $why == [] then "Changes in \($range) leave `\(task)` unaffected, and `deploy` skips."
-      else "Changes in \($range) affect `\(task)` (\($why | group_by(.kind) | map("`\(.[0].kind)` \(length)") | join(", "))), and `deploy` runs." end;
+      (select($base == "") | "No green Deploy push run precedes `\($head[:7])`, and `deploy` runs.")
+      // (reasons | "Changes in \($range) affect `\(task)` (\(group_by(.kind) | map("`\(.[0].kind)` \(length)") | join(", "))), and `deploy` runs.")
+      // "Changes in \($range) leave `\(task)` unaffected, and `deploy` skips.";
 
 def reason_lines:
     reasons
-    | select(. != [])
     | "::group::Nx reasons for \(task) (\(length))", (.[] | "\(.kind): \([.file, .package, .ecosystem, .producer | strings] | join(", "))"), "::endgroup::";
 
 # --- [UPDATES]
 
 def updates($stacks):
-    (INDEX($stacks[]; .name) | map_values(.url)) as $urls
-    | map(select(.environment["ci.build.id"] == $ENV.GITHUB_RUN_ID))
+    $ENV.GITHUB_RUN_ID as $run
+    | [JOIN(INDEX($stacks[]; .name); .[] | select(.environment["ci.build.id"] == $run); .stack; add | {
+        stack: "`\(.stack | split("/") | last)`",
+        result,
+        changes: ((.resourceChanges | select(length > 0) | to_entries | sort_by(.key == "same") | map("\(.value) \(.key)") | join(", ")) // "None"),
+        duration: ((select(.endTime) | (.endTime | epoch) - (.startTime | epoch) | duration) // "None"),
+        update: "[\(.version)](\(.url)/updates/\(.version))"
+    })]
     | "### [DEPLOY]", "",
-      if . == [] then "Pulumi Cloud recorded no update from run `\($ENV.GITHUB_RUN_ID)`."
-      else "Pulumi Cloud recorded updates from run `\($ENV.GITHUB_RUN_ID)`:", "",
-          (map({
-              stack: "`\(.stack | split("/") | last)`",
-              result,
-              changes: ((.resourceChanges // {}) | to_entries | sort_by(.key == "same") | map("\(.value) \(.key)") | join(", ") | if . == "" then "None" end),
-              duration: (if .endTime then (.endTime | epoch) - (.startTime | epoch) | duration else "None" end),
-              update: "[\(.version)](\($urls[.stack])/updates/\(.version))"
-          }) | table({duration: "-:"})) end;
+      (select(length > 0) | "Pulumi Cloud recorded updates from run `\($run)`:", "", table({duration: "-:"}))
+      // "Pulumi Cloud recorded no update from run `\($run)`.";

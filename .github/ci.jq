@@ -64,32 +64,32 @@ def triggers: {
 };
 
 def selectors: {
-    lint: ["all", "any"],
-    java: ["all", "java"],
-    ts: ["all", "ts_test", "ts"],
-    python: ["all", "ts_test", "python"],
-    dotnet: ["all", "ts_test", "cpp", "dotnet"],
-    cpp: ["all", "ts_test", "cpp", "cpp_test"],
-    rust: ["all", "ts_test", "rust"],
-    rust_darwin: ["all", "ts_test", "cpp", "dotnet", "rust"],
-    browser: ["all", "ts_test", "node_workspace", "browser"],
-    apple: ["all", "ts_test", "node_workspace", "cpp", "apple"],
-    unreal: ["all", "cpp", "unreal"]
+    lint: ["any"],
+    java: ["java"],
+    ts: ["ts_test", "ts"],
+    python: ["ts_test", "python"],
+    dotnet: ["ts_test", "cpp", "dotnet"],
+    cpp: ["ts_test", "cpp", "cpp_test"],
+    rust: ["ts_test", "rust"],
+    rust_darwin: ["ts_test", "cpp", "dotnet", "rust"],
+    browser: ["ts_test", "node_workspace", "browser"],
+    apple: ["ts_test", "node_workspace", "cpp", "apple"],
+    unreal: ["cpp", "unreal"]
 };
 
 def rows: [
-    {name: "Lint", when: "lint", runner: "ubuntu-26.04", mise: "ci-lint", hk_remaining: true},
-    {name: "Lint Java", when: "java", runner: "ubuntu-26.04", mise: "ci-java", hk: ["javac", "pmd", "google-java-format"]},
-    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, hk_nx: ["oxlint", "tsc"]},
-    {name: "Linux Python", when: "python", runner: "ubuntu-26.04", mise: "ci-python", group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: ["ruff", "ruff-format", "ty-scripts", "vulture"]},
-    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: ["dotnet-format", "dotnet-file-apps", "file-names"]},
-    {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", mise: "ci-cpp", group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]},
-    {name: "Rust check", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "check", root_targets: "check--rust", cargo: "check", hk: ["rustfmt"]},
+    {name: "Lint", when: "lint", runner: "ubuntu-26.04", mise: "ci-lint", hk: {kind: "skip-step"}},
+    {name: "Lint Java", when: "java", runner: "ubuntu-26.04", mise: "ci-java", hk: {kind: "step", steps: ["javac", "pmd", "google-java-format"]}},
+    {name: "Linux TS", when: "ts", runner: "ubuntu-26.04", mise: "ci-ts", group: "ts", targets: "build check,test", root_targets: "check--typescript,check--jscpd,check--mise", checks: true, save_pnpm: true, hk: {kind: "nx", steps: ["oxlint", "tsc"]}},
+    {name: "Linux Python", when: "python", runner: "ubuntu-26.04", mise: "ci-python", group: "python", targets: "check,test,build,pack", root_targets: "check--python", uv_cache: true, hk: {kind: "step", steps: ["ruff", "ruff-format", "ty-scripts", "vulture"]}},
+    {name: "Linux .NET", when: "dotnet", runner: "ubuntu-26.04", mise: "ci-dotnet", group: "dotnet-linux", targets: "check,test,build", root_targets: "check--dotnet", dotnet: true, hk: {kind: "step", steps: ["dotnet-format", "dotnet-file-apps", "file-names"]}},
+    {name: "Linux C++", when: "cpp", runner: "ubuntu-26.04", mise: "ci-cpp", group: "cpp-linux", targets: "check,test,build", root_targets: "check--cpp", cmake: "llvm", presets: true, hk: {kind: "step", steps: ["clang-format", "clang-format-config", "clang-tidy-config", "cmake-presets", "gersemi", "vcpkg"]}},
+    {name: "Rust check", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "check", root_targets: "check--rust", cargo: "check", hk: {kind: "step", steps: ["rustfmt"]}},
     {name: "Rust test", when: "rust", runner: "ubuntu-26.04", mise: "ci-rust", group: "rust-linux", targets: "test,build", cargo: "test"},
     {name: "Rust Windows", when: "rust", runner: "windows-2025", mise: "ci-rust", group: "rust-win32", targets: "check", config: "clippy", cargo: "windows"},
     {name: "Rust macOS", when: "rust_darwin", runner: "xcode-27", mise: "ci-derang", group: "rust-darwin", targets: "check,test,build", dotnet: true, cargo: "darwin"},
     {name: "Browser", when: "browser", runner: "ubuntu-26.04", mise: "ci-browser", group: "browser", targets: "check,test,build,pack", batch: "false"},
-    {name: "macOS Swift", when: "apple", runner: "xcode-27", mise: "ci-apple", group: "apple", targets: "check,test,build", xcode: true, checks: true, save_pnpm: true, hk: ["swiftlint", "swift-format", "plutil", "xcprojformatter"]},
+    {name: "macOS Swift", when: "apple", runner: "xcode-27", mise: "ci-apple", group: "apple", targets: "check,test,build", xcode: true, checks: true, save_pnpm: true, hk: {kind: "step", steps: ["swiftlint", "swift-format", "plutil", "xcprojformatter"]}},
     {name: "macOS .NET", when: "dotnet", runner: "xcode-27", mise: "ci-dotnet-macos", group: "dotnet-darwin", targets: "check,test,build,pack", dotnet: true, cmake: "xcode", checks: true},
     {name: "macOS C++ LLVM", when: "cpp", runner: "xcode-27", mise: "ci-cpp", group: "cpp-darwin", targets: "check,test,build", cmake: "llvm", presets: true},
     {name: "macOS C++ Xcode build", when: "cpp", runner: "xcode-27", mise: "ci-cpp", group: "cpp-darwin", targets: "test,build", cmake: "xcode", presets: true},
@@ -104,75 +104,64 @@ def rows: [
 def engines: map(.EngineAssociation | strings | select(test("^[0-9.]+$"))) | unique;
 
 def plan($base; $files; $engines):
-    (triggers | map_values(join("|") as $re | [$files[] | select(test($re))])) as $hits
-    | ($hits | map_values(. != []) | .all = (.all or $base == "")) as $on
-    | (selectors | map_values(map(select($on[.])))) as $fired
+    (triggers | map_values(join("|") as $re | [$files[] | select(test($re))] | select(length > 0))) as $hits
+    | (selectors | map_values([("all" | select($hits.all or $base == "")), (.[] | select($hits[.]))] | select(length > 0))) as $fired
     | {
         $base,
         files: ($files | length),
         rows: (rows | length),
-        matrix: [rows[] | . as $row | select($fired[.when] != [])
-            | .hk = (if .hk_remaining then [rows[] | select(.runner == $row.runner) | .hk[]?, .hk_nx[]?] | unique | map("--skip-step \(.)") else .hk // [] | map("--step \(.)") end | join(" "))
-            | del(.when, .hk_remaining, .hk_nx)],
-        selected: [rows[] | select($fired[.when] != []) | {row: "`\(.name)`", runner: "`\(.runner)`", mise: "`\(.mise)`", triggers: ($fired[.when] | map("`\(.)`") | join(" "))}],
-        skipped: [rows[] | select($fired[.when] == []) | .name],
-        hits: [$hits | to_entries[] | select(.key != "any" and .value != []) | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
-        engines: (if $fired.unreal != [] then $engines else [] end)
+        matrix: [rows[] | . as $row | select($fired[.when])
+            | .hk |= ([select(.kind == "step").steps[], (select(.kind == "skip-step") | [rows[] | select(.runner == $row.runner).hk.steps[]?] | unique[]) | "--\($row.hk.kind) \(.)"] | join(" "))
+            | del(.when)],
+        selected: [rows[] | select($fired[.when]) | {row: .name, runner, mise, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
+        skipped: [rows[] | select($fired[.when] | not).name],
+        hits: [$hits | del(.any) | to_entries[] | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
+        engines: ($engines | select($fired.unreal) // [])
       };
 
-def summary:
+def summary($server; $repository; $head):
     "### [CI_PLAN]", "",
-    if .base == "" then "Plan selected all \(.rows) rows without a comparison base:"
-    else "Plan selected \(.matrix | length) of \(.rows) rows from \(.files) files changed since [`\(.base[:7])`](\($ENV.GITHUB_SERVER_URL)/\($ENV.GITHUB_REPOSITORY)/compare/\(.base)...\($ENV.GITHUB_SHA))\(if .matrix != [] then ":" else "" end)" end,
-    if .selected != [] then "", (.selected | table({})) else empty end,
-    if .hits != [] then "", "Changed files per trigger:", "", (.hits | table({files: "-:"})) else empty end,
-    if .skipped != [] then "", "Skipped rows: \(.skipped | map("`\(.)`") | join(", "))" else empty end,
-    if .engines != [] then "", "Unreal Engine versions on pushes and dispatches: \(.engines | map("`\(.)`") | join(", "))" else empty end;
+    (select(.base == "") | "Plan selected all \(.rows) rows without a comparison base:")
+        // "Plan selected \(.matrix | length) of \(.rows) rows from \(.files) files changed since [`\(.base[:7])`](\($server)/\($repository)/compare/\(.base)...\($head))\((.matrix | select(length > 0) | ":") // "")",
+    (.selected | select(length > 0) | "", table({})),
+    (.hits | select(length > 0) | "", "Changed files per trigger:", "", table({files: "-:"})),
+    (.skipped | select(length > 0) | "", "Skipped rows: `\(join("`, `"))`"),
+    (.engines | select(length > 0) | "", "Unreal Engine versions on pushes and dispatches: `\(join("`, `"))`");
 
 # --- [PROJECTS]
 
 def members($group; $affected):
-    def tech($name): .data.metadata.technologies // [] | index($name) != null;
-    def techs($names): .data.metadata.technologies // [] | any(.[]; IN($names[]));
-    def host: .data.metadata.host;
-    def runs($os): .data.metadata.platforms | . == null or index($os) != null;
-    def only($os): .data.metadata.platforms // [] | index($os) != null;
-    def suite($ecosystem): .data.root == "tests/products/developer/nx/\($ecosystem)";
-    def browser: techs(["playwright", "webdriverio", "webdriver"]) or host == "browser";
-    ($affected | INDEX(.)) as $in
-    | [.nodes[] | select($in[.name])] as $nodes
+    ({
+        ts: [{when: {technologies: ["rust", "python", "blender", "dotnet", "cpp", "unreal", "playwright", "webdriverio", "webdriver"]}, then: false}, {when: {root: ["tests/products/developer/nx/dotnet", "tests/products/developer/nx/cpp", "tests/products/developer/nx/python", "tests/products/developer/nx/rust"]}, then: false}, {when: {platforms: [null, "linux"], host: [null, "adobe"], technologies: ["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]}, then: true}],
+        python: [{when: {platforms: [null, "linux"], technologies: ["python", "blender"]}, then: true}, {when: {root: ["tests/products/developer/nx/python"]}, then: true}],
+        "dotnet-linux": [{when: {platforms: [null, "linux"], host: [null], technologies: ["dotnet"]}, then: true}, {when: {root: ["tests/products/developer/nx/dotnet"]}, then: true}],
+        "dotnet-darwin": [{when: {platforms: ["darwin"], host: [null], technologies: ["dotnet"]}, then: true}],
+        "dotnet-win32": [{when: {host: ["metal"]}, then: false}, {when: {platforms: ["win32"], technologies: ["dotnet"]}, then: true}],
+        "cpp-linux": [{when: {platforms: [null, "linux"], technologies: ["cpp"]}, then: true}, {when: {root: ["tests/products/developer/nx/cpp"]}, then: true}],
+        "cpp-darwin": [{when: {platforms: [null, "darwin"], technologies: ["cpp"]}, then: true}],
+        "rust-linux": [{when: {platforms: [null, "linux"], technologies: ["rust"]}, then: true}, {when: {root: ["tests/products/developer/nx/rust"]}, then: true}],
+        "rust-win32": [{when: {platforms: [null, "win32"], technologies: ["rust"]}, then: true}],
+        "rust-darwin": [{when: {platforms: ["darwin"], technologies: ["rust"]}, then: true}],
+        browser: [{when: {technologies: ["playwright", "webdriverio", "webdriver"]}, then: true}, {when: {host: ["browser"]}, then: true}],
+        apple: [{when: {platforms: ["darwin"], host: [null], technologies: ["swift", "xcode", "typescript", "vite", "vitest"]}, then: true}],
+        unreal: [{when: {technologies: ["unreal"]}, then: true}]
+      }[$group] // error({kind: "unknown_group", $group, $__loc__}) | map(.when |= to_entries)) as $rules
     | {
-        list: [$nodes[] | select(.data.root != ".") | select(
-            if $group == "ts" then runs("linux") and (browser | not) and (suite("dotnet") or suite("cpp") or suite("python") or suite("rust") | not) and (host == null or host == "adobe") and techs(["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]) and (techs(["rust", "python", "blender", "dotnet", "cpp", "unreal"]) | not)
-            elif $group == "python" then runs("linux") and (tech("python") or tech("blender")) or suite("python")
-            elif $group == "dotnet-linux" then runs("linux") and host == null and tech("dotnet") or suite("dotnet")
-            elif $group == "dotnet-darwin" then only("darwin") and host == null and tech("dotnet")
-            elif $group == "dotnet-win32" then only("win32") and host != "metal" and tech("dotnet")
-            elif $group == "cpp-linux" then runs("linux") and tech("cpp") or suite("cpp")
-            elif $group == "cpp-darwin" then runs("darwin") and tech("cpp")
-            elif $group == "rust-linux" then runs("linux") and tech("rust") or suite("rust")
-            elif $group == "rust-win32" then runs("win32") and tech("rust")
-            elif $group == "rust-darwin" then only("darwin") and tech("rust")
-            elif $group == "browser" then browser
-            elif $group == "apple" then only("darwin") and host == null and techs(["swift", "xcode", "typescript", "vite", "vitest"])
-            elif $group == "unreal" then tech("unreal")
-            else error("members: unknown group \($group)") end
-        ) | .name] | join(","),
-        root: [$nodes[] | select(.data.root == ".") | .name] | join(",")
+        list: [.nodes[$affected[]] | select(.data.root != ".") | select((.data | .metadata + {root}) as $node | first($rules[] | select(all(.when[]; .value - ($node[.key] | arrays // [.]) != .value))).then) | .name] | join(","),
+        root: [.nodes[$affected[]] | select(.data.root == ".").name] | join(",")
       };
 
 def configurations($projects):
-    ($projects | split(",") | INDEX(.)) as $row
-    | [.nodes[] | select($row[.name]) | .name as $project | .data.targets | (.build, .test) // empty
-        | .defaultConfiguration as $default | .configurations // {} | keys[] | select(. != $default) | {configuration: ., $project}]
+    [($projects | split(",")[]) as $project | .nodes[$project].data.targets | (.build, .test)
+        | .defaultConfiguration as $default | .configurations | objects | keys_unsorted[] | select(. != $default) | {configuration: ., $project}]
     | group_by(.configuration)[]
     | "\(.[0].configuration) \(map(.project) | unique | join(","))";
 
 # --- [TASKS]
 
 def tasks:
-    select(. != [])
-    | (map(.status) | group_by(.) | map("\(length) `\(.[0])`") | join(", ")) as $statuses
+    select(length > 0)
+    | (group_by(.status) | map("\(length) `\(.[0].status)`") | join(", ")) as $statuses
     | "### [NX_TASKS]", "",
-      "Nx ran \(length) tasks for \(map(.ms) | add / 1000 | duration) of task time (\($statuses)), failed tasks first, then slowest:", "",
-      (sort_by(.code == 0, -.ms) | .[:10] | map({task: "`\(.project):\(.target)\(.configuration // "" | if . != "" then ":\(.)" end)`", status: "`\(.status)`", exit: .code, duration: (.ms / 1000 | duration)}) | table({exit: "-:", duration: "-:"}));
+      "Nx ran \(length) tasks for \(add(.[].ms) / 1000 | duration) of task time (\($statuses)), failed tasks first, then slowest:", "",
+      (sort_by(.code == 0, -.ms)[:10] | map({task: "`\([.project, .target, (.configuration | select(length > 0))] | join(":"))`", status: "`\(.status)`", exit: .code, duration: (.ms / 1000 | duration)}) | table({exit: "-:", duration: "-:"}));
