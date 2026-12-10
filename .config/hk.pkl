@@ -218,6 +218,7 @@ steps {
         "Java8ApiChecker", // Java 8 API restrictions conflict with scripts targeting Ghidra's JDK
         "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
         "RequireExplicitNullMarking",
+        "UnnecessaryLambda", // Rejects functions held in fields, the form a function value takes
         "Var", // AGENTS.md disallows checks that require `@Var` on reassigned locals
         "Varifier" // PMD's `UseExplicitTypes` rejects `var` added by fix
       )

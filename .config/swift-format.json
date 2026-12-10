@@ -10,7 +10,6 @@
         "AlwaysUseLiteralForEmptyCollectionInit": true,
         "NoEmptyLinesOpeningClosingBraces": true,
         "NoLeadingUnderscores": true,
-        "OmitExplicitReturns": true,
-        "UseEarlyExits": true
+        "OmitExplicitReturns": true
     }
 }
