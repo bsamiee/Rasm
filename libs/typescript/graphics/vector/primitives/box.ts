@@ -1,4 +1,4 @@
-import { Array, Function, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
+import { Array, Function, Iterable, Number, Option, Schema, SchemaTransformation, Struct } from 'effect';
 import { Point } from '#/primitives/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,15 +52,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static fromPoints(points: Array.NonEmptyReadonlyArray<Point>): Option.Some<Box>;
     static fromPoints(points: Iterable<Point>): Option.Option<Box>;
     static fromPoints(points: Iterable<Point>): Option.Option<Box> {
-        const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-        const count = Array.reduce(points, 0, (total, { x, y }) => {
-            bounds.minX = Math.min(bounds.minX, x);
-            bounds.minY = Math.min(bounds.minY, y);
-            bounds.maxX = Math.max(bounds.maxX, x);
-            bounds.maxY = Math.max(bounds.maxY, y);
-            return total + 1;
-        });
-        return count === 0 ? Option.none() : Option.some(Box.fromBounds(bounds));
+        return Box.unionAll(Iterable.map(points, ({ x, y }) => ({ minX: x, minY: y, maxX: x, maxY: y })));
     }
     static unionAll(extents: Array.NonEmptyReadonlyArray<Extents>): Option.Some<Box>;
     static unionAll(extents: Iterable<Extents>): Option.Option<Box>;
