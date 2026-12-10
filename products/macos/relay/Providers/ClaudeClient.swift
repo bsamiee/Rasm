@@ -312,7 +312,7 @@ actor ClaudeClient: ProviderClient {
             return await Result { () async throws(AccountError) -> ClaudeUsageReport? in
                 guard !Task.isCancelled else { throw AccountError(.claude, .cancelled) }
                 let printed: Data = try await run(
-                    ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableClaudeAiConnectors":true}"#],
+                    ["-p", "/usage", "--safe-mode", "--output-format", "stream-json", "--verbose", "--no-session-persistence"],
                     store: store,
                     within: token.refreshesSoon ? .seconds(180) : .seconds(60),
                     output: .data(limit: 1 << 20),
