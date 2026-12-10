@@ -1,8 +1,10 @@
 # [TRANSPORT_GRAPHQL]
 
-Typed GraphQL queries, mutations, subscriptions, pagination, request batching, and schema codegen in `effect/graphql`.
+Operations against a GraphQL server, each typed by schemas for its variables and result.
 
 ## [01]-[OPERATIONS_AND_PROTOCOLS]
+
+`effect/graphql` covers the client side:
 
 | [INDEX] | [MODULE]                    | [CAPABILITY]                                                                   |
 | :-----: | :-------------------------- | :----------------------------------------------------------------------------- |
@@ -15,41 +17,53 @@ Typed GraphQL queries, mutations, subscriptions, pagination, request batching, a
 |  [07]   | `GraphQLClientError`        | Typed network, protocol, GraphQL error-array, and schema decode failures       |
 |  [08]   | `@effect/graphql-generator` | Generates typed `GraphQL` modules from SDL schemas and `.graphql` documents    |
 
-- Use `GraphQL.otherTypename` on union selections to decode unknown future server types safely instead of failing response decoding
-- Use `GraphQL.enumLiterals` for GraphQL enum refinements and attach auth or tenant headers via `GraphQLMiddleware.mapRequest`
+- `GraphQL.otherTypename` decodes a union member a server adds later, and `GraphQL.enumLiterals` an enum value
 
 ## [02]-[CLIENT_PAGINATION_AND_RESOLVERS]
 
-- Drive cursor pagination with `GraphQLClient.pages` (per-page stream) or `GraphQLClient.items` (flattened stream) instead of manual loops
-- Provide `GraphQLProtocol.layerHttp` for queries/mutations and `layerWebSocket` with `defaultSubscriptionRetry` for subscriptions
-- Batch concurrent reads into single round-trips via `GraphQLResolver.findById`, `ordered`, `aliased`, or `request`
-- Construct `GraphQLClient.make(Group)` once inside a `Context.Service` layer rather than recreating clients on every operation call
+Clients come from a group once, inside a service that names what callers ask for:
 
 ```ts
-import { Context, Effect, Layer, Schema } from 'effect';
-import { GraphQL, GraphQLClient, GraphQLGroup } from 'effect/graphql';
+import { Context, Effect, flow, Layer, Schema } from 'effect';
+import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLResolver } from 'effect/graphql';
 
-class Order extends Schema.Class<Order, { readonly brand: unique symbol }>('Order')({
-    id: Schema.String,
-    total: Schema.Number,
-}) {}
+const Order = Schema.Struct({ id: Schema.String, total: Schema.Finite });
 
-const FindOrder = GraphQL.query('FindOrder', {
-    document: 'query FindOrder($id: ID!) { order(id: $id) { id total } }',
-    variables: { id: Schema.String },
-    result: Schema.Struct({ order: Schema.NullOr(Order) }),
+const FindOrders = GraphQL.query('FindOrders', {
+    document: 'query FindOrders($ids: [ID!]!) { orders(ids: $ids) { id total } }',
+    variables: { ids: Schema.Array(Schema.String) },
+    result: Schema.Struct({ orders: Schema.Array(Order) }),
 });
 
-const OrderGroup = GraphQLGroup.make(FindOrder);
+const ListOrders = GraphQL.query('ListOrders', {
+    document: 'query ListOrders($after: String) { history(after: $after) { nodes { id total } pageInfo { hasNextPage endCursor } } }',
+    variables: { after: Schema.optionalKey(Schema.String) },
+    result: Schema.Struct({
+        history: Schema.Struct({
+            nodes: Schema.Array(Order),
+            pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
+        }),
+    }),
+});
 
-class OrderClient extends Context.Service<OrderClient>()('@scope/orders/OrderClient', {
-    make: Effect.gen(function* () {
-        const client = yield* GraphQLClient.make(OrderGroup);
-        return { find: (id: string) => client.FindOrder({ id }) };
+class Orders extends Context.Service<Orders>()('@app/Orders', {
+    make: Effect.map(GraphQLClient.make(GraphQLGroup.make(FindOrders, ListOrders)), (client) => {
+        const byId = GraphQLResolver.findById(client.FindOrders, {
+            variables: (ids: ReadonlyArray<string>) => ({ ids }),
+            path: ['orders'],
+            key: ({ id }) => id,
+        });
+        return {
+            find: (id: string) => GraphQLResolver.request(id, byId),
+            history: GraphQLClient.items(client.ListOrders, { variables: {}, connection: ({ history }) => history }),
+        };
     }),
 }) {
-    static readonly layer = Layer.effect(OrderClient, OrderClient.make);
+    static readonly layer = Layer.effect(this, this.make);
 }
-
-export { OrderClient };
 ```
+
+- `findById` batches concurrent reads into one request and matches answers by key, `ordered` by position, and `aliased` by one alias per call
+- `items` streams nodes across pages, and `pages` streams whole connections
+- `GraphQLProtocol.layerHttp` runs queries and mutations, and `layerWebSocket` subscriptions
+- `GraphQLMiddleware.mapRequest` adds credentials or tenant headers to each request of a group

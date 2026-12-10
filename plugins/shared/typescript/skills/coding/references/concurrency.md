@@ -2,27 +2,24 @@
 
 ## [01]-[FIBERS_AND_SUPERVISION]
 
-Keep short-lived parallelism inside `Effect.all`, `Effect.forEach`, `Effect.raceAll`, or `Stream`; fork only when work outlives its starting step, matching lifetime to its owner:
+Work ending inside its step runs in `Effect.all`, `Effect.forEach`, or `Stream`, and work outliving it forks under the owner of its lifetime:
 
-| [INDEX] | [FORK]                            | [LIFETIME]                                           |
-| :-----: | :-------------------------------- | :--------------------------------------------------- |
-|  [01]   | `Effect.forkChild`                | Ends automatically with parent fiber                 |
-|  [02]   | `Effect.forkScoped`               | Ends when enclosing `Scope` closes                   |
-|  [03]   | `Effect.forkIn(scope)`            | Ends when specified external `Scope` closes          |
-|  [04]   | `FiberSet.run(set, effect)`       | Dynamic job collection ending with set scope         |
-|  [05]   | `FiberMap.run(map, key, effect)`  | One fiber per key; new run interrupts existing fiber |
-|  [06]   | `FiberHandle.run(handle, effect)` | Single slot; new run interrupts running fiber        |
-|  [07]   | `Effect.forkDetach`               | Independent fiber running until completion or cancel |
+| [INDEX] | [FORK]                            | [LIFETIME]                                                   |
+| :-----: | :-------------------------------- | :----------------------------------------------------------- |
+|  [01]   | `Effect.forkChild`                | Parent fiber                                                 |
+|  [02]   | `Effect.forkScoped`, `forkIn`     | Enclosing `Scope`, or the one given                          |
+|  [03]   | `FiberSet.run(set, effect)`       | Scope of the set                                             |
+|  [04]   | `FiberMap.run(map, key, effect)`  | Scope of the map, a new run interrupting the one under `key` |
+|  [05]   | `FiberHandle.run(handle, effect)` | Scope of the handle, a new run interrupting the last         |
+|  [06]   | `Effect.forkDetach`               | Until completion or interruption                             |
+
+Waiting and working separate once the fiber belongs to a set, so `early` ends the wait and leaves the job running:
 
 ```ts
 import { Effect, Fiber, FiberSet } from 'effect';
 
-const raceDetached = Effect.fnUntraced(function* <A, E>(
-    active: FiberSet.FiberSet<A, E>,
-    work: Effect.Effect<A, E>,
-    early: Effect.Effect<A>,
-) {
-    const fiber = yield* FiberSet.run(active, work);
+const joinOr = Effect.fnUntraced(function* <A, E>(jobs: FiberSet.FiberSet<A, E>, work: Effect.Effect<A, E>, early: Effect.Effect<A>) {
+    const fiber = yield* FiberSet.run(jobs, work);
     return yield* Fiber.join(fiber).pipe(
         Effect.raceFirst(early),
         Effect.interruptible,
@@ -31,123 +28,117 @@ const raceDetached = Effect.fnUntraced(function* <A, E>(
 }, Effect.uninterruptible);
 ```
 
-- Treat fibers directly as outcomes (`Fiber.join`, `Fiber.await`, `fiber.pollUnsafe()`) instead of allocating redundant `Deferred` cells
-- Pass `{ onlyIfMissing: true }` to `FiberMap.run` or `FiberHandle.run` when duplicate triggers keep the running fiber instead of interrupting it
-- `startImmediately` defaults: `FiberSet`/`FiberMap`/`FiberHandle.run` default `true`, while `forkChild`/`forkScoped`/`forkDetach` default `false`
-- Log unjoined background failures with `Effect.tapCause(Effect.logError)`, preventing silent defect loss
-- Bridge host callbacks into scoped fiber sets through `FiberSet.makeRuntime<R>()` and `FiberSet.makeRuntimePromise<R>()`
-- Attach supervisors via `Effect.withSupervisor` or `Supervisor.layer` (additive), or replace/opt out via `Layer.succeed(Supervisor.Supervisor, …)`
-- Keep `Supervisor` hooks synchronous, non-mutating, and weak-referenced; use `typescript:debugging` for `FiberDiagnostics` inspection
+- Fibers hold their own outcome (`Fiber.join`, `Fiber.await`, `fiber.pollUnsafe()`), so a `Deferred` serves outcomes no fiber produces
+- `{ onlyIfMissing: true }` on `FiberMap.run` and `FiberHandle.run` keeps the running fiber on a duplicate trigger
+- `run` of a fiber collection starts its effect before returning, `fork*` at the next yield unless `{ startImmediately: true }`
+- Unjoined fibers end with `Effect.tapCause(Effect.logError)`, as no caller reads their failure
+- `FiberSet.makeRuntime<R>()` and `makeRuntimePromise<R>()` run host callbacks inside a set
+- `Effect.withSupervisor` and `Supervisor.layer` add a supervisor with synchronous hooks, holding fibers by weak reference
 
 ## [02]-[STREAMS]
 
-Model pull-based sequences, backpressured event sources, and paginated traversals with `Stream<A, E, R>`:
+`Stream<A, E, R>` pulls from each source with backpressure:
 
 | [INDEX] | [SOURCE]                   | [CONSTRUCTOR]                                                        |
 | :-----: | :------------------------- | :------------------------------------------------------------------- |
 |  [01]   | `EventTarget` events       | `Stream.fromEventListener(target, type)`                             |
-|  [02]   | Custom subscribe/remove    | `Stream.callback` acquiring and releasing inside `Scope`             |
+|  [02]   | Subscribe and unsubscribe  | `Stream.callback`, acquiring and releasing inside its `Scope`        |
 |  [03]   | Iterables, async iterables | `Stream.fromIterable`, `Stream.fromAsyncIterable(iterable, onError)` |
-|  [04]   | Scheduled polling          | `Stream.fromEffectSchedule(read, schedule)`                          |
-|  [05]   | Cursor or state pagination | `Stream.paginate(seed, step)`                                        |
-|  [06]   | Reactive state updates     | `SubscriptionRef.changes`, `TxSubscriptionRef.changesStream`         |
+|  [04]   | Scheduled reads            | `Stream.fromEffectSchedule(read, schedule)`                          |
+|  [05]   | Cursor pagination          | `Stream.paginate(seed, step)`                                        |
+|  [06]   | State updates              | `SubscriptionRef.changes`, `TxSubscriptionRef.changesStream`         |
 
-- Bound `Stream.callback` with `{ bufferSize, strategy }` (`'suspend'`, `'dropping'`, `'sliding'`); `Queue.make`/`share` use `{ capacity, strategy }`
-- Close or fail a `Stream.callback` when an effectful producer ends by wrapping it in `Queue.into(queue)`
-- Fan out one upstream subscription via `Stream.share(stream, { capacity, replay, idleTimeToLive })`; `replay: 1` serves `Stream.runHead`
-- Seed state from the head without restarting upstream via `Stream.peel(stream, Sink.head())`; use `Stream.switchMap` to cancel prior streams
-- Emit stateful steps via `Stream.mapAccum` or `mapAccumEffect`, debounce via `Stream.debounce`, and combine latest values via `Stream.zipLatestAll`
-- Filter via `Stream.filter` before `Stream.mapEffect(f, { concurrency, unordered })`; export via `Stream.toAsyncIterable` or `toReadableStream`
-- Acquire stream resources via `flow(Effect.fn(body), Stream.unwrap)`, running scope finalizers on stream halt
+- `{ bufferSize, strategy }` bounds `Stream.callback`, `{ capacity, strategy }` `Queue.make` and `Stream.share`
+- `Queue.into(queue)` closes or fails a `Stream.callback` with the effect producing into it
+- `Stream.share` serves many consumers from one upstream, `replay: 1` handing late ones the last value
+- `Stream.peel(stream, Sink.head())` splits off the first element and continues the same pull
+- `Stream.switchMap` interrupts the previous inner stream, `Stream.debounce` waits for a pause, `Stream.zipLatestAll` joins latest values
+- `Stream.filter` runs ahead of `Stream.mapEffect(f, { concurrency, unordered })`, so dropped elements start no effect
+- `flow(Effect.fn(body), Stream.unwrap)` acquires resources for a stream and releases them as it halts
+- `Stream.toAsyncIterable` and `Stream.toReadableStream` hand a stream to the host
 
 ## [03]-[TRANSACTIONAL_MEMORY]
 
-Coordinate multi-object atomic updates through software transactional memory (`Effect.tx`) instead of manual lock ordering or ad-hoc semaphores:
+`Effect.tx` commits reads and writes across structures as one, and `Effect.txRetry` suspends until a value it read changes:
 
 ```ts
-import { Effect, Option, TxHashMap, TxRef } from 'effect';
+import { Effect, Number, Option, TxHashMap, flow } from 'effect';
 
 const transfer = Effect.fn('Ledger.transfer')(function* (
     balances: TxHashMap.TxHashMap<string, number>,
-    auditCount: TxRef.TxRef<number>,
     { from, to, amount }: { readonly from: string; readonly to: string; readonly amount: number },
 ) {
-    const available = yield* Effect.filterOrElse(
-        Effect.map(TxHashMap.get(balances, from), Option.getOrElse(() => 0)),
-        (balance) => balance >= amount,
-        () => Effect.txRetry,
+    yield* Effect.filterOrElse(TxHashMap.get(balances, from), Option.exists(Number.isGreaterThanOrEqualTo(amount)), () => Effect.txRetry);
+    yield* TxHashMap.modify(balances, from, Number.subtract(amount));
+    yield* TxHashMap.modifyAt(
+        balances,
+        to,
+        flow(
+            Option.getOrElse(() => 0),
+            Number.sum(amount),
+            Option.some,
+        ),
     );
-    const currentTarget = Option.getOrElse(yield* TxHashMap.get(balances, to), () => 0);
-    yield* TxHashMap.set(balances, from, available - amount);
-    yield* TxHashMap.set(balances, to, currentTarget + amount);
-    yield* TxRef.update(auditCount, (n) => n + 1);
-    return available - amount;
 }, Effect.tx);
 ```
 
-Select the transactional structure matching shared state shape:
-- Scalars and change streams: `TxRef` (atomic cell), `TxSubscriptionRef` (atomic cell with `changesStream`), `TxDeferred` (one-shot completion)
+- Single `Tx*` operations commit by themselves outside `Effect.tx`
+- Conflicting commits rerun the body, so IO stays outside it
+- Values and completion: `TxRef`, `TxSubscriptionRef`, `TxDeferred`
 - Collections: `TxHashMap`, `TxHashSet`, `TxChunk`
 - Queues and broadcast: `TxQueue`, `TxPriorityQueue`, `TxPubSub`
-- Locking primitives: `TxSemaphore`, `TxReentrantLock`
-- Single `Tx*` operations auto-commit (`R = never`); `Effect.tx` batches structures atomically and discharges `Transaction` for `Effect.txRetry`
-- Call `Effect.txRetry` inside `Effect.tx` to suspend automatically until any read transactional variable changes, eliminating polling loops
-- Keep `Effect.tx` bodies purely transactional without external IO, as conflicting commits retry automatically
+- Locks: `TxSemaphore`, `TxReentrantLock`
 
 ## [04]-[COORDINATION_CACHES_AND_POOLS]
 
-Select the coordination, caching, or batching handle matching resource ownership and concurrency bounds:
+Each primitive answers one question about who holds a value or a permit, and for how long:
 
-| [INDEX] | [PRIMITIVE]                         | [PURPOSE]                                                                  |
-| :-----: | :---------------------------------- | :------------------------------------------------------------------------- |
-|  [01]   | `SubscriptionRef`                   | Mutable value with `changes` stream and `modifyEffect`                     |
-|  [02]   | `SynchronizedRef`                   | Serialized effectful read-modify-write via `updateEffect`/`modifyEffect`   |
-|  [03]   | `Latch`                             | Gate blocking fibers via `whenOpen` until `open` or `release`              |
-|  [04]   | `Semaphore`, `PartitionedSemaphore` | Global permits (`withPermitsTraced`, `takeScoped`) or fair per-key permits |
-|  [05]   | `PubSub`                            | Multi-subscriber broadcast with bounded capacity and replay                |
-|  [06]   | `Cache`, `ScopedCache`              | Keyed memoization with TTL, capacity, and scoped cleanup                   |
-|  [07]   | `RcRef`, `RcMap`                    | Reference-counted single or keyed resource with `idleTimeToLive`           |
-|  [08]   | `Pool`                              | Reusable resource pool lent to `concurrency` callers per item              |
-|  [09]   | `RequestResolver`                   | Concurrent lookup batching (`batchN`, `setDelay`, `makeGrouped`)           |
+| [INDEX] | [PRIMITIVE]            | [PURPOSE]                                                              |
+| :-----: | :--------------------- | :--------------------------------------------------------------------- |
+|  [01]   | `SynchronizedRef`      | Effectful read-modify-write, one at a time                             |
+|  [02]   | `SubscriptionRef`      | `SynchronizedRef` with a `changes` stream                              |
+|  [03]   | `Latch`                | Gate fibers pass by `whenOpen`                                         |
+|  [04]   | `Semaphore`            | Global permits, `takeScoped` for a scope                               |
+|  [05]   | `PartitionedSemaphore` | Permits shared fairly across keys                                      |
+|  [06]   | `PubSub`               | Broadcast with capacity and replay                                     |
+|  [07]   | `Cache`                | Lookup per key with capacity and time to live                          |
+|  [08]   | `ScopedCache`          | `Cache` of values with a scope, closed as an entry expires or leaves   |
+|  [09]   | `RcRef`, `RcMap`       | Resource shared by count, kept for `idleTimeToLive` after the last use |
+|  [10]   | `Pool`                 | Instances of one resource lent out one by one                          |
+|  [11]   | `RequestResolver`      | Concurrent lookups answered as one batch                               |
 
-- Deduplicate one value via `Effect.cachedWithTTL(effect, (exit) => ttl)` or keyed lookups via `Cache.makeWith(lookup, options)`
-- Cache scoped values via `ScopedCache.makeWith({ lookup, capacity, timeToLive, requireServicesAt })` (options object; expired entries close lazily)
-- Compute `timeToLive` in `Cache.makeWith` from each lookup's `Exit` (zero on transient failure), reading hits via `Cache.getSuccess`
-- Pass `PartitionedSemaphore` `withPermit`, `withPermits`, `withPermitsIfAvailable`, `take`, or `release` for fair per-key permit bounds
-- Release idle keyed sessions via `RcMap.make({ lookup, idleTimeToLive })`, evicting broken entries with `RcMap.invalidate` or `Pool.invalidate`
-- Batch independent concurrent lookups against external APIs through `RequestResolver.make`, completing every entry with `Request.complete`
+- `Effect.cachedWithTTL(effect, (exit) => ttl)` caches one value, and `Cache.makeWith` takes `timeToLive` from each key's `Exit`, zero for a failure
+- `RcMap.invalidate` and `Pool.invalidate` evict a broken entry
+- `RequestResolver.make` completes each entry by `Request.complete`, `batchN` capping a batch and `setDelay` widening its window
 
 ## [05]-[SCHEDULES_CRON_AND_EXECUTION_PLANS]
 
-Model retries, polling, calendar recurrence, and tiered fallback providers as pure values:
+Retry, recurrence, and fallback are values an effect takes at its call:
 
 ```ts
-import { Context, Duration, Effect, ExecutionPlan, Layer, Schedule } from 'effect';
+import { Context, Data, Duration, Effect, ExecutionPlan, Layer, Schedule } from 'effect';
 
-class Backend extends Context.Service<Backend, { readonly fetch: Effect.Effect<string, Error> }>()('@app/Backend') {}
+class ModelError extends Data.TaggedError('ModelError')<{ reason: Data.TaggedEnum<{ Throttled: { after: Duration.Duration }; Refused: object }> }> {}
+class Model extends Context.Service<Model, { readonly complete: (prompt: string) => Effect.Effect<string, ModelError> }>()('@app/Model') {}
 
 const backoff = Schedule.min([Schedule.exponential('200 millis'), Schedule.spaced('10 seconds')]).pipe(
     Schedule.jittered,
+    Schedule.upTo({ times: 4 }),
 );
-
-const nightly = Schedule.cron('0 2 * * *', 'UTC');
-
-const failover = ExecutionPlan.make(
-    { provide: Layer.succeed(Backend, { fetch: Effect.succeed('primary') }), attempts: 2, schedule: backoff },
-    { provide: Layer.succeed(Backend, { fetch: Effect.succeed('fallback') }) },
-);
-
-const fetchResilient = Backend.use((backend) => backend.fetch).pipe(Effect.withExecutionPlan(failover));
-
-const pollUntilReady = (check: Effect.Effect<Duration.Duration>) =>
-    Effect.repeat(check, {
-        while: Duration.isFinite,
-        schedule: Schedule.forever.pipe(Schedule.addDelay(({ input }) => Effect.succeed(input))),
-    });
+const complete = (prompt: string, primary: Layer.Layer<Model>, fallback: Layer.Layer<Model>) =>
+    Model.use((model) => model.complete(prompt)).pipe(
+        Effect.withExecutionPlan(
+            ExecutionPlan.make(
+                { provide: primary, attempts: 3, while: ({ reason }: ModelError) => reason._tag === 'Throttled', schedule: backoff },
+                { provide: fallback },
+            ),
+        ),
+    );
 ```
 
-- Retry transient failures selectively with `Effect.retry({ schedule: backoff, while: isTransient })`, failing immediately on permanent reasons
-- Poll until convergence via `Effect.repeat(probe, { until, schedule })`, reading attempt counts and elapsed time from `Schedule.CurrentMetadata`
-- Pass cron strings directly to `Schedule.cron('0 2 * * *', 'UTC')`; use `Cron.parse`, `match`, `next`, `prev`, and `sequence` for calendar queries
-- Compose provider fallbacks via `ExecutionPlan.make({ provide, attempts, while, schedule })`, `ExecutionPlan.merge`, and `plan.captureRequirements`
-- Apply plans via `Effect.withExecutionPlan` or `Stream.withExecutionPlan`, reading `AttemptStart`/`AttemptSuccess`/`AttemptFailure` via `onEvent`
+- `Schedule.min` recurs at the shortest delay and ends with its last input, `Schedule.max` at the longest and with its first
+- `Effect.retry({ schedule, while })` repeats a failure the predicate accepts, `Effect.repeat(probe, { until, schedule })` a success
+- `Schedule.addDelay(({ input }) => …)` takes the next delay from the value or error just seen
+- `Schedule.cron('0 2 * * *', 'UTC')` recurs by calendar, and `Cron.next`, `prev`, and `sequence` query one
+- `Schedule.CurrentMetadata` gives the running attempt, count and elapsed time included
+- `plan.captureRequirements` closes a plan over its services, `ExecutionPlan.merge` joins plans, and `onEvent` receives each attempt's outcome

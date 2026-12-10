@@ -1,67 +1,95 @@
 # [TRANSPORT_RPC]
 
-Typed RPC procedures, streaming responses, middleware, framing codecs, transports, and OpenRPC specs in `effect/rpc`.
+Effect programs call each other through one `RpcGroup`, over any transport.
 
 ## [01]-[CONTRACT_AND_SERVER]
 
-- Declare procedures with `Rpc.make(tag, { payload, success, error, stream })` or `Rpc.custom`, and aggregate them with `RpcGroup.make`
-- Mark streamed response schemas with `stream: true` on `Rpc.make` or `RpcSchema.Stream(success, error)`; detect aborts via `RpcSchema.ClientAbort`
-- Configure execution via `Rpc.ParseOptions`, `Rpc.TracingEnabled` (`'both' | 'client' | 'none' | 'server'`), `Rpc.fork`, `Rpc.uninterruptible`
-- Extract individual procedure types by tag with `Rpc.ByTag<Rpcs>['Tag']` or `Rpc.ExtractTag<Rpcs, 'Tag'>`
-- Bind handlers via `Group.toLayer(handlers)` or `toLayerHandler`, configuring `{ concurrency, disableFatalDefects, spanPrefix }` on `RpcServer.layer`
-- Server protocols: `layerProtocolHttp`, `layerProtocolSocketServer`, `layerProtocolWebsocket`, `layerProtocolStdio`, `layerProtocolWorkerRunner`
-- Direct HTTP/WS server helpers: `RpcServer.layerHttp`, `toHttpEffect`, and `toHttpEffectWebsocket`
+Groups declare procedures, handlers become a layer, and the client is a service of its own:
 
 ```ts
-import { Schema } from 'effect';
-import { Rpc, RpcGroup } from 'effect/rpc';
+import { Context, Effect, Layer, Schema, Stream } from 'effect';
+import { Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 
-class Item extends Schema.Class<Item, { readonly brand: unique symbol }>('Item')({
-    id: Schema.String,
-    name: Schema.String,
-}) {}
+const Item = Schema.Struct({ id: Schema.String, name: Schema.NonEmptyString });
 
-class ItemNotFound extends Schema.TaggedError<ItemNotFound, { readonly brand: unique symbol }>('ItemNotFound')('ItemNotFound', {
-    id: Schema.String,
-}) {}
+class ItemNotFound extends Schema.TaggedError<ItemNotFound>()('ItemNotFound', { id: Schema.String }) {}
 
 class ItemRpcs extends RpcGroup.make(
-    Rpc.make('FindItem', {
-        payload: { id: Schema.String },
-        success: Item,
-        error: ItemNotFound,
-    }),
-    Rpc.make('WatchItems', {
-        success: Item,
-        error: ItemNotFound,
-        stream: true,
-    }),
+    Rpc.make('FindItem', { payload: { id: Schema.String }, success: Item, error: ItemNotFound }),
+    Rpc.make('WatchItems', { success: Item, stream: true }),
 ) {}
 
-export { ItemRpcs };
+const ItemsLive = ItemRpcs.toLayer({
+    FindItem: ({ id }) => Effect.fail(new ItemNotFound({ id })),
+    WatchItems: () => Stream.make({ id: 'a', name: 'A' }),
+});
+
+const ItemRoutes = RpcServer.layerHttp({ group: ItemRpcs, path: '/rpc', protocol: 'http' }).pipe(
+    Layer.provide([ItemsLive, RpcSerialization.layerNdjson]),
+);
+
+class Items extends Context.Service<Items>()('@app/Items', { make: RpcClient.make(ItemRpcs) }) {
+    static readonly layer = (url: string) =>
+        Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolHttp({ url })), Layer.provide(RpcSerialization.layerNdjson));
+}
 ```
+
+- `layerHttp` serves a WebSocket for `RpcClient.layerProtocolSocket` unless `protocol` is `http`
+- `RpcServer.layer(group)` serves over any protocol layer (`layerProtocolSocketServer`, `layerProtocolStdio`, `layerProtocolWorkerRunner`)
+- `disableFatalDefects: true` returns a defect to its caller and keeps the connection open
+- `Rpc.fork` runs a handler past the server's `concurrency`, and `Rpc.uninterruptible` finishes it once its caller leaves
+- `RpcSchema.ClientAbort` marks an interruption that came from the caller
+- `Rpc.ExtractTag<Rpcs, 'Tag'>` types code that handles one procedure
 
 ## [02]-[CLIENT_AND_MIDDLEWARE]
 
-- Build clients with `RpcClient.make(Group)` or `makeNoSerialization` for in-process bridges; pass `{ flatten: true }` for flat results
-- Propagate per-call metadata through `RpcClient.withHeaders` and `RpcClient.CurrentHeaders`
-- Observe sockets via `RpcClient.ConnectionHooks`, reconnect via `retryPolicy`, and configure heartbeats via `pingInterval`
-- Declare authentication and tenant context via `RpcMiddleware.Service`
-- Implement client-side outgoing middleware via `RpcMiddleware.layerClient(AuthMiddleware, impl)` to attach credentials on every call
+Middleware declares what it provides on the server and what the client sends:
+
+```ts
+import { Context, Effect, Layer, Schema } from 'effect';
+import { Headers } from 'effect/http';
+import { RpcMiddleware } from 'effect/rpc';
+
+class Tenant extends Context.Service<Tenant, { readonly id: string }>()('@app/Tenant') {}
+
+class TenantMissing extends Schema.TaggedError<TenantMissing>()('TenantMissing', {}) {}
+
+class Tenancy extends RpcMiddleware.Service<Tenancy, { provides: Tenant }>()('@app/Tenancy', {
+    error: TenantMissing,
+    requiredForClient: true,
+}) {
+    static readonly layer = Layer.succeed(this, (handled, { headers }) =>
+        Effect.provideServiceEffect(
+            handled,
+            Tenant,
+            Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
+                onFailure: () => new TenantMissing(),
+                onSuccess: (id) => ({ id }),
+            }),
+        ),
+    );
+    static readonly client = (id: string) =>
+        RpcMiddleware.layerClient(this, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
+}
+```
+
+- `group.middleware(Tenancy)` covers the procedures above it
+- `RpcClient.withHeaders` sets headers for one call, and `{ flatten: true }` makes the client one function over tags
+- `RpcClient.ConnectionHooks` observes a socket that opens or closes, and `retryPolicy` decides its reconnects
 
 ## [03]-[SERIALIZATION_AND_TRANSPORTS]
 
-| [INDEX] | [LAYER]                              | [FRAMING_AND_NOTES]                                                               |
-| :-----: | :----------------------------------- | :-------------------------------------------------------------------------------- |
-|  [01]   | `RpcSerialization.layerJson`         | Single-message JSON for pre-framed transports (WebSocket, HTTP, workers)          |
-|  [02]   | `RpcSerialization.layerNdjson`       | Newline-delimited JSON for stream transports (TCP, Unix sockets, stdio pipes)     |
-|  [03]   | `RpcSerialization.layerNdjsonWith`   | NDJSON with configurable `maxBufferSize` (`number` or `'unbounded'`)              |
-|  [04]   | `RpcSerialization.layerJsonRpc`      | JSON-RPC 2.0; pass `{ controlMessages: false, strict: true }` for external peers  |
-|  [05]   | `RpcSerialization.layerNdJsonRpc`    | Newline-delimited JSON-RPC 2.0; streaming RPCs unsupported in `strict: true` mode |
-|  [06]   | `RpcSerialization.layerSchemaBinary` | Binary `SchemaBinary` envelopes (16 MiB default `maxFrameSize`)                   |
+Both ends provide the serialization their transport needs:
 
-- Check `serialization.supportsControlMessages !== false` before enabling protocol ping frames, since `strict: true` JSON-RPC rejects control frames
-- Transports cover HTTP batch (`layerProtocolHttp`), WebSockets (`RpcClient.layerProtocolSocket`), TCP/TLS (`layerProtocolSocketServer`), Unix, stdio
-- Run worker RPC bridges through `RpcWorker` with `RpcClient.layerProtocolWorker` and `RpcServer.layerProtocolWorkerRunner`
-- Dialing outbound from behind NAT requires wrapping a client `Socket` in a custom `SocketServer` or `RpcServer.Protocol`
-- Generate OpenRPC 1.x specifications from any `RpcGroup` via `OpenRpc.fromRpcGroup(Group, { info: { title, version } })`
+| [INDEX] | [LAYER]                              | [FRAMING]                                                        |
+| :-----: | :----------------------------------- | :--------------------------------------------------------------- |
+|  [01]   | `RpcSerialization.layerJson`         | Whole messages over WebSocket, HTTP, or a worker                 |
+|  [02]   | `RpcSerialization.layerNdjson`       | Lines over HTTP streams, TCP, Unix sockets, and standard streams |
+|  [03]   | `RpcSerialization.layerNdjsonWith`   | Lines with `maxBufferSize` as their longest                      |
+|  [04]   | `RpcSerialization.layerJsonRpc`      | JSON-RPC 2.0, `{ strict: true }` for a peer outside Effect       |
+|  [05]   | `RpcSerialization.layerNdJsonRpc`    | JSON-RPC 2.0 by line, without streams when strict                |
+|  [06]   | `RpcSerialization.layerSchemaBinary` | Binary frames with `maxFrameSize` as their largest               |
+
+- Workers structure-clone values, so `RpcClient.layerProtocolWorker` takes no serialization
+- Services behind NAT dial out, and a `SocketServer` over that client `Socket` serves calls back through it
+- `OpenRpc.fromRpcGroup(Group, { info: { title, version } })` writes an OpenRPC document

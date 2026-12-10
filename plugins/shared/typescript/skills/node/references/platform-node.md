@@ -1,14 +1,15 @@
 # [EFFECT_PLATFORM_NODE]
 
-`@effect/platform-node/*` subpath modules, import discipline, service composition, and transport adapters.
+Layers of `@effect/platform-node` back Effect services with Node.
 
 ## [01]-[SUBPATH_DISCIPLINE]
 
-- Every `@effect/platform-node/<Module>` exports flat identifiers (`layer`, `make`, `runMain`), never a self-named namespace object
-- Root barrel `@effect/platform-node` omits `Undici` and eagerly evaluates every service under unbundled Node ESM
-- Never import from the root `@effect/platform-node` barrel
+Each module imports by subpath and exports flat names (`layer`, `make`, `runMain`):
+- `@effect/platform-node` as a root evaluates every service on import, and leaves out `Undici`
 
 ## [02]-[RUNTIME_AND_SERVICES]
+
+`NodeServices` covers most programs, and the modules it joins also stand alone:
 
 | [INDEX] | [SUBPATH]                 | [EXPORTS]                              | [NOTES]                                                          |
 | :-----: | :------------------------ | :------------------------------------- | :--------------------------------------------------------------- |
@@ -22,12 +23,12 @@
 |  [08]   | `NodeChildProcessProxy`   | `run`                                  | Child-side IPC proxy paired with `layerProxyProcess`             |
 |  [09]   | `NodeCrypto`              | `layer`, `layerSecureRandom`, `layer*` | `SecureRandom`, `Digest`, `Mac`, `Kdf`, `Aead`, `Cipher`         |
 
-- `NodeCrypto.layer` supplies all crypto families including `Signature`, `KeyAgreement`, and `KeyWrap`
-- Per-family layers (`layerDigest`, `layerMac`, `layerKdf`, `layerAead`) require `never` without exposing `SecureRandom`
-- Provide `NodeCrypto.layerSecureRandom` or `NodeCrypto.layer` explicitly when calling `SecureRandom` directly
-- `NodeServices.layer` omits `NodeCrypto`, `NodeHttpClient`, `NodeHttpServer`, `NodeSocket`, `NodeDns`, `NodeDatagramSocket`, and `NodeRedis`
+- `NodeServices.layer` leaves out crypto, HTTP, sockets, DNS, and Redis, and each joins by its own layer
+- `NodeCrypto.layerSecureRandom` joins a family layer (`layerMac`, `layerAead`) when code also draws random bytes itself
 
 ## [03]-[HTTP]
+
+Clients choose an engine, and servers take a Node `createServer`:
 
 | [INDEX] | [SUBPATH]                 | [EXPORTS]                                                  | [NOTES]                                      |
 | :-----: | :------------------------ | :--------------------------------------------------------- | :------------------------------------------- |
@@ -42,14 +43,16 @@
 |  [09]   | `NodeMultipart`           | Stream/persisted multipart helpers                         | Multipart body parsing on Node               |
 |  [10]   | `NodeMultipartParser`     | `make`, `MultipartStream`, `FileStream`                    | Streaming multipart parser over Node streams |
 
-- Pass `layerUndici`, `layerUndiciOptions({ connect: { socketPath, ca, cert, key } })`, or `dispatcherLayerGlobal` for HTTP, Unix, CA, or mTLS
-- Use `layerNodeHttpOptions({ keepAlive: true, ... })` when a peer specifically requires `node:http` `http.Agent` for Unix sockets, CA, or mTLS
-- Pass `allowHTTP1: true` to `http2.createSecureServer` when accepting WebSocket upgrades over TLS
-- Configure shutdown via `gracefulShutdownTimeout` (default `20 seconds`, WS close `1001`) or `disablePreemptiveShutdown`
-- Bound inbound WebSocket frames via `websocket.highWaterMark` (default `64 KiB`)
-- Set `createServer({ requestTimeout: 0, headersTimeout: 60_000 })` for streaming uploads; default 300s `requestTimeout` cuts open bodies
+- `layerUndiciOptions({ connect: { socketPath, ca, cert, key } })` covers Unix sockets, private CAs, and mTLS
+- `layerNodeHttpOptions` serves a peer that needs `http.Agent`, with `keepAlive: true` to reuse connections
+- `http2.createSecureServer` takes `allowHTTP1: true` to accept WebSocket upgrades
+- `gracefulShutdownTimeout` bounds the wait for open connections at shutdown, and `disablePreemptiveShutdown` skips the wait
+- `websocket.highWaterMark` bounds bytes waiting on one inbound socket
+- Streaming uploads outlive `createServer` defaults, so their server sets `requestTimeout: 0`
 
 ## [04]-[SOCKETS_STREAMS_NET_WORKERS]
+
+Network, stream, and worker modules pair with one Effect service each:
 
 | [INDEX] | [SUBPATH]             | [EXPORTS]                                                  | [NOTES]                                      |
 | :-----: | :-------------------- | :--------------------------------------------------------- | :------------------------------------------- |
@@ -67,12 +70,16 @@
 |  [12]   | `NodeClusterSocket`   | `layer`, `layerDispatcherK8s`, `layerK8sHttpClient`        | Cluster socket transport and K8s HTTP client |
 |  [13]   | `NodeRedis`           | `layer`, `layerConfig`, `NodeRedis`                        | Redis client layer backed by `redis` peer    |
 
-```ts
-import { layerUndici } from '@effect/platform-node/NodeHttpClient';
-import { layer } from '@effect/platform-node/NodeHttpServer';
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { Layer } from 'effect';
-import { createServer } from 'node:http';
+Entry modules join the layers once and launch them:
 
-runMain(Layer.launch(Layer.mergeAll(layerUndici, layer(createServer, { port: 3000 }))));
+```ts
+import { createServer } from 'node:http';
+import { layerConfig } from '@effect/platform-node/NodeHttpServer';
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { Config, Layer } from 'effect';
+import { HttpRouter, HttpServerResponse } from 'effect/http';
+
+const Health = HttpRouter.add('GET', '/health', HttpServerResponse.empty());
+
+HttpRouter.serve(Health).pipe(Layer.provide(layerConfig(createServer, { port: Config.Port('PORT') })), Layer.launch, runMain);
 ```

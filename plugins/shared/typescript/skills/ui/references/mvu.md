@@ -1,81 +1,114 @@
 # [UI_MVU]
 
-`effect/ui` modules covering components, commands, subscriptions, shared state, queries, routing, validation, and virtualization.
+Components hold a model, change it through messages, and describe effects as values.
 
 ## [01]-[MODULES]
 
-| [INDEX] | [GROUP]        | [MODULES]                                                           |
-| :-----: | :------------- | :------------------------------------------------------------------ |
-|  [01]   | Core MVU       | `Component`, `View`, `Command`, `Subscription`, `Mount`, `Renderer` |
-|  [02]   | Architecture   | `Feature`, `Head`, `MessageLog`, `UiAtom`                           |
-|  [03]   | Data and wire  | `Query`, `QueryPersistence`, `UiHttpApi`, `UiRpc`                   |
-|  [04]   | Navigation     | `Route`, `Router`, `RouterStack`                                    |
-|  [05]   | Forms and list | `UiSchema`, `UiStruct`, `Validation`, `Virtualizer`                 |
+`effect/ui` groups its modules by concern:
+
+| [INDEX] | [GROUP]      | [MODULES]                                                           |
+| :-----: | :----------- | :------------------------------------------------------------------ |
+|  [01]   | Core         | `Component`, `View`, `Command`, `Subscription`, `Mount`, `Renderer` |
+|  [02]   | Architecture | `Feature`, `Head`, `MessageLog`, `UiAtom`                           |
+|  [03]   | Data         | `Query`, `QueryPersistence`, `UiHttpApi`, `UiRpc`                   |
+|  [04]   | Navigation   | `Route`, `Router`, `RouterStack`                                    |
+|  [05]   | Forms, lists | `UiSchema`, `UiStruct`, `Validation`, `Virtualizer`                 |
 
 ## [02]-[COMPONENTS_COMMANDS_AND_SHARED_STATE]
 
-- Define tagged message and event unions with `UiSchema.TaggedEnum`, and build components with `Component.define` or host-typed `Html.component`
-- Update plain-struct models with `UiStruct.evolve`; avoid `UiStruct.evolve` on `Schema.Class` models (drops prototypes) and use `$.set` instead
-- Keep `init`, `update`, and `view` pure; declare side effects via `Command.Service` or `Command.make` and event streams via `Subscription`
-- Declare child instances directly inside views by calling `Child(h, { key, props })`
-- Convert silent commands with `Command.asNoop` (or return `Component.noop`) instead of dummy message variants, and test with `Component.isNoop`
-- React to prop updates via `onPropsChange(props, previous)` returning `Msg | undefined`; resulting `update` commands defer until reconcile ends
-- Chains exceeding 100 `onPropsChange` messages or 100 `$.send` rounds throw to stop infinite loops
-- Share state downward with headless providers declaring `shares` (and optional `Component.sharedKey` for decoupled reader imports)
-- Read shared state via `reads` and message providers upward with `$.send(Provider, message)`, tracked statically in `R` via `Component.Shared<Name>`
-- Group domain commands, queries, and subscriptions into a `Feature.Service` capability to isolate components from transport clients
-- Call `Renderer.onFlush({ before, after })` inside `Mount.make` (`before` pre-commit, `after` post-commit, scoped); calls outside a tree no-op
-- Inspect causal event trails via `MessageLog` (`noop`, `makeEncoded`, `fanout`, `socket`)
+Messages name what happened, `update` maps each to the next model or an effect, and events report to a parent:
 
 ```ts
 import { Boolean, Schema } from 'effect';
-import { Command, UiSchema } from 'effect/ui';
+import { Command, UiSchema, UiStruct } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 
-class Item extends Schema.Class<Item, { readonly brand: unique symbol }>('Item')({
-    id: Schema.String,
-    title: Schema.String,
-    done: Schema.Boolean,
-}) {}
+const Item = Schema.Struct({ id: Schema.String, title: Schema.String, done: Schema.Boolean });
 
-const ItemMessage = UiSchema.TaggedEnum({ Toggle: {}, Save: {} });
-const ItemEvent = UiSchema.TaggedEnum({ Toggled: { done: Schema.Boolean } });
+const RowMessage = UiSchema.TaggedEnum({ Pressed: {}, Dismissed: {} });
+const RowEvent = UiSchema.TaggedEnum({ Changed: { item: Item } });
 
-class SaveItem extends Command.Service<SaveItem>()('items/SaveItem', {
-    args: { item: Item },
-    success: Schema.Void,
-}) {}
+class RemoveItem extends Command.Service<RemoveItem>()('items/RemoveItem', { args: { id: Schema.String } }) {}
 
 const ItemRow = Html.component({
     name: 'ItemRow',
     props: Schema.Struct({ item: Item }),
-    model: Schema.Struct({}),
-    message: ItemMessage,
-    events: ItemEvent,
+    model: Schema.Null,
+    message: RowMessage,
+    events: RowEvent,
 }).make({
-    init: ($) => $.set({}),
-    update: ($, message) =>
-        ItemMessage.match(message, {
-            Toggle: () => $.emit(ItemEvent.Toggled({ done: !$.props.item.done })),
-            Save: () => $.run(SaveItem.make({ item: $.props.item }).pipe(Command.asNoop)),
-        }),
+    init: () => null,
+    update: {
+        Pressed: ($) => $.emit(RowEvent.Changed({ item: UiStruct.evolve($.props.item, { done: Boolean.not }) })),
+        Dismissed: ($) => $.run(RemoveItem.make({ id: $.props.item.id })),
+    },
     view: (h) =>
         h.li(
-            h.button.on('click', ItemMessage.Toggle()).children(Boolean.match(h.props.item.done, { onTrue: () => '[x]', onFalse: () => '[ ]' })),
-            h.span(h.props.item.title),
-            h.button.on('click', ItemMessage.Save()).children('save'),
+            h.button.attr('aria-pressed', `${h.props.item.done}`).on('click', RowMessage.Pressed()).children(h.props.item.title),
+            h.button.on('click', RowMessage.Dismissed()).children('Remove'),
         ),
 });
-
-export { ItemRow };
 ```
+
+- `$.evolve` and `UiStruct.evolve` copy plain structs, so models and props are `Schema.Struct`
+- `Command.Service` without `success` runs silently, and one with it returns a message or a result `Command.match` maps
+- Commands end with the instance that issued them, so a save outliving its page is issued by the layout
+- `mode` (`queue`, `switch`) and `group` order runs of one command, and `h.isRunning(Command)` shows a run in progress
+- `Subscription.make(name, deps, stream)` restarts its stream when `deps` change
+- `Mount.make` attaches behavior to a host element, and `Renderer.onFlush` inside it reads layout before or after a commit
+- `onPropsChange(props, previous)` returns a message when a prop replaces part of the model
+- Headless components declaring `shares` provide a value to their subtree, read through `reads` and messaged with `$.send`
+- `Component.sharedKey` names a provider in a module of its own, so readers load without it
+- `Feature.Service` names a child by its props and events, and a layer supplies its component
+- `MessageLog.fanout` copies a log to each sink, `MessageLog.socket` among them for a remote one
 
 ## [03]-[QUERIES_ROUTING_VALIDATION_AND_VIRTUALIZATION]
 
-- Model cached remote reads with `Query` (including infinite lists and `QueryPersistence` storage)
-- Bind HTTP endpoints via `UiHttpApi` (`QueryService`, `CommandService`, `schemas`); `Supported` rejects `StreamSchema`, `Upgrade`, and `WithHeaders`
-- `UiHttpApi` wraps `HttpApiClientError` automatically for supported endpoints
-- Bind RPC via `UiRpc`: `QueryService` and `CommandService` use `NonStreamingTag`, `StreamService` uses `StreamingTag`, `schemas`/`wrap*` map errors
-- Define typed URLs with `Route` and `Router` (`Router.props`, `Router.static`, `Router.subscription`)
-- Manage multi-screen history stacks with `RouterStack` (`Entry`, `Stack`, `Navigation`, `layer`, `props`, `subscription`, `follow`, `Screens`)
-- Run schema-backed form checks with `Validation`, window large lists with `Virtualizer`, and bind DOM observers through `Mount`
+Queries share one cached entry per arguments, and a command declares what it does to them:
+
+```ts
+import { Record, Schema } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
+import { Command, Query, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+
+class ListItems extends Query.Service<ListItems>()('items/ListItems', {
+    success: Schema.Record(Schema.String, Item),
+    staleTime: '1 minute',
+}) {}
+
+class SaveItem extends Command.Service<SaveItem>()('items/SaveItem', {
+    args: { item: Item },
+    optimistic: ({ item }) => [ListItems.patch({}, Record.set(item.id, item))],
+    invalidates: () => [ListItems],
+}) {}
+
+const PageMessage = UiSchema.TaggedEnum({ Changed: { item: Item } });
+
+const ItemsPage = Html.component({
+    name: 'ItemsPage',
+    model: Schema.Null,
+    message: PageMessage,
+    queries: { items: { query: ListItems, args: () => ({}) } },
+}).make({
+    init: () => null,
+    update: { Changed: ($, { item }) => $.run(SaveItem.make({ item })) },
+    view: (h) =>
+        AsyncResult.match(h.queries.items, {
+            onInitial: () => h.p('Loading'),
+            onFailure: () => h.p('Unavailable'),
+            onSuccess: ({ value }) =>
+                h.ul(
+                    Record.values(value).map((item) =>
+                        ItemRow(h, { key: item.id, props: { item }, onEmit: { Changed: ({ item }) => PageMessage.Changed({ item }) } }),
+                    ),
+                ),
+        }),
+});
+```
+
+- `Query.InfiniteService` loads a list by page, `Query.StreamService` follows a stream, and `QueryPersistence` restores entries on reload
+- `UiHttpApi` and `UiRpc` derive queries and commands from a contract, with its argument, success, and error schemas
+- `UiHttpApi` covers endpoints that answer plain schemas, and streams, upgrades, and declared response headers stay with their client
+- `Route.union` types every URL, `Router` navigates it, and `RouterStack` keeps screens below the current one
+- `Validation.make` reports each field's failed rules from a form schema, and `Virtualizer` renders a visible window of a list

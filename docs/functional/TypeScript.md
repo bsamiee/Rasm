@@ -4,7 +4,7 @@ Functional TypeScript over `effect` under exact optional types, unchecked index 
 
 ## [01]-[SHAPES]
 
-Declared shapes exist only where a constructor or decoder enforces an invariant, consumers match cases, or a concept owns operations:
+Types take a declaration where construction enforces an invariant, consumers match cases, or a concept owns operations, and stay inferred elsewhere:
 
 ```ts
 class Order extends Schema.Opaque<Order, { readonly Order: unique symbol }>()(
@@ -21,9 +21,8 @@ class Order extends Schema.Opaque<Order, { readonly Order: unique symbol }>()(
 }
 ```
 
-- Types read once stay inline or inferred, records carrying only arguments become destructured parameters, and mirrors derive from the owner
 - `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce `Order`
-- Consumers index a record owner (`Order['lines'][number]`), and a union schema `U` reads as `typeof U.Type`, as a class instance is never a union
+- Consumers index the owner (`Order['lines'][number]`, `Pick<Order, 'note'>`), and read a union as `typeof U.Type`, as no class instance is a union
 - `TaggedUnion` derives `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and `Schema.toTaggedUnion('kind')` derives them over another key
 - `Optic` paths cross keys, `.tag` cases, and `.forEach` elements, and `replace` copies the path alone, sharing untouched branches
 
@@ -68,19 +67,21 @@ const fee = Payment.match({
 ```
 
 - Conditions past the tag take `Match.type<typeof Payment.Type>()`, with `Match.when({ amount: Number.isLessThan(0) }, f)` before `tagsExhaustive`
+- `Match.withReturnType<R>()` opens a matcher with tuple arms, and `Match.discriminatorsExhaustive('type')` closes a union keyed by `type`
 
-Each native conditional has one member stating its rule:
+Conditionals fitting a row take its member, other two-arm choices stay one ternary, and `Match` joins arms of different types:
 
-| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                     |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
-|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
-|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
-|  [04]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`, `Array.filterMap` over `Filter.map`             |
-|  [05]   | `flag ? a : b` naming a mode               | Literal union keying a table, `Boolean.match` for a real boolean                 |
-|  [06]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect                        |
-|  [07]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                 |
-|  [08]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
+| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                            |
+| :-----: | :----------------------------------------- | :-------------------------------------------------------------------------------------- |
+|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                  |
+|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                         |
+|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, or `Option.fromNullishOr` once a filter follows |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` omitting an absent key     |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, `Array.filterMap` over `Filter.map`     |
+|  [06]   | `switch` on a literal, flag naming a mode  | Table keyed by the case, `keyof typeof Table` its union, nested for a pair of keys      |
+|  [07]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect and the result an `Option`    |
+|  [08]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                        |
+|  [09]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail`        |
 
 ## [04]-[ITERATION]
 
@@ -97,13 +98,13 @@ Each loop shape has one member naming it, threading state or stopping early with
 |  [07]   | Fixed point                   | `Iterable.unfold` until `Equal.equals`, last state by `Iterable.reduce` with `Function.SK` |
 
 ```ts
-const extent = Option.makeReducer(Struct.makeCombiner({ low: Number.ReducerMin, high: Number.ReducerMax, total: Number.ReducerSum }));
+const extent = UndefinedOr.makeReducer(Struct.makeCombiner({ low: Number.ReducerMin, high: Number.ReducerMax, total: Number.ReducerSum }));
 type Tree<A> = Data.TaggedEnum<{ Leaf: { readonly value: A }; Node: { readonly kids: ReadonlyArray<Tree<A>> } }>;
 const fold = <A, B>(algebra: { readonly Leaf: (value: A) => B; readonly Node: (kids: ReadonlyArray<B>) => B }): ((tree: Tree<A>) => B) =>
     Match.typeTags<Tree<A>, B>()({ Leaf: ({ value }) => algebra.Leaf(value), Node: ({ kids }) => algebra.Node(kids.map(fold(algebra))) });
 ```
 
-- `extent.combineAll` over one `Option.some({ low, high, total })` per entry folds once, and empty input yields `None` in place of `Infinity`
+- `extent.combineAll` over one `{ low, high, total }` per entry folds once, and empty input yields `undefined` in place of `Infinity`
 - `fold` holds the recursion once, so each tree operation is an algebra of `Leaf` and `Node` arms (`fold({ Leaf: identity, Node: Number.sumAll })`)
 - Trees deeper than the call stack fold with the algebra lifted into `Effect` and children through `Effect.forEach`, as the fiber holds each level
 
@@ -124,7 +125,7 @@ const balance = load('a').pipe(
 - Accumulate -> `Effect.validate`, `Effect.partition`, `Effect.all` with `mode: 'result'`, and decoding with `{ errors: 'all' }` keep every failure
 - Recover -> exhaustive `catchReasons` removes the error, a partial record keeps it, and `catchFilter` over `Filter.reason` takes one reason
 - Convert -> `Effect.tryPromise` hands `try` an `AbortSignal`, `catch` maps the throw to a `Schema.Defect()` field, `Result.try` covers sync code
-- Defect -> `Effect.die` and `Effect.orDie` mark broken invariants, `Effect.catchDefect` runs at the entry point alone
+- Defect -> `Effect.die` and `Effect.orDie` mark broken invariants, and `Effect.matchCauseEffect` folds every outcome once at the entry point
 
 ## [06]-[EFFECTS]
 
@@ -155,12 +156,13 @@ Each family pairs its members with the fact that selects one:
 | [INDEX] | [FAMILY]   | [MEMBERS]                                                  | [SELECTION]                                                   |
 | :-----: | :--------- | :--------------------------------------------------------- | :------------------------------------------------------------ |
 |  [01]   | Define     | `fn`, `fnUntraced`                                         | Trailing `fn` pipeables get the effect and arguments          |
-|  [02]   | Resource   | `acquireRelease`, `acquireDisposable`, `forkScoped`        | Finalizers and fibers end with their `Scope`                  |
-|  [03]   | Transact   | `tx`, `txRetry`, `TxRef`, `TxHashMap`, `TxQueue`           | `tx` reruns on conflicting commits, `txRetry` on read changes |
-|  [04]   | Coordinate | `Semaphore.withPermits`, `Queue`, `PubSub`, `FiberMap.run` | `FiberMap.run` interrupts the fiber its key held              |
-|  [05]   | Batch      | `Request.TaggedClass`, `RequestResolver.make`, `request`   | Concurrent requests reach one `runAll`                        |
-|  [06]   | Repeat     | `max`, `min`, `jittered`, `upTo`, `during` of `Schedule`   | `max` ends with its first input to end, `min` with its last   |
-|  [07]   | Run        | `NodeRuntime.runMain`, `NodeServices.layer`                | One call per process, interrupted by `SIGINT` or `SIGTERM`    |
+|  [02]   | Chain      | `andThen`, `tap`                                           | Effect argument builds at once, function after the prior step |
+|  [03]   | Resource   | `acquireRelease`, `acquireDisposable`, `forkScoped`        | Finalizers and fibers end with their `Scope`                  |
+|  [04]   | Transact   | `tx`, `txRetry`, `TxRef`, `TxHashMap`, `TxQueue`           | `tx` reruns on conflicting commits, `txRetry` on read changes |
+|  [05]   | Coordinate | `Semaphore.withPermits`, `Queue`, `PubSub`, `FiberMap.run` | `FiberMap.run` interrupts the fiber its key held              |
+|  [06]   | Batch      | `Request.TaggedClass`, `RequestResolver.make`, `request`   | Concurrent requests reach one `runAll`                        |
+|  [07]   | Repeat     | `max`, `min`, `jittered`, `upTo`, `during` of `Schedule`   | `max` ends with its first input to end, `min` with its last   |
+|  [08]   | Run        | `NodeRuntime.runMain`, `NodeServices.layer`                | One call per process, interrupted by `SIGINT` or `SIGTERM`    |
 
 ## [07]-[DENSITY]
 
@@ -173,6 +175,7 @@ const parse = <K extends keyof typeof Formats>(raw: string, format: K) => Schema
 
 - `parse(raw, 'span')` returns a `Result` of `Duration`, as the decoder keeps `(typeof Formats)[K]` generic in place of one overload per row
 - `Table` declared `as const satisfies Record<keyof typeof Row.fields, number>` fails compilation when a key lacks its row and keeps each literal
+- Arms sharing a body become rows holding the function they differ in, and a step only some arms take an optional column (`settles?: Predicate`)
 - Values a rule produces come from the rule (`Array.makeBy(steps, (step) => base * ratio ** step)`), never a list of its outputs
 - Per-key transforms declare a `Struct.Lambda` with `~lambda.out` reading `this['~lambda.in']`, so `Struct.map` keeps each key's type
 - One schema derives `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toDifferJsonPatch`, `toCodecJson`, and `Arbitrary.schema`
@@ -182,18 +185,15 @@ const parse = <K extends keyof typeof Formats>(raw: string, format: K) => Schema
 
 Each smell beside its rebuild:
 
-| [INDEX] | [SMELL]                                                        | [REBUILD]                                                             |
-| :-----: | :------------------------------------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | `readonly key?: T \| undefined` under exact optional types     | `Schema.optionalKey`, or a case when absence names a state            |
-|  [02]   | Discriminant field beside optional siblings it governs         | One `TaggedUnion` case per state holding its own fields               |
-|  [03]   | Type, schema, and class declared for one concept               | One `Schema.Opaque` or `Schema.Class`, its instance the only type     |
-|  [04]   | Alias or `Parameters<typeof f>[0]` restating an owner's fields | `Owner['field']`, `Pick<Owner, 'a' \| 'b'>`, `Owner['items'][number]` |
-|  [05]   | DTO, `Raw`, `Input`, `Patch`, or `Options` copy of an owner    | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
-|  [06]   | Near-identical shapes or overloads differing in one part       | One generic, sum, or mapped type keyed by the varying part            |
-|  [07]   | Literal union typed out beside the table it keys               | `keyof typeof Table`, `Schema.Literals(Struct.keys(Table))`           |
-|  [08]   | Wrapper class around one field without an invariant            | Field's own type, or `Newtype` when same-carrier ids must not mix     |
-|  [09]   | String compared, split, or matched by regex to choose behavior | Literal union or `Schema.TemplateLiteralParser` decoded once          |
-|  [10]   | Getter returning a fresh value on a data class                 | Method, as `Equal.equals` and `Hash` read getters                     |
-|  [11]   | Flag parameters, `cond ? x : (() => { … })()` arms             | Case of the input sum, or one named operation per arm                 |
-|  [12]   | `switch` or `if` chain on a primitive, `Match.value` on a pair | Table `satisfies Record<A, Record<B, Row>>` read by key               |
-|  [13]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`       |
+| [INDEX] | [SMELL]                                                        | [REBUILD]                                                               |
+| :-----: | :------------------------------------------------------------- | :---------------------------------------------------------------------- |
+|  [01]   | `readonly key?: T \| undefined` on a data record               | `Schema.optionalKey`, while option records accept forwarded `undefined` |
+|  [02]   | Discriminant field beside optional siblings it governs         | One `TaggedUnion` case per state holding its own fields                 |
+|  [03]   | Type, schema, and class declared for one concept               | One `Schema.Opaque` or `Schema.Class`, its instance the only type       |
+|  [04]   | DTO, `Raw`, `Input`, `Patch`, or `Options` copy of an owner    | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`          |
+|  [05]   | Wrapper class around one field without an invariant            | Field's own type, or `Newtype` when same-carrier ids must not mix       |
+|  [06]   | String compared, split, or matched by regex to choose behavior | Literal union or `Schema.TemplateLiteralParser` decoded once            |
+|  [07]   | Getter returning a fresh value on a data class                 | Method, as `Equal.equals` and `Hash` read getters                       |
+|  [08]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
+|  [09]   | Same test run once per output list                             | One `Result` per item holding each fact, split by `Array.separate`      |
+|  [10]   | `find`, `includes`, or a name lookup inside a loop             | `Map` or `Set` built once before it, an object as its own key           |

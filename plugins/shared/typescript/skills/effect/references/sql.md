@@ -2,16 +2,19 @@
 
 ## [01]-[STATEMENTS]
 
-Tagged templates `` sql`...` `` return a `Statement<A>` acting as both an `Effect` of rows and a composable fragment. Interpolated values bind as parameters, arrays included, while fragments and helpers splice SQL text. Conditional clauses join via spread to compile lone predicates without parentheses and preserve index use:
+Tagged templates return a `Statement`, an `Effect` of rows that also embeds in other templates. Values bind as parameters, and fragments splice SQL text:
 
 ```ts
-const matched = sql.or([
-    sql`${column} IN (SELECT e.value FROM json_each(${body}) e)`,
-    ...(nullable ? [sql`(${column} IS NULL AND EXISTS (SELECT 1 FROM json_each(${body}) e WHERE e.value IS NULL))`] : []),
-]);
+import { Option } from 'effect';
+import type { SqlClient } from 'effect/sql';
+
+const page = (sql: SqlClient.SqlClient, { org, after }: { readonly org: string; readonly after: Option.Option<string> }) => {
+    const matched = sql.and([sql`org = ${org}`, ...Option.toArray(Option.map(after, (id) => sql`id > ${id}`))]);
+    return sql<{ id: string; name: string }>`SELECT id, name FROM item WHERE ${matched} ORDER BY id`;
+};
 ```
 
-`body` holds JSON text of requested values, and adding an `IS NULL` branch on a non-null key forces a scan. Segment kind selects the helper:
+`sql.and` compiles a lone clause without parentheses, and each kind of segment has its helper:
 
 | [INDEX] | [SEGMENT]               | [HELPER]                                                                                          |
 | :-----: | :---------------------- | :------------------------------------------------------------------------------------------------ |
@@ -26,17 +29,17 @@ const matched = sql.or([
 |  [09]   | Dialect branch          | `sql.onDialect({ pg, sqlite, mysql, mssql, clickhouse })`, `onDialectOrElse({ orElse, ...arms })` |
 |  [10]   | Standalone fragment     | `Statement.fragment([Statement.parameter(value)])`, `Statement.identifier`, `Statement.csv`       |
 
-Helper compilation and output rules:
-- `sql.in` emits one placeholder per element, preparing distinct statements per length, while single-bind lists keep one statement text
-- `sql.and` and `sql.or` compile empty lists to `1=1`, matching every row on empty `sql.or`, while empty `sql.csv` emits nothing
-- PostgreSQL binds arrays as typed arrays sharing one inferred element type
-- Push filtering and derivations (`substr`, `instr`, `MAX(...) FILTER (WHERE ...)`) into SQL in place of post-processing rows in memory
-- `.values` returns positional tuples, `.raw` returns driver metadata (`{ changes, lastInsertRowid }` on `sqlite-node`), `.unprepared` skips caches
-- `.compile(true)` returns SQL text and parameters without name transforms; `sql.withoutTransforms()` disables transforms for catalog queries
-- `.stream` streams rows on PostgreSQL and ClickHouse, dying on `sqlite-node` and D1
-- `SqlStream.asyncPauseResume(register, bufferSize)` bridges callback cursors with backpressure `onPause` and `onResume` hooks
-- `sql.reactive(keys, query)` reruns queries as a `Stream` on invalidation; `sql.reactiveMailbox` exposes a scoped queue
-- `Effect.provideService(SqlClient.SafeIntegers, true)` decodes 64-bit integers as `bigint` on `sqlite-node`; PostgreSQL `int8` defaults to `bigint`
+Compiled text and output:
+- `sql.in` emits a placeholder per element, one statement per length, while a list bound once keeps one prepared text
+- Empty `sql.and` and `sql.or` compile to `1=1`, so an empty `sql.or` matches every row, and empty `sql.csv` emits nothing
+- Predicates that allow `NULL` on a non-null key force a scan, so their clause joins only for a nullable column
+- PostgreSQL binds an array as one typed array, its elements sharing a type
+- `.values` returns tuples, `.raw` driver metadata (`changes`, `lastInsertRowid` on `sqlite-node`), and `.unprepared` skips the statement cache
+- `.compile(true)` returns text and parameters without name transforms, and `sql.withoutTransforms()` turns them off for catalog queries
+- `.stream` runs on PostgreSQL and ClickHouse, and dies on `sqlite-node` and D1
+- `SqlStream.asyncPauseResume` bridges a driver cursor with backpressure
+- `sql.reactive(keys, query)` reruns a query as a `Stream` on invalidation, `sql.reactiveMailbox` as a scoped queue
+- `SqlClient.SafeIntegers` set `true` decodes 64-bit integers of `sqlite-node` as `bigint`, which PostgreSQL `int8` does by itself
 
 ## [02]-[QUERIES_AND_MODELS]
 
@@ -50,68 +53,67 @@ Helper compilation and output rules:
 |  [04]   | `SqlSchema.findOneOption` | First row wrapped in `Option`                            |
 |  [05]   | `SqlSchema.void`          | Zero rows read, omitting `Result` schema                 |
 
-Construct finders once at module scope and compose trailing error transforms through `Function.flow` inside `Effect.fn` to preserve error inference:
+Finders are values that `Effect.fn` wraps, and `flow` keeps their error type through each handler:
 
 ```ts
-const readDocument = Effect.fn('readDocument')(
-    Function.flow(
+import { Effect, Schema, flow } from 'effect';
+import { SqlClient, SqlSchema } from 'effect/sql';
+
+const Item = Schema.Struct({ id: Schema.String, name: Schema.NonEmptyString });
+
+const insertItem = Effect.fn('Items.insert')(
+    flow(
         SqlSchema.findOne({
-            Request: DocumentKey,
-            Result: Draft,
-            execute: (key) => SqlClient.SqlClient.use((sql) => sql`SELECT COALESCE(d.revision, 0) AS revision, COALESCE(d.body, ${initial}) AS data FROM (SELECT ${key} AS key) k LEFT JOIN documents d ON d.key = k.key`),
+            Request: Item,
+            Result: Item,
+            execute: (row) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO item ${sql.insert(row).returning('*')}`),
         }),
         Effect.catchTag('NoSuchElementError', Effect.die),
-        Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
     ),
 );
 ```
 
-`DocumentKey` declares request input, `Draft` declares output rows, `initial` holds encoded empty content, and `unavailable` maps failures to `ServiceUnavailable`. Query and model rules:
-- Queries guaranteed to emit a row (`LEFT JOIN` over a literal row, `INSERT ... RETURNING`) promote `NoSuchElementError` via `Effect.die`
-- Name only needed columns in `RETURNING`; run discarded writes through `SqlSchema.void` to skip row decoding
-- `Schema.fromJsonString(Schema.Array(Row))` in request schemas supplies JSON text for single-bind list queries
-- Wrap stored JSON columns in `Schema.catchDecoding` inside `SqlSchema` results, keeping sibling rows readable when one document fails decode
-- Derive indexed attributes from stored JSON via generated `VIRTUAL` columns in place of duplicating written columns
-- `SqlModel.makeRepository(Model, { tableName, spanPrefix, idColumn, softDeleteColumn })` builds CRUD methods over `Model.Class`
-- `SqlModel.makeResolvers(Model, options)` generates batched `RequestResolver` instances for `insert`, `insertVoid`, `findById`, and `delete`
-- `SqlResolver` (`ordered`, `grouped`, `findById`, `void`) batches concurrent calls keyed by active transaction under the first caller's services
-- Outside a transaction, callers holding different session settings share a `SqlResolver` batch
+- Queries that always emit a row (`INSERT … RETURNING`, `LEFT JOIN` over a literal row) turn `NoSuchElementError` into a defect
+- `SqlSchema.void` runs a write without decoding its rows
+- `Schema.fromJsonString(Schema.Array(Row))` in `Request` supplies JSON text to a list bound once
+- `Schema.catchDecoding` on a stored JSON column keeps other rows readable when one document fails
+- Filters, aggregates, and attributes of stored JSON run in SQL, a generated `VIRTUAL` column indexing an attribute
+- `SqlModel.makeRepository(Model, { tableName, spanPrefix, idColumn, softDeleteColumn })` builds CRUD over the variants of a model class
+- `SqlModel.makeResolvers` and `SqlResolver` (`ordered`, `grouped`, `findById`, `void`) batch concurrent calls within one transaction
+- Batches outside a transaction run under their first caller's services, so callers with their own session settings open one
 
 ## [03]-[TRANSACTIONS_BATCHING_AND_MIGRATIONS]
 
-`sql.withTransaction` executes effects in a transaction and nested calls in savepoints; `sql.batch(statements)` executes statements in order on one connection under one span, returning rows typed per statement:
-- Empty `sql.batch([])` returns `[]` without acquiring a connection; `Statement.CurrentTransformer` applies to every statement in a batch
-- PostgreSQL, libSQL, and D1 send `sql.batch` atomically in one round trip outside `withTransaction`
-- Other drivers run `sql.batch` statements sequentially; wrap in `sql.withTransaction` when atomicity is required
-- Pair transaction-local setup with a query in `sql.batch` (`SELECT set_config('app.org', ${org}, true)` followed by `SELECT * FROM item`)
-- `sqlite-node` starts writable transactions with `BEGIN IMMEDIATE` (taking the write lock for reads); read-only stores open with `readonly: true`
-- `SqlClient.BeginTransaction` overrides `BEGIN` for top-level transactions (`BEGIN ISOLATION LEVEL SERIALIZABLE`)
-- `SqlError` reasons include `UniqueViolation`, `ConstraintError`, `DeadlockError`, `SerializationError`, and `LockTimeoutError` (`isRetryable`)
-- Wrap retries around outermost `withTransaction` to rerun the full body and `COMMIT`; never retry `ConnectionError` on `COMMIT`
-- `sql.afterCommit(effect)` runs uninterruptibly once the outermost commit succeeds, discards callbacks on rollback, and loses them on crash
-- `Reactivity.invalidate` defers to commit when reading the transaction's `Reactivity` service
-- Fibers outliving their transaction fail statements; fork outside work with `Context.omit(sql.transactionService)`
-- Session advisory locks span transactions on a reserved `sql.reserve` connection through `connection.executeUnprepared`, avoiding long snapshots:
+`sql.withTransaction` runs an effect in a transaction and nested calls in savepoints, and `sql.batch(statements)` runs statements in order on one connection:
+- PostgreSQL, libSQL, and D1 send a batch in one atomic round trip, and other drivers need `sql.withTransaction` around it for atomicity
+- Transaction-local settings pair with their query in one batch (`SELECT set_config('app.org', ${org}, true)` before it)
+- `sqlite-node` opens transactions with `BEGIN IMMEDIATE`, so reads inside one take the write lock, and `readonly: true` opens a reader
+- `SqlClient.BeginTransaction` replaces `BEGIN` of a top-level transaction (`BEGIN ISOLATION LEVEL SERIALIZABLE`)
+- Retries wrap the outermost `withTransaction` under `SqlError.isRetryable`, and a `ConnectionError` on `COMMIT` fails, its outcome unknown
+- `sql.afterCommit(effect)` runs once the outermost commit succeeds, and a rollback or crash drops it
+- `Reactivity.invalidate` inside a transaction waits for its commit
+- Fibers that outlive a transaction fork under `Context.omit(sql.transactionService)`, as their statements fail once it ends
+- Session advisory locks hold a reserved connection across transactions:
 
 ```ts
-const exclusive = Effect.fnUntraced(
-    function* <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) {
-        const connection = yield* sql.reserve;
-        const run = (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
-        const lock = sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`;
-        yield* Effect.acquireRelease(Effect.repeat(run(lock), { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.exponential(Duration.millis(1)) }), () =>
-            Effect.orDie(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)),
-        );
-        return yield* effect;
-    },
-    Effect.scoped,
-);
+import { Array, Effect, Schedule } from 'effect';
+import type { SqlClient, Statement } from 'effect/sql';
+
+const exclusive = Effect.fnUntraced(function* <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) {
+    const connection = yield* sql.reserve;
+    const run = (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
+    const lock = sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`;
+    yield* Effect.acquireRelease(Effect.repeat(run(lock), { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.exponential('1 millis') }), () =>
+        Effect.orDie(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)),
+    );
+    return yield* effect;
+}, Effect.scoped);
 ```
 
-Migrations run through `Migrator` (`effect/sql`) and driver migrators (`PgMigrator`, `SqliteMigrator`, `ClickhouseMigrator`):
-- `Migrator.make({ transformWrites, dumpSchema })` runs migrations in a transaction (untransactional on ClickHouse) under a `'Migrator.run'` span
-- Loaders: `Migrator.fromRecord`, `fromGlob`, `fromBabelGlob`, and `effect/sql/MigratorFileSystem` `fromFileSystem(dir)` (`FileSystem`, `Path`)
-- `MigrationError` classifies failures by `kind`: `BadState`, `ImportError`, `Failed`, `Duplicates`, or `Locked`
+Migrations run through `Migrator` and the migrator of each driver:
+- `Migrator.make` runs each migration in a transaction, ClickHouse apart
+- Loaders: `Migrator.fromRecord`, `fromGlob`, `fromBabelGlob`, and `MigratorFileSystem.fromFileSystem(dir)`
+- `MigrationError` kinds: `BadState`, `ImportError`, `Failed`, `Duplicates`, `Locked`
 
 ## [04]-[DRIVERS]
 
@@ -132,12 +134,10 @@ Driver layers provide both their driver service and generic `SqlClient` with `Re
 |  [11]   | `@effect/sql-sqlite-wasm` | Browser, Worker | `SqliteClient`, `SqliteMigrator`, `OpfsWorker` | WASM SQLite with OPFS worker            |
 
 Driver specifics:
-- `sql.driver` identifies drivers without the `@effect/sql-` prefix (`pg`, `pglite`, `sqlite-node`); `sql.onDialect` routes D1 to `sqlite`
-- `SqliteClient` on Node serializes one `node:sqlite` connection, turns on WAL unless `disableWAL` or `readonly`, and caches 200 statements
-- `SqliteClient` `busyTimeout` (5 seconds) waits synchronously on write locks, blocking the Node event loop
-- `PgClient` pools via `minConnections`, `maxConnections` (10), `idleTimeout` (60 seconds), `connectionTTL`, and `acquireTimeout`
-- `PgClient` reads `password` effectfully per connection, takes `prepare: false` behind transaction poolers, and sets session `startupParameters`
-- `PgClient` `multiplex: true` pipelines pooled queries while transactions, streams, and `pg.listen(channel)` reserve dedicated connections
-- Build `const registry = PgTypes.makeRegistry()`, call `registry.register(oid, codec, { arrayOid })` (`void`), then pass `registry` via `types`
-- `pg.json(value)` binds `jsonb` transforming keys via `transformQueryNames` unless `transformJson: false`
-- `ClickhouseClient` reads `ClientMethod`, `QueryId`, and `ClickhouseSettings` per statement via `Effect.updateService`
+- `sql.driver` names the driver (`pg`, `pglite`, `sqlite-node`), and `sql.onDialect` sends D1 to `sqlite`
+- `SqliteClient` on Node serializes one connection in WAL mode, and waits on a write lock synchronously for `busyTimeout`, blocking the event loop
+- `PgClient` reads `password` by an effect for each connection and takes `prepare: false` behind a transaction pooler
+- `PgClient` with `multiplex: true` pipelines pooled queries, while transactions, streams, and `pg.listen(channel)` hold a connection
+- `PgTypes.makeRegistry()` holds custom codecs by `register(oid, codec, { arrayOid })`, passed as `types`
+- `pg.json(value)` binds `jsonb`, renaming keys by `transformQueryNames` unless `transformJson` is `false`
+- `ClickhouseClient` reads `ClientMethod`, `QueryId`, and `ClickhouseSettings` for each statement from its context

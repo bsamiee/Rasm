@@ -1,8 +1,10 @@
 # [NODE_V8_AND_HOSTS]
 
-Live V8 globals on Node, `lib: ["esnext"]` runtime traps, and cross-host capability boundaries.
+Language features by the host that runs them.
 
 ## [01]-[LIVE_GLOBALS]
+
+Node runs these without a flag:
 
 | [INDEX] | [GLOBAL]                                 | [BEHAVIOR]                                                                      |
 | :-----: | :--------------------------------------- | :------------------------------------------------------------------------------ |
@@ -26,7 +28,7 @@ Live V8 globals on Node, `lib: ["esnext"]` runtime traps, and cross-host capabil
 
 ## [02]-[ABSENT_TRAPS]
 
-TypeScript `lib: ["esnext"]` declares stage proposals that compile cleanly yet throw `TypeError` or evaluate `undefined` in V8 at runtime.
+`lib: ["esnext"]` declares proposals V8 lacks, so a use compiles and fails at run time:
 
 | [INDEX] | [DECLARATION]               | [RUNTIME_FAILURE]                | [REPLACEMENT]                                      |
 | :-----: | :-------------------------- | :------------------------------- | :------------------------------------------------- |
@@ -36,11 +38,9 @@ TypeScript `lib: ["esnext"]` declares stage proposals that compile cleanly yet t
 |  [04]   | `Symbol.metadata`           | `undefined` on V8                | Schema annotations or `Context.Reference`          |
 |  [05]   | Stage 3 `@decorator`        | Rejected by `erasableSyntaxOnly` | Higher-order functions and Effect `Layer`          |
 
-- Undeclared proposals (`Iterator.prototype.windows`, `Math.clamp`, `ShadowRealm`) fail compilation; use `Stream.sliding`, `Number.clamp`, `node:vm`
-
 ## [03]-[COMPATIBILITY_MATRIX]
 
-Check target host support before calling V8 globals outside Node entry points.
+Modules shared across hosts use what each target holds:
 
 | [INDEX] | [CAPABILITY]                     | [NODE] | [WORKERD] | [BROWSERS] |  [UXP]  | [ES5] |
 | :-----: | :------------------------------- | :----: | :-------: | :--------: | :-----: | :---: |
@@ -55,6 +55,5 @@ Check target host support before calling V8 globals outside Node entry points.
 |  [09]   | Web Crypto (`crypto.subtle`)     |  Full  |   Full    |    Full    | Partial | None  |
 |  [10]   | `fetch` / `WebSocket`            |  Full  |   Full    |    Full    | Partial | None  |
 
-- Replace `Error.isError` with `Predicate.isError` and `Uint8Array` base64/hex helpers with `effect/encoding` in cross-host libraries
-- Prefer `DateTime` from `effect` over `Temporal` when shared libraries target `workerd`, browsers, or UXP alongside Node
-- Treat Cloudflare `workerd` `nodejs_compat` as a subset: `node:sqlite`, `node:ffi`, `node:vfs`, `node:sea`, and `node:worker_threads` are absent
+- Shared libraries take `DateTime` over `Temporal`, `Predicate.isError` over `Error.isError`, and `effect/encoding` over `Uint8Array` base64 and hex
+- `workerd` under `nodejs_compat` lacks `node:sqlite`, `node:ffi`, `node:vfs`, `node:sea`, and threads of `node:worker_threads`

@@ -1,8 +1,10 @@
 # [NODE_FLAGS_AND_RUNTIME]
 
-CLI flags, process timeout guards, configuration files, permission gates, and source-map controls on Node.
+Flags that bound, configure, and gate one Node process.
 
 ## [01]-[TIMEOUT_AND_REPORTS]
+
+Timeouts and reports leave evidence of a hang or crash:
 
 | [INDEX] | [FLAG]                            | [EFFECT]                                                             |
 | :-----: | :-------------------------------- | :------------------------------------------------------------------- |
@@ -10,13 +12,14 @@ CLI flags, process timeout guards, configuration files, permission gates, and so
 |  [02]   | `--process-timeout-worker-stacks` | Prints worker thread stacks when `--process-timeout` expires         |
 |  [03]   | `--report-on-process-timeout`     | Writes diagnostic JSON report when `--process-timeout` expires       |
 |  [04]   | `--report-on-fatalerror`          | Writes diagnostic report on V8 OOM or native fatal errors            |
-|  [05]   | `--report-directory=<dir>`        | Routes diagnostic JSON reports into dedicated output directory       |
+|  [05]   | `--report-dir=<dir>`              | Sets the folder of every report                                      |
 
-- Supply an explicit unit (`ms`, `s`, `m`, `h`) to `--process-timeout=<duration>`; unitless integers exit with code `9`
-- Never combine `--process-timeout` with `--inspect-publish-uid`; Node refuses startup when both flags appear together
-- Use `typescript:debugging` for hang, crash, and diagnostic report triage workflows
+- `--process-timeout` needs a unit (`ms`, `s`, `m`, `h`) and refuses `--inspect-publish-uid`, exiting `9` on either fault
+- Use `typescript:debugging` for reading the evidence
 
 ## [02]-[CONFIG_AND_GATES]
+
+Configuration files hold runtime flags, and gates open a module or access:
 
 | [INDEX] | [FLAG]                       | [EFFECT]                                                        |
 | :-----: | :--------------------------- | :-------------------------------------------------------------- |
@@ -30,6 +33,8 @@ CLI flags, process timeout guards, configuration files, permission gates, and so
 |  [08]   | `--experimental-bench`       | Enables `node:bench` microbenchmark runner                      |
 |  [09]   | `--build-sea=<config.json>`  | Packages single-executable binary from JSON manifest            |
 
+`--config-file` reads `nodeOptions`, each key a flag without its dashes:
+
 ```json
 {
     "nodeOptions": {
@@ -42,8 +47,9 @@ CLI flags, process timeout guards, configuration files, permission gates, and so
 
 ## [03]-[PLACEMENT_AND_MAPS]
 
-- Pass CLI-only flags (`--config-file`, `--process-timeout*`, `--report-on-process-timeout`, `--vfs-load`, `--build-sea`) on the command line
-- Node exits with code `9` when CLI-only flags appear in `NODE_OPTIONS` or inside `nodeOptions` in a `--config-file` JSON file
-- Node accepts `--permission` and `--allow-*` in both CLI and `NODE_OPTIONS`; prefer CLI arguments to prevent environment tampering
-- Enable `--enable-source-maps` or `setSourceMapsSupport` from `node:module` to resolve ECMA-426 scope names in stacks and `findSourceMap`
-- Set `NODE_COMPILE_CACHE=<dir>` or call `enableCompileCache()` from `node:module` at CLI startup to reuse V8 bytecode across runs
+Each flag has the places Node reads it from:
+- `--config-file`, `--process-timeout*`, `--report-on-process-timeout`, `--vfs-load`, and `--build-sea` go on the command line alone
+- Command line flags in `NODE_OPTIONS` or `nodeOptions` end the process with exit `9`
+- `--permission` and `--allow-*` go on the command line, where an inherited environment cannot change them
+- `--enable-source-maps` maps stacks of built output, and `setSourceMapsSupport` of `node:module` turns it on from code
+- `NODE_COMPILE_CACHE=<dir>` or `enableCompileCache()` at startup reuses compiled bytecode between runs

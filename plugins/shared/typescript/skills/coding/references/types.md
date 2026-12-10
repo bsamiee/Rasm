@@ -2,138 +2,113 @@
 
 ## [01]-[ALGEBRAIC_CARDINALITY]
 
-Model every domain state by exact cardinality: products multiply combinations (`A * B`), sums add combinations (`A + B`), and illegal flag combinations vanish when replaced by disjoint variants:
+Products multiply the states of their fields (`A * B`) and sums add those of their cases (`A + B`), so one case per real state leaves impossible combinations without a value:
 
 ```ts
-import { Data } from 'effect';
+import { Array, Data, DateTime } from 'effect';
 
-type OrderState = Data.TaggedEnum<{
-    readonly Draft: { readonly items: readonly string[] };
-    readonly Submitted: { readonly items: readonly string[]; readonly submittedAt: number };
-    readonly Cancelled: { readonly reason: string };
+type Order = Data.TaggedEnum<{
+    Draft: { items: ReadonlyArray<string> };
+    Submitted: { items: Array.NonEmptyReadonlyArray<string>; at: DateTime.Utc };
+    Cancelled: { reason: string };
 }>;
-
-const OrderState = Data.taggedEnum<OrderState>();
+const Order = Data.taggedEnum<Order>();
 ```
 
-`OrderState` eliminates impossible combinations (a cancelled order holding a submission timestamp, or a draft missing items) without runtime checks:
-- Replace paired booleans or nullable sibling fields (`loading`, `error`, `data`) with one tagged sum
-- Prefer `readonly` property modifiers on every interface, record, and tuple over `Readonly<{ … }>` wrappers
-- Collapse repeated structurally identical one-field helper types into richer domain types carrying their invariants
-- Make empty states impossible where required through `Array.NonEmptyReadonlyArray<A>` instead of checking `.length > 0`
+- Paired booleans and nullable siblings (`loading`, `error`, `data`) become one case per state
+- Types are declared for an invariant, matched cases, or owned operations, and a shape read once stays inline or inferred
+- `Data.TaggedEnum` marks variant fields `readonly`, and collections inside them state it themselves (`ReadonlyArray`, `ReadonlyMap`)
 
 ## [02]-[NOMINAL_TYPES]
 
-Distinguish values sharing a runtime representation (`string`, `number`, `bigint`) using the nominal or validated form matching call-site guarantees:
+Nominal forms separate values sharing one runtime representation, each by the check it runs:
 
-| [INDEX] | [FORM]                             | [RELATION_AND_RUNTIME]                              | [USE_FOR]                                  |
-| :-----: | :--------------------------------- | :-------------------------------------------------- | :----------------------------------------- |
-|  [01]   | `Newtype`                          | Opaque (non-assignable to carrier), zero allocation | Compile-time separation, no checks         |
-|  [02]   | `Brand` (`check`/`make`/`nominal`) | Subtype of carrier with `.option`, `.result`, `.is` | Runtime-validated scalar invariants        |
-|  [03]   | `Schema.Opaque`                    | Validated plain object, zero prototype overhead     | Data records edited via `Optic` / `Struct` |
-|  [04]   | `Schema.Class` / `TaggedClass`     | Class instance with `Data.Class` equality, methods  | Domain entities with derived getters       |
+| [INDEX] | [FORM]          | [RELATION_AND_RUNTIME]                                                    | [USE_FOR]                             |
+| :-----: | :-------------- | :------------------------------------------------------------------------ | :------------------------------------ |
+|  [01]   | `Newtype`       | Not assignable to its carrier, erased at runtime                          | Ids over one carrier, no check        |
+|  [02]   | `Brand`         | Subtype of its carrier, constructor with `.option`, `.result`, `.is`      | Checked scalars                       |
+|  [03]   | `Schema.Opaque` | Plain object, nominal once its brand argument holds a `unique symbol` key | Records edited by `Optic`, `Struct`   |
+|  [04]   | `Schema.Class`  | Instance of a class with methods, branded by its own second type argument | Entities read by method, `instanceof` |
 
 ```ts
-import { Brand, Newtype, Schema } from 'effect';
+import { Brand, Newtype, Schema, String } from 'effect';
 
 interface AccountId extends Newtype.Newtype<'AccountId', string> {}
 const AccountId = Newtype.makeIso<AccountId>();
-const accountId = AccountId.set('acct-1');
-const rawAccountId: string = Newtype.value(accountId);
+const byAccount = Newtype.makeOrder<AccountId>(String.Order);
 
-type PositiveAmount = Brand.Branded<number, 'PositiveAmount'>;
-const PositiveAmount = Brand.check<PositiveAmount>(Schema.isFinite(), Schema.isGreaterThan(0));
-
-class Account extends Schema.Opaque<Account>()(
-    Schema.Struct({
-        code: Schema.NonEmptyString.pipe(Schema.brand('AccountCode')),
-        balance: Schema.Number.pipe(Schema.fromBrand('PositiveAmount', PositiveAmount)),
-    }),
-) {}
+type Amount = Brand.Branded<number, 'Amount'>;
+const Amount = Brand.check<Amount>(Schema.isFinite(), Schema.isGreaterThan(0));
+const AmountFromString = Schema.FiniteFromString.pipe(Schema.fromBrand('Amount', Amount));
 ```
 
-`Newtype.makeEquivalence`, `makeOrder`, `makeCombiner`, and `makeReducer` lift carrier instances to newtypes without runtime wrappers:
-- Use `Schema.brand('Tag')` for nominal brands; use `Schema.fromBrand` with `Brand.check` or `Brand.make` to share a `Brand` constructor
-- Pipe separate `Schema.fromBrand` calls for multi-branded schemas; `Schema.fromBrand` enforces `EnsureSingleBrandKey` and rejects `Brand.all(...)`
-- Subclass `Schema.Class` via `Base.extend<Self>('Sub')({ … })` (passing `{}` for method-only extensions); plain `class Sub extends Base` fails
+- `AccountId.set` and `Newtype.value` cross the boundary, and `makeEquivalence`, `makeCombiner`, and `makeReducer` lift instances as `makeOrder` does
+- `Schema.brand('Tag')` brands a schema whose checks it already states, `Schema.fromBrand` adds those of a `Brand.check` or `Brand.make` constructor
+- `Schema.fromBrand` takes a constructor of one brand, so a multi-branded schema pipes one call per brand in place of `Brand.all`
 
 ## [03]-[GENERIC_TAGGED_UNIONS]
 
-Parameterize in-memory sum types with `Data.TaggedEnum.WithGenerics`, preserving full type inference across constructors and `$match`:
+`Data.TaggedEnum.WithGenerics` parameterizes an in-memory sum, its constructors and `$match` inferring each argument:
 
 ```ts
-import { Data } from 'effect';
+import { Array, Data, Option } from 'effect';
 
-type Page<A> = Data.TaggedEnum<{
-    readonly Empty: object;
-    readonly Loaded: { readonly items: readonly A[]; readonly nextCursor?: string };
-}>;
-
+type Page<A> = Data.TaggedEnum<{ Empty: object; Loaded: { items: Array.NonEmptyReadonlyArray<A>; next: Option.Option<string> } }>;
 interface PageDefinition extends Data.TaggedEnum.WithGenerics<1> {
     readonly taggedEnum: Page<this['A']>;
 }
-
 const Page = Data.taggedEnum<PageDefinition>();
-type LoadedPage<A> = Data.TaggedEnum.Value<Page<A>, 'Loaded'>;
+const cursor = <A>(page: Page<A>) => Page.$match(page, { Empty: () => Option.none<string>(), Loaded: ({ next }) => next });
 ```
 
-`Data.TaggedEnum.Value<U, Tag>` and `Data.TaggedEnum.Args<U, Tag>` extract variant shapes and constructor arguments without `typeof` or `Extract` noise:
-- Inline a case map inside `Data.taggedEnum<Data.TaggedEnum<{ … }>>()` when no external signature names the union
-- Keep nested arrays and maps explicitly `readonly` inside variant fields, as `Data.TaggedEnum` marks top-level properties readonly alone
-- Avoid spreading or passing `Data.taggedEnum` proxies to `Object.assign`, as proxies expose no enumerable own keys
-- Use `Data.Class` or `Data.TaggedClass` only when a type needs structural `Equal`/`Hash` on class methods without wire serialization
+- `Data.taggedEnum<Data.TaggedEnum<{ … }>>()` holds the case map inline when no signature names the union
+- `Data.taggedEnum` returns a proxy without enumerable own keys, so spreads and `Object.assign` copy nothing from it
+- `Data.Class` and `Data.TaggedClass` serve in-memory values with methods, as `Equal.equals` compares plain records and tagged cases by content too
 
 ## [04]-[DERIVATION]
 
-Derive every type from its authoritative declaration, eliminating `typeof X.Type`, `typeof X.cases.Y.Type`, and manual interface duplicates:
+Types derive from the declaration owning them:
 
-| [INDEX] | [DECLARATION]                                   | [TYPE_FORM]                       | [NEVER_WRITE]                         |
-| :-----: | :---------------------------------------------- | :-------------------------------- | :------------------------------------ |
-|  [01]   | `class Item extends Schema.Opaque<Item>()`      | `Item`, `Item['field']`           | `typeof Item.Type`                    |
-|  [02]   | `class Item extends Schema.Class<Item>('Item')` | `Item`, `Item['field']`           | `Schema.Schema.Type<typeof Item>`     |
-|  [03]   | `Data.TaggedEnum<{ … }>`                        | `Data.TaggedEnum.Value<U, 'Tag'>` | `typeof U.cases.Tag.Type`             |
-|  [04]   | `class Store extends Context.Service()`         | `Store['Service']`                | `Context.Service.Shape<typeof Store>` |
-|  [05]   | `const Modes = Schema.Literals([…])`            | Companion `type Modes = …`        | Repeated union `'a' \| 'b'`           |
-|  [06]   | Lookup table `as const satisfies …`             | `keyof typeof Table` inside owner | Separate string enum or key array     |
+| [INDEX] | [DECLARATION]                                  | [TYPE_FORM]                                        | [REPLACES]                  |
+| :-----: | :--------------------------------------------- | :------------------------------------------------- | :-------------------------- |
+|  [01]   | `class Item extends Schema.Opaque<Item>()(…)`  | `Item`, `Item['lines'][number]`                    | `typeof Item.Type`          |
+|  [02]   | `const Event = Schema.TaggedUnion({ … })`      | `typeof Event.Type`, `typeof Event.cases.Tag.Type` | Interface per case          |
+|  [03]   | `type U = Data.TaggedEnum<{ … }>`              | `Data.TaggedEnum.Value<U, 'Tag'>`                  | `Extract<U, …>`             |
+|  [04]   | `class Store extends Context.Service<Store>()` | `Store['Service']`                                 | `Context.Service.Shape`     |
+|  [05]   | `const Modes = Schema.Literals([ … ])`         | `typeof Modes.Type`                                | Repeated union `'a' \| 'b'` |
+|  [06]   | `const Table = { … } as const`                 | `keyof typeof Table`                               | Separate key list           |
 
-Companion type-and-value exports share one identifier (`export { Status }`), letting callers import one symbol for both type and runtime positions:
-- Derive field types by indexed access (`Order['status']`) in place of declaring parallel aliases for single fields
-- Derive literal unions once through `Schema.Literals(['pending', 'active', 'closed'])` and reuse `.literals` for config and ordering
-- Type foreign untyped host objects as interfaces describing exact called members, refining at the boundary instead of casting through `as`
-- Reject `as unknown as T`, `any`, non-null assertions (`!`), and `@ts-expect-error` outside intentional type tests
+- Companion type and value share one name (`type Modes = typeof Modes.Type`), so one `export { Modes }` serves both positions
+- Untyped host objects take an interface of the members called, refined once at the boundary
 
 ## [05]-[VARIANCE_AND_GENERICS]
 
-Annotate generic variance explicitly (`in`, `out`, `in out`), preserve literal inference with `<const T>`, block accidental inference with `NoInfer<T>`, and validate tables with `as const satisfies`:
+Type parameters state how a container uses its type, which argument fixes inference, and how each key's type maps:
 
 ```ts
-import { Array } from 'effect';
+import { Array, Option, Struct } from 'effect';
 
-interface Decoder<in Input, out Output> {
-    readonly decode: (input: Input) => Output;
+interface Port<in Input, out Output> {
+    readonly send: (input: Input) => Output;
 }
 
-type HandlerMap<Union extends { readonly _tag: string }, Out> = {
-    readonly [Tag in Union['_tag']]: {
-        handle(value: Extract<Union, { readonly _tag: Tag }>): Out;
-    }['handle'];
-};
+const oneOf =
+    <const K extends string>(allowed: ReadonlyArray<K>, fallback: NoInfer<K>) =>
+    (raw: string) =>
+        Option.getOrElse(
+            Array.findFirst(allowed, (key) => key === raw),
+            () => fallback,
+        );
 
-const choose = <const K extends string>(
-    allowed: readonly K[],
-    fallback: NoInfer<K>,
-): readonly K[] => Array.append(allowed, fallback);
-
-const Limits = {
-    small: 16,
-    medium: 64,
-    large: 256,
-} as const satisfies Record<string, number>;
+interface AsOption extends Struct.Lambda {
+    <A>(self: A): Option.Option<A>;
+    readonly '~lambda.out': Option.Option<this['~lambda.in']>;
+}
+const lifted = Struct.map({ width: 10, title: 'draft' }, Struct.lambda<AsOption>(Option.some));
 ```
 
-Method syntax inside `HandlerMap` intentionally uses bivariant parameter checking when storing heterogeneous typed handlers in a single dispatch record, while property function syntax (`(value: T) => Out`) stays strictly contravariant:
-- Mark read-only outputs `out A`, write-only inputs `in A`, and bidirectional carriers `in out A` to catch unsound assignments
-- Add `const` to generic type parameters (`<const T extends readonly string[]>`) when callers pass literal tuples or records that must not widen
-- Wrap secondary reference parameters in `NoInfer<T>`, failing invalid arguments at the secondary position without widening `T`
-- Use `as const satisfies Shape` on static tables to check both literal keys/values and structural conformance together
-- Constrain polymorphic helpers over keys with `K extends PropertyKey` and avoid string-erased `Record<string, V>` when a finite key union exists
+- `in`, `out`, and `in out` hold each declaration to its variance, and method syntax escapes the check as its parameters compare bivariantly
+- `const` type parameters keep literals narrow, and `NoInfer<K>` rejects a `fallback` outside `allowed` in place of widening `K`
+- `Struct.Lambda` subtypes reading `this['~lambda.in']` give `Struct.map`, `mapPick`, and `mapOmit` one output type per key
+- `as const satisfies Record<Key, Row>` keeps each literal and fails compilation on a missing key
+- Helpers over a table take `K extends keyof typeof Table` and return `(typeof Table)[K]`, one signature in place of an overload per row

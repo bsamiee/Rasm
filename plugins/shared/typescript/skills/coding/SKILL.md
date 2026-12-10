@@ -5,7 +5,7 @@ description: "Write and review TypeScript with Effect, Schema, algebraic data ty
 
 # [TYPESCRIPT_CODING]
 
-Core TypeScript and `effect` design rules: algebraic domain models, total expression control flow, typed failures, scoped resources, and single-export modules.
+TypeScript and `effect` design rules from domain model to module boundary.
 
 [REFERENCES]:
 - [01]-[TYPES](references/types.md): Nominal types, algebraic unions, type derivation, variance, and compiler-checked generics
@@ -19,72 +19,77 @@ Core TypeScript and `effect` design rules: algebraic domain models, total expres
 
 ## [01]-[SEQUENCE]
 
-Design and refactor every module in dependency order:
-1. Model domain states as algebraic products and sums (`Schema.Opaque`, `Schema.Class`, `Data.taggedEnum`, `Newtype`), encoding invariants in types
-2. Parse untrusted data once at boundaries with `Schema` codecs and `Config`, keeping internal signatures free of raw primitives and `unknown`
-3. Express branching and transforms as total expressions (`pipe`, `flow`, `Match`, `Filter`, `Option`, `Result`), free of imperative control flow
-4. Route expected failures through `Schema.TaggedError` reason unions, reserving defects for violated invariants and reporting through `ErrorReporter`
-5. Isolate resources and external dependencies behind `Context.Service`, `Scope`, and `Layer`, executing composed graphs once at entry points
-6. Export one primary symbol per file without import or export aliasing, routing host, transport, and interface code to focused sibling skills
+Modules are designed and rebuilt in dependency order:
+1. Model domain states as products and sums with invariants in their types (`Schema.Opaque`, `Schema.Class`, `Data.TaggedEnum`, `Newtype`)
+2. Decode untrusted data once at its boundary with `Schema` and `Config`, so functions inside take domain types
+3. Write branches and transforms as total expressions (`flow`, `Match`, `Filter`, `Option`, `Result`)
+4. Return expected failures as `Schema.TaggedError` reason unions, and keep defects for violated invariants
+5. Hold resources and external dependencies behind `Context.Service`, `Scope`, and `Layer`, run once at the entry point
+6. Export one primary symbol per file under its own name
 
 ## [02]-[BASELINE]
 
-Strict compiler flags (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) and pure `Effect` semantics replace imperative patterns directly:
+Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, and `noUncheckedIndexedAccess`, and each pattern below has one rebuild:
 
-| [INDEX] | [ANTI_PATTERN]                           | [REBUILD]                                                                  |
-| :-----: | :--------------------------------------- | :------------------------------------------------------------------------- |
-|  [01]   | `if`/`else` and nested ternaries         | `Match`, `Option.match`, `Result.match`, `Filter`, or handler table        |
-|  [02]   | `typeof X.Type` and `X.cases.Y.Type`     | `Schema.Opaque`, `Schema.Class`, `Data.TaggedEnum.Value`, `S['Service']`   |
-|  [03]   | `import` or `export { X as Y }` aliasing | Direct names                                                               |
-|  [04]   | Multi-export utility modules             | One export per file naming one concept, its operations as members          |
-|  [05]   | `Effect.acquireUseRelease`               | `Effect.acquireRelease` or `Effect.acquireDisposable` with `Effect.scoped` |
-|  [06]   | `Effect.runSync` inside libraries        | Return `Effect` values and execute once at composition roots               |
-|  [07]   | `Option.isSome(x)` then `x.value`        | `Option.match`, `Option.map`, `Option.flatMap`, or `Option.getOrElse`      |
-|  [08]   | `for`/`while` loops and `.push` mutation | `Array.map`, `filterMap`, `mapAccum`, `unfold`, `Stream.paginate`          |
-|  [09]   | `Readonly<{ … }>` type wrappers          | `readonly` property modifiers on interfaces, classes, and `Schema.Struct`  |
-|  [10]   | Stringly dispatch and `switch` on tags   | Typed handler records keyed by union tag or `Match.tagsExhaustive`         |
+| [INDEX] | [ANTI_PATTERN]                                    | [REBUILD]                                                             |
+| :-----: | :------------------------------------------------ | :-------------------------------------------------------------------- |
+|  [01]   | `typeof X.Type` alias beside a record schema      | `Schema.Opaque` or `Schema.Class`, its instance the only type         |
+|  [02]   | DTO, `Input`, or `Patch` copy of an owner         | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
+|  [03]   | Discriminant field beside optional siblings       | One `Schema.TaggedUnion` case per state with its own fields           |
+|  [04]   | `key?: T \| undefined`                            | `Schema.optionalKey`, or a case where absence names a state           |
+|  [05]   | `as unknown as T`, `any`, `!`                     | Decoder, refinement, or signature that proves the type                |
+|  [06]   | String compared or split to choose behavior       | Literal union or `Schema.TemplateLiteralParser`, decoded once         |
+|  [07]   | `switch` or `if` chain on a literal               | Table read by key, or `Match.tagsExhaustive` on a tagged union        |
+|  [08]   | Flag parameter                                    | Case of the input union, or one named operation per mode              |
+|  [09]   | `Option.isSome(x)` before `x.value`               | `Option.match`, `Option.map`, `Option.gen`, or `Option.all` of both   |
+|  [10]   | `for` and `while` loops, `.push`                  | Member naming the loop shape                                          |
+|  [11]   | `Readonly<{ … }>`                                 | `readonly` on each property                                           |
+|  [12]   | `Effect.acquireUseRelease`                        | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
+|  [13]   | `Effect.runSync` inside a library                 | Returned `Effect`, run at the entry point                             |
+|  [14]   | Utility module with many exports, `X as Y` rename | One export per concept with its operations as members, imported as is |
 
 ## [03]-[CONTROL_FLOW]
 
-Select one expression combinator matching control shape:
+Each native conditional has one member stating its rule:
 
-| [INDEX] | [SITUATION]                       | [EXPRESSION]                                                                 |
-| :-----: | :-------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | Transform values in stages        | `pipe(value, f, g)` or point-free `flow(f, g)`                               |
-|  [02]   | Branch on tagged union or literal | `Match.tagsExhaustive`, `Match.literalsExhaustive`, `Data.taggedEnum`        |
-|  [03]   | Branch on predicates or filters   | `Match.type<T>()`: `when` with `exhaustive`, `whenFilter` with `orElse`      |
-|  [04]   | Filter and narrow in one pass     | `Filter.compose`, `Filter.tagged`, `Array.filterMap`, `Option.liftPredicate` |
-|  [05]   | Map union tags to behavior        | Handler record keyed by tag with bivariant method signatures                 |
-|  [06]   | Sequence effectful steps          | `Effect.fn('Name')(function* (…) { … })` or `Effect.fnUntracedEager`         |
-|  [07]   | Iterate until fixed point         | `Stream.paginate`, `Array.unfold`, or `Effect.repeat` with `Schedule`        |
+| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                     |
+| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
+|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
+|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
+|  [04]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate(x, test)`                                                  |
+|  [05]   | `flag ? a : b`                             | `Boolean.match`, or a table where the flag names a mode                          |
+|  [06]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect                        |
+|  [07]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                 |
+|  [08]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
 
 ## [04]-[OUTCOMES]
 
-Represent absence, failure, and termination in types in place of sentinel values or thrown exceptions:
+Absence, failure, and termination each have a type in the signature:
 
-| [INDEX] | [OUTCOME]                 | [TYPE]            | [HANDLING]                                              |
-| :-----: | :------------------------ | :---------------- | :------------------------------------------------------ |
-|  [01]   | Present or absent value   | `Option<A>`       | `Option.match`, `Option.map`, `Option.flatMap`          |
-|  [02]   | Pure fallible computation | `Result<A, E>`    | `Result.match`, `Result.gen`, `Result.all`              |
-|  [03]   | Effectful fallible step   | `Effect<A, E, R>` | `Effect.catchTag`, `Effect.catchReason`, `catchFilter`  |
-|  [04]   | Terminal fiber snapshot   | `Exit<A, E>`      | `Exit.match`, `Cause.hasInterruptsOnly`                 |
-|  [05]   | Structured failure tree   | `Cause<E>`        | `Cause.squash`, `Cause.pretty`, `ErrorReporter.report`  |
-|  [06]   | Violated invariant        | Defect            | `Effect.die`, log at root via `tapCause`, never recover |
+| [INDEX] | [OUTCOME]                  | [TYPE]            | [HANDLING]                                                |
+| :-----: | :------------------------- | :---------------- | :-------------------------------------------------------- |
+|  [01]   | Present or absent value    | `Option<A>`       | `Option.match`, `Option.map`, `Option.flatMap`            |
+|  [02]   | Pure fallible computation  | `Result<A, E>`    | `Result.match`, `Result.gen`, `Result.all`                |
+|  [03]   | Effectful fallible step    | `Effect<A, E, R>` | `Effect.catchReasons`, `Effect.catchTag`, `catchFilter`   |
+|  [04]   | Completed fiber            | `Exit<A, E>`      | `Exit.match`                                              |
+|  [05]   | Every reason a fiber ended | `Cause<E>`        | `Cause.squash`, `Cause.pretty`, `Cause.hasInterruptsOnly` |
+|  [06]   | Violated invariant         | Defect            | `Effect.die`, reported once at the entry point            |
 
 ## [05]-[MODULES]
 
-Keep module boundaries flat, erasable, and side-effect free:
-- Modules export one primary symbol (class, service, schema, or namespace record); companion types share the value name
-- Modules import named members (`import { Effect } from 'effect'`) and hold no `import * as`, `import type * as`, `export *`, or `export * as`
-- Module evaluation executes pure declarations alone, excluding IO, runtime execution, or module-scope mutable caches
-- Declarations stay erasable (no `enum`, runtime `namespace`, or parameter properties) and use `import type` for type-only imports
-- Shared library modules stay free of product facts, schemas, or paths, exposing parameterized operations defaulting `E = never, R = never`
-- Refactors delete removed forms and adjust callers directly, never shuffling deleted APIs into wrappers, aliases, or forwarding helpers
+Module boundaries stay flat, erasable, and free of side effects:
+- Modules export one class, service, schema, or record, and a companion type shares its name
+- Imports name members of a package root (`import { Effect } from 'effect'`), and `import type` marks type-only ones
+- Evaluation declares values alone, IO and caches starting inside a service's `make`
+- Erasable declarations: unions and `const` records for enums, modules for namespaces, class fields for parameter properties
+- Shared modules take product facts, schemas, and paths as arguments
+- Refactors change every caller in the same edit
 
 [SIBLING_SKILLS]:
-- Use `typescript:node` for Node runtime execution, V8 globals, `node:*` built-ins, configuration files, and `@effect/platform-node` layers
-- Use `typescript:transport` for HTTP APIs, HTTP clients and servers, RPC, sockets, networking, and GraphQL
-- Use `typescript:ui` for Model-View-Update components, HTML SSR, component kits, CSS architecture, reactivity, OpenTUI, and UI DevTools
-- Use `typescript:effect` for SQL, persistence, clusters, workflows, event logs, AI, chat, processes, workers, CLI, files, crypto, and telemetry
-- Use `typescript:testing` for Vitest, `@effect/vitest`, property testing with `Arbitrary`, and test harnesses
-- Use `typescript:debugging` for runtime inspection, source maps, `FiberDiagnostics`, compiler profiling, and DevTools MCP
+- Use `typescript:node` for the Node runtime, configuration files, and `@effect/platform-node`
+- Use `typescript:transport` for HTTP, RPC, sockets, and GraphQL
+- Use `typescript:ui` for browser and terminal interfaces
+- Use `typescript:effect` for Effect's domain modules
+- Use `typescript:testing` for tests
+- Use `typescript:debugging` for runtime faults and slow type checks

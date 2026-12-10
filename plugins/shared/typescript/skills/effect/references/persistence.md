@@ -2,7 +2,7 @@
 
 ## [01]-[STORES]
 
-State outliving one call selects `KeyValueStore` for opaque entries or `Persistence` for schema-typed `Exit` results with time-to-live:
+`KeyValueStore` holds opaque entries, and `Persistence` holds schema-typed `Exit` values with a time to live:
 
 | [INDEX] | [BACKING]   | [KEYVALUESTORE]                                  | [PERSISTENCE]                                |
 | :-----: | :---------- | :----------------------------------------------- | :------------------------------------------- |
@@ -12,102 +12,117 @@ State outliving one call selects `KeyValueStore` for opaque entries or `Persiste
 |  [04]   | SQL table   | `KeyValueStore.layerSql({ table })`              | `Persistence.layerSql`, `layerSqlMultiTable` |
 |  [05]   | Redis       | None                                             | `Persistence.layerRedis`                     |
 
-Store rules:
-- `KeyValueStore.toSchemaStore(store, S)` encodes and decodes typed values via JSON codecs, returning `Option` from `get`
-- Schema stores fail with `SchemaError` on incompatible stored shapes unless the schema catches decoding failures as absent
-- `modify` reads then writes without locking, losing concurrent updates on one key
-- `KeyValueStore.prefix(store, prefix)` scopes keys while `keys`, `size`, and `isEmpty` scan and filter every key underneath
-- `layerFileSystem` writes one percent-encoded file per key and removes its whole directory on `clear`, isolating one store per directory
-- `Persistence.layerSqlMultiTable` interpolates `effect_persistence_<storeId>` unescaped; arbitrary store identifiers use `layerSql`
-- `UserDirectories.layer` resolves `config`, `data`, `cache`, and `state` folders per app name, reading XDG variables first
-- On macOS, `UserDirectories` resolves kinds outside `cache` to `~/Library/Application Support/<app>`
+- `KeyValueStore.toSchemaStore(store, S)` encodes and decodes values, `get` returning an `Option`
+- Stored shapes a schema no longer reads fail with `SchemaError`, or read as absent under `Schema.catchDecoding`
+- `modify` reads and then writes without a lock, so concurrent updates of one key need one writer
+- `KeyValueStore.prefix(store, prefix)` scopes keys, its `keys`, `size`, and `isEmpty` scanning the whole store
+- `layerFileSystem` keeps one file per key and deletes its folder on `clear`, so each store takes its own folder
+- `Persistence.layerSqlMultiTable` puts the store id in a table name unescaped, and `layerSql` takes any id
+- `UserDirectories.layer` resolves `config`, `data`, `cache`, and `state` folders of an app from XDG variables, then from the platform
 
-Write-behind batching buffers fast document edits in a `Ref` and flushes on an interval and scope finalizer:
+Buffered writes flush on an interval and once more as their scope closes:
 
 ```ts
-const makeWriter = Effect.fn('makeWriter')(function* (write: (rows: Record.ReadonlyRecord<string, Item>) => Effect.Effect<void, SqlError>, interval: Duration.Input) {
-    const pending = yield* Ref.make(Record.empty<string, Item>());
+import { type Duration, Effect, Record, Ref, Schedule } from 'effect';
+
+const makeWriter = Effect.fn('makeWriter')(function* <A, E, R>(
+    write: (rows: Record.ReadonlyRecord<string, A>) => Effect.Effect<void, E, R>,
+    interval: Duration.Input,
+) {
+    const pending = yield* Ref.make(Record.empty<string, A>());
     const flush = Effect.gen(function* () {
         const written = yield* Ref.get(pending);
         yield* Effect.when(write(written), Effect.succeed(!Record.isEmptyRecord(written)));
-        yield* Ref.update(pending, Record.filter((item, key) => written[key] !== item));
-    }).pipe(Effect.catch((error) => Effect.logWarning('Flush failed', error)));
+        yield* Ref.update(
+            pending,
+            Record.filter((row, key) => written[key] !== row),
+        );
+    }).pipe(Effect.ignoreCause({ log: 'Warn', message: 'Flush failed' }));
     yield* Effect.addFinalizer(() => flush);
     yield* flush.pipe(Effect.repeat(Schedule.spaced(interval)), Effect.forkScoped);
-    return (key: string, item: Item) => Ref.update(pending, Record.set(key, item));
+    return (key: string, row: A) => Ref.update(pending, Record.set(key, row));
 });
 ```
 
-`Item` is the buffered record and `write` upserts rows in one transaction:
-- Filtering by object identity removes flushed entries while retaining edits written during `write`
-- Registering a finalizer before forking runs a final flush after the repeat fiber stops
-- Pair with `RcMap` (`idleTimeToLive: Duration.infinity`) to open one writer per key and flush on release
-- Call `RcMap.invalidate` on lookup error to evict failed lookups from kept entries
+- Comparing by reference after a write keeps rows edited while it ran
+- `Effect.addFinalizer` precedes the fork, so the last flush runs after the repeating fiber stops
+- `RcMap` with `idleTimeToLive: Duration.infinity` holds one writer per key, and `RcMap.invalidate` evicts a lookup that failed
 
 ## [02]-[CACHES]
 
-`PersistedCache` checks its in-memory `Cache`, then a `Persistence` store, then executes the lookup and stores its `Exit`. Caches compare keys alone and validate discovered inputs by hashing a stamp stored in the entry:
+`PersistedCache` reads memory, then a `Persistence` store, then runs its lookup and stores the `Exit`. Inputs a lookup discovers are checked by a stamp stored in the entry:
 
 ```ts
-class Computed extends Persistable.Class<{ payload: { readonly digest: string; readonly path: string } }>()('Computed', { primaryKey: ({ digest, path }) => `${digest}:${path}`, success: Summary }) {}
+import { Boolean, Duration, Effect, Exit, Schema } from 'effect';
+import { Persistable, PersistedCache } from 'effect/persistence';
 
-const makeCache = Effect.fnUntraced(function* (compute: (path: string) => Effect.Effect<Omit<Summary, 'stamp'>>, stamp: (inputs: readonly string[]) => Effect.Effect<string>) {
-    const lookup = Effect.fnUntraced(function* (request: Computed) {
-        const computed = yield* compute(request.path);
-        return new Summary({ ...computed, stamp: yield* stamp(computed.inputs) });
+const Entry = Schema.Struct({ value: Schema.Json, inputs: Schema.Array(Schema.String), stamp: Schema.String });
+class Computed extends Persistable.Class<{ payload: { readonly path: string } }>()('Computed', { primaryKey: ({ path }) => path, success: Entry }) {}
+
+const makeCache = Effect.fnUntraced(function* (
+    lookup: (request: Computed) => Effect.Effect<typeof Entry.Type>,
+    stamp: (inputs: ReadonlyArray<string>) => Effect.Effect<string>,
+) {
+    const cache = yield* PersistedCache.make(lookup, {
+        storeId: 'computed',
+        timeToLive: Exit.match({ onFailure: () => Duration.zero, onSuccess: () => Duration.infinity }),
     });
-    const cache = yield* PersistedCache.make(lookup, { storeId: 'computed', timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     return Effect.fnUntraced(function* (request: Computed) {
-        const cached = yield* cache.get(request);
-        return (yield* stamp(cached.inputs)) === cached.stamp ? cached : yield* Effect.andThen(cache.invalidate(request), cache.get(request));
+        const entry = yield* cache.get(request);
+        const current = yield* stamp(entry.inputs);
+        return yield* Boolean.match(current === entry.stamp, {
+            onTrue: () => Effect.succeed(entry),
+            onFalse: () => Effect.andThen(cache.invalidate(request), cache.get(request)),
+        });
     });
 });
 ```
 
-`Summary` holds computed output, discovered `inputs`, and their `stamp`; `digest` hashes inputs known before lookup:
-- `timeToLive(exit, request)` returning zero or less skips persistence, preventing failed lookups from reaching storage
-- `inMemoryTTL` (10 seconds for successes and failures) and `inMemoryCapacity` (1024) bound the memory tier
-- Memory hits compare every request field while store hits compare `primaryKey` alone; include every payload field in `primaryKey`
-- Stored exits failing schema decode act as cache misses and recompute; `cache.invalidate(request)` clears both tiers
-- `PersistedCache.make` requires `Persistence` and `Scope`; `requireServicesAt: 'lookup'` defers lookup service requirements to `get`
+- `timeToLive` of zero keeps an `Exit` out of the store
+- `primaryKey` holds every payload field, as the store compares it alone while memory compares whole requests
+- `inMemoryTTL` and `inMemoryCapacity` bound the memory tier
+- Stored exits that no longer decode recompute, and `cache.invalidate` clears both tiers
+- `requireServicesAt: 'lookup'` moves services of the lookup from `make` to `get`
 
 ## [03]-[QUEUES]
 
-`PersistedQueue` coordinates at-least-once jobs across fibers and processes sharing a store. Consumers fork a `take` loop and expose `offer`:
+`PersistedQueue` delivers each job at least once across processes that share a store, so a handler is idempotent:
 
 ```ts
-const makeQueue = Effect.fnUntraced(function* <E, R>(name: string, process: (delivery: Delivery, attempts: number) => Effect.Effect<unknown, E, R>) {
-    const queue = yield* PersistedQueue.make({ name, schema: OrderEvent });
-    yield* queue.take((event, { id, attempts }) => process({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `Queue ${name} failed` }), Effect.forever, Effect.forkScoped);
-    return ({ id, event }: Delivery) => queue.offer(event, { id });
+import { Effect, Schema } from 'effect';
+import { PersistedQueue } from 'effect/persistence';
+
+const Job = Schema.Struct({ order: Schema.String, total: Schema.Finite });
+
+const makeJobs = Effect.fnUntraced(function* <E, R>(
+    process: (job: typeof Job.Type, delivery: { readonly id: string; readonly attempts: number }) => Effect.Effect<void, E, R>,
+) {
+    const queue = yield* PersistedQueue.make({ name: 'jobs', schema: Job });
+    yield* queue.take(process).pipe(Effect.ignoreCause({ log: 'Warn', message: 'Job failed' }), Effect.forever, Effect.forkScoped);
+    return (job: typeof Job.Type) => queue.offer(job, { id: job.order });
 });
 ```
 
-`OrderEvent` is the job schema and `Delivery` pairs `id` with decoded `event`:
-- `take` marks elements complete on success, releases them without consuming an attempt on interruption, and schedules retries on failure
-- Attempts increment when claimed (1-based), consuming an attempt on process crash; handlers must be idempotent
-- `maxAttempts` defaults to 10; `retrySchedule` defaults to exponential backoff from 1 second capped at 5 minutes, replayed by attempt count
-- Replay simulates elapsed time from summed delays; `Schedule.upTo({ duration })` caps summed delays in place of wall clock time
-- Elements failing schema decode mark failed immediately and never reach `take`
-- `offer(value, { id })` deduplicates by `id` until `layerCleanup` removes completed entries (`deduplicate: 'untilRemoved'` default)
-- `deduplicate: 'untilExecuted'` frees `id` once done or dead-lettered, ignoring active duplicates; handlers read current state
-- `delay` postpones initial delivery using the store clock (SQL rounds up to whole seconds); infinite delays store nothing and skip deduplication
-- `PersistedQueue.layer` runs over `layerStoreMemory`, `layerStoreRedis()`, or SQL stores
-- Split SQL DDL and DML privileges with `layerMigrationsSql()` (or `migrationsSql()` in a migrator) at deploy and `layerStorageSql()` on workers
-- `layerStorageSql()` requires only `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and PostgreSQL sequence `USAGE`
-- `layerStoreSql()` combines migrations and storage, taking a PostgreSQL `ACCESS EXCLUSIVE` lock on `<tableName>_migrations` at startup
-- Run `layerCleanup()` in one instance to prune completed entries after `timeToLive` (30 days default) and dead letters after `failedTimeToLive`
+- `take` completes a job on success, retries it by `retrySchedule` on failure, and returns it without spending an attempt on interruption
+- Attempts count from 1 as a job is claimed, so a crash spends one, and `maxAttempts` ends in a dead letter
+- `Schedule.upTo({ duration })` in `retrySchedule` caps the sum of delays, as the schedule replays by attempt count
+- Jobs that fail to decode become dead letters without reaching `take`
+- `offer(value, { id })` drops a duplicate until cleanup removes the finished job, or under `deduplicate: 'untilExecuted'` until it is done
+- `delay` postpones the first delivery on the store's clock, and an infinite delay stores nothing
+- `PersistedQueue.layer` runs over `layerStoreMemory`, `layerStoreRedis()`, or `layerStoreSql()`
+- Deploys run `layerMigrationsSql()` and workers `layerStorageSql()`, which needs row privileges alone
+- `layerStoreSql()` migrates at startup under an exclusive lock on PostgreSQL
+- One instance runs `layerCleanup()`, pruning finished jobs after `timeToLive` and dead letters after `failedTimeToLive`
 
 ## [04]-[LIMITS]
 
-`RateLimiter` and `CircuitBreaker` guard operations by string key over memory (`RateLimiter.layerStoreMemory`, `CircuitBreaker.layerStoreMemory()`) or shared Redis (`layerStoreRedis()`):
-- `limiter.consume({ key, limit, window, algorithm, onExceeded, tokens })` enforces `'fixed-window'` (default) or `'token-bucket'` budgets
-- `onExceeded: 'fail'` (default) fails with `RateLimitExceeded` holding `retryAfter`; `'delay'` returns the wait in `ConsumeResult.delay`
-- `RateLimiter.makeWithRateLimiter` delays wrapped effects by `ConsumeResult.delay`; `RateLimiter.sleep(limiter, options)` sleeps out the wait
+`RateLimiter` and `CircuitBreaker` guard an operation by string key, over process memory or Redis (`layerStoreMemory`, `layerStoreRedis()`):
+- `limiter.consume({ key, limit, window, algorithm, tokens })` spends a `'fixed-window'` or `'token-bucket'` budget
+- `onExceeded: 'fail'` fails with `RateLimitExceeded` and its `retryAfter`, `'delay'` returns the wait in `ConsumeResult.delay`
+- `RateLimiter.makeWithRateLimiter` delays a wrapped effect by that wait, `RateLimiter.sleep(limiter, options)` sleeps it out
 - `CircuitBreaker.layer({ tripPolicy, openDuration })` trips on `consecutive(n)` failures or `rate({ threshold, size, minimumCalls })`
-- `openDuration` accepts a duration or a `Schedule` advancing per consecutive opening; cap exponential schedules explicitly
-- `CircuitBreaker.failure({ retryAfter })` extends one opening up to `maxOpenDuration` (1 hour default), which never caps `openDuration`
-- `breaker.execute({ key, classify })` rejects open calls with `CircuitOpen` and admits one half-open probe, rejecting peers with `CircuitHalfOpen`
-- `classify(exit, { probe })` maps outcomes to `CircuitBreaker.success`, `ignored`, or `failure({ retryAfter })`; interruptions classify as `ignored`
-- Place `Effect.retry` and `Effect.timeout` inside `execute` to record one call outcome per attempt; place rejection retries outside
-- Breakers sharing one key and store share one circuit regardless of policy; isolate policies by distinct keys or Redis `prefix`
+- `openDuration` takes a `Schedule` that advances with each consecutive opening, its exponential form capped by the schedule itself
+- `breaker.execute({ key, classify })` fails with `CircuitOpen` while open, then lets one probe through and fails others with `CircuitHalfOpen`
+- `classify(exit, { probe })` returns `CircuitBreaker.success`, `ignored`, or `failure({ retryAfter })`, extending one opening up to a cap
+- `Effect.timeout` and `Effect.retry` go inside `execute` to record one outcome per call, retries of a rejection outside
+- Breakers that share a key and store share a circuit, and distinct keys or a Redis `prefix` separate them

@@ -1,59 +1,58 @@
 # [TRANSPORT_SOCKETS_AND_NET]
 
-Bidirectional byte and text sockets, socket servers, Cloudflare Workers WebSocket bridges, UDP datagrams, and `effect/net` primitives.
+Bytes and text between peers, and the addresses that name them.
 
 ## [01]-[SOCKET_AND_SERVER]
 
-- Drive `Socket` from `effect/socket` via `reader`, `readerBytes`, `readerString`, `writer`, `toChannel`, `toChannelString`, `toStream`, `makeChannel`
-- Construct sockets from native handles via `Socket.makeWebSocket`, `Socket.fromWebSocket`, or `Socket.fromTransformStream`
-- Upgrade plain sockets to TLS in place via `Socket.Reader.upgrade(options)`; missing credentials or unsupported hosts fail with `SocketUpgradeError`
-- Inspect termination codes with `Socket.CloseEvent` and handle failures through `Socket.SocketError`
-- Use `NodeSocket.makeTls`/`layerTls` and `NodeSocketServer.layerTls` for TLS, and `NodeSocket.fromDuplex(..., { chunkSize })` (default `4096`)
-- Provide `NodeWS.layerWebSocketConstructor` when WebSocket read backpressure, custom `Host` headers, or per-message compression is required
+`Socket` is one connection with a scoped `reader` and `writer`, and every transport returns that type:
+- `Socket.toChannel` and `Socket.toStream` connect a socket to stream operators
+- `Socket.makeWebSocket(url)` dials, and `fromWebSocket` and `fromTransformStream` wrap a handle a host already holds
+- `reader.upgrade(options)` turns a plain connection into TLS in place, and fails with `SocketUpgradeError` where a host cannot
+- `SocketCloseError` is the reason of `Socket.SocketError` that holds a peer's close code
+- `NodeSocket.makeTls` and `NodeSocketServer.layerTls` open TLS from the first byte
+- `NodeWS.layerWebSocketConstructor` adds read backpressure, a `Host` header, and message compression to WebSocket clients
 
 ## [02]-[FETCH_AND_WORKERS_WEBSOCKETS]
 
-- `HttpServerRequest.fromWeb(request).upgrade` fails with `Not an upgradeable ServerRequest` on Fetch runtimes and Cloudflare Workers
-- Intercept `Upgrade: websocket` before `HttpRouter.toWebHandler`, create `new WebSocketPair()`, and call `server.accept()`
-- Bridge the accepted server socket with `Socket.fromWebSocket(Effect.succeed(server), { disableReconnects: true })` and return status `101`
-- Register the scoped session promise with `context.waitUntil` and log failures with `Effect.catchCause` instead of fire-and-forget forks
-- On Durable Objects, accept Hibernatable WebSockets via `context.acceptWebSocket(server)` and handle `webSocketMessage` and `webSocketClose`
+Workers and other Fetch hosts leave `request.upgrade` unsupported, so a handler bridges `WebSocketPair` itself:
 
 ```ts
-import { Boolean, Effect } from 'effect';
+import { Effect } from 'effect';
 import { Socket } from 'effect/socket';
 
-const handleFetch = (request: Request, context: ExecutionContext, { httpHandler, onSocket }: { readonly httpHandler: (request: Request) => Promise<Response>; readonly onSocket: (socket: Socket.Socket) => Effect.Effect<void> }): Promise<Response> =>
-    Boolean.match(request.headers.get('upgrade')?.toLowerCase() === 'websocket', {
-        onFalse: () => httpHandler(request),
-        onTrue: () => {
-            const { 0: client, 1: server } = new WebSocketPair();
-            server.accept();
-            context.waitUntil(
-                Effect.runPromise(
-                    Socket.fromWebSocket(Effect.succeed(server), { disableReconnects: true }).pipe(
-                        Effect.flatMap(onSocket),
-                        Effect.scoped,
-                        Effect.catchCause((cause) => Effect.logError('WebSocket session failed', cause)),
-                    ),
-                ),
-            );
-            return Promise.resolve(new Response(null, { status: 101, webSocket: client }));
-        },
-    });
-
-export { handleFetch };
+const upgraded = (context: ExecutionContext, session: (socket: Socket.Socket) => Effect.Effect<void>) => {
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.accept();
+    context.waitUntil(
+        Socket.fromWebSocket(
+            Effect.acquireRelease(Effect.succeed(server), () => Effect.sync(() => server.close(1000))),
+            { disableReconnects: true },
+        ).pipe(
+            Effect.flatMap(session),
+            Effect.scoped,
+            Effect.catchCause((cause) => Effect.logError('Session failed', cause)),
+            Effect.runPromise,
+        ),
+    );
+    return new Response(null, { status: 101, webSocket: client });
+};
 ```
+
+- `fetch` sends requests with an `Upgrade: websocket` header here, and every other to `HttpRouter.toWebHandler`
+- `socket.writer` waits for an open `socket.reader`, so a session acquires its reader first
+- `waitUntil` keeps the Worker alive until its session ends
+- Durable Objects accept through `ctx.acceptWebSocket(server)` and read `webSocketMessage`, which lets an idle object hibernate
 
 ## [03]-[DATAGRAM_SOCKETS]
 
-- Open UDPv4 or UDPv6 endpoints with `DatagramSocket` from `effect/socket` (`make`, `makeFromBackingSocket`), backed by `NodeDatagramSocket.layer`
-- Exchange packets through `Reader` and `Writer` interfaces with `Datagram` / `OutgoingDatagram` values and bounded `ReceiveBufferOptions`
-- Match `DatagramSocketErrorReason` across `DatagramSocketOpenError`, `DatagramSocketReadError`, `DatagramSocketWriteError`
-- Handle lifecycle and host failures via `DatagramSocketClosedError` and `DatagramSocketUnsupportedError`
-- Narrow OS error details via `IoErrorKind`: `'MessageTooLarge'`, `'Unreachable'`, `'ConnectionRefused'`, `'PermissionDenied'`, or `'Unknown'`
+`DatagramSocket.make` binds a UDP endpoint over `NodeDatagramSocket.layer`:
+- `Reader` and `Writer` exchange whole `Datagram` values, and `ReceiveBufferOptions` bounds what waits unread
+- Failures name their step by reason (`DatagramSocketOpenError`, `DatagramSocketReadError`, `DatagramSocketWriteError`)
+- `IoErrorKind` names what the OS refused (`MessageTooLarge`, `Unreachable`, `ConnectionRefused`, `PermissionDenied`)
 
 ## [04]-[NET_PRIMITIVES]
+
+`effect/net` parses addresses once into values that compare and format:
 
 | [INDEX] | [MODULE]          | [CAPABILITY]                                                                         |
 | :-----: | :---------------- | :----------------------------------------------------------------------------------- |

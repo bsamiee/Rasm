@@ -5,7 +5,7 @@ description: "Use when writing, running, or debugging TypeScript tests, covering
 
 # [TYPESCRIPT_TESTING]
 
-Covers suites executed by Vitest and Playwright. Use `code:test` for test design, oracles, case selection, and grading.
+Suites run by Vitest and Playwright. Use `code:test` for test design and `typescript:debugging` for attaching to a runner.
 
 [REFERENCES]:
 - [01]-[VITEST](references/vitest.md): Isolation, diagnostics, fixtures, `makeMethods`, type tests, and benchmarks
@@ -17,7 +17,7 @@ Covers suites executed by Vitest and Playwright. Use `code:test` for test design
 
 ## [01]-[SELECTION]
 
-Tests select package primitives before writing custom doubles or harnesses:
+Packages supply the harness of each domain:
 
 | [INDEX] | [DOMAIN]                  | [MODULES]                                                                                                    |
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
@@ -30,17 +30,17 @@ Tests select package primitives before writing custom doubles or harnesses:
 |  [07]   | UI and TUI testing        | `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui/testing`                                  |
 |  [08]   | Browser and accessibility | `@vitest/browser-playwright`, `@playwright/test`, `html-validate`, `axe-core`, `@axe-core/playwright`        |
 |  [09]   | Containers and Workers    | `testcontainers`, `@testcontainers/*`, `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`) |
-|  [10]   | Fiber leak detection      | `FiberDiagnostics` (`effect`)                                                                                |
 
-Execution rules:
-- Run targeted cases via `vitest run <file> -t '<title>'`; set `allowOnly: false` and `update: 'none'` to fail `.only` tests or missing snapshots
-- `testTimeout` and `hookTimeout` cap hangs alone; state explicit deadlines on waits in tests
-- `silent: 'passed-only'` hides passing console output while printing failing output; `truncateThreshold: 0` prints complete diffs
-- Keep `flakyTest` and Vitest `retry` out of suites
+Runs stay narrow and fail loudly:
+- `vitest run <file> -t '<title>'` runs one case
+- `allowOnly: false` and `update: 'none'` fail a run holding a `.only` or a missing snapshot
+- `silent: 'passed-only'` prints console output of failing tests alone, and `truncateThreshold: 0` prints whole diffs
+- Waits state their own deadline inside a test, and `testTimeout` catches a hang
+- Nondeterministic tests take a controlled clock, seed, or event in place of `retry` and `flakyTest`
 
 ## [02]-[EFFECT_VITEST]
 
-`@effect/vitest` runs scoped effects as tests and closes each test scope on completion:
+`@effect/vitest` runs an effect as a test and closes its scope at the end:
 
 | [INDEX] | [MEMBER]                               | [SERVICES]                         | [USE]                                     |
 | :-----: | :------------------------------------- | :--------------------------------- | :---------------------------------------- |
@@ -52,26 +52,90 @@ Execution rules:
 |  [06]   | `makeMethods(test.extend(...))`        | Vitest fixtures                    | Effect tests reading typed fixtures       |
 |  [07]   | `beforeAll`, `beforeEach`              | Hook scope alone                   | Auto-scoped Effect setup and teardown     |
 
-Registration and assertion rules:
-- `layer` blocks expose `Vitest.MethodsNonLive` (`it.effect`, `it.prop`, `it.layer`, `it.flakyTest`, and base Vitest `it`), omitting `it.live` alone
-- Pass `excludeTestServices: true` to `layer` for live sockets, containers, or processes
-- Failed layer builds fail the block unless `{ buildPerTest: true }` is set; nested blocks inherit `buildPerTest: true` and ignore `timeout`
-- Nested `it.layer` blocks fork their parent memo map, reusing parent services
-- Effect-aware `beforeAll` and `beforeEach` close their `Scope` at teardown, interrupt on hook timeout, and accept zero extra services
-- Write bodies as `Effect.fnUntraced(function* () { ... })` and interpolate row fields (`'$case refuses $input'`) in `each` titles
-- Compare structured facts with `assert.deepStrictEqual`; compare `Equal.equals` types with `assertEquals` (`addEqualityTesters()` is a no-op)
-- `@effect/vitest/utils` provides narrowing assertions: `assertEquals`, `assertSome`, `assertNone`, `assertSuccess`, `assertFailure`, `assertExit*`
-- Additional utilities cover `assertDefined`, `assertUndefined`, `assertTrue`, `assertFalse`, `assertInclude`, `assertMatch`, and `assertInstanceOf`
-- Assert expected failures via `Effect.flip` checking `reason._tag` and subject; keep defects/interrupts via `Effect.exit`
-- Match dynamic run fields via `expect.schemaMatching(Schema.toStandardSchemaV1(S))`
-- Detect leaked fibers and unjoined defects with `FiberDiagnostics.make()`, `Effect.withSupervisor`, `settle`, `snapshot`, and `unjoinedDefects`
+Shared services, parameters, and expected failures each have a registration form:
+
+```ts
+import { assert, layer } from '@effect/vitest';
+import { assertSome } from '@effect/vitest/utils';
+import { Context, Effect, HashMap, Layer, Option, Ref, Schema } from 'effect';
+
+class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { key: Schema.String }) {}
+
+class Ledger extends Context.Service<Ledger>()('test/Ledger', {
+    make: Effect.gen(function* () {
+        const totals = yield* Ref.make(HashMap.empty<string, number>());
+        const find = (key: string) => Effect.map(Ref.get(totals), HashMap.get(key));
+        const open = (key: string, total: number) =>
+            Ref.getAndUpdate(
+                totals,
+                HashMap.modifyAt(
+                    key,
+                    Option.orElseSome(() => total),
+                ),
+            ).pipe(
+                Effect.filterOrFail(
+                    (held) => !HashMap.has(held, key),
+                    () => new Conflict({ key }),
+                ),
+                Effect.asVoid,
+            );
+        return { find, open };
+    }),
+}) {
+    static readonly layer = Layer.effect(this, this.make);
+}
+
+layer(Ledger.layer, { buildPerTest: true })('Ledger', (it) => {
+    it.effect.each([{ total: 0 }, { total: 7 }])(
+        'opens at $total and refuses the same key',
+        Effect.fnUntraced(function* ({ total }) {
+            const ledger = yield* Ledger;
+            yield* ledger.open('a', total);
+            assertSome(yield* ledger.find('a'), total);
+            assert.deepStrictEqual(yield* Effect.flip(ledger.open('a', total)), new Conflict({ key: 'a' }));
+        }),
+    );
+});
+```
+
+- `layer` builds once per block and fails the block when its build fails, and `buildPerTest: true` builds for each test
+- Nested `it.layer` blocks reuse parent services, and a block under a `buildPerTest` parent builds per test as well
+- `excludeTestServices: true` keeps the live clock and console for sockets, containers, and processes
+- Effect-valued `beforeAll` and `beforeEach` hooks hold their scope until teardown and take no service but `Scope`
+- `@effect/vitest/utils` assertions narrow their subject (`assertSome`, `assertSuccess`, `assertExitFailure`, `assertInstanceOf`)
+- `assertEquals` compares through `Equal.equals`, `assert.deepStrictEqual` by structure
+- `Effect.flip` turns an expected failure into a value, and `Effect.exit` keeps a defect or an interruption
+- `expect.schemaMatching(Schema.toStandardSchemaV1(S))` matches a field with a value that changes by run
 
 ## [03]-[TEST_SERVICES]
 
-`TestClock` starts at epoch 0 and advances strictly through `TestClock.adjust(duration)` and `TestClock.setTime(millis)`:
-- Fork sleeping effects with `Effect.forkChild`, advance `TestClock`, then join and assert; verify absence by adjusting past every scheduled deadline
-- Use `TestClock.withLive(effect)` to run one live-clock operation inside `it.effect`
-- Unadvanced sleeps log `A test is using time, but is not advancing the test clock` after one second; move `TestClock` in place of `vi.useFakeTimers`
-- `TestConsole.logLines` and `TestConsole.errorLines` read captured `Console` output
-- Synchronize async doubles via `Deferred`, `Queue`, or `Ref`; bound `it.live` waits with `Effect.timeoutOrElse` and browser waits with `expect.poll`
-- Acquire temp paths via `fs.makeTempDirectoryScoped()` or `mkdtempDisposableSync`, listen on port 0, and release non-Effect handles via `using`
+`TestClock` starts at epoch 0 and moves as a test advances it, so waits of any length run at once:
+
+```ts
+import { assert, it } from '@effect/vitest';
+import { Effect, Fiber, Ref, Schedule } from 'effect';
+import { TestClock } from 'effect/testing';
+
+it.effect(
+    'polls each minute',
+    Effect.fnUntraced(function* () {
+        const polls = yield* Ref.make(0);
+        const polling = yield* Effect.forkChild(
+            Effect.repeat(
+                Ref.update(polls, (count) => count + 1),
+                Schedule.spaced('1 minute'),
+            ),
+        );
+        yield* TestClock.adjust('3 minutes');
+        assert.strictEqual(yield* Ref.get(polls), 4);
+        yield* Fiber.interrupt(polling);
+    }),
+);
+```
+
+- Sleeping work runs in a forked fiber, as a test that sleeps before `TestClock.adjust` waits on itself
+- Absence is proven by adjusting past the last scheduled deadline
+- `TestClock.withLive(effect)` runs one effect on the live clock
+- `TestConsole.logLines` and `errorLines` read captured `Console` output
+- Doubles signal through `Deferred` or `Queue`, and live waits end in `Effect.timeoutOrElse` or `expect.poll`
+- Servers listen on port 0, and files go in a scoped temporary folder

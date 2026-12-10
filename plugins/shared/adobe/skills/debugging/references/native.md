@@ -4,12 +4,12 @@ Native plugins, CEP panels, and Photoshop Generator run outside UXP.
 
 ## [01]-[NATIVE_PLUGINS]
 
-Check attachability before running a native debugger:
-1. `codesign -d --entitlements - "<app>" | rg get-task-allow` checks attachability; absence limits diagnosis to `sample` and `.ips` reports
+Attachability decides between a native debugger and `sample` with `.ips` reports:
+1. `codesign -d --entitlements - "<app>" | rg get-task-allow` prints a match for an attachable host
 2. `dwarfdump --uuid <plugin> <plugin>.dSYM` confirms binary and dSYM share one UUID
 
 Host facts:
-- Release and Beta builds differ in entitlements; check exact bundle executing each plugin
+- Release and Beta builds differ in entitlements, so step 1 reads the exact bundle executing each plugin
 - After Effects Beta and its render engine include `get-task-allow`
 - After Effects Beta requires an empty `/Library/Application Support/Adobe/After Effects (Beta)/developer-mode` file
 - Premiere Pro executes exports inside `Contents/MacOS/PProHeadless` (holds its own `get-task-allow`); attach to `PProHeadless` for exporter code
@@ -32,6 +32,6 @@ Photoshop Generator plugins run in `<Photoshop app>/Contents/MacOS/node` with co
 4. Attach a Node inspector client to `127.0.0.1:<port>`
 
 Generator facts:
-- JSX dispatched by Generator executes inside Photoshop beyond Node breakpoints
+- JSX a Generator plugin sends executes inside Photoshop, outside Node breakpoints
 - Generator writes logs to `~/Library/Logs/Adobe/<Photoshop folder>/Generator/generator_latest.txt`
 - Built-in and development Generator instances cannot operate on one document simultaneously

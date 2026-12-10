@@ -1,8 +1,10 @@
 # [NODE_BUILTINS]
 
-Built-in `node:*` modules covering embedded databases, virtual filesystems, compression, cryptography, networking, diagnostics, and native bindings.
+Built-in modules that replace a package or have no Effect service.
 
 ## [01]-[DATA_AND_STORAGE]
+
+Storage and compression run in process:
 
 | [INDEX] | [MODULE]      | [EXPORTS]                                                     | [NOTES]                                                  |
 | :-----: | :------------ | :------------------------------------------------------------ | :------------------------------------------------------- |
@@ -13,6 +15,8 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 
 ## [02]-[CRYPTO_AND_NET]
 
+One-shot functions cover digests, keys, and sockets:
+
 | [INDEX] | [MODULE]            | [EXPORTS]                                                  | [NOTES]                                      |
 | :-----: | :------------------ | :--------------------------------------------------------- | :------------------------------------------- |
 |  [01]   | `node:crypto`       | `hash`, `randomUUIDv7`, `argon2`, `argon2Sync`             | One-shot digest, UUIDv7, Argon2 KDF          |
@@ -20,6 +24,8 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 |  [03]   | `node:net/promises` | `connect`, `listen`, `BlockList`, `SocketAddress`, `isIP*` | Promise TCP/IPC sockets; `listen` takes `fd` |
 
 ## [03]-[FS_MODULE_UTIL]
+
+Files, modules, and text utilities:
 
 | [INDEX] | [MODULE]      | [EXPORTS]                                                       | [NOTES]                                       |
 | :-----: | :------------ | :-------------------------------------------------------------- | :-------------------------------------------- |
@@ -32,6 +38,8 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 
 ## [04]-[NATIVE_STREAMS_BENCH_WORKERS]
 
+Native code, iterator streams, and benchmarks open behind a flag or a build:
+
 | [INDEX] | [MODULE]           | [EXPORTS]                                                            | [GATE]                                       |
 | :-----: | :----------------- | :------------------------------------------------------------------- | :------------------------------------------- |
 |  [01]   | `node:ffi`         | `DynamicLibrary`, `dlopen`, `dlsym`, `dlclose`, typed memory views   | Default on (`--allow-ffi` if `--permission`) |
@@ -40,38 +48,19 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 |  [04]   | `node:bench`       | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`        | `--experimental-bench`                       |
 |  [05]   | `node:sea`         | `isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset` | Built via `--build-sea`                      |
 
-- Acquire disposable handles (`DatabaseSync`, `ZipFile`, `mkdtempDisposableSync`, `DynamicLibrary`) via `Effect.acquireDisposable` in `Effect.scoped`
-- Wrap sync calls (`node:sqlite` `exec`, `prepare`, `get`) via `Effect.try`, and async calls (`backup`, `node:net/promises`) via `Effect.tryPromise`
-- Wrap raw `node:worker_threads` `Worker` and `node:child_process.fork` handles in `Effect.acquireRelease` when `effect/workers` does not fit
+Disposable handles (`DatabaseSync`, `ZipFile`, `mkdtempDisposableSync`, `DynamicLibrary`) enter a scope, and each throwing call becomes a typed failure:
 
 ```ts
-import { Effect, Schema } from 'effect';
-import { mkdtempDisposableSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Effect, Schema } from 'effect';
 
-class DatabaseError extends Schema.TaggedError<DatabaseError, { readonly brand: unique symbol }>('DatabaseError')('DatabaseError', {
-    operation: Schema.String,
-    cause: Schema.Defect(),
-}) {}
+class DatabaseError extends Schema.TaggedError<DatabaseError>()('DatabaseError', { cause: Schema.Defect() }) {}
+const attempt = <A>(run: () => A) => Effect.try({ try: run, catch: (cause) => new DatabaseError({ cause }) });
 
-const countDocuments = Effect.fnUntraced(function* () {
-    const directory = yield* Effect.acquireDisposable(Effect.sync(() => mkdtempDisposableSync(join(tmpdir(), 'doc-'))));
-    const database = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(join(directory.path, 'index.db'))));
-    yield* Effect.try({
-        try: () => database.exec('CREATE TABLE docs (id TEXT PRIMARY KEY)'),
-        catch: (cause) => new DatabaseError({ operation: 'exec', cause }),
-    });
-    const statement = yield* Effect.try({
-        try: () => database.prepare('SELECT count(*) AS total FROM docs'),
-        catch: (cause) => new DatabaseError({ operation: 'prepare', cause }),
-    });
-    return yield* Effect.try({
-        try: () => statement.get(),
-        catch: (cause) => new DatabaseError({ operation: 'get', cause }),
-    });
+const Count = Schema.Struct({ total: Schema.Natural });
+const countDocuments = Effect.fnUntraced(function* (file: string) {
+    const database = yield* Effect.acquireDisposable(attempt(() => new DatabaseSync(file, { readOnly: true })));
+    const row = yield* attempt(() => database.prepare('SELECT count(*) AS total FROM document').get());
+    return yield* Effect.map(Schema.decodeUnknownEffect(Count)(row), ({ total }) => total);
 }, Effect.scoped);
-
-export { countDocuments };
 ```

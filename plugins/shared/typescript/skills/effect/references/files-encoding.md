@@ -2,27 +2,31 @@
 
 ## [01]-[FILES_AND_FILTERS]
 
-`FileSystem` and `Path` enter from platform layers, streaming file bytes directly into `effect/encoding` channels:
+`FileSystem` streams bytes straight into an encoding channel:
 
 ```ts
-const records = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((fs) => fs.stream(file))).pipe(Stream.pipeThroughChannel(Ndjson.decodeSchema(ItemRow)()));
+import { FileSystem, Schema, Stream } from 'effect';
+import { Ndjson } from 'effect/encoding';
+
+const Row = Schema.Struct({ sku: Schema.NonEmptyString, quantity: Schema.Finite });
+
+const rows = (file: string) =>
+    Stream.unwrap(FileSystem.FileSystem.useSync((fs) => fs.stream(file))).pipe(Stream.pipeThroughChannel(Ndjson.decodeSchema(Row)()));
 ```
 
-`ItemRow` is the line record schema. File, glob, and filter primitives:
-- `fs.stream(file, { offset, bytesToRead })` reads byte ranges; `Stream.run(bytes, fs.sink(file))` closes descriptors when streams finish
-- `fs.readDirectoryEntries(dir)` yields names with entry types, where `readDirectory` yields names alone
-- `fs.makeTempFileScoped({ suffix })` and `fs.makeTempDirectoryScoped()` remove paths when their scope closes
-- `fs.watch(path, { recursive, onReady })` streams `Create`, `Update`, and `Remove` events, invoking `onReady` once buffering begins
-- `path.resolveWithin(root, input)` returns `Option.none()` for paths escaping `root` or holding their own root without following symlinks
-- `fs.glob(input, { root })` accepts `PathFilter.Input` (`!` or `PathFilter.restrict` excludes, `PathFilter.select(..., { dot: true })` adds dotfiles)
-- `Glob.make(pattern, { dot })` compiles once for `Glob.match(glob, path)` without disk access; `Glob.escape(text)` escapes literal segments
-- `PathFilter.make` and `select` evaluate `include`/`exclude` rules (`subtree`: `'barrier'`, `'inherit'`, `'self'`), joined via `concat`/`restrict`
-- `IgnoreFile.gitignore(source, { scope })` parses `.gitignore` into a barrier `PathFilter`
-- `IgnoreFile.dockerignore(source)` returns `Result<PathFilter, IgnoreFile.ParseError>` with BuildKit subtree inheritance semantics
+- `fs.stream(file, { offset, bytesToRead })` reads a byte range, and `Stream.run(bytes, fs.sink(file))` writes and closes the file
+- `fs.readDirectoryEntries(dir)` pairs each name with its entry type
+- `fs.makeTempFileScoped({ suffix })` and `fs.makeTempDirectoryScoped()` delete their path as the scope closes
+- `fs.watch(path, { recursive, onReady })` streams `Create`, `Update`, and `Remove`, calling `onReady` once it buffers
+- `path.resolveWithin(root, input)` returns `Option.none()` for input that leaves `root`, and reads no symlink
+- `fs.glob(input, { root })` takes a `PathFilter.Input`, where `!` or `PathFilter.restrict` excludes and `{ dot: true }` adds dotfiles
+- `Glob.make(pattern)` compiles once for `Glob.match(glob, path)` off the disk, `Glob.escape(text)` quoting a literal segment
+- `PathFilter.select` rules set `subtree` to `'barrier'`, `'inherit'`, or `'self'`, and filters join by `concat` and `restrict`
+- `IgnoreFile.gitignore(source, { scope })` parses `.gitignore`, and `IgnoreFile.dockerignore(source)` BuildKit rules into a `Result`
 
 ## [02]-[ENCODING]
 
-`effect/encoding` provides text formats, streaming records, binary schemas, and archives:
+Each format is a pure parser or a streaming channel:
 
 | [INDEX] | [FORMAT]                | [DECODE]                                    | [ENCODE]                                 | [OUTCOME]          |
 | :-----: | :---------------------- | :------------------------------------------ | :--------------------------------------- | :----------------- |
@@ -36,29 +40,35 @@ const records = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((f
 |  [08]   | Tar, Zip                | `Tar.decode`, `Zip.decode`                  | `Tar.encode`, `Zip.encode`               | Entry channel      |
 |  [09]   | Schema binary           | `SchemaBinary.toCodec(S)`, `parser`         | `SchemaBinary.toCodec(S)`                | `Schema.Codec`     |
 
-Streaming channels connect via `Stream.pipeThroughChannel` (`decodeSchema` over bytes, `decodeSchemaString` over text). Map CSV column headers to schema fields through `Schema.encodeKeys`:
+`decodeSchema` channels take bytes and `decodeSchemaString` text, and `Schema.encodeKeys` maps fields to CSV headers:
 
 ```ts
-const rows = (csv: string, headers: { readonly [K in keyof ItemRow]: string }) =>
-    Stream.make(csv).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(ItemRow.pipe(Schema.encodeKeys(headers)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
+import { Schema, Stream } from 'effect';
+import { Csv } from 'effect/encoding';
+
+const Line = Schema.Struct({ sku: Schema.NonEmptyString, quantity: Schema.FiniteFromString }).pipe(
+    Schema.encodeKeys({ sku: 'Item', quantity: 'Qty' }),
+);
+
+const lines = (csv: Stream.Stream<string>) =>
+    csv.pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(Line)({ headers: true, ignoreEmptyLines: true })));
 ```
 
-`ItemRow` is a `Schema.Class` row schema; empty cells for optional fields decode as missing keys:
-- `Yaml.parse` parses single YAML 1.2 documents with YAML 1.1 merge keys (`<<`) and fails streams; `Yaml.parseAll` handles `---` streams
-- `Toml.parse` normalizes minute-only TOML 1.1 times to `:00`; patch layout-preserving TOML/JSONC with `@decimalturn/toml-patch` or `jsonc-parser`
-- `Xml.decode` and `decodeString` reject external entities and DTD expansion; `namespaces: 'strict'` populates `Namespaces`, `namespace`, `localName`
-- `Xml.attribute(element, namespace, localName)` reads namespaced attributes; `Xml.resolveQName(element, value)` returns `Option<Xml.QName>`
-- `Xml.toEvents(element)` converts an `Xml.Element` tree to events for `Xml.encodeString`
-- `SchemaBinary.toCodec(S, { fingerprint })` derives deterministic binary codecs (`fingerprint: true` uses positional frames without evolution)
-- `SchemaBinary` encoded buffers can alias shared backing memory; copy via `bytes.slice()` before retaining across calls
-- `Schema.Uint8ArrayFromHex` and `Schema.Uint8ArrayFromBase64` decode byte fields embedded inside structs
-- Default limits: `Csv` `maxRecordSize` 1 MiB, `Sse` `maxEventSize` 10 MiB, `JsonArray` and `Xml.elements` 16 MiB; bound `Ndjson` with `maxLineBytes`
-- `Zip.fileStream(name, fs.stream(file), { mode })` through `Zip.encode()` streams archives (default mtime 1980-01-01, deflate; `Store` takes `size`)
-- Validate archive paths from `Zip.decode()` and `Tar.decode()` through `path.resolveWithin(root, header.path)` before writing files
+- Empty CSV cells of optional fields decode as missing keys
+- `Yaml.parse` reads one YAML 1.2 document with merge keys (`<<`), and `Yaml.parseAll` a `---` stream
+- TOML and JSONC edits that keep layout use `@decimalturn/toml-patch` and `jsonc-parser`, as their modules here parse alone
+- `Xml.decode` refuses external entities and DTD expansion, and `namespaces: 'strict'` resolves prefixes
+- `Xml.attribute(element, namespace, localName)` and `Xml.resolveQName(element, value)` read by namespace
+- `SchemaBinary.toCodec(S, { fingerprint: true })` drops field names for a smaller frame that another schema version cannot read
+- `SchemaBinary` bytes can share a buffer, so `bytes.slice()` copies them before they outlive the call
+- `Schema.Uint8ArrayFromHex` and `Schema.Uint8ArrayFromBase64` decode bytes inside a struct
+- Channels cap a record or event by option (`maxRecordSize`, `maxEventSize`), and `Ndjson` reads lines of any length until `maxLineBytes`
+- `Zip.fileStream(name, fs.stream(file), { mode })` adds an entry to `Zip.encode()` without buffering it
+- Entries of `Zip.decode()` and `Tar.decode()` pass `path.resolveWithin(root, header.path)` before a write
 
 ## [03]-[PROTOBUF]
 
-`effect/protobuf` (`ProtobufDescriptor`, `ProtobufDescriptorProto`, `ProtobufMessage`, `ProtobufReader`, `ProtobufWriter`) decodes and encodes wire Protocol Buffers without code generation:
-- `ProtobufDescriptor.make(fileDescriptorProtos)` resolves editions `proto2`, `proto3`, `2023`, `2024`, and `2026` (`getMessage`, `getEnum`)
-- `ProtobufMessage.decode` and `encode` return `Result<..., ProtobufMessageError>` preserving field paths and `[ProtobufMessage.unknownFields]`
-- `ProtobufReader` and `ProtobufWriter` provide low-level binary varint, length-delimited, and group frame codecs
+Protocol Buffers decode from descriptors at run time, with no generated code:
+- `ProtobufDescriptor.make(fileDescriptorProtos)` resolves `proto2`, `proto3`, and editions, read by `getMessage` and `getEnum`
+- `ProtobufMessage.decode` and `encode` return a `Result` with the failing field's path, and keep fields under `[ProtobufMessage.unknownFields]`
+- `ProtobufReader` and `ProtobufWriter` read and write varints, length-delimited fields, and groups

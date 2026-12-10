@@ -1,6 +1,6 @@
 # [PREMIERE_PRO]
 
-Premiere Pro's UXP module combines native classes with JavaScript wrappers (`lockedAccess`, `executeTransaction`, `cast`, `EventManager`, `Constants`), and async reads must finish before opening any lock.
+Premiere Pro's UXP module combines native classes with JavaScript wrappers (`lockedAccess`, `executeTransaction`, `cast`, `EventManager`, `Constants`), and async reads finish before a lock opens.
 
 ## [01]-[MEMBERS]
 
@@ -22,9 +22,9 @@ getProject(): Project	instance	async
 ```
 
 - `class` rows name static members and constants; `async` rows return promises
-- JavaScript wrappers (`lockedAccess`, `executeTransaction`, `cast`, `EventManager`, `Constants`) sit in typings and outside the manifest
+- JavaScript wrappers sit in typings and outside the manifest
 - Manifest entries list own members under internal names (`SourceMonitorAPI`), superseding `api_config.json` (which omits `isStill`)
-- Dialog suppression uses per-call flags (`OpenProjectOptions.setShowWarningDialog`, `importFiles` `suppressUI`); no global dialog switch exists
+- Dialogs suppress per call (`OpenProjectOptions.setShowWarningDialog`, `importFiles` `suppressUI`)
 
 ## [02]-[READS]
 
@@ -33,10 +33,10 @@ Getters return base classes; each subclass static `cast` narrows an instance or 
 ```ts
 import type { Project, premierepro } from '@adobe/premierepro';
 
-const listFolders = (host: premierepro, project: Project) =>
+const listFolders = ({ FolderItem }: premierepro, project: Project) =>
     Effect.tryPromise({ try: () => project.getRootItem(), catch: HostError.refused(project.name) }).pipe(
         Effect.flatMap((root) => Effect.tryPromise({ try: () => root.getItems(), catch: HostError.refused(root.name) })),
-        Effect.map(Array.flatMap((item) => Array.fromNullishOr(host.FolderItem.cast(item)))),
+        Effect.map(Array.flatMap((item) => Array.fromNullishOr(FolderItem.cast(item)))),
     );
 ```
 
@@ -50,7 +50,7 @@ const listFolders = (host: premierepro, project: Project) =>
 |  [06]   | Track items    | `track.getTrackItems(TrackItemType.CLIP, false)`       | Synchronous, concrete clip track item classes  |
 |  [07]   | Markers        | `await Markers.getMarkers(owner)`, then `getMarkers()` | Returns `null` outside sequence or clip owners |
 
-- Read newly imported or created items from their parent folder; handles reflect live state after edits
+- Imported and created items read from their parent folder, and handles reflect live state after edits
 - `TrackItemType` belongs to `Constants`, and `Marker` getters are synchronous
 
 ## [03]-[TRANSACTIONS]
@@ -60,23 +60,23 @@ Mutations build actions and add them inside one synchronous `lockedAccess` and `
 ```ts
 import type { Project, ProjectItem } from '@adobe/premierepro';
 
-const renameItems = (project: Project, items: readonly ProjectItem[], { undo, name }: { readonly undo: string; readonly name: (item: ProjectItem) => string }) =>
+const renameItems = (project: Project, items: readonly ProjectItem[], undo: string, name: (item: ProjectItem) => string) =>
     Effect.try({
         try: () => {
             const refused = MutableRef.make<readonly string[]>([]);
             project.lockedAccess(() => {
-                const planned = Array.map(items, (item) => ({ label: item.name, action: item.createSetNameAction(name(item)) }));
+                const planned = items.map((item) => ({ label: item.name, action: item.createSetNameAction(name(item)) }));
                 project.executeTransaction((compound) => {
-                    MutableRef.set(refused, Array.filterMap(planned, ({ label, action }) => (compound.addAction(action) ? Result.failVoid : Result.succeed(label))));
+                    MutableRef.set(refused, planned.filter(({ action }) => !compound.addAction(action)).map(Struct.get('label')));
                 }, undo);
             });
             return MutableRef.get(refused);
         },
         catch: HostError.refused(undo),
-    }).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty, (refused) => HostError.refused(undo)({ refused })), Effect.as(items.length));
+    }).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty, (refused) => HostError.refused(undo)({ refused })), Effect.asVoid);
 ```
 
-`renameItems` accepts items read before locking, builds every action before adding any (a throwing `name` adds none), and stores `refused` outside its callback where `lockedAccess` returns `true` and drops callback return values.
+`items` come from reads finished before the lock. Every action builds before one is added, so a throwing `name` adds none, and `refused` sits outside both callbacks, as `lockedAccess` returns `true` in place of its callback's value.
 
 | [INDEX] | [CALL]                                   | [RESULT]                                               |
 | :-----: | :--------------------------------------- | :----------------------------------------------------- |
@@ -91,9 +91,7 @@ const renameItems = (project: Project, items: readonly ProjectItem[], { undo, na
 |  [09]   | Nested transaction inside callback       | Own History entry executing ahead of outer transaction |
 
 - `create*Action` methods return synchronously without modifying state until their transaction executes
-- `@adobe/eslint-plugin-premierepro` enforces lock rules (with `-type-checked` variants): `prefer-locked-access-wrapper`, `require-action-lock-scope`
-- Additional plugin rules: `require-execute-transaction`, `prefer-undo-string`, `no-action-scope-escape`, `no-async-in-locked-access`
-- Selection and transaction async rules: `no-async-in-execute-transaction`, `no-async-in-empty-selection`, `no-empty-selection-escape`
+- `@adobe/eslint-plugin-premierepro` enforces lock, undo label, and async rules, with `-type-checked` variants
 
 ## [04]-[EVENTS]
 
@@ -102,16 +100,10 @@ const renameItems = (project: Project, items: readonly ProjectItem[], { undo, na
 ```ts
 import type { Project, premierepro } from '@adobe/premierepro';
 
-const watchProjectDirty = (host: premierepro, project: Project) =>
-    Stream.callback<object | undefined, HostError>((queue) => {
-        const refused = HostError.refused('project dirty listener');
-        const handler = (event?: object): void => {
-            Queue.offerUnsafe(queue, event);
-        };
-        return Effect.acquireRelease(
-            Effect.tryPromise({ try: () => Promise.resolve(host.EventManager.addEventListener(project, host.Constants.ProjectEvent.DIRTY, handler)), catch: refused }),
-            () => Effect.tryPromise({ try: () => Promise.resolve(host.EventManager.removeEventListener(project, host.Constants.ProjectEvent.DIRTY, handler)), catch: refused }).pipe(Effect.orDie),
-        );
+const watchProjectDirty = ({ EventManager, Constants: { ProjectEvent } }: premierepro, project: Project) =>
+    listen<[event?: object]>('project dirty listener', {
+        add: (listener) => EventManager.addEventListener(project, ProjectEvent.DIRTY, listener),
+        remove: (listener) => EventManager.removeEventListener(project, ProjectEvent.DIRTY, listener),
     });
 ```
 
@@ -156,8 +148,7 @@ Handlers receive an event holding `type` matching the event name with no extra f
 
 ## [07]-[MEDIA_ENCODER]
 
-Media Encoder loads plugins with `host.app: "ame"` from `ame.json`; `uxp.host.name` reads `"ame"` and `require('mediaencoder')` resolves without `premierepro`:
-- Installed `Contents/Resources/json/ScriptingAPIManifest.json` declares every class, property, parameter, and async flag (`api_config.json` is empty)
+Media Encoder loads plugins from `ame.json`, `uxp.host.name` reads `"ame"`, and `require('mediaencoder')` resolves without `premierepro`:
 - Queue queries: `RenderQueue.getInstance()`, `RenderQueue.getJob(batchItemID)`, `RenderQueue.getJobGroup(id)`, and `WatchFolder.getInstance()`
 - Progress and presets: `ProgressCategoryContainer.getContainer()` (`getAllProgressCategories()`, `getProgressItems()`) and `PresetManager`
 - `PresetManager.getFormatNameList()` lists format names passed to `PresetManager.getPresetsForFormat(format)`
@@ -165,4 +156,4 @@ Media Encoder loads plugins with `host.app: "ame"` from `ame.json`; `uxp.host.na
 - `RenderQueue` events: `RENDER_QUEUE_STATUS_CHANGED`, `NEXT_JOB_ENCODING_EVENT`, `MEDIA_ITEM_CREATED_EVENT`, `ENCODE_COMPLETE_EVENT`
 - `WatchFolder` event: `WATCH_FOLDER_ENCODER_STATUS_CHANGED`
 - Module JavaScript defines `Constants()` as a function returning `RenderQueueStatus`, `Result`, and `Workarea`
-- Media Encoder exposes no global dialog suppression API
+- Media Encoder exposes no dialog suppression API

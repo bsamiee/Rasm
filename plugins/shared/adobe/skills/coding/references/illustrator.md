@@ -1,13 +1,12 @@
 # [ILLUSTRATOR]
 
-Illustrator runs UXP plugins behind `EnableThirdPartyUXP` and unlinked ExtendScript through Apple event `do javascript` (`do script` runs an Actions panel action).
+Illustrator loads UXP plugins under a feature flag and runs ExtendScript through Apple event `do javascript`, where `do script` runs an Actions panel action.
 
 ## [01]-[UXP_LOADING]
 
-- `AIFeatures.cfg` beside the app must set `EnableThirdPartyUXP` (`enabled="1"`, `configurableInRelease="1"`) for UXP developer mode loads
+- UXP developer mode loads plugins once `AIFeatures.cfg` beside the app sets `EnableThirdPartyUXP` (`enabled="1"`, `configurableInRelease="1"`)
 - `UXPExtensionPath.json` beside the app lists folders scanned as `<folder>/<plugin>/manifest.json`; Illustrator reads no `PluginsInfo` registry
-- Scanned plugins run no `main` at startup; third-party plugin `main` runs only on a UXP developer mode load
-- Illustrator refuses manifests declaring neither a `panel` nor a `command` entrypoint
+- Scanned plugins run no `main` at startup, and a third-party `main` runs on a UXP developer mode load alone
 - Commands always list under Window > Extensions, including commands setting `hostUIContext.hideFromMenu`
 - `uxp.host` throws on first read and holds no members afterward; `app.path` names the folder holding bundle `app.name`
 
@@ -15,12 +14,12 @@ Illustrator runs UXP plugins behind `EnableThirdPartyUXP` and unlinked ExtendScr
 
 - `require('illustrator')` serves `illustrator-dom.js` returning `{ app }`; every call is synchronous, and enum values are strings
 - Enums (`UserInteractionLevel`) and creatable classes (`ImageCaptureOptions`) sit on `globalThis`
-- Repeated reads of one document, layer, artboard, or page item return distinct objects; compare keys (`fullName`, `uuid`, indices), never `===`
+- Repeated reads of one document, layer, artboard, or page item return distinct objects, so `fullName`, `uuid`, or index decides identity
 - Page items hold `parentDocument` and `parent` layer, while layers and artboards hold no `parent`
 - `document.getPageItemFromUuid(uuid)` locates page items by `uuid`
-- Suppress alerts by preserving `app.userInteractionLevel` as `UserInteractionLevel.DONTDISPLAYALERTS`
+- `app.userInteractionLevel` held at `UserInteractionLevel.DONTDISPLAYALERTS` suppresses alerts
 - `app.getSelectedToolName()` returns the active tool name and `app.selectTool(name)` selects a tool
-- `document.exportFile` and `document.imageCapture` require a UXP storage `File` entry; path or URL strings fail with error 1242 or 1220
+- `document.exportFile` and `document.imageCapture` take a UXP storage `File` entry, and path or URL strings fail with error 1242 or 1220
 - `document.imageCapture(file, bounds, new ImageCaptureOptions({ resolution, transparency, antiAliasing }))` captures one rect
 
 ## [03]-[EXTENDSCRIPT_DOM]
@@ -39,19 +38,19 @@ Apple event `do javascript` returns its last expression as Unicode text (`utxt`)
 - Coordinates use points under `app.coordinateSystem` `DOCUMENTCOORDINATESYSTEM` with `y` growing upward from the first artboard's bottom edge
 - `pathItems.rectangle(top, left, width, height)` places items with `position` `[left, top]` and `geometricBounds` `[left, top, right, bottom]`
 - ExtendScript holds no listener API (`app.addEventListener` is `undefined`), and `$.dictionary` reads `null`
-- `app.preferences` getters of absent keys return varying values and write the key; check `preferenceExists(key)` first
+- `app.preferences` getters return varying values for absent keys and write them, so `preferenceExists(key)` guards each read
 - `Adobe Illustrator Prefs` rewrites whole at quit, discarding edits made while Illustrator runs
 - `AIAgenticSystem.aip` serves MCP at `/v1/mcp` on the first free port in `127.0.0.1:18412`-`18422` by start order across builds
-- Authenticate MCP requests by hex-decoding `plugin/AIMCPServer/AuthToken` from `Adobe Illustrator Prefs` to UTF-8; requests with `Origin` fail
+- MCP requests authenticate with `plugin/AIMCPServer/AuthToken` of `Adobe Illustrator Prefs` hex-decoded to UTF-8, and fail with an `Origin` header
 
 ## [04]-[UNDO_AND_ERRORS]
 
 `app.undo()` in a subsequent call reverts every change from one `do javascript` call:
 - Throws preserve prior edits and leave their step on the undo stack
-- `app.undo()` inside a call reverts both that call and the prior step; undo through a separate call
+- `app.undo()` inside a call reverts that call and its prior step
 - `document.close(SaveOptions.DONOTSAVECHANGES)` closes without prompting
 
-Caught ExtendScript `Error` values hold `number`, `message`, `line`, and `source`:
+ExtendScript `Error` numbers:
 
 | [INDEX] | [NUMBER] | [RAISED_BY]                                                        |
 | :-----: | :------: | :----------------------------------------------------------------- |
@@ -70,7 +69,6 @@ Caught ExtendScript `Error` values hold `number`, `message`, `line`, and `source
 |  [13]   |    1     | `new Error(<message>)` from source                                 |
 
 - Four-character codes in 1200 messages read reversed (`MRAP` is `PARM`, bad parameter)
-- Option writes recurse into nested records and report refused dotted paths under the option class's `Object.prototype.toString` tag
 
 ## [05]-[EXPORT_AND_TEXT]
 

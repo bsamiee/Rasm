@@ -1,29 +1,28 @@
 # [ACROBAT]
 
-Acrobat runs JavaScript in SpiderMonkey 24 with no UXP runtime, invoked externally through `CARO` Apple event `do script`.
+Apple event `do script` of suite `CARO` runs JavaScript in Acrobat's SpiderMonkey 24 engine.
 
 ## [01]-[RUNTIME]
 
-- Lower `*.es5.ts` sources (`lib: ["es5"]`) with swc `env: { targets: { firefox: '24' } }`, requiring neither `es5-shim` nor ExtendScript rewrites
-- SpiderMonkey 24 supports ES5 (`JSON`, `Object.defineProperty`, `Array.isArray`, `Function.prototype.bind`), `util`, `eval`, and arrow functions
-- Engine omits `let`, `$`, `File`, and `reflect`
+- Engine holds ES5 and arrow functions, so sources swc lowers for `firefox: '24'` run with no polyfill or AST rewrite
+- Engine lacks `let` and ExtendScript's `$`, `File`, and `reflect`
 - `do script` executes privileged with `this` naming the front document (or `Root` when none is open), and `global` properties persist across calls
-- Uncaught throws and syntax errors return Apple event error `-1708` with no text; catch throws in the wrapper and read `error.lineNumber`
+- Uncaught throws and syntax errors return Apple event error `-1708` with no text, so the envelope catches throws and reads `error.lineNumber`
 - Passing `acrohelp` to any native method throws `HelpError` with `extMessage` listing `name: type` parameters (optional parameters in brackets)
-- AdobeDocs `acrobat-pdfl-sdk` `jsapiref` is the object model reference
 
 ## [02]-[DIALOG_MEMBRANE]
 
-Acrobat exposes no global dialog-suppression setting, and replacing `app.alert` opens the native alert dialog. Intercept modal methods by passing ES5 `Object.defineProperty` getter/setter proxies as IIFE parameters shadowing host globals and wrapping `this`:
+Replacing `app.alert` opens the native alert dialog, as Acrobat holds no setting suppressing dialogs. Function parameters shadow host globals with ES5 `Object.defineProperty` proxies intercepting modal methods, and `this` enters wrapped:
 
 ```ts
-const SHADOWED_GLOBALS = ['app', 'event', 'security', 'spell', 'util', 'Report'];
+const MODAL_GLOBALS = ['app', 'event', 'security', 'spell', 'util', 'Report'];
 
 const buildAcrobatEnvelope = (expression: string, host: string, dialogs: string) => {
-    const program = `var body = function () { return (function (${SHADOWED_GLOBALS.join(', ')}) { return ${expression}; })(${SHADOWED_GLOBALS.map((name) => `membrane.root.${name}`).join(', ')}).call(membrane.wrap(this)); };`;
+    const proxies = MODAL_GLOBALS.map((name) => `membrane.root.${name}`);
+    const shadowed = `(function (${MODAL_GLOBALS.join(', ')}) { return ${expression}; })(${proxies.join(', ')})`;
     return [
         '(function (self) {',
-        program,
+        `var body = function () { return ${shadowed}.call(membrane.wrap(this)); };`,
         dialogs,
         'var membrane = dialogs.suppressDialogs(function () { return this; }());',
         host,
@@ -33,7 +32,7 @@ const buildAcrobatEnvelope = (expression: string, host: string, dialogs: string)
 };
 ```
 
-`dialogs` holds the bundled `*.es5.ts` membrane exporting `suppressDialogs`, and `host` holds a reply encoder unwrapping proxy objects via `membrane.unwrap` before serialization:
+`expression` is a lowered function expression, `dialogs` holds the bundled membrane exporting `suppressDialogs`, and `host` holds a reply encoder unwrapping proxy objects through `membrane.unwrap` before serialization:
 - Define enumerable, configurable getters and setters on each proxy across own, prototype-chain, and guarded method names
 - Proxy returned host objects recursively, keeping `app` guard tables separate from document and object tables
 - Intercept `app` modals: `alert` (button code, `oCheckbox.bAfterValue`), `response` (`null`), `execDialog` (`'cancel'`), `popUpMenu` (`null`)

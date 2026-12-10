@@ -2,14 +2,14 @@
 
 ## [01]-[STOPS_AND_DEFECTS]
 
-Effect values represent lazy descriptions executed inside the fiber loop, and typed failures propagate as values in place of thrown exceptions:
-- Place breakpoints inside `Effect.gen`, `Effect.fn`, `Effect.fnUntraced`, service methods, or callbacks in place of construction sites
-- Exception filters never pause on typed Effect failures; break where failures are created or matched
-- After async resumption, call frames beneath the generator show `FiberImpl.runLoop`; read active spans for logical call chains
+Effects run inside the fiber loop after their construction, and typed failures pass as values:
+- Breakpoints go inside `Effect.gen`, `Effect.fn`, and callback bodies, as a construction site runs before the fiber does
+- Typed failures stop where they are created or matched, as exception filters see thrown errors alone
+- Frames below a resumed generator are `FiberImpl.runLoop`, and its span chain is the logical call chain
 
-Stop on any fiber ending in an uncaught defect using a conditional launch breakpoint inside the installed `effect` package:
-1. Run `realpath node_modules/effect` for `<package>` and `rg -n 'this._exit = exit' <package>/src/internal/effect.ts` for the line
-2. Set a conditional launch breakpoint:
+Conditional breakpoints in the installed `effect` package stop each fiber that ends in a defect:
+1. Run `realpath node_modules/effect` for `<package>`
+2. Set this launch breakpoint:
 
 ```json
 {
@@ -19,41 +19,38 @@ Stop on any fiber ending in an uncaught defect using a conditional launch breakp
 }
 ```
 
-3. Evaluate fiber state at the stop:
+3. Evaluate the fiber and its defects at the stop:
 
 ```js
-({
-    fiber: this.id,
-    reasons: exit.cause.reasons.map((reason) => reason._tag),
-    defect: String(exit.cause.reasons.find((reason) => reason._tag === 'Die')?.defect),
-});
+({ fiber: this.id, defects: exit.cause.reasons.filter(({ _tag }) => _tag === 'Die').map(({ defect }) => String(defect)) });
 ```
 
-Defects caught before fiber termination never hit `this._exit = exit`; place a breakpoint inside the catching handler.
+Defects a handler catches stop inside that handler, as their fiber ends in success.
 
 ## [02]-[FIBER_INSPECTION]
 
-Evaluate these expressions at any stop inside a running fiber to inspect its identifier and innermost-first span chain (`<name>:<status>`):
+Stops inside a running fiber read its spans innermost first (`<name>:<status>`):
 
 ```js
-globalThis['~effect/Fiber/currentFiber'].id
-((walk) => walk(walk, globalThis['~effect/Fiber/currentFiber'].context.mapUnsafe.get('effect/Tracer/ParentSpan'), 10).join(' <- '))((self, span, left) => (!span || left === 0 ? [] : [`${span.name}:${span.status?._tag}`, ...self(self, span.parent && span.parent._tag !== 'None' && (span.parent.value ?? span.parent), left - 1)]))
+(function chain(span) {
+    return span ? [`${span.name}:${span.status?._tag}`, ...chain(span.parent?.value)] : [];
+})(globalThis['~effect/Fiber/currentFiber'].context.mapUnsafe.get('effect/Tracer/ParentSpan')).join(' <- ');
 ```
 
-- Fiber instance fields include `id`, `context`, `cache`, `_parent`, `_children`, `_stack`, and `_exit`
-- Spans created by `Effect.fn('<name>')` identify operations with `<anonymous>` JavaScript call frames
+- Fiber fields include `id`, `context`, `_parent`, `_children`, `_stack`, and `_exit`
+- `Effect.fn('<name>')` spans name operations with `<anonymous>` JavaScript frames
 
 ## [03]-[FIBER_DIAGNOSTICS]
 
-`FiberDiagnostics` (`effect`) implements a `Supervisor` tracking live fibers, wait primitives, quiet stalls, and unjoined defects:
-- Construct with `FiberDiagnostics.make()` inside an Effect or `makeUnsafe()` at startup, installing via `Effect.withSupervisor(main, diagnostics)`
-- Call `snapshot(diagnostics)` or `snapshotUnsafe` for live `FiberState` (`Running`, `Pending`, `Blocked` with `blockedOn`) and `stats` for counts
-- Read `References.CurrentStackFrame` from `entry.fiber.context` to name fibers created with `Effect.fn`
-- Call `watch(diagnostics, { quietFor, onStall })` for stalls: `Running` indicates CPU work, `Pending` external waits, and `Blocked` Effect waits
-- Call `settle(diagnostics)` before checking leaked fibers; read `unjoinedDefects` (latest 100 entries) for defects on fibers without waiters
+`FiberDiagnostics` is a `Supervisor` that records live fibers, what each waits on, and defects no fiber observed:
+- `Effect.withSupervisor(main, diagnostics)` installs the value of `FiberDiagnostics.make()`
+- `FiberDiagnostics.snapshot` lists each fiber as `Running`, `Pending`, or `Blocked` with `blockedOn`, and `stats` counts them
+- `References.CurrentStackFrame` in `entry.fiber.context` names a fiber of `Effect.fn`
+- `FiberDiagnostics.watch(diagnostics, { quietFor, onStall })` reports a stall, `Running` being CPU work and `Pending` a wait on the host
+- `FiberDiagnostics.settle(diagnostics)` runs before a leak check, and `unjoinedDefects` holds the latest defects of fibers without a waiter
 
 ## [04]-[DEVTOOLS]
 
-Inspect live timelines, spans, and MVU state transitions without pausing execution. Use `typescript:effect` for `effect/devtools` setup and `typescript:ui` for `@effect/ui-devtools` authoring:
-- Stream fiber spans, metrics, and runtime dumps over `effect/devtools` when bugs disappear under interactive debugger pauses
-- Inspect `effect/ui` message logs, diffs, and time-travel via `@effect/ui-devtools` (`effect-ui-devtools` headless, loopback `/mcp` queries)
+DevTools record a running program where a pause hides the fault. Use `typescript:effect` for `effect/devtools` setup and `typescript:ui` for `@effect/ui-devtools` authoring:
+- `effect/devtools` streams fiber spans, metrics, and runtime dumps
+- `effect-ui-devtools` holds `effect/ui` messages and model diffs, and steps through history

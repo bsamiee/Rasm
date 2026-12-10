@@ -2,7 +2,7 @@
 
 ## [01]-[CONTAINERS]
 
-External services unavailable in process (PostgreSQL, ClickHouse, S3, SSH) run in containers via `testcontainers`, dedicated module packages (`@testcontainers/postgresql`), or a suite `Dockerfile`:
+Services without an in-process form (PostgreSQL, ClickHouse, S3, SSH) run in a container:
 
 | [INDEX] | [SOURCE]           | [FORM]                                                                     |
 | :-----: | :----------------- | :------------------------------------------------------------------------- |
@@ -10,68 +10,124 @@ External services unavailable in process (PostgreSQL, ClickHouse, S3, SSH) run i
 |  [02]   | Published image    | `new GenericContainer(image)` with ports, environment, and a wait strategy |
 |  [03]   | Suite `Dockerfile` | `GenericContainer.fromDockerfile(dir).withBuildkit().build(name, options)` |
 
-Started containers implement `Symbol.asyncDispose` (`stop()`), integrating directly with `Effect.acquireDisposable`. Start one container per file in an outer `layer` and isolate each test with its own database in a nested `buildPerTest: true` layer:
+One container serves a file through an outer `layer`, and each test opens its own database through a `buildPerTest` layer inside it:
 
 ```ts
+import { randomUUID } from 'node:crypto';
+import { layer as client } from '@effect/sql-pg/PgClient';
+import { assert, layer } from '@effect/vitest';
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { Context, Effect, Layer, Redacted } from 'effect';
+import { SqlClient } from 'effect/sql';
+
 class Postgres extends Context.Service<Postgres>()('test/Postgres', {
     make: Effect.gen(function* () {
-        const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer('postgres:19-alpine').withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
-        const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
-        return { container, admin, created: yield* Ref.make(0) };
+        const container = yield* Effect.acquireDisposable(
+            Effect.promise(() =>
+                new PostgreSqlContainer('postgres:<tag>')
+                    .withCommand(['postgres', '-c', 'fsync=off', '-c', 'full_page_writes=off'])
+                    .withTmpFs({ '/var/lib/postgresql': 'rw' })
+                    .start(),
+            ),
+        );
+        const url = Redacted.make(container.getConnectionUri());
+        return { url, admin: Context.get(yield* Layer.build(client({ url })), SqlClient.SqlClient) };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
     static readonly database = Layer.unwrap(
         Effect.gen(function* () {
-            const { container, admin, created } = yield* Postgres;
-            const name = `test_${yield* Ref.updateAndGet(created, Number.increment)}`;
-            yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(name)}`, () => Effect.orDie(admin`DROP DATABASE ${admin(name)} WITH (FORCE)`));
-            return PgClient.layer({ url: Redacted.make(Object.assign(new URL(container.getConnectionUri()), { pathname: name }).href) });
+            const { url, admin } = yield* Postgres;
+            const database = yield* Effect.sync(() => randomUUID());
+            yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(database)}`, () =>
+                Effect.orDie(admin`DROP DATABASE ${admin(database)} WITH (FORCE)`),
+            );
+            return client({ url, database });
         }),
     );
 }
 
-layer(Postgres.layer, { excludeTestServices: true, concurrent: true })('postgres', (outer) => outer.layer(Postgres.database, { buildPerTest: true })(cases));
+layer(Postgres.layer, { excludeTestServices: true, concurrent: true })('postgres', (outer) =>
+    outer.layer(Postgres.database, { buildPerTest: true })((it) => {
+        it.effect(
+            'starts empty',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                assert.deepStrictEqual(yield* sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`, []);
+            }),
+        );
+    }),
+);
 ```
 
-Container performance, readiness, and port rules:
-- Disable durability (`withTmpFs({ '<data dir>': 'rw' })`, `fsync=off`, `synchronous_commit=off`, `full_page_writes=off`)
-- Force-drop test databases on release (`WITH (FORCE)` on PostgreSQL, `SYNC` on ClickHouse) to avoid open-connection blocks
-- Check `{ exitCode, output, stdout }` from `container.exec(words)`; inject files via `withCopyFilesToContainer` or `withCopyContentToContainer`
-- Bound startup via `withStartupTimeout(ms)` (60 seconds default, 120 seconds on `PostgreSqlContainer`) and wait on real readiness signals:
+- Memory-backed data folders and disabled durability keep writes off disk
+- Forced drops (`WITH (FORCE)`, ClickHouse `SYNC`) end connections a failed test left open
+- `container.exec(words)` returns `{ exitCode, output }`, and `withCopyContentToContainer` writes files before start
+- Started containers are async disposables, so `Effect.acquireDisposable` stops them at scope close
+
+Wait strategies name the signal a service is ready on, within `withStartupTimeout(ms)`:
 
 | [INDEX] | [STRATEGY]                           | [READY_WHEN]                                        |
 | :-----: | :----------------------------------- | :-------------------------------------------------- |
-|  [01]   | None set                             | Container health check if present, else open ports  |
+|  [01]   | None set                             | Health check passes if present, else ports accept   |
 |  [02]   | `Wait.forListeningPorts()`           | Every exposed port accepts on host and in container |
 |  [03]   | `Wait.forHealthCheck()`              | Container reports healthy                           |
-|  [04]   | `Wait.forHttp(path, port)`           | Path returns `response.ok` or `forStatusCode(code)` |
+|  [04]   | `Wait.forHttp(path, port)`           | Path answers `response.ok` or `forStatusCode(code)` |
 |  [05]   | `Wait.forLogMessage(text, n)`        | Log matches string or `RegExp` `n` times            |
-|  [06]   | `Wait.forSuccessfulCommand(command)` | `/bin/sh -c <command>` exits 0 inside container     |
+|  [06]   | `Wait.forSuccessfulCommand(command)` | Shell command exits 0 in container                  |
 |  [07]   | `Wait.forAll([...])`                 | Every listed strategy passes                        |
 
-- Dial exposed ports via `container.getHost()` and `container.getMappedPort(port)`; lease fixed internal port ranges via a scoped `Queue`
-- Pass `{ deleteOnExit: false }` to `fromDockerfile(...).build` to keep built test images cached across runs
-- Point VM-backed Docker engines at `DOCKER_HOST` and set `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` for the reaper
+- `container.getHost()` and `container.getMappedPort(port)` give the address clients dial
+- `{ deleteOnExit: false }` in `build` keeps an image built from a suite's `Dockerfile` for later runs
+- Engines in a virtual machine take `DOCKER_HOST` and `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`
 
 ## [02]-[WORKERS]
 
-Cloudflare Workers suites run `*.workers.test.ts` inside `workerd` via `@cloudflare/vitest-plugin` (`cloudflareTest({ config: true })`), keeping Node tests in a sibling project excluding `*.workers.test.ts`:
-- `config: true` loads `cloudflare.config.ts` (string overrides path; `miniflare` merges over Worker; `config` rejects `wrangler` beside it)
-- Declare bindings via `cf/config` (`defineConfig`, `defineWorker`, `bindings`) and run `cf workers types --include-runtime=false`:
+Workers suites (`*.workers.test.ts`) run inside `workerd` through `@cloudflare/vitest-plugin`, in a Vitest project of their own:
 
 ```ts
-export default defineConfig({ worker: defineWorker({ name: 'store', compatibilityDate: '2026-10-01', env: { DB: bindings.d1() } }) });
+import { cloudflareTest } from '@cloudflare/vitest-plugin';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+    plugins: [cloudflareTest({ config: true })],
+    test: { include: ['**/*.workers.test.ts'] },
+});
 ```
 
-- Import live bindings directly from `cloudflare:workers` `env`
-- Run `reset()` from `cloudflare:test` in a `buildPerTest: true` layer to wipe bindings per test
-- Invoke handlers directly with `createExecutionContext`, `createScheduledController`, and `createMessageBatch` from `cloudflare:test`:
+`config: true` reads the Worker from `cloudflare.config.ts`, where bindings are declared:
 
 ```ts
-layer(D1Client.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('d1', cases);
+import { bindings, defineConfig, defineWorker } from 'cf/config';
+
+export default defineConfig({
+    worker: defineWorker({ name: 'store', compatibilityDate: '<yyyy-mm-dd>', env: { DB: bindings.d1() } }),
+});
 ```
 
-- Configure `tsconfig.worker.json` with `@cloudflare/workers-types/experimental`, `@cloudflare/vitest-plugin/types`, and `.cloudflare/types`
-- Configure `tsconfig.node.json` with `types: ['node']` and exclude `*.workers.test.ts`
-- Share cross-runtime assertions in neutral helper modules taking differing platform layers as parameters
+Tests read live bindings from `cloudflare:workers` and clear them per test:
+
+```ts
+import { layer as client } from '@effect/sql-d1/D1Client';
+import { assert, layer } from '@effect/vitest';
+import { reset } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import { Effect, Layer } from 'effect';
+import { SqlClient } from 'effect/sql';
+
+const database = Layer.provide(client({ db: env.DB }), Layer.effectDiscard(Effect.promise(reset)));
+
+layer(database, { buildPerTest: true, excludeTestServices: true })('d1', (it) => {
+    it.effect(
+        'answers a query',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            assert.deepStrictEqual(yield* sql`SELECT 1 AS one`, [{ one: 1 }]);
+        }),
+    );
+});
+```
+
+- `createExecutionContext`, `createScheduledController`, and `createMessageBatch` of `cloudflare:test` call a handler directly
+- `cf workers types --include-runtime=false` writes binding types, read beside `@cloudflare/workers-types` in the project of these files
+- Assertions shared with Node suites sit in a module that takes its platform layer as a parameter

@@ -1,8 +1,10 @@
 # [TRANSPORT_HTTP]
 
-Low-level HTTP clients, resilience pipelines, routers, server middleware, static asset serving, headers, and cookies in `effect/http`.
+Requests and responses without a declared contract: proxies, webhooks, files, and calls to outside services.
 
 ## [01]-[MODULES]
+
+`effect/http` groups its modules by side:
 
 | [INDEX] | [GROUP]      | [MODULES]                                                                                          |
 | :-----: | :----------- | :------------------------------------------------------------------------------------------------- |
@@ -15,56 +17,62 @@ Low-level HTTP clients, resilience pipelines, routers, server middleware, static
 
 ## [02]-[CLIENT_RESILIENCE]
 
-- Apply decorators in strict order: `withBaggage` -> `timeout` -> `withRateLimiter` -> `retryTransient` -> `withCircuitBreaker`
-- Pass explicit `times` on `HttpClient.withRateLimiter`; omitting `times` retries `429` indefinitely and stalls HalfOpen circuit probes
-- Place `HttpClient.timeout` before `retryTransient` for a per-attempt timeout, or after `retryTransient` for a total request deadline
-- Place `withCircuitBreaker` after `retryTransient`; open circuits fail fast, `retryTransient` skips `CircuitBreakerError`, recording one outcome
-- `withCircuitBreaker` inspects status and headers only without consuming the response body stream; body read failures occur afterward
-- `HttpClient.followRedirects` strips `authorization`, `proxy-authorization`, `cookie`, and `baggage` on cross-origin hops
-- `FetchHttpClient` auto-follows redirects, leaking `baggage` cross-origin unless `RequestInit` sets `{ redirect: 'manual' }` with `followRedirects`
+Decorators wrap a client inside out, so their order decides what each one counts:
 
 ```ts
-import { Effect, Schedule } from 'effect';
-import { HttpClient } from 'effect/http';
+import { Context, Effect, flow, Layer, Schedule, Schema } from 'effect';
+import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { CircuitBreaker } from 'effect/persistence';
 
-const makeResilientClient = Effect.fnUntraced(function* () {
-    const base = yield* HttpClient.HttpClient;
-    const breaker = yield* CircuitBreaker.make({
-        tripPolicy: CircuitBreaker.consecutive(5),
-        openDuration: '30 seconds',
-    });
-    return base.pipe(
-        HttpClient.filterStatusOk,
-        HttpClient.withBaggage,
-        HttpClient.timeout('5 seconds'),
-        HttpClient.retryTransient({
-            times: 3,
-            schedule: Schedule.exponential('200 millis'),
-        }),
-        HttpClient.withCircuitBreaker({ breaker }),
-    );
-});
+const Rate = Schema.Struct({ currency: Schema.String, value: Schema.Finite });
 
-export { makeResilientClient };
+class Rates extends Context.Service<Rates>()('@app/Rates', {
+    make: Effect.gen(function* () {
+        const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(5), openDuration: '30 seconds' });
+        const client = (yield* HttpClient.HttpClient).pipe(
+            HttpClient.mapRequest(HttpClientRequest.prependUrl('https://rates.example')),
+            HttpClient.filterStatusOk,
+            HttpClient.timeout('5 seconds'),
+            HttpClient.retryTransient({ times: 3, schedule: Schedule.jittered(Schedule.exponential('200 millis')) }),
+            HttpClient.withCircuitBreaker({ breaker }),
+        );
+        return {
+            find: flow(
+                (currency: string) => client.get('/rates', { urlParams: { currency } }),
+                Effect.flatMap(HttpClientResponse.schemaBodyJson(Rate)),
+            ),
+        };
+    }),
+}) {
+    static readonly layer = Layer.effect(this, this.make);
+}
 ```
+
+- `timeout` inside `retryTransient` bounds one attempt, outside it the whole loop, and body reads need a deadline of their own
+- `withRateLimiter` sits inside `retryTransient` with `times` set, as a `429` otherwise retries without end
+- `withCircuitBreaker` outside `retryTransient` records one outcome per call, and an open circuit skips the loop
+- `Retry-After` sets the shortest wait of a retry, and `Schedule.while(HttpClient.retryAfterAtMost(max))` refuses a longer one
+- `HttpClient.withBaggage` sends trace baggage to a service inside one trust boundary
+- `followRedirects` drops credentials and baggage on another origin, over `fetch` with `FetchHttpClient.RequestInit` set to `{ redirect: 'manual' }`
 
 ## [03]-[SERVER_MIDDLEWARE_AND_STATIC]
 
-| [INDEX] | [MIDDLEWARE]                                | [BEHAVIOR]                                                           |
-| :-----: | :------------------------------------------ | :------------------------------------------------------------------- |
-|  [01]   | `HttpMiddleware.xForwardedHeaders`          | Trusts `X-Forwarded-*` strictly from `IpNetwork` `trustedProxies`    |
-|  [02]   | `HttpMiddleware.tracer` / `baggage`         | Propagates W3C trace context and `HttpTraceContext.CurrentBaggage`   |
-|  [03]   | `HttpMiddleware.layerTracerDisabledForUrls` | Skips tracing for health paths; pair with `TracerHeaderFilter`       |
-|  [04]   | `HttpMiddleware.logger`                     | Structured access logs; suppress per route via `withLoggerDisabled`  |
-|  [05]   | `HttpMiddleware.rateLimit`                  | Enforces server-side `RateLimiter` budgets before route execution    |
-|  [06]   | `HttpMiddleware.cors`                       | Handles CORS preflight and allowlist response headers                |
-|  [07]   | `HttpMiddleware.decompression`              | Inflates `gzip` and RFC 1950 `deflate` only; rejects `br`/`zstd` 415 |
-|  [08]   | `HttpMiddleware.compression`                | Negotiates `zstd` (opt-in), `br`, `gzip`; skips `no-transform`       |
-|  [09]   | `HttpMiddleware.searchParamsParser`         | Parses query parameters into `HttpServerRequest.ParsedSearchParams`  |
+`HttpRouter.middleware` applies each to its routes, and `HttpRouter.serve` to every route:
 
-- `HttpMiddleware.compression` compresses `text/*` by default; set `Cache-Control: no-transform` or `Content-Encoding: identity` on SSE responses
-- Use `HttpServerRequest.upgradeWith({ headers })` for custom `101` headers on non-WebSocket upgrades (WebSocket upgrades reject custom headers)
-- Customize trace span names via `HttpMiddleware.SpanNameGenerator` and redact sensitive headers via `Headers.CurrentRedactedNames`
-- Serve static assets with `HttpStaticServer.layer` or `HttpStaticServer.make` for `Etag`, `304`, byte-range streaming, and SPA fallback
-- Manage cookies via `Cookies`, RFC 9457 responses via `ProblemDetails`, and Fetch/Workers hosting via `HttpRouter.toWebHandler`
+| [INDEX] | [MIDDLEWARE]                                | [BEHAVIOR]                                                     |
+| :-----: | :------------------------------------------ | :------------------------------------------------------------- |
+|  [01]   | `HttpMiddleware.xForwardedHeaders`          | Client address from `X-Forwarded-*` of `trustedProxies`        |
+|  [02]   | `HttpMiddleware.baggage`                    | Incoming baggage as `HttpTraceContext.CurrentBaggage`          |
+|  [03]   | `HttpMiddleware.layerTracerDisabledForUrls` | No spans for health paths                                      |
+|  [04]   | `HttpMiddleware.withLoggerDisabled`         | No access log for one route                                    |
+|  [05]   | `HttpMiddleware.rateLimit`                  | `429` with quota headers, one store `key` per rule and caller  |
+|  [06]   | `HttpMiddleware.cors`                       | Preflight answers and allowlist headers                        |
+|  [07]   | `HttpMiddleware.decompression`              | `gzip` and `deflate` up to `maxDecompressedSize`, others `415` |
+|  [08]   | `HttpMiddleware.compression`                | Negotiated encoding, `zstd` once `algorithms` lists it         |
+|  [09]   | `HttpMiddleware.searchParamsParser`         | Query parameters as `HttpServerRequest.ParsedSearchParams`     |
+
+- Event streams and responses mixing secrets with caller input set `Cache-Control: no-transform`, which compression skips
+- `HttpMiddleware.SpanNameGenerator` names spans, and `Headers.CurrentRedactedNames` hides headers in them
+- `HttpStaticServer.layer` serves a folder with `Etag`, `304`, byte ranges, and a single-page fallback
+- `request.upgradeWith({ headers })` adds headers to the `101` of a protocol other than WebSocket
+- `HttpRouter.toWebHandler` hosts a router on any runtime with a `fetch` entry

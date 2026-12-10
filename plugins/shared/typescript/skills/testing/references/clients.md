@@ -2,7 +2,7 @@
 
 ## [01]-[CONTRACT_CLIENTS]
 
-In-memory contract clients execute each family's server and client code in one process, stopping at boundaries only real transports reach:
+Each family runs its own server and client in one process, and what that skips needs a server on port 0:
 
 | [INDEX] | [FAMILY] | [CLIENT]                                   | [IMPORT]          | [MISSES]                           |
 | :-----: | :------- | :----------------------------------------- | :---------------- | :--------------------------------- |
@@ -16,69 +16,119 @@ In-memory contract clients execute each family's server and client code in one p
 |  [08]   | Chat     | `ChatTest.layer(options)`, `conformance`   | `effect/chat`     | Live platform drift                |
 
 [HTTP_API]:
-- `HttpApiTest.groups(Api, ['<group>'])` reads named group handlers from context and fails unhandled groups with an `Unhandled endpoint` defect
-- Provide `HttpServer.layerServices` (`effect/http`) to supply `FileSystem`, `Etag.Generator`, `HttpPlatform`, and `Path`
-- Calls run in a child scope kept open while streaming responses drain; test aborts, `499`, connection close, and unread bodies on port 0
+- `HttpApiTest.groups(Api, ['<group>'])` calls named groups whose handlers sit in context, beside `HttpServer.layerServices`
 
 [MCP]:
-- `McpTest.makeClient` mounts `McpServer.layer` over an in-memory `RpcServer.Protocol`, serializing JSON-RPC frames as wire clients see them
-- `protocolVersion` picks one adapter from `protocols` (first by default), failing `IllegalArgumentError` if absent
-- Stateful adapters send `initialize` and `notifications/initialized` before returning; stateless adapters attach client metadata per request
-- `client.notifications` queues notifications in wire order via `Stream.fromQueue`; test dynamic lists by reading once then awaiting `list_changed`
-- `McpRequestContext` reaches every handler; `McpServerClient` requires all `protocols` to be stateful; test server-to-client requests over HTTP
-- Post JSON-RPC to `HttpRouter.toWebHandler(layer)` to test session headers, protocol headers, and host checks without sockets:
+- `McpTest.makeClient` takes a layer of registrations and serves it over the protocol named first in `protocols`, or by `protocolVersion`
+- Queue `client.notifications` holds server notifications in wire order, where a changed tool list is awaited
+- Server requests to a client (sampling, elicitation) go through HTTP
+- Session headers, protocol headers, and host checks take a JSON-RPC body posted to `HttpRouter.toWebHandler(layer)`
 
 ```ts
-const client = yield* McpTest.makeClient(Layer.provide(app(probe), Server.layer), { protocols: [McpProtocol.v2025_11_25] });
+import { assert, it } from '@effect/vitest';
+import { Effect, Layer, Schema } from 'effect';
+import { McpProtocol, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
+
+const FindOrder = Tool.make('FindOrder', {
+    parameters: Schema.Struct({ id: Schema.String }),
+    success: Schema.Struct({ total: Schema.Finite }),
+});
+const Orders = Toolkit.make(FindOrder);
+const tools = McpServer.toolkit(Orders).pipe(Layer.provide(Orders.toLayer({ FindOrder: () => Effect.succeed({ total: 3 }) })));
+
+it.effect(
+    'answers with the order total',
+    Effect.fnUntraced(function* () {
+        const client = yield* McpTest.makeClient(tools, { protocols: [McpProtocol.v2025_11_25] });
+        const { structuredContent } = yield* client.callTool({ name: FindOrder.name, arguments: { id: 'a' } });
+        assert.deepStrictEqual(structuredContent, { total: 3 });
+    }),
+);
 ```
 
-`app(probe)` registers tools and resources over a `Probe` service of queues and refs, and `Server.layer` is the server under test.
-
 [RPC]:
-- `RpcTest.makeClient` connects `RpcClient.makeNoSerialization` to `RpcServer.makeNoSerialization`, running acks, interrupts, headers, and middleware
-- Values cross undecoded and server calls run unbounded; test schema transforms, decode errors, and `concurrency: 1` ordering on port 0
-- Pass `{ disableFatalDefects: true }` to match production servers returning defects as call exits
+- `RpcTest.makeClient` runs acknowledgments, interrupts, headers, and middleware over values that never pass a codec
+- `{ disableFatalDefects: true }` returns a handler defect as the exit of its call, as a server built with that option does
 
 [CLUSTER]:
-- `Entity.makeTestClient(entity, layer)` needs `ShardingConfig.layer()`, honors entity `concurrency` (1 default), and dies if the entity is missing
-- `TestRunner.layer` runs `Sharding` over `MessageStorage.layerMemory`; inspect `MemoryDriver` (`journal`, `requests`, `requestsByPrimaryKey`)
+- `Entity.makeTestClient(entity, layer)` takes `ShardingConfig.layer()` and keeps the concurrency an entity declares
+- `TestRunner.layer` runs `Sharding` over in-memory storage, and `MessageStorage.MemoryDriver` shows its `journal` and `requests`
 
 [WORKFLOW]:
-- `WorkflowEngine.layerMemory` replays workflow bodies and caches activity exits by execution id, name, and attempt
-- `DurableClock` sleeps advance via `TestClock` under `it.effect`; test restart recovery over `ClusterWorkflowEngine.layer` backed by `MessageStorage`
+- `WorkflowEngine.layerMemory` replays a body and reuses exits of finished activities
+- `DurableClock` sleeps end as `TestClock` advances
+- Recovery after a restart takes `ClusterWorkflowEngine.layer` over a stored `MessageStorage`
 
 [GRAPHQL]:
-- `GraphQLClient.makeTest(group)(handlers)` builds a client value and `layerTest(Service, group)(handlers)` builds a layer; missing handlers die
-- `{ partial: true }` returns `{ data, errors: [] }` and subscriptions never retry; test codecs, middleware, and errors via `GraphQLProtocol`
-- Generated methods keep middleware service requirements, which tests provide even when mock handlers ignore them
+- `GraphQLClient.makeTest(group)(handlers)` returns a client value and `layerTest(Service, group)(handlers)` its layer, dying on a missing handler
+- Operations keep their middleware in the type, so a test provides it
 
 [CHAT]:
-- `ChatTest.layer(options)` provides `Chat`, `Registry`, and a fake adapter with all capabilities enabled unless narrowed by `capabilities`
-- `ChatTest` offers `userPosts`, `deliver`, `click`, `command`, `submit`, `interact`, `calls`, `failNext(op, reason, options)`, and `refuseFiles`
-- Stream age, 3-second interaction deadlines, and follow-up expiration read `Clock`, advancing under `TestClock`
-- `ChatTest.conformance(options)` checks ops, limits, retries, and `Unsupported` inversions (`retries/retrySafe` uses `excludeTestServices: true`)
-- `checkMessage`, `checkEvent`, and `checkInteraction` verify invariants in unit and live runs
+- `ChatTest.layer({ capabilities })` provides `Chat` over a fake platform, narrowed to the capabilities a test names
+- `ChatTest` drives events (`userPosts`, `click`, `command`, `submit`), reads `calls`, and injects failures (`failNext`, `refuseFiles`)
+- Stream age, interaction deadlines, and follow-up expiry move with `TestClock`
+- `ChatTest.conformance(options)` registers the cases every adapter must pass
 
 ## [02]-[SERVERS]
 
-Listen on ephemeral port 0 when testing sockets, aborts, upgrades, reconnects, or multi-process peers, reading the bound port from `HttpServer.address`:
-- `NodeHttpServer.layerTest` (`@effect/platform-node`) binds `127.0.0.1:0` and supplies `HttpServer`, platform services, and a prefixed `HttpClient`
-- `HttpServer.layerTestClient` wraps any `HttpServer` and `HttpClient` (mapping unspecified hosts to IPv4 loopback; dies on Unix sockets)
-- `NodeHttpServer.layerServer(createServer, options)` binds `HttpServer` alone for address-derived config; redial tests rebind its port:
+Sockets, aborts, upgrades, and unread bodies need a listening server, which `NodeHttpServer.layerTest` binds to port 0 beside a client prefixed with its origin:
 
 ```ts
-const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-const url = yield* Match.valueTags(listening.address, { UnixPathAddress: Effect.die, InetAddressV4: served, InetAddressV6: served });
-const handler = yield* HttpRouter.toHttpEffect((yield* hosted(new URL(url).host)).layer);
-yield* Effect.provideService(Layer.build(HttpServer.serve(handler)), HttpServer.HttpServer, listening);
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
+import { assert, layer } from '@effect/vitest';
+import { Effect, Layer } from 'effect';
+import { HttpClient, HttpRouter, HttpServerResponse } from 'effect/http';
+
+const Health = HttpRouter.add('GET', '/health', HttpServerResponse.empty());
+const served = Layer.provideMerge(HttpRouter.serve(Health, { disableListenLog: true, disableLogger: true }), layerTest);
+
+layer(served, { excludeTestServices: true })('health', (it) => {
+    it.effect(
+        'answers without a body',
+        Effect.fnUntraced(function* () {
+            assert.strictEqual((yield* HttpClient.get('/health')).status, 204);
+        }),
+    );
+});
 ```
 
-`served` converts an address via `NetAddress.toUrl`, and `hosted` builds the server layer accepting that host.
+- `HttpServer.layerTestClient` prefixes any `HttpClient` with the address of any `HttpServer`
+- `layerServer(createServer, { port: 0 })` binds alone, so code reads the `address` of its `HttpServer` before it mounts an app
 
 ## [03]-[ROUTED_FETCH]
 
-`FetchHttpClient.layer` reads `FetchHttpClient.Fetch` (defaulting to `globalThis.fetch`, cached at first read):
-- Provide `Layer.succeed(FetchHttpClient.Fetch, fetch)` to intercept requests without sockets
-- `HttpEffect.toWebHandlerWith(context)` converts an `HttpServerRequest` handler into a `fetch` reading `context` services (`TestClock` advances work)
-- `HttpRouter.toWebHandler(layer)` exposes an entire router as `fetch`; store its handler in a `MutableRef` to swap peer behavior mid-test
-- Replay fixtures key cloned `Response` values by `<method> <url>`, returning 404 for unknown keys and recording requests for assertion
+Outgoing requests meet a double at `FetchHttpClient.Fetch`, and a router serves as the peer:
+
+```ts
+import { assert, it } from '@effect/vitest';
+import { Effect, Layer } from 'effect';
+import { FetchHttpClient, HttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
+
+const Peer = HttpRouter.add('GET', '/orders/:id', Effect.map(HttpRouter.params, HttpServerResponse.jsonUnsafe));
+const routed = Layer.effect(
+    FetchHttpClient.Fetch,
+    Effect.map(
+        Effect.acquireRelease(
+            Effect.sync(() => HttpRouter.toWebHandler(Layer.provide(Peer, HttpServer.layerServices), { disableLogger: true })),
+            ({ dispose }) => Effect.promise(dispose),
+        ),
+        ({ handler }): typeof fetch =>
+            (input, init) =>
+                handler(new Request(input, init)),
+    ),
+);
+
+it.effect(
+    'reads an order from its peer',
+    Effect.fnUntraced(
+        function* () {
+            const response = yield* HttpClient.get('https://orders.example/orders/a');
+            assert.deepStrictEqual(yield* response.json, { id: 'a' });
+        },
+        Effect.provide(Layer.provide(FetchHttpClient.layer, routed)),
+    ),
+);
+```
+
+- `HttpEffect.toWebHandlerWith(context)` turns one handler into a `fetch` over the services of a test, its `TestClock` included
+- Recorded peers key a cloned `Response` by method and URL, and an unknown key returns 404

@@ -2,145 +2,141 @@
 
 ## [01]-[DOMAIN_DECLARATIONS]
 
-Declare validated domain types as classes (`Schema.Opaque`, `Schema.Class`, `Schema.TaggedClass`) in place of loose `Schema.Struct` constants, giving runtime schema and static type one identifier:
+Schema classes give runtime schema, static type, and derived operations one identifier:
 
 ```ts
-import { Number, Schema } from 'effect';
+import { Array, Number, Schema, Struct } from 'effect';
 
-class Item extends Schema.Opaque<Item>()(
+class Invoice extends Schema.Opaque<Invoice, { readonly Invoice: unique symbol }>()(
     Schema.Struct({
-        id: Schema.NonEmptyString,
-        title: Schema.NonEmptyString,
-        quantity: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+        id: Schema.NonEmptyString.pipe(Schema.brand('InvoiceId')),
+        lines: Schema.NonEmptyArray(Schema.Struct({ title: Schema.NonEmptyString, quantity: Schema.Natural })),
+        note: Schema.optionalKey(Schema.String),
     }),
-) {}
-
-class Invoice extends Schema.TaggedClass<Invoice>()('Invoice', {
-    id: Schema.NonEmptyString,
-    items: Schema.NonEmptyArray(Item),
-}) {
-    get totalQuantity(): number {
-        return Number.sumAll(this.items.map((item) => item.quantity));
-    }
+) {
+    static readonly Patch = Invoice.mapFields(Struct.map(Schema.optionalKey));
+    static readonly quantity = (invoice: Invoice) => Number.sumAll(Array.map(invoice.lines, Struct.get('quantity')));
 }
 ```
 
-`Schema.Opaque` constructs plain objects (compatible with structural optics and zero prototype overhead), while `Schema.Class` and `Schema.TaggedClass` construct class instances supporting derived getters, methods, and built-in `Equal`/`Hash`:
-- Prefer `Schema.Opaque` for plain data records manipulated through `Optic` and `Struct`
-- Prefer `Schema.Class` or `Schema.TaggedClass` when domain methods, derived getters, or `instanceof` checks belong on the value
-- Subclass a `Schema.Class` via `Base.extend<Self>('Sub')({ … })` (passing `{}` for method-only extensions); plain `extends Base` is unsupported
-- Attach domain constructors and codecs as `static` members on the class in place of exporting sibling module functions
-- Group cohesive fields into domain classes instead of scattering tiny single-field structs
+- `Schema.Opaque` stays structural until its brand argument holds a `unique symbol` key, then only `make` and decoders produce the type
+- Partial, public, and input views derive by `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map` in place of sibling schemas
+- `Schema.Class` and `Schema.TaggedClass` construct instances for values read by method or `instanceof`
+- Derived values on a class are methods, as `Equal.equals` and `Hash.hash` evaluate every getter of its prototype
+- `Base.extend<Self>('Sub')({ … })` gives a subclass its own `Type`, `{}` adding methods alone, while plain `extends Base` decodes to `Base`
 
 ## [02]-[MODELS_AND_VARIANTS]
 
-Use `Model.Class` and `VariantSchema.make` from `effect/schema` when one entity projects distinct wire, database, insert, and update shapes without duplicating fields:
+`Model.Class` derives database and JSON schemas of one entity, and `VariantSchema.make` derives views under other names:
 
 ```ts
 import { Schema } from 'effect';
 import { Model, VariantSchema } from 'effect/schema';
 
 class Document extends Model.Class<Document>('Document')({
-    id: Model.GeneratedByDb(Schema.String),
+    id: Model.GeneratedByDb(Schema.Int),
     externalId: Model.UuidV7Insert(Schema.String.pipe(Schema.brand('DocumentId'))),
     title: Schema.NonEmptyString,
-    secretToken: Model.Sensitive(Schema.Redacted(Schema.String)),
+    token: Model.Sensitive(Schema.Redacted(Schema.String)),
     summary: Model.FieldOption(Schema.String),
     createdAt: Model.DateTimeInsert,
     updatedAt: Model.DateTimeUpdate,
 }) {}
 
-const CustomVariants = VariantSchema.make({
-    variants: ['public', 'internal', 'patch'],
-    defaultVariant: 'public',
-});
+const Views = VariantSchema.make({ variants: ['staff', 'guest'], defaultVariant: 'guest' });
+const Profile = Views.Struct({ name: Schema.NonEmptyString, salary: Views.FieldOnly(['staff'])(Schema.Finite) });
+const Staff = Views.extract(Profile, 'staff');
 ```
 
-`Document.insert`, `Document.update`, `Document.json`, `Document.jsonCreate`, and `Document.jsonUpdate` derive automatically from one declaration, omitting database-generated fields on insert and sensitive fields on JSON projections:
-- Use `Model.GeneratedByDb`, `GeneratedByApp`, `Sensitive`, `FieldOption`, `DateTimeInsert`, `DateTimeUpdate`, and `UuidV7Insert` over DTO copies
-- Use `VariantSchema.make` with `VariantSchema.Override` and `VariantSchema.Overrideable` when domain views differ outside standard CRUD variants
-- Extract variant projections directly (`CustomVariants.extract(schema, 'patch')`) instead of redeclaring partial structs
+- `Document` itself is the select schema, beside `insert`, `update`, `json`, `jsonCreate`, and `jsonUpdate`
+- `GeneratedByDb` leaves `insert` and `update`, `GeneratedByApp` leaves `jsonCreate` and `jsonUpdate`, and `Sensitive` leaves every JSON schema
+- `FieldOption` reads `NULL` in database schemas and an absent or `null` key in JSON ones, both as `Option`
+- `DateTimeInsert`, `DateTimeUpdate`, and `UuidV7Insert` fill their value at `insert`, and `Model.Override` supplies one explicitly
+- `VariantSchema.Overrideable` builds such a defaulted field for variants of its own
 
 ## [03]-[UNIONS_AND_RECURSION]
 
-Build closed discriminated unions with `Schema.TaggedUnion`, convert existing tagged members with `Schema.toTaggedUnion`, and break recursive cycles with `Schema.suspend`:
+`Schema.TaggedUnion` declares a closed union from its cases, and `Schema.suspend` breaks a recursive reference:
 
 ```ts
 import { Schema } from 'effect';
 
 const Event = Schema.TaggedUnion({
-    Created: { id: Schema.NonEmptyString, at: Schema.Number },
-    Renamed: { id: Schema.NonEmptyString, title: Schema.NonEmptyString },
-    Archived: { id: Schema.NonEmptyString },
+    Created: { at: Schema.DateTimeUtc },
+    Renamed: { title: Schema.NonEmptyString },
+    Archived: {},
 });
+const headline = Event.match({ Created: () => 'created', Renamed: ({ title }) => title, Archived: () => 'archived' });
 
-class Node extends Schema.Opaque<Node>()(
-    Schema.Struct({
-        name: Schema.NonEmptyString,
-        children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)),
-    }),
+class Folder extends Schema.Opaque<Folder>()(
+    Schema.Struct({ name: Schema.NonEmptyString, children: Schema.Array(Schema.suspend((): Schema.Codec<Folder> => Folder)) }),
 ) {}
 ```
 
-`Schema.TaggedUnion` exposes `.cases`, `.guards`, `.isAnyOf`, `.match`, and `.matchOrElse`, supports O(1) tag dispatch, and rejects duplicate tags:
-- Convert existing unions with a custom tag field via `Schema.Union([MemberA, MemberB]).pipe(Schema.toTaggedUnion('kind'))`
-- Annotate `Schema.suspend((): Schema.Codec<Node> => Node)` directly in place of the outer variable to preserve `.fields` and `.make` on structs
-- Place checks and refinements on `Schema.Int`, `Schema.Finite`, `Schema.NonEmptyString`, or `Schema.UniqueArray` via `Schema.check(...)`
+- Unions expose `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and a repeated tag throws at declaration
+- `Schema.Union([A, B]).pipe(Schema.toTaggedUnion('kind'))` derives the same members over another key
+- `Schema.suspend` callbacks annotate their return type, which keeps `.fields` and `.make` on the outer struct
 
 ## [04]-[OPTIONALITY_AND_DEFAULTS]
 
-Select exact optionality semantics under `exactOptionalPropertyTypes` to keep omitted keys, `undefined`, and defaults unambiguous:
+Under `exactOptionalPropertyTypes` each constructor treats an omitted key, `undefined`, and `make` input differently:
 
-| [INDEX] | [CONSTRUCTOR]                   | [ABSENT_KEY]        | [UNDEFINED_VALUE] | [CONSTRUCT_MAKE]  |
-| :-----: | :------------------------------ | :------------------ | :---------------- | :---------------- |
-|  [01]   | `Schema.optionalKey(S)`         | Valid, stays absent | Rejected          | Optional          |
-|  [02]   | `Schema.optional(S)`            | Valid, stays absent | Valid, undefined  | Optional          |
-|  [03]   | `Schema.UndefinedOr(S)`         | Rejected            | Valid, undefined  | Required          |
-|  [04]   | `Schema.NullOr(S)`              | Rejected            | Rejected (`null`) | Required          |
-|  [05]   | `Schema.withDecodingDefaultKey` | Decodes default     | Rejected          | Required          |
-|  [06]   | `Schema.withDecodingDefault`    | Decodes default     | Decodes default   | Required          |
-|  [07]   | `Schema.withConstructorDefault` | Unchanged on decode | Unchanged         | Optional (`make`) |
+| [INDEX] | [CONSTRUCTOR]                   | [ABSENT_KEY]    | [UNDEFINED_VALUE] | [MAKE_INPUT] |
+| :-----: | :------------------------------ | :-------------- | :---------------- | :----------- |
+|  [01]   | `Schema.optionalKey(S)`         | Stays absent    | Rejected          | Optional     |
+|  [02]   | `Schema.optional(S)`            | Stays absent    | Kept              | Optional     |
+|  [03]   | `Schema.UndefinedOr(S)`         | Rejected        | Kept              | Required     |
+|  [04]   | `Schema.NullOr(S)`              | Rejected        | Rejected          | Required     |
+|  [05]   | `Schema.withDecodingDefaultKey` | Decodes default | Rejected          | Required     |
+|  [06]   | `Schema.withDecodingDefault`    | Decodes default | Decodes default   | Required     |
+|  [07]   | `Schema.withConstructorDefault` | Rejected        | Rejected          | Optional     |
 
-- Pipe `S` directly through `Schema.withDecodingDefaultKey(Effect.succeed(encoded))` (optional on `Encoded`, required on `Type`); omit `optionalKey`
-- Pass `{ encodingStrategy: 'omit' | 'passthrough' }` to `withDecodingDefaultKey` to control whether default values omit or emit on encode
-- Use `Schema.withDecodingDefaultType` or `withDecodingDefaultTypeKey` when defaults are decoded domain values in place of encoded wire values
-- Prefer `Schema.OptionFromOptionalKey` or `Schema.OptionFromNullOr` to lift absent wire fields directly into `Option<A>` at the boundary
+- `S.pipe(Schema.withDecodingDefaultKey(Effect.succeed(encoded)))` makes the key optional itself, taking no inner `optionalKey`
+- `{ encodingStrategy: 'omit' }` on a decoding default leaves the key out of encoded output
+- `Schema.withDecodingDefaultType` and `withDecodingDefaultTypeKey` take the default as a decoded value
+- `Schema.OptionFromOptionalKey` and `Schema.OptionFromNullOr` decode absence straight into `Option<A>`
 
 ## [05]-[TRANSFORMATIONS_AND_GETTERS]
 
-Compose bidirectional codecs with `Schema.decodeTo` and `Schema.encodeTo`, using `SchemaGetter` primitives for decoding and encoding steps:
+`Schema.decodeTo` joins a wire and a domain schema by a transformation, and `Schema.TemplateLiteralParser` decodes a structured string into its typed parts:
 
 ```ts
-import { Schema, SchemaGetter } from 'effect';
+import { Schema, SchemaTransformation } from 'effect';
 
-const NormalizedSlug = Schema.String.pipe(
-    Schema.decodeTo(Schema.NonEmptyString, {
-        decode: SchemaGetter.trim().pipe(SchemaGetter.compose(SchemaGetter.toLowerCase())),
-        encode: SchemaGetter.passthrough(),
-    }),
+const Slug = Schema.String.pipe(
+    Schema.decodeTo(
+        Schema.NonEmptyString,
+        SchemaTransformation.trim().pipe(SchemaTransformation.composeTransformation(SchemaTransformation.toLowerCase())),
+    ),
 );
+
+const Release = Schema.TemplateLiteralParser([
+    'v',
+    Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)),
+    '-',
+    Schema.Literals(['alpha', 'beta']),
+]);
 ```
 
-`SchemaGetter` provides composable built-ins (`trim`, `toLowerCase`, `toUpperCase`, `snakeToCamel`, `camelToSnake`, `parseJson`, `stringifyJson`, `split`, `splitKeyValue`, `decodeBase64`, `decodeHex`, `dateTimeUtcFromInput`, `decodeURLSearchParams`, `decodeFormData`, `transform`, `transformEffect`, `transformOptional`, `withDefault`, `forbidden`, `passthrough`):
-- Reuse `SchemaTransformation` codecs (`numberFromString`, `bigintFromString`, `durationFromString`, `byteSizeFromString`, `urlFromString`)
-- Lift optionals and subtyping via `SchemaTransformation.bigDecimalFromString`, `optionFromOptionalKey()`, `optionFromNullOr()`, `passthroughSubtype`
-- Use `Schema.toCodecJson(S)` to produce a JSON-serializable codec and `Schema.toJsonSchemaDocument(S)` for Draft 2020-12 JSON Schema generation
-- Export third-party validation compatibility through `Schema.toStandardSchemaV1(S)` and `Schema.toStandardJSONSchemaV1(S)`
-- Decode boundaries once with `Schema.decodeUnknownEffect(S)` in effects, `decodeUnknownResult` in pure code, `decodeUnknownSync` at sync boundaries
-- Validate external host instances with `Schema.instanceOf(HostClass)` or `Schema.declare(isHostValue)` when values cross opaque platform boundaries
+- Wire forms with a named codec take it directly (`Schema.DurationFromString`, `ByteSizeFromString`, `DateTimeUtcFromString`, `URLFromString`)
+- `SchemaGetter` steps build one direction each (`parseJson`, `splitKeyValue`, `decodeBase64`, `transformEffect`), and `forbidden` closes one
+- `Schema.fromJsonString(S)` decodes JSON text, and `Schema.toCodecJson(S)` encodes any schema to JSON values
+- One schema derives `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toStandardSchemaV1`, and `toStandardJSONSchemaV1`
+- Input typed as `Encoded` takes `decodeEffect`, `decodeResult`, or `decodeSync`, `unknown` input the `decodeUnknown*` form
+- Foreign instances validate through `Schema.instanceOf(HostClass)`, or `Schema.declare(isHostValue)` without a shared constructor
 
 ## [06]-[SCHEMA_COMPILATION]
 
-Accelerate hot boundary codecs through the `effect/schema` compiler registry without changing schema definitions:
+Compiled parsers speed up hot codecs through one registry, schema definitions unchanged:
 
-| [INDEX] | [STRATEGY]               | [ENTRY]                                           | [BEHAVIOR]                                    |
-| :-----: | :----------------------- | :------------------------------------------------ | :-------------------------------------------- |
-|  [01]   | Global lazy JIT          | `import 'effect/schema/SchemaJITCompiler/enable'` | Compiles ASTs lazily where `Function` runs    |
-|  [02]   | Per-schema lazy JIT      | `SchemaJITCompiler.enable(S.ast)`                 | Compiles targeted AST before first use        |
-|  [03]   | Manual AOT codegen       | `SchemaAOTCompiler.compile(targets)`              | Emits `install(asts)` (`decode`/`is`/`make`)  |
-|  [04]   | Build-time self-install  | `effect/schema/SchemaAOTCompiler/Build`           | `Build.build` (`decode`/`encode`/`is`/`make`) |
-|  [05]   | Manual registry override | `SchemaCompiler.set(S.ast, decoder)`              | Custom compiled parser integration            |
+| [INDEX] | [STRATEGY]     | [ENTRY]                                           | [BEHAVIOR]                                            |
+| :-----: | :------------- | :------------------------------------------------ | :---------------------------------------------------- |
+|  [01]   | Global JIT     | `import 'effect/schema/SchemaJITCompiler/enable'` | Compiles each AST lazily, interpreting without `eval` |
+|  [02]   | Per-schema JIT | `SchemaJITCompiler.enable(S.ast)`                 | Compiles one AST and its dependencies                 |
+|  [03]   | AOT codegen    | `SchemaAOTCompiler.compile(targets)`              | Returns module source exporting `install(asts)`       |
+|  [04]   | AOT build      | `effect/schema/SchemaAOTCompiler/Build`           | Writes a module installing decoders on import         |
+|  [05]   | Custom parser  | `SchemaCompiler.set(S.ast, decoder)`              | Registers a hand-written `CompiledDecoder`            |
 
-- Import `effect/schema/SchemaJITCompiler/enable` before parsing; enable `SchemaAST.flip(S.ast)` and `toType(S.ast)` separately for per-schema JIT
-- `SchemaAOTCompiler.compile` supports `'decode'`, `'is'`, and `'make'` alone; target `SchemaAST.flip(S.ast)` for encode and `toType(S.ast)` for make
-- `effect/schema/SchemaAOTCompiler/Build` (subpath-only) prepares flipped and type-side ASTs and writes self-installing ESM; keep in `sideEffects`
+- Compilers install before first use, as a parser keeps the entry it captured
+- `enable` and `compile` take encoding as `SchemaAST.flip(S.ast)` and construction as `SchemaAST.toType(S.ast)`, each a target of its own
+- AOT modules regenerate on each schema or `effect` change, and the `Build` module stays listed in `sideEffects`

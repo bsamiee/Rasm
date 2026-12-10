@@ -10,18 +10,18 @@ Photoshop's UXP DOM wraps Action Manager descriptors. `action.batchPlay` execute
 import { action, app, core } from 'adobe:photoshop';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 
-const Rejected = Schema.Struct({ number: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) });
+const Rejected = Schema.Struct({ _tag: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) }).pipe(Schema.encodeKeys({ _tag: 'number' }));
 const ErrorDescriptor = Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int });
 
-const playCommands = (commands: ActionDescriptor[]) =>
-    Effect.flatMap(
-        Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }),
-        (replies) =>
-            Option.match(
-                Array.findFirst(Array.zip(commands, replies), ([command, reply]) => Option.map(Schema.decodeUnknownOption(ErrorDescriptor)(reply), HostError.refused(command._obj))),
-                { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
-            ),
+const playCommands = Effect.fnUntraced(function* (commands: ActionDescriptor[]) {
+    const names = commands.map(Struct.get('_obj'));
+    const replies = yield* Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(names.join(', ')) });
+    const refusal = Array.findFirst(Array.zip(names, replies), ([name, reply]) =>
+        Option.map(Schema.decodeUnknownOption(ErrorDescriptor)(reply), HostError.refused(name)),
     );
+    yield* Effect.transposeOption(Option.map(refusal, Effect.fail));
+    return replies;
+});
 
 const awaitCancel = (context: ExecutionContext) =>
     Effect.callback<never>((resume) => {
@@ -30,45 +30,40 @@ const awaitCancel = (context: ExecutionContext) =>
     });
 
 const runAsModal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
-    const [services, outcome] = yield* Effect.all([Effect.context<R>(), Deferred.make<A, E>()]);
+    const services = yield* Effect.context<R>();
+    const outcome = yield* Deferred.make<A, E>();
+    const work = (context: ExecutionContext) =>
+        Effect.raceFirst(body(context), awaitCancel(context)).pipe(Deferred.into(outcome), Effect.asVoid);
     yield* Effect.tryPromise({
-        try: (signal) =>
-            core.executeAsModal(
-                (context) =>
-                    Effect.runPromiseWith(services)(
-                        Effect.raceFirst(body(context), awaitCancel(context)).pipe(Deferred.into(outcome), Effect.asVoid),
-                        { signal },
-                    ),
-                { commandName },
-            ),
-        catch: (cause) =>
-            Option.match(Schema.decodeUnknownOption(Rejected)(cause), {
-                onNone: () => HostError.refused(commandName)(cause),
-                onSome: ({ number }) => HostError.of({ _tag: number }, commandName)(cause),
-            }),
+        try: (signal) => core.executeAsModal((context) => Effect.runPromiseWith(services)(work(context), { signal }), { commandName }),
+        catch: (cause) => {
+            const reason = Option.getOrElse(Schema.decodeUnknownOption(Rejected)(cause), () => ({ _tag: 'Refused' }) as const);
+            return HostError.of(reason, commandName)(cause);
+        },
     });
     return yield* Deferred.await(outcome);
 });
 
-const runWithHistory = <A, E, R>(name: string, body: Effect.Effect<A, E | HostError, R>) =>
+const suspendHistory = (hostControl: ExecutionContext['hostControl'], documentID: number, name: string) =>
+    Effect.acquireRelease(
+        Effect.tryPromise({
+            try: () => hostControl.suspendHistory({ documentID, name }),
+            catch: HostError.refused(`suspendHistory of document ${documentID}`),
+        }),
+        (suspension, exit) =>
+            Effect.tryPromise({
+                try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)),
+                catch: HostError.refused(`resumeHistory of document ${documentID}`),
+            }).pipe(Effect.orDie, Effect.when(Effect.sync(() => action.validateReference({ _ref: 'document', _id: documentID })))),
+    );
+
+const runWithHistory = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
     runAsModal(name, ({ hostControl }) =>
-        Effect.forEach(
-            app.documents,
-            ({ id }) =>
-                Effect.acquireRelease(
-                    Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name }), catch: HostError.refused(`suspendHistory of document ${id}`) }),
-                    (suspension, exit) =>
-                        Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }).pipe(
-                            Effect.orDie,
-                            Effect.when(Effect.succeed(action.validateReference({ _ref: 'document', _id: id }))),
-                        ),
-                ),
-            { discard: true },
-        ).pipe(Effect.andThen(body), Effect.scoped),
+        Effect.forEach(app.documents, ({ id }) => suspendHistory(hostControl, id, name), { discard: true }).pipe(Effect.andThen(body), Effect.scoped),
     );
 ```
 
-`playCommands` fails on the first refused command descriptor. `runAsModal` pipes body outcomes into a `Deferred`, keeping the callback typed `Promise<void>` for `@types/photoshop` without casts, preserving typed failures past Photoshop's error stringification, and interrupting on caller cancellation or progress-window `onCancel`. `runWithHistory` acquires one history suspension per open document inside `Effect.scoped`, commits on success, rolls back on failure or interruption, and guards `resumeHistory` with `action.validateReference` when `body` closes a document.
+`Deferred` keeps typed failures past Photoshop's error stringification. Each history suspension commits on success and rolls back on failure or interruption, and `action.validateReference` skips a document `body` closed.
 
 | [INDEX] | [CALL]                                                 | [REPLY]                                                         |
 | :-----: | :----------------------------------------------------- | :-------------------------------------------------------------- |
@@ -122,7 +117,7 @@ const readLayers = (documentID: number) =>
 |  [06]   | Target      | `{ _ref: <class>, _enum: 'ordinal', _value: 'targetEnum' }`        |
 |  [07]   | Dialog      | `_options: { dialogOptions: 'display' }`, `silent` when omitted    |
 
-- Use `_id` across edits (`_index` and `_name` shift during user edits)
+- `_id` holds across edits, where `_index` and `_name` shift
 - Units are `pixelsUnit`, `pointsUnit`, `percentUnit`, `angleUnit`, `densityUnit`, `distanceUnit`, and `millimetersUnit`
 - `get` exposes keys the Actions panel omits (`targetLayers`, `layerKind`, `documentID`)
 - `set` sends only modified keys, bundling coupled preference keys (a color enum and custom color) together
@@ -147,7 +142,7 @@ DOM getters play synchronous `get` descriptors; setters and methods batch `saveD
 - `document.layers` and group `layers` read ids via `getLayerTreeSync` or `getLayerGroupContentsSync`; `getByName` reads each layer's `name`
 - `app.documents` and `app.fonts` play a `get` per `length` or index read, while array methods read the list once
 - Application `get` reaches preference keys absent from `app.preferences` (`guidesPrefs`, `interfacePrefs`)
-- `core.getActiveTool()` returns `classId` at runtime where `@types/photoshop` types `classID`; decode tool info with a `Schema`
+- `core.getActiveTool()` returns `classId` at runtime where `@types/photoshop` types `classID`
 - Unlocking a background layer assigns a new `id` that its DOM object adopts
 
 DOM failure behaviors:
@@ -192,15 +187,9 @@ One `get` of application property `fontList` returns parallel arrays `fontName`,
 
 ## [07]-[PLUGINS]
 
-Manifest `host.data` controls plugin loading and modal enforcement:
-
-| [INDEX] | [KEY]                     | [EFFECT]                                                                          |
-| :-----: | :------------------------ | :-------------------------------------------------------------------------------- |
-|  [01]   | `host.data.apiVersion: 2` | Document, UI, and preference writes require modal scopes (default on every build) |
-|  [02]   | `host.data.loadEvent`     | Runs `main` at startup under `"startup"`, at first use under `"use"`              |
-
+Photoshop adds recording, panel, and script behavior:
 - `host.data.enableMenuRecording` records `command` entrypoints as Action steps
 - Load runs panel `create` and `show`; quit runs panel `hide`, `destroy`, then plugin `destroy` regardless of visibility
-- Toggling panel visibility fires `uxpcommand` (`uxpshowpanel`, `uxphidepanel`) without calling handlers
+- Panel visibility toggles raise `uxpshowpanel` and `uxphidepanel` commands with no handler call
 - `.psjs` scripts require user confirmation on JavaScript load warnings, allow absolute `fs` writes, and throw `EvalError` on `eval` or `new Function`
 - `require('uxp').script.executionContext` exposes `hostControl`, `reportProgress`, and `onCancel`; `Object.keys(require('uxp').script)` reads empty

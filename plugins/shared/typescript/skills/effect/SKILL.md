@@ -5,9 +5,9 @@ description: "Use when calling an Effect domain module family, covering SQL, per
 
 # [TYPESCRIPT_EFFECT]
 
-Covers domain module families `effect` exports by path (`effect/<family>`) and `@effect/*` packages adding drivers, providers, adapters, and bridges.
+Domain module families of `effect` import by path (`effect/<family>`), and `@effect/*` packages add drivers, providers, and bridges.
 
-Use `typescript:coding` for core Effect primitives, `typescript:node` for Node runtime layers, `typescript:transport` for HTTP, RPC, GraphQL, sockets, and `effect/net`, `typescript:ui` for UI and reactivity, and `typescript:testing` for contract test clients.
+Use `typescript:coding` for core Effect, `typescript:node` for Node layers, `typescript:transport` for networking, `typescript:ui` for interfaces, and `typescript:testing` for test clients.
 
 [REFERENCES]:
 - [01]-[SQL](references/sql.md): Statements, schema queries, repositories, migrations, batching, transactions, and drivers
@@ -23,42 +23,45 @@ Use `typescript:coding` for core Effect primitives, `typescript:node` for Node r
 
 ## [01]-[FAMILIES]
 
-Families serve one domain role each, and a role a row excludes takes the family it names:
+Each family serves one role, and its neighbor column names the module for a close one:
 
-| [INDEX] | [FAMILY]                       | [FITS]                                          | [NOT]                                         |
-| :-----: | :----------------------------- | :---------------------------------------------- | :-------------------------------------------- |
-|  [01]   | `effect/sql`                   | Relational queries, models, migrations, batches | Key lookups (`KeyValueStore`)                 |
-|  [02]   | `effect/persistence`           | Cross-call stores, caches, queues, rate limits  | Process-local caches (`Cache`)                |
-|  [03]   | `effect/workflow`, `/cluster`  | Crash-recoverable steps and sharded actors      | Single queued jobs (`PersistedQueue`)         |
-|  [04]   | `effect/eventlog`              | Local-first state synced across devices         | Server-owned rows (`effect/sql`)              |
-|  [05]   | `effect/ai`                    | Models, tools, MCP, AG-UI, Agent Skills         | Chat platform bots (`effect/chat`)            |
-|  [06]   | `effect/chat`                  | Multi-platform chat bots and interactions       | Model sessions (`effect/ai/Chat`)             |
-|  [07]   | `effect/process`, `/workers`   | Child processes, worker threads, shared memory  | Work running on one thread's fibers           |
-|  [08]   | `effect/cli`                   | Programs parsing flags, arguments, and prompts  | Flagless servers (`Layer.launch`)             |
-|  [09]   | `effect/encoding`              | Text, stream, archive, and binary schema codecs | Domain records (`Schema`)                     |
-|  [10]   | `effect/protobuf`              | Wire-level Protocol Buffers from descriptors    | Schema-derived binary (`SchemaBinary`)        |
-|  [11]   | `effect/crypto`, `effect/jose` | Digests, keys, ciphers, signatures, JOSE tokens | Structural hashing (`Hash.hash`)              |
-|  [12]   | `effect/observability`         | Native OTLP export, OTLP proxy, Prometheus      | Spans and logs in libraries (`Effect.fn`)     |
-|  [13]   | `effect/devtools`              | Live span, metric, and fiber inspection streams | Telemetry collectors (`effect/observability`) |
+| [INDEX] | [FAMILY]                       | [ROLE]                                          | [NEIGHBOR]                                   |
+| :-----: | :----------------------------- | :---------------------------------------------- | :------------------------------------------- |
+|  [01]   | `effect/sql`                   | Relational queries, models, migrations, batches | Key lookups: `KeyValueStore`                 |
+|  [02]   | `effect/persistence`           | Stores, caches, queues, limits across calls     | One process: `Cache`                         |
+|  [03]   | `effect/workflow`, `/cluster`  | Crash-recoverable steps and sharded actors      | One queued job: `PersistedQueue`             |
+|  [04]   | `effect/eventlog`              | Local-first state synced across devices         | Rows a server owns: `effect/sql`             |
+|  [05]   | `effect/ai`                    | Models, tools, MCP, AG-UI, Agent Skills         | Bots on chat platforms: `effect/chat`        |
+|  [06]   | `effect/chat`                  | Chat bots and interactions across platforms     | Model sessions: `effect/ai/Chat`             |
+|  [07]   | `effect/process`, `/workers`   | Child processes, worker threads, shared memory  | Concurrency on one thread: fibers            |
+|  [08]   | `effect/cli`                   | Programs with flags, arguments, and prompts     | Servers without flags: `Layer.launch`        |
+|  [09]   | `effect/encoding`              | Text, stream, archive, and binary schema codecs | Domain records: `Schema`                     |
+|  [10]   | `effect/protobuf`              | Protocol Buffers from descriptors               | Binary form of a schema: `SchemaBinary`      |
+|  [11]   | `effect/crypto`, `effect/jose` | Digests, keys, ciphers, signatures, JOSE tokens | Structural hashing: `Hash.hash`              |
+|  [12]   | `effect/observability`         | OTLP export, OTLP proxy, Prometheus             | Spans and logs of a library: `Effect.fn`     |
+|  [13]   | `effect/devtools`              | Live spans, metrics, and fibers                 | Telemetry collectors: `effect/observability` |
 
 ## [02]-[HOSTS]
 
-Custom engines lacking a standard platform layer build host services over their own primitives, letting `FileSystem`, `ChildProcessSpawner`, and `Path` consumers run unchanged:
+Engines without a platform package implement the host services from their own primitives, and every consumer runs unchanged:
 - `FileSystem.make(FileSystem.makeNoop(primitives))` derives `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString`
-- `ChildProcessSpawner.make(spawn)` derives `exitCode`, `exitStatus`, `string`, `lines`, and stream helpers from one `spawn` returning `makeHandle`
-- `Path.make({ ...base, resolve })` derives `resolveWithin` from `parse`, `resolve`, `relative`, `isAbsolute`, and `sep`
-- Engine rejections map to `PlatformError.systemError({ _tag, module, method, pathOrDescriptor, cause })`, reading `_tag` from errno codes
-- Unsupported options fail with `PlatformError.badArgument` naming the method in place of falling through to `NotFound`
-- `Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'))` yields fibers via microtasks; subclass `shouldYield` to cap sync work
+- `ChildProcessSpawner.make(spawn)` derives `exitCode`, `exitStatus`, `string`, `lines`, and stream readers from a `spawn` returning `makeHandle`
+- `Path.make({ ...base, resolve })` derives `resolveWithin`
+- Engine rejections map to `PlatformError.systemError({ _tag, module, method, pathOrDescriptor, cause })`, with `_tag` read from errno codes
+- Options an engine lacks fail as `PlatformError.badArgument` naming the method
+- `new Scheduler.MixedScheduler('sync')` under `Scheduler.Scheduler` resumes fibers by microtask, and `shouldYield` caps synchronous work
 
 ## [03]-[CONTRACTS]
 
-Contracts (`Toolkit`, `Entity`, `Workflow`, `EventGroup`) declare schemas once, letting handlers, clients, and proxies derive from them:
-- Contract fields reference owning record schemas (`parameters: { id: Document.fields.id }`), never restated `Schema.String` definitions
-- Handlers bind through one layer built from services read once at layer construction
+`Toolkit`, `Entity`, `Workflow`, and `EventGroup` state schemas once, and handlers, clients, and proxies derive from them:
+- Fields reference the record that owns them (`payload: { id: Document.fields.id }`)
+- Handlers bind in one layer that reads its services as it builds
 
 ## [04]-[ERRORS]
 
-Family errors with tagged `reason` unions: `SqlError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `CryptoError`, `JoseError`, `ChatError`, `RateLimiterError`, and `CircuitBreakerError`. `MigrationError`, `EncodingError`, `PersistedQueueError`, `ChatMarkdownError`, and `ClusterError` members discriminate directly by `_tag`, `kind`, or `cause`. Use `typescript:coding` for `Effect.catchReason`, `catchReasons`, and `unwrapReason`:
-- `PlatformError` reasons divide into `BadArgument` and `SystemError` tagged by `SystemErrorTag` (`NotFound`, `PermissionDenied`, `AlreadyExists`)
-- `Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))` treats absent directories as empty
+Family errors hold a tagged `reason`, recovered by `Effect.catchReasons`:
+- Reason errors: `SqlError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `CryptoError`, `JoseError`, `ChatError`
+- Limit errors with a reason: `RateLimiterError`, `CircuitBreakerError`
+- `MigrationError` and `EncodingError` discriminate by `kind`, `ChatMarkdownError` by its tagged `cause`, and `ClusterError` members by `_tag`
+- `PlatformError` reasons are `BadArgument` or a `SystemErrorTag` (`NotFound`, `PermissionDenied`, `AlreadyExists`)
+- `Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))` reads an absent folder as empty

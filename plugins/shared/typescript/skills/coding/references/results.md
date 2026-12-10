@@ -2,119 +2,109 @@
 
 ## [01]-[OPTION_AND_RESULT]
 
-Keep optional values in `Option<A>` and synchronous fallible results in `Result<A, E>`, never reading `.value` after an `isSome` or `isSuccess` guard:
+`Option<A>` holds absence and `Result<A, E>` synchronous failure, and a generator sequences both with its errors joined in `E`:
 
 ```ts
-import { Result, Schema } from 'effect';
+import { Array, Result, Schema } from 'effect';
 
-const parsePort = Schema.decodeUnknownResult(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65535 })));
-
-const formatPort = (raw: string): string =>
-    Result.match(parsePort(raw), {
-        onFailure: (error) => error.message,
-        onSuccess: (port) => `:${port}`,
+const Quantity = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural));
+const total = (offers: ReadonlyArray<{ readonly price: number; readonly quantity: string }>, limit: number) =>
+    Result.gen(function* () {
+        const { price, quantity } = yield* Result.fromOption(
+            Array.findFirst(offers, ({ price }) => price <= limit),
+            () => 'over limit' as const,
+        );
+        return price * (yield* Schema.decodeResult(Quantity)(quantity));
     });
 ```
 
-- Lift nullable values with `Option.fromNullishOr` and predicates with `Option.liftPredicate`; omit explicit `undefined` checks in business logic
-- Sequence synchronous fallible steps inside `Result.gen` and collect fixed tuples or records with `Result.all`
-- Convert between `Option`, `Result`, and `Effect` directly (`Result.fromOption`, `Effect.fromOption`, `Effect.fromResult`) in place of manual matches
-- Keep `UndefinedOr` strictly at external JSON or DOM boundaries, converting immediately to `Option` upon entry
+- Nullable host values lift once through `Option.fromNullishOr` or `UndefinedOr.match`, tested values through `Option.liftPredicate`
+- `Result.all` and `Option.all` join tuples and records, so one `match` over the joined value replaces nested matches
+- `Effect.fromResult` and `Effect.fromOption` lift into effects, and `Effect.transposeOption` and `Result.transposeOption` swap the nesting
+- `Result.filterOrFail` and `Effect.filterOrFail` replace a guard clause with a typed failure
 
 ## [02]-[DOMAIN_ERRORS_AND_REASONS]
 
-Model expected failures as one domain `Schema.TaggedError` holding a typed `reason` tagged union, avoiding stringly reason fields and explosion of unrelated error classes:
+One `Schema.TaggedError` per domain holds a `reason` union, each reason with the fields its recovery reads:
 
 ```ts
-import { ErrorReporter, Match, Schema } from 'effect';
+import { ErrorReporter, Schema } from 'effect';
 
 class CatalogError extends Schema.TaggedError<CatalogError>()('CatalogError', {
-    reason: Schema.TaggedUnion({ NotFound: { id: Schema.NonEmptyString }, RateLimited: { retryAfterSeconds: Schema.Int } }),
-    operation: Schema.NonEmptyString,
+    reason: Schema.TaggedUnion({
+        NotFound: { id: Schema.NonEmptyString },
+        Throttled: { retryAfter: Schema.Duration },
+        Host: { cause: Schema.Defect() },
+    }),
 }) {
     override get [ErrorReporter.severity]() {
-        return Match.valueTags(this.reason, { NotFound: () => 'Info' as const, RateLimited: () => 'Warn' as const });
+        return ({ NotFound: 'Info', Throttled: 'Warn', Host: 'Error' } as const)[this.reason._tag];
     }
-
     override get [ErrorReporter.attributes]() {
-        return { operation: this.operation, reason: this.reason._tag };
+        return { reason: this.reason._tag };
     }
 }
 ```
 
-- Attach `[ErrorReporter.severity]`, `[ErrorReporter.ignore]`, and `[ErrorReporter.attributes]` on error classes for automatic classification
-- Register reporters at roots via `ErrorReporter.layer([reporter])`, wrap boundaries with `Effect.withErrorReporting`, or call `ErrorReporter.report`
-- Inspect reporter metadata through `ErrorReporter.getSeverity(error)`, `ErrorReporter.getAttributes(error)`, and `ErrorReporter.isIgnored(error)`
-- Include `cause: Schema.optionalKey(Schema.Defect())` only when wrapping an underlying unknown exception at a host boundary
+- `[ErrorReporter.ignore]` set to `true` keeps an expected error out of every reporter
+- `ErrorReporter.layer([reporter])` registers reporters at the root, `Effect.withErrorReporting` reports at a boundary
+- `ErrorReporter.make` receives severity and attributes already read, once per distinct error, interruptions left out
 
 ## [03]-[ERROR_RECOVERY]
 
-Handle typed errors structurally by tag, nested reason, or composable `Filter`, shrinking the error union at every recovery site:
+Recovery shrinks the error union by tag, by nested reason, or by `Filter`:
 
 ```ts
-import { Duration, Effect } from 'effect';
+import { Effect } from 'effect';
 
-const fetchAllHandled = (load: Effect.Effect<string, CatalogError>): Effect.Effect<string> =>
+const resilient = (load: Effect.Effect<string, CatalogError>) =>
     load.pipe(
         Effect.catchReasons('CatalogError', {
-            NotFound: () => Effect.succeed('empty'),
-            RateLimited: ({ retryAfterSeconds }) => Effect.sleep(Duration.seconds(retryAfterSeconds)).pipe(Effect.as('retried')),
+            NotFound: () => Effect.succeedNone,
+            Throttled: ({ retryAfter }) => Effect.asSome(Effect.delay(load, retryAfter)),
+            Host: ({ cause }) => Effect.die(cause),
         }),
-    );
-
-const recoverNotFoundOnly = (load: Effect.Effect<string, CatalogError>) =>
-    load.pipe(
-        Effect.unwrapReason('CatalogError'),
-        Effect.catchTag('NotFound', () => Effect.succeed('missing')),
     );
 ```
 
-- Use `Effect.catchTag` and `Effect.catchTags` when recovering top-level tagged errors
-- Exhaust every reason in `Effect.catchReasons`, pass an `orElse` arm to `Effect.catchReason`, or lift reasons via `Effect.unwrapReason` to shrink `E`
-- Partial `catchReason`, `catchReasons`, and `Effect.catchFilter` with `Filter.reason` retain the wrapper error in `E`
-- Causes holding a defect beside a failure bypass `catchReason` and `catchReasons`, propagating as defects
-- Translate lower-layer errors at service boundaries with `Effect.mapError`, keeping internal driver errors out of public contracts
+- Exhaustive `catchReasons` removes the wrapper error, a partial record keeps it unless an `orElse` arm follows
+- `Effect.unwrapReason` lifts reasons into `E`, where `catchTags` and `mapError` read them as errors of their own
+- `Effect.catchReason` and `Effect.catchFilter` over `Filter.reason` take one reason and leave the others in the wrapper
+- Causes holding a defect beside a failure skip every typed handler and propagate as defects
+- Services map a lower layer's errors to their own domain error, so contracts name one
 
 ## [04]-[TRAVERSAL_AND_ACCUMULATION]
 
-Choose one traversal combinator matching desired failure and concurrency semantics:
+Traversals differ in what happens after the first failure:
 
-| [INDEX] | [COMBINATOR]                                         | [FAILURES]          | [ORDER_AND_CONCURRENCY]                     |
-| :-----: | :--------------------------------------------------- | :------------------ | :------------------------------------------ |
-|  [01]   | `Effect.all(items, { concurrency })`                 | Fail fast on first  | Preserves order, bounded parallel           |
-|  [02]   | `Effect.all(items, { mode: 'result', concurrency })` | Captures every item | Returns `Result` per element                |
-|  [03]   | `Effect.validate(items, f, { concurrency })`         | Collects all errors | Fails with non-empty error array            |
-|  [04]   | `Effect.forEach(items, f, { concurrency })`          | Fail fast on first  | Preserves order, bounded parallel           |
-|  [05]   | `Effect.partition(items, f, { concurrency })`        | Splits into tuple   | Returns `[passes, fails]` (successes first) |
-|  [06]   | `Effect.firstSuccessOf(effects)`                     | Succeeds on first   | Fails with last error if all fail           |
-|  [07]   | `Effect.raceAll(effects)`                            | First success wins  | Interrupts slower fibers                    |
-|  [08]   | `Result.all(results)`                                | Fail fast (pure)    | Synchronous tuple or record                 |
+| [INDEX] | [COMBINATOR]                       | [ON_FAILURE]        | [RESULT]                                |
+| :-----: | :--------------------------------- | :------------------ | :-------------------------------------- |
+|  [01]   | `Effect.forEach`, `Effect.all`     | Interrupts the rest | Values in input order                   |
+|  [02]   | `Effect.all` with `mode: 'result'` | Continues           | `Result` per element                    |
+|  [03]   | `Effect.validate`                  | Continues           | Values, or a non-empty array of errors  |
+|  [04]   | `Effect.partition`                 | Continues           | `[passes, fails]`, its error type empty |
+|  [05]   | `Effect.firstSuccessOf`            | Tries the next      | First success, or the last error        |
+|  [06]   | `Effect.raceAll`                   | Waits for another   | First success, slower fibers stopped    |
 
-- Set explicit `{ concurrency: N }` or `{ concurrency: 'unbounded' }` on independent I/O batches in place of sequential defaults
-- Pass `{ discard: true }` to `Effect.forEach` when only side effects matter, avoiding output array allocation
-- Accumulate independent validation failures with `Effect.validate` or `Effect.partition` instead of short-circuiting on the first failure
+- Traversals run in sequence until `{ concurrency }` states a bound or `'unbounded'`
+- `{ discard: true }` drops the output array where only the effects matter
+- Decoders keep every issue under `{ errors: 'all' }`
 
 ## [05]-[BOUNDARIES_DEFECTS_AND_COMPENSATION]
 
-Keep thrown exceptions, promise rejections, and callback errors strictly at boundary adapters:
+Thrown exceptions, rejections, and callback errors become typed reasons where a host call is made:
 
 ```ts
-import { Effect, Schema } from 'effect';
+import { Effect } from 'effect';
 
-class IoFailure extends Schema.TaggedError<IoFailure>()('IoFailure', {
-    operation: Schema.NonEmptyString,
-    cause: Schema.Defect(),
-}) {}
-
-const callForeign = <A>(operation: string, run: (signal: AbortSignal) => Promise<A>): Effect.Effect<A, IoFailure> =>
+const load = (host: { readonly read: (id: string, signal: AbortSignal) => Promise<string> }, id: string) =>
     Effect.tryPromise({
-        try: run,
-        catch: (cause) => new IoFailure({ operation, cause }),
+        try: (signal) => host.read(id, signal),
+        catch: (cause) => new CatalogError({ reason: { _tag: 'Host', cause } }),
     });
 ```
 
-- Pass `signal` inside `Effect.tryPromise({ try: (signal) => … })`, letting fiber interruption cancel underlying async work
-- Wrap callback-based APIs with `Effect.callback` returning a cleanup effect to unsubscribe on interruption
-- Reserve `Effect.die` and `Effect.orDie` for broken internal invariants and unrecoverable startup bugs; never catch defects as business errors
-- Attach rollbacks with `Effect.onError`, `onInterrupt`, or `ensuring`, and register teardown via `Effect.acquireRelease` or `addFinalizer`
-- Inspect exits through `Exit.match` and `Cause.hasInterruptsOnly`, logging unjoined background failures with `Effect.tapCause(Effect.logError)`
+- `try` takes the `AbortSignal` a fiber interruption aborts, and a host call receiving it stops too
+- `Effect.callback` wraps callback APIs and returns the effect that unsubscribes on interruption
+- `Result.try` covers synchronous throwing code
+- `Effect.onError` and `Effect.onInterrupt` run a rollback for their outcome alone, `Effect.ensuring` for each

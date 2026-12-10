@@ -2,10 +2,10 @@
 
 ## [01]-[DIAGNOSTICS]
 
-Collect runner evidence before attaching a debugger. Use `typescript:testing` for Vitest and browser diagnostic configuration:
-- Run `vitest run <file> --detectAsyncLeaks` when Node test files hang at exit to list unclosed timers, sockets, or handles
-- Inspect `traceTimeline` output on Node polling timeouts, or `traceView` ARIA snapshots on browser locator failures
-- Open Playwright `trace.zip` artifacts inside a scratch directory (`trace open` writes `.playwright-cli/` into the working directory):
+Runner evidence comes before a debugger. Use `typescript:testing` for diagnostic configuration:
+- `vitest run <file> --detectAsyncLeaks` names timers, sockets, and handles a file that hangs at exit left open
+- `traceTimeline` output shows polls that timed out, `traceView` ARIA snapshots a locator that missed
+- `playwright trace` reads `trace.zip` from a scratch folder, where `trace open` writes `.playwright-cli/`:
 
 ```bash
 playwright trace open <trace.zip>
@@ -15,29 +15,29 @@ playwright trace errors
 playwright trace close
 ```
 
-Playwright traces record actions, pages, console output, and network traffic without local spec variables.
+Playwright traces hold actions, pages, console output, and network traffic, and local variables need an attach.
 
 ## [02]-[VITEST_ATTACH]
 
-Launch Vitest Node suites under js-debug with `children: true` to follow forked test workers:
+Node suites launch under js-debug, which follows forked workers:
 1. Launch `session` on `<project>/node_modules/vitest/vitest.mjs` with `cwd`, `args: ["run", "<file>", "-t", "<name>"]`, and `children: true`
-2. Inspect stops inside `forks.js` (`--pool threads` uses worker threads without `children`; pass `--no-file-parallelism` for multi-file runs)
-3. Place breakpoints where values are produced; Vitest catches thrown assertion errors, preventing `uncaught` exception breaks
+2. Read stops in the `forks.js` child, or under `--pool threads` in a worker thread of the entry process
+3. Set breakpoints where a value is produced, as Vitest catches a failed assertion before `uncaught` sees it
 
-Attach Vitest browser mode pages over Chrome DevTools Protocol:
+Browser suites take an attach to their page:
 1. Run `vitest run <test file> --inspect-brk=127.0.0.1:<port> --no-file-parallelism` in the background
-2. Query `curl -s http://127.0.0.1:<port>/json/list` to locate `Vitest Browser Runner`
+2. Run `curl -s http://127.0.0.1:<port>/json/list` until it lists `Vitest Browser Runner`
 3. Attach `session` with `language` `javascript`, `address` `127.0.0.1:<port>`, breakpoints, and `settings`:
 
 ```json
-{"type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*"}
+{ "type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*" }
 ```
 
-4. Continue past `Paused on debugger statement` and `detach` when finished to let the suite exit
+4. Continue past `Paused on debugger statement`, and `detach` to let the suite exit
 
 ## [03]-[PLAYWRIGHT_ATTACH]
 
-Launch Playwright specs under js-debug to pause inside the test worker:
+Playwright specs run in a worker process js-debug follows:
 1. Launch `session` on `node_modules/@playwright/test/cli.js` with `cwd`, `args: ["test", "<spec>", "--workers=1", "--timeout=0"]`, `children: true`
-2. Inspect stops in the `workerProcessEntry.js` child (`--timeout=0` prevents test timeouts while paused)
-3. Add `--remote-debugging-port=<port>` to `use.launchOptions.args` and attach `pwa-chrome` to `127.0.0.1:<port>` to debug page scripts simultaneously
+2. Read stops in the `workerProcessEntry.js` child, where `--timeout=0` keeps a paused test running
+3. Add `--remote-debugging-port=<port>` to `use.launchOptions.args` and attach `pwa-chrome` to it for page scripts

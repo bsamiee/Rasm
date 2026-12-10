@@ -2,144 +2,170 @@
 
 ## [01]-[GRAPHS]
 
-Represent directed and undirected networks with `Graph`, reading outgoing neighbors through `Graph.successors` and incoming neighbors through `Graph.predecessors`:
+`Graph` walks, orders, and measures networks, and a cycle comes back as the path that closes it:
 
 ```ts
-import { Boolean, Graph } from 'effect';
+import { Array, Graph, Option, Result } from 'effect';
 
-const dependencies = Graph.directed<string, string>((mutable) => {
-    const core = Graph.addNode(mutable, 'core');
-    const schema = Graph.addNode(mutable, 'schema');
-    const app = Graph.addNode(mutable, 'app');
-    Graph.addEdge(mutable, app, schema, 'imports');
-    Graph.addEdge(mutable, schema, core, 'imports');
-});
-
-const order = Boolean.match(Graph.isAcyclic(dependencies), {
-    onFalse: () => [],
-    onTrue: () => [...Graph.values(Graph.topo(dependencies))],
-});
-const directDependencies = Graph.successors(dependencies, 2);
-const dependents = Graph.predecessors(dependencies, 0);
-```
-
-- Build graphs via `Graph.fromSnapshot({ type: 'directed', nodes, edges })` or batched edits in `Graph.directed`, `undirected`, and `mutate`
-- Traverse via `Graph.dfs`, `bfs`, `dfsPostOrder`, and `topo`, reading lazy walkers via `Graph.values`, `indices`, or `entries`
-- Check cycles before `Graph.topo` via `Graph.isAcyclic` or `Graph.findCycle`, resolving cyclic layers via `Graph.stronglyConnectedComponents`
-- Compute paths via `Graph.dijkstra`, `astar`, `bellmanFord`, `floydWarshall`, `simplePaths`, and `allShortestPaths`
-- Analyze structure via `Graph.transitiveReduction`, `minimumSpanningForest`, `maximumFlow`, `minimumCut`, `bridges`, and `articulationPoints`
-- Export visual diagnostics directly through `Graph.toMermaid` and `Graph.toGraphViz`
-
-## [02]-[TRIES_AND_HASH_RINGS]
-
-Use specialized indexing structures in `effect` in place of linear prefix scans or ad-hoc modulo sharding:
-
-```ts
-import { HashRing, PrimaryKey, Trie } from 'effect';
-
-const routes = Trie.make(['/api', 'api'], ['/api/v2', 'api-v2'], ['/assets', 'static']);
-const owner = Trie.longestPrefixOf(routes, '/api/v2/items');
-
-const makeShard = (name: string): PrimaryKey.PrimaryKey & { readonly name: string } => ({
-    name,
-    [PrimaryKey.symbol]: () => name,
-});
-
-const ring = HashRing.make<ReturnType<typeof makeShard>>().pipe(
-    HashRing.addMany([makeShard('s1'), makeShard('s2')], { weight: 1 }),
-);
-const shardTable = HashRing.getShards(ring, 16);
-```
-
-- Query prefix ownership via `Trie.longestPrefixOf` and candidates via `Trie.keysWithPrefix`, `valuesWithPrefix`, and `entriesWithPrefix`
-- Route keys across dynamic shards via `HashRing.make`, `add`, `addMany`, `remove`, and `get`; `add`, `addMany`, and `remove` mutate the ring in place
-- Precompute fixed shard tables via `HashRing.getShards(ring, count)` for O(1) shard indexing
-- Use `typescript:effect` for `Glob`, `IgnoreFile`, and `PathFilter` path matching
-
-## [03]-[CODE_GENERATION]
-
-Generate collision-free TypeScript modules with `Codegen`, preserving identifier bindings, imports, and initialization order automatically:
-
-```ts
-import { Codegen, Option, Schema, SchemaRepresentation } from 'effect';
-
-const module = new Codegen.Module();
-const representation = SchemaRepresentation.toRepresentation(Schema.NonEmptyString.ast);
-const schemas = module.addSchemas({ Title: representation.representation }, { references: representation.references });
-const entry = module.declare('parseTitle');
-
-const source = Option.fromUndefinedOr(schemas.get('Title')).pipe(
-    Option.map((binding) => module.define(entry, [Codegen.code`export const ${entry} = (value: unknown) => ${Codegen.importNamed('effect', 'Option')}.some(${binding})`], [binding]).print()),
-);
-```
-
-- Allocate declarations via `module.declare(preferredName)` and nested scopes via `module.scope(parent)` for deterministic disambiguation
-- Declare imports via `Codegen.importNamed`, `importNamespace`, and `importDefault` without hand-merging import statements
-- Assemble fragments via `Codegen.code`, `join`, `indent`, `deferred`, `literal`, `propertyKey`, and `docComment`
-- Embed `Codegen.Binding` values inside `Codegen.code` templates alone; coercing a binding directly to string throws
-- Emit schemas directly from AST representations with `module.addSchemas`, supplying eager initialization dependencies to `module.define`
-
-## [04]-[PURE_TREE_INDEXING_AND_EVALUATION]
-
-Index foreign syntax trees purely without mutable push accumulators, carrying state explicitly through recursive evaluators and abstract domains:
-
-```ts
-import { Array, Data, Equal, Match, Option } from 'effect';
-
-interface SyntaxNode {
-    readonly kind: string;
-    readonly children: readonly SyntaxNode[];
-}
-
-const collectLinks = (node: SyntaxNode, parent: Option.Option<SyntaxNode> = Option.none(), index = 0): readonly { readonly node: SyntaxNode; readonly parent: Option.Option<SyntaxNode>; readonly index: number }[] => [
-    { node: Equal.byReferenceUnsafe(node), parent, index },
-    ...Array.flatMap(node.children, (child, childIndex) => collectLinks(child, Option.some(node), childIndex)),
-];
-
-type DomainValue = Data.TaggedEnum<{
-    readonly Known: { readonly value: bigint };
-    readonly Unknown: object;
-    readonly Refused: { readonly reason: string };
-}>;
-const DomainValue = Data.taggedEnum<DomainValue>();
-
-const liftBinary = (left: DomainValue, right: DomainValue, apply: (a: bigint, b: bigint) => DomainValue): DomainValue =>
-    Match.value([left, right] as const).pipe(
-        Match.when([{ _tag: 'Refused' }, Match.any], ([refused]) => refused),
-        Match.when([Match.any, { _tag: 'Refused' }], ([, refused]) => refused),
-        Match.when([{ _tag: 'Known' }, { _tag: 'Known' }], ([a, b]) => apply(a.value, b.value)),
-        Match.orElse(() => DomainValue.Unknown()),
-    );
-```
-
-- Derive bottom-up tree facts in one `Array.reduceRight` pass over pre-order links, and unfold ancestor chains via `Array.unfold` over a parent `Map`
-- Thread evaluation environments explicitly as `(node, state) => readonly [nextState, value]`, folding child lists with `Array.mapAccum`
-- Guard recursive name resolution with a visited `HashSet` in place of arbitrary depth counters, returning `Refused` on cycles
-- Model partial knowledge as a `Data.TaggedEnum` (`Known`, `Unknown`, `Refused`), joining branches via `Option.makeReducer(Combiner.make(join))`
-
-## [05]-[FIXED_POINTS_AND_SPAN_REWRITING]
-
-Run iterative convergence loops with `Stream.paginate` (zero stack growth) and validate batched source edits before splicing once:
-
-```ts
-import { Array, Effect, Equal, Number, Option, Order, Result, Stream } from 'effect';
-
-const converge = <S>(initial: S, step: (state: S) => S) =>
-    Stream.paginate(initial, (current) => {
-        const next = step(current);
-        return Effect.succeed([[next], Option.liftPredicate(next, (candidate) => !Equal.equals(candidate, current))] as const);
-    }).pipe(Stream.runLast);
-
-const applySpans = (source: string, edits: readonly { readonly start: number; readonly end: number; readonly replacement: string }[]): Result.Result<string, number> =>
-    Result.gen(function* () {
-        const sorted = Array.sortWith(edits, (edit) => [edit.start, edit.end] as const, Order.Tuple([Number.Order, Number.Order]));
-        yield* Result.transposeMapOption(Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end), ([, right]) => Result.fail(right.start));
-        const [cursor, chunks] = Array.mapAccum(sorted, 0, (at, { start, end, replacement }) => [end, `${source.slice(at, start)}${replacement}`]);
-        return `${chunks.join('')}${source.slice(cursor)}`;
+const buildOrder = <N, E>(graph: Graph.DirectedGraph<N, E>) =>
+    Option.match(Graph.findCycle(graph), {
+        onNone: () => Result.succeed(Array.fromIterable(Graph.values(Graph.topo(graph)))),
+        onSome: ({ path }) => Result.fail(Array.getSomes(Array.map(path, (index) => Graph.getNode(graph, index)))),
     });
 ```
 
-- Track visited states in a `HashSet` during worklist fixed points, halting cyclic rewrites deterministically without divergence
-- Read converged values with `Stream.runLast` or aggregate per-round diagnostics with `Stream.runFold`
-- Validate every span edit and reject overlaps before splicing once with `Array.mapAccum`, avoiding quadratic string rebuilding
-- Use `Equal.equals` on immutable state values to detect convergence reliably across nested collections and tagged unions
+- `Graph.fromSnapshot({ type, nodes, edges })` builds from stored rows, `directed`, `undirected`, and `mutate` from batched edits
+- `Graph.dfs`, `bfs`, `dfsPostOrder`, and `topo` return lazy walkers, read by `Graph.values`, `indices`, or `entries`
+- `Graph.successors` and `predecessors` read direct neighbors, and `stronglyConnectedComponents` groups nodes of a cycle
+- Paths: `Graph.dijkstra`, `astar`, `bellmanFord`, `floydWarshall`, `simplePaths`, `allShortestPaths`
+- Structure: `Graph.transitiveReduction`, `minimumSpanningForest`, `maximumFlow`, `minimumCut`, `bridges`, `articulationPoints`
+- `Graph.toMermaid` and `Graph.toGraphViz` print a graph
+
+## [02]-[TRIES_AND_HASH_RINGS]
+
+`Trie` finds the longest registered prefix of a key, and `HashRing` keeps most keys on their shard as shards join or leave:
+
+```ts
+import { Array, Data, HashRing, PrimaryKey, Trie } from 'effect';
+
+const ownerOf =
+    <A>(routes: Trie.Trie<A>) =>
+    (path: string) =>
+        Trie.longestPrefixOf(routes, path);
+
+class Shard extends Data.Class<{ readonly name: string }> implements PrimaryKey.PrimaryKey {
+    [PrimaryKey.symbol]() {
+        return this.name;
+    }
+}
+const assign = (names: ReadonlyArray<string>, slots: number) =>
+    HashRing.getShards(
+        HashRing.addMany(
+            HashRing.make<Shard>(),
+            Array.map(names, (name) => new Shard({ name })),
+        ),
+        slots,
+    );
+```
+
+- `Trie.keysWithPrefix`, `valuesWithPrefix`, and `entriesWithPrefix` list completions
+- `HashRing.add`, `addMany`, and `remove` mutate their ring, `{ weight }` sizing a node's share, and `HashRing.get` routes one key
+- Use `typescript:effect` for path and ignore patterns
+
+## [03]-[CODE_GENERATION]
+
+`Codegen.Module` names declarations, writes imports, and orders definitions by their dependencies:
+
+```ts
+import { Codegen, Schema, SchemaRepresentation, UndefinedOr } from 'effect';
+
+const decoderModule = (name: string, schema: Schema.Top) => {
+    const module = new Codegen.Module();
+    const decode = module.declare(`decode${name}`);
+    const { representation, references } = SchemaRepresentation.toRepresentation(schema.ast);
+    return UndefinedOr.map(module.addSchemas({ [name]: representation }, { references }).get(name), (binding) =>
+        module
+            .define(
+                decode,
+                [Codegen.code`export const ${decode} = ${Codegen.importNamed('effect', 'Schema')}.decodeUnknownResult(${binding})`],
+                [binding],
+            )
+            .print(),
+    );
+};
+```
+
+- `module.declare(name)` renames on a collision, `{ exact: true }` throws on one, and `module.scope(parent)` opens a nested scope
+- `Codegen.importNamed`, `importNamespace`, and `importDefault` add their import as a template uses them
+- Bindings print inside `Codegen.code` alone, and string coercion throws
+- `Codegen.join`, `indent`, `literal`, `propertyKey`, and `docComment` build fragments
+
+## [04]-[TREE_FOLDS_AND_LINKS]
+
+Folds take one function per tree case, so each evaluation is a record and recursion stays in one place:
+
+```ts
+import { BigInt, Data, HashMap, Match, Option, Result } from 'effect';
+
+type Sum = Data.TaggedEnum<{ Literal: { value: bigint }; Name: { id: string }; Add: { terms: ReadonlyArray<Sum> } }>;
+type Algebra<B> = { readonly Literal: (value: bigint) => B; readonly Name: (id: string) => B; readonly Add: (terms: ReadonlyArray<B>) => B };
+
+const fold = <B>(algebra: Algebra<B>): ((tree: Sum) => B) =>
+    Match.typeTags<Sum, B>()({
+        Literal: ({ value }) => algebra.Literal(value),
+        Name: ({ id }) => algebra.Name(id),
+        Add: ({ terms }) => algebra.Add(terms.map(fold(algebra))),
+    });
+
+const evaluate = (scope: HashMap.HashMap<string, Result.Result<bigint, string>>) =>
+    fold<Result.Result<Option.Option<bigint>, string>>({
+        Literal: Result.succeedSome,
+        Name: (id) => Option.match(HashMap.get(scope, id), { onNone: () => Result.succeedNone, onSome: Result.map(Option.some) }),
+        Add: (terms) => Result.map(Result.all(terms), (known) => Option.map(Option.all(known), BigInt.sumAll)),
+    });
+```
+
+`Result<Option<A>, E>` joins partial knowledge by `Result.all` and `Option.all`: a refusal wins, then an unknown, then the value.
+
+Foreign trees that hold no parent get their links from one lazy walk, and a `Map` keys nodes by reference:
+
+```ts
+import { Array, Option } from 'effect';
+
+interface Node {
+    readonly kind: string;
+    readonly children: ReadonlyArray<Node>;
+}
+const links = (node: Node, parent: Option.Option<Node> = Option.none()): IteratorObject<readonly [Node, Option.Option<Node>]> =>
+    Iterator.concat(
+        [[node, parent]] as const,
+        node.children.values().flatMap((child) => links(child, Option.some(node))),
+    );
+
+const ancestors = (parents: ReadonlyMap<Node, Option.Option<Node>>) => (node: Node) =>
+    Array.unfold(node, (at) => Option.map(Option.flatten(Option.fromUndefinedOr(parents.get(at))), (up) => [up, up]));
+```
+
+- `new Map(links(root))` indexes a tree, and `Array.reduceRight` over the same links derives facts from the leaves up
+- `Array.mapAccum` threads an environment through child lists as `(state, node) => [next, value]`
+- `HashSet` of visited names stops recursive name resolution at a cycle, which becomes a refusal
+
+## [05]-[FIXED_POINTS_AND_SPAN_EDITS]
+
+Fixed points end once a step returns an equal state, and edits splice in one pass after a check of neighbors:
+
+```ts
+import { Array, Equal, Function, Iterable, Number, Option, Order, Predicate, Result, pipe } from 'effect';
+
+const converge = <S>(initial: S, step: (state: S) => S) =>
+    pipe(
+        Iterable.unfold(
+            Option.some(initial),
+            Option.map((state) => [state, Option.liftPredicate(step(state), Predicate.not(Equal.equals(state)))]),
+        ),
+        Iterable.reduce(initial, Function.SK),
+    );
+
+interface Edit {
+    readonly start: number;
+    readonly end: number;
+    readonly text: string;
+}
+const splice = (source: string, edits: ReadonlyArray<Edit>) => {
+    const sorted = Array.sort(edits, Order.Struct({ start: Number.Order, end: Number.Order }));
+    return Option.match(
+        Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end),
+        {
+            onNone: () => {
+                const [cursor, chunks] = Array.mapAccum(sorted, 0, (at, { start, end, text }) => [end, source.slice(at, start) + text]);
+                return Result.succeed(chunks.join('') + source.slice(cursor));
+            },
+            onSome: Result.fail,
+        },
+    );
+};
+```
+
+- `Iterable.scan` in place of `Iterable.reduce` keeps a value per round
+- Steps that can oscillate hold a `HashSet` of earlier states and end on a repeat
+- `Stream.paginate` takes the same shape where a step is an effect

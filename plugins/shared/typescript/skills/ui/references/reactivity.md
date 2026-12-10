@@ -1,55 +1,87 @@
 # [UI_REACTIVITY]
 
-`effect/reactivity` modules and the `UiAtom` bridge connecting reactive atom graphs with `effect/ui` components.
+Atoms hold derived values that components of separate trees read.
 
 ## [01]-[MODULES]
 
-| [INDEX] | [MODULE]       | [CAPABILITY]                                                                                   |
-| :-----: | :------------- | :--------------------------------------------------------------------------------------------- |
-|  [01]   | `Atom`         | `make`, `readable`, `writable`, `fn`, `fnSync`, `pull`, `family`, `runtime`, `kvs`             |
-|  [02]   | `Atom` (async) | `searchParam`, `swr`, `optimistic`, `optimisticFn`, `batch`, `serializable`, `withServerValue` |
-|  [03]   | `AtomRegistry` | `make`, `layer`, `layerOptions`, `mount`, `toStream`, `toStreamResult`, `getResult`            |
-|  [04]   | `AtomRef`      | Fine-grained mutable reference container with key and property projection                      |
-|  [05]   | `AsyncResult`  | `Initial`, `Success`, `Failure`, `waiting`, `builder`, `match`, `Schema`                       |
-|  [06]   | `Reactivity`   | Key-based invalidation (`Atom.withReactivity(keys)`, `Reactivity.invalidate`)                  |
-|  [07]   | `AtomHttpApi`  | Reactive query and mutation atoms derived directly from an `HttpApi`                           |
-|  [08]   | `AtomRpc`      | Reactive query and mutation atoms derived directly from an `RpcGroup`                          |
-|  [09]   | `Hydration`    | `dehydrate`, `toValues`, and `hydrate` for serializable `Atom` graphs                          |
+`effect/reactivity` computes a graph inside an `AtomRegistry`, which owns every value and its lifetime:
+
+| [INDEX] | [MODULE]       | [CAPABILITY]                                                                        |
+| :-----: | :------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | `Atom`         | Values, effects, streams, functions, and state in storage or a search parameter     |
+|  [02]   | `AtomRegistry` | Reads, writes, and mounts of atoms from Effect code                                 |
+|  [03]   | `AtomRef`      | Mutable value with a reference to each of its properties                            |
+|  [04]   | `AsyncResult`  | `Initial`, `Success`, or `Failure` of an effect, with `waiting` during its next run |
+|  [05]   | `Reactivity`   | Keys a mutation publishes and a query refreshes on                                  |
+|  [06]   | `AtomHttpApi`  | Queries and mutations derived from an `HttpApi`                                     |
+|  [07]   | `AtomRpc`      | Queries and mutations derived from an `RpcGroup`                                    |
+|  [08]   | `Hydration`    | Transfer of serializable atoms between registries                                   |
 
 ## [02]-[ATOM_LIFECYCLE_AND_STREAMING]
 
-- Create keyed caches with `Atom.family` and keep atoms alive with `Atom.keepAlive` or `Atom.setIdleTTL`; default atoms auto-dispose when unused
-- Derive service-backed atoms from `Atom.runtime(Layer)` to share one memoized `ManagedRuntime` across reads
-- Check keys on an `AtomRegistry` via `registry.has(atomOrKey)` and stage values via `registry.setSerializable(key, encoded)` without evaluating
-- Convert atoms into Effect streams or effects with `Atom.toStream`, `Atom.toStreamResult`, and `Atom.getResult` (or `AtomRegistry.*` counterparts)
-- Supply server initial values via `Atom.withServerValue`, `Atom.withServerValueInitial`, and `Atom.getServerValue`
-- Transfer serializable atoms across SSR via `Atom.serializable`, `Hydration.dehydrate`, `Hydration.toValues`, and `Hydration.hydrate`
+`Atom.runtime` builds a layer once for every atom made from it, and `Atom.family` keeps one atom per argument:
+
+```ts
+import { Context, Effect, Layer } from 'effect';
+import { Atom } from 'effect/reactivity';
+
+class Rates extends Context.Service<Rates, { readonly find: (currency: string) => Effect.Effect<number> }>()('@app/Rates') {
+    static readonly layer = Layer.succeed(this, { find: () => Effect.succeed(1) });
+}
+
+const Live = Atom.runtime(Rates.layer);
+
+const rateOf = Atom.family((currency: string) => Live.atom(Rates.use((rates) => rates.find(currency))).pipe(Atom.setIdleTTL('5 minutes')));
+
+const priceOf = Atom.family((currency: string) => Atom.mapResult(rateOf(currency), (rate) => rate * 100));
+```
+
+- Atoms leave their registry with their last reader, `Atom.setIdleTTL` delays it, and `Atom.keepAlive` keeps them
+- `Atom.swr` serves a held value during its refresh, and `Atom.optimisticFn` shows a write until its effect ends
+- `Atom.kvs` stores a value by schema in a `KeyValueStore`, and `Atom.searchParam` in the page address
+- `Atom.batch` joins writes into one notification
+- `Atom.toStream` and `Atom.getResult` read an atom from an effect that holds an `AtomRegistry`
+- `Atom.withServerValue` gives a server render its value, and `Atom.serializable` names an atom `Hydration.dehydrate` transfers
 
 ## [03]-[UI_ATOM_BRIDGE_AND_SSR]
 
-- Connect an `Atom` or `Atom.family` to `effect/ui` components with `UiAtom.share(atom, { name, schema? })` and `UiAtom.family`
-- Readers list the `SharedKey` in `reads` (requiring `AtomRegistry` in `R`); `.set(value)` and `.refresh()` return `UiAtom.Write` commands for `$.run`
-- `UiAtom` state does not dehydrate inside `HtmlServer.renderToHtml` `state`
-- Pass SSR bootstrap data in root `props` with `includeProps: true` (via `HtmlHydrate.decodeProps`) or preload via `Hydration.hydrate`
+`UiAtom` shares an atom as a provider, so components read it through `reads` and write it through a command:
 
 ```ts
 import { Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { Component, UiAtom } from 'effect/ui';
+import { UiAtom, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 
-const FilterAtom = Atom.make('all').pipe(Atom.keepAlive);
-const SharedFilter = UiAtom.share(FilterAtom, { name: 'catalog/filter' });
+const Filter = Schema.Literals(['all', 'open', 'done']);
 
-const FilterBadge = Component.define({
-    name: 'FilterBadge',
-    model: Schema.Struct({}),
-    message: Schema.Never,
-    reads: { filter: SharedFilter },
+const filterAtom = Atom.make<typeof Filter.Type>('all').pipe(Atom.keepAlive);
+
+const SharedFilter = UiAtom.share(filterAtom, { name: 'items/Filter', schema: Filter });
+
+const FilterMessage = UiSchema.TaggedEnum({ Picked: { filter: Filter } });
+
+const FilterBar = Html.component({
+    name: 'FilterBar',
+    model: Schema.Null,
+    message: FilterMessage,
+    reads: { current: SharedFilter },
 }).make({
-    init: ($) => $.set({}),
-    update: ($) => $.model,
-    view: (h) => h.el('span', h.reads.filter),
+    init: () => null,
+    update: { Picked: ($, { filter }) => $.run(SharedFilter.set(filter)) },
+    view: (h) =>
+        h.div(
+            Filter.literals.map((filter) =>
+                h.button
+                    .key(filter)
+                    .attr('aria-pressed', `${filter === h.reads.current}`)
+                    .on('click', FilterMessage.Picked({ filter }))
+                    .children(filter),
+            ),
+        ),
 });
-
-export { FilterBadge };
 ```
+
+- Programs provide one `AtomRegistry.layer` above every reader, and a subtree with a registry of its own holds separate values
+- `UiAtom.family` shares an atom per argument, and a reader picks its argument with `select`
+- `HtmlServer.renderToHtml` encodes models and queries, so atoms cross through `Hydration` or root props

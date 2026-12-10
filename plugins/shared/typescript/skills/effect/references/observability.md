@@ -2,7 +2,7 @@
 
 ## [01]-[OTLP_AND_PROMETHEUS]
 
-Libraries emit logs, spans, and metrics without exporting them. Host entry points provide one telemetry layer and flush it on shutdown (`teardown` in `NodeRuntime.runMain`). `effect/observability` provides dependency-free OTLP and Prometheus modules (`Otlp`, `OtlpExporter`, `OtlpLogger`, `OtlpMetrics`, `OtlpProxy`, `OtlpResource`, `OtlpSerialization`, `OtlpTracer`, `PrometheusMetrics`):
+Libraries emit logs, spans, and metrics, and the entry point provides one layer that exports them:
 
 | [INDEX] | [TRANSPORT]                     | [LAYER]                                                                |
 | :-----: | :------------------------------ | :--------------------------------------------------------------------- |
@@ -12,57 +12,56 @@ Libraries emit logs, spans, and metrics without exporting them. Host entry point
 |  [04]   | Browser OTLP through own origin | `OtlpProxy.layer({ baseUrl, headers })` on `HttpRouter`                |
 |  [05]   | OpenTelemetry JS SDK            | `@effect/opentelemetry/NodeSdk` or `@effect/opentelemetry/WebSdk`      |
 
-OTLP export rules:
-- `Otlp.layerFromConfig` exports when `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` or `_ENDPOINT` sets a URL and `OTEL_<SIGNAL>_EXPORTER` lists `otlp`
-- Base `OTEL_EXPORTER_OTLP_ENDPOINT` URLs append `/v1/<signal>`; inactive setups provide a no-op `Flusher`
-- Headers read `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS` then `OTEL_EXPORTER_OTLP_HEADERS`; resources read `OTEL_SERVICE_*` and `OTEL_RESOURCE_ATTRIBUTES`
-- `OTEL_SDK_DISABLED` disables export; `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_BSP_*`, and `OTEL_BLRP_*` tune intervals and queue sizes
-- Map `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/json`, `http/protobuf`) to `OtlpSerialization.layerJson` or `OtlpSerialization.layerProtobuf` at root
-- `OtlpExporter.Flusher` `flush` drains pending batches without failing or timing out; bound with `Effect.timeoutOption` in short-lived hosts
-- `Metric.enableRuntimeMetricsLayer` attaches fiber runtime metrics when metrics export
+- `Otlp.layerFromConfig` exports a signal when `OTEL_EXPORTER_OTLP_ENDPOINT` or its signal form is set and `OTEL_<SIGNAL>_EXPORTER` lists `otlp`
+- Endpoints without a signal gain `/v1/<signal>`, and an inactive setup provides a `Flusher` that does nothing
+- Headers, resources, intervals, and queue sizes read their `OTEL_*` variables, and `OTEL_SDK_DISABLED` stops export
+- `OTEL_EXPORTER_OTLP_PROTOCOL` picks `OtlpSerialization.layerJson` or `layerProtobuf` at the entry point, as no layer reads it
+- `OtlpExporter.Flusher` `flush` drains batches without a deadline, so a short-lived host bounds it with `Effect.timeoutOption`
+- `Metric.enableRuntimeMetricsLayer` adds fiber runtime metrics
 
 ## [02]-[OPENTELEMETRY_SDK]
 
-`@effect/opentelemetry` bridges Effect spans, metrics, and logs into the OpenTelemetry JS SDK when host auto-instrumentations are required:
-- Root barrel `@effect/opentelemetry` exports `OtelLogger`, `OtelMetrics`, `OtelTracer`, and `Resource` alone
-- `NodeSdk` and `WebSdk` are subpath-only imports: `@effect/opentelemetry/NodeSdk` and `@effect/opentelemetry/WebSdk`
-- `NodeSdk.layer` activates signals only for supplied processors or readers and registers no auto-instrumentations
-- Register Node auto-instrumentations before importing instrumented modules, or start `@opentelemetry/sdk-node` under `OtelTracer.layerGlobal`
-- `Layer.parentSpan(OtelTracer.makeExternalSpan(spanContext))` attaches a child process span tree to an extracted `SpanContext`
+`@effect/opentelemetry` bridges into the OpenTelemetry JS SDK where a host needs its instrumentations:
+- `NodeSdk` and `WebSdk` import by subpath alone, and the root exports `OtelLogger`, `OtelMetrics`, `OtelTracer`, and `Resource`
+- `NodeSdk.layer` exports signals with a processor or reader given, and registers no instrumentation
+- Instrumentations register before their module loads, or `@opentelemetry/sdk-node` starts under `OtelTracer.layerGlobal`
+- `Layer.parentSpan(OtelTracer.makeExternalSpan(spanContext))` attaches a child process to its caller's span
 
 ## [03]-[LOGS_SPANS_METRICS]
 
-Loggers register in `Logger.CurrentLoggers`, customized once at root composition:
-- `Logger.layer(loggers)` replaces active loggers; `{ mergeWithExisting: true }` appends (OTLP loggers merge by default)
-- `Logger.map(Logger.formatSimple, (line) => host.log(line))` forwards lines to custom hosts; `Logger.tracerLogger` writes events on active spans
-- `Logger.LogToStderr` redirects default and pretty loggers to stderr; `Logger.withConsoleError(Logger.formatJson)` logs JSON to stderr
-- `Logger.toFile(logger, path)` batches lines into an unrotated file
-- `References.MinimumLogLevel` filters before loggers execute; per-logger minimums set the lowest common level and filter inside each logger
-- Use `typescript:coding` for `ErrorReporter` and `ConfigProvider`; chain `orElse(ConfigProvider.fromEnv())` to keep `OTEL_*` variables readable
-- `Effect.annotateLogs`, `Effect.annotateLogsScoped`, and `Effect.withLogSpan(label)` enrich log records
+Loggers are one list the entry point sets:
+- `Logger.layer(loggers)` replaces the list, and `{ mergeWithExisting: true }` adds to it
+- `Logger.map(Logger.formatSimple, (line) => host.log(line))` sends lines to a host, and `Logger.tracerLogger` writes them on the active span
+- `Logger.LogToStderr` moves the default loggers to stderr, and `Logger.withConsoleError(Logger.formatJson)` writes JSON there
+- `Logger.toFile(logger, path)` batches lines into a file it never rotates
+- `References.MinimumLogLevel` drops a log before any logger sees it
+- `Effect.annotateLogs`, `annotateLogsScoped`, and `withLogSpan` add fields to records
 
-Span and metric rules:
-- Spans accept `{ attributes, links, parent, root, kind, sampled, level }`; spans below `Tracer.MinimumTraceLevel` stay unsampled with descendants
-- Name spans `<method> <target>` via `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator`, placing concrete values in attributes
-- `HttpTraceContext.toHeaders` and `fromHeaders` pass W3C headers; pass `TRACEPARENT` to children and extract via `W3CTraceContextPropagator`
-- Take metric and attribute names from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating`)
-- Use `Effect.track`, `trackDuration`, `trackErrors`, and `trackSuccesses` for upfront attributes, or record outcomes after `Effect.exit`:
+Metrics that depend on an outcome record after `Effect.exit`:
 
 ```ts
-const operationDuration = Metric.mapInput(Metric.histogram(METRIC_MCP_SERVER_OPERATION_DURATION, { boundaries: [0.01, 0.1, 1, 10, 60] }), Duration.toSeconds);
+import { ATTR_ERROR_TYPE } from '@opentelemetry/semantic-conventions';
+import { Duration, Effect, Exit, Metric, type Record } from 'effect';
 
+const requestDuration = Metric.mapInput(Metric.histogram('http.client.request.duration', { boundaries: [0.01, 0.1, 1, 10, 60] }), Duration.toSeconds);
 const measured = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>, attributes: Record.ReadonlyRecord<string, string>) {
-    const [duration, exit] = yield* effect.pipe(Effect.exit, Effect.timed);
-    yield* Metric.update(Metric.withAttributes(operationDuration, { ...attributes, ...failureAttributes(exit) }), duration);
+    const [elapsed, exit] = yield* effect.pipe(Effect.exit, Effect.timed);
+    const failure = Exit.match(exit, { onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: errorType(cause) }), onSuccess: () => ({}) });
+    yield* Metric.update(Metric.withAttributes(requestDuration, { ...attributes, ...failure }), elapsed);
     return yield* exit;
 });
 ```
 
-`failureAttributes` maps exits to `ATTR_ERROR_TYPE` (`cancelled` on interrupt, failure `_tag`, or `ERROR_TYPE_VALUE_OTHER`); `Metric.timer` records milliseconds, mapping second-based conventions through `Duration.toSeconds`.
+`errorType` names a cause by its error's `_tag`, an interruption, or a defect:
+- `Effect.track`, `trackDuration`, `trackErrors`, and `trackSuccesses` cover metrics with attributes known at the start
+- `Metric.timer` records milliseconds, and conventions in seconds take `Duration.toSeconds`
+- Names come from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating`)
+- Spans take `{ attributes, links, parent, root, kind, sampled, level }`, and `Tracer.MinimumTraceLevel` leaves lower ones unsampled
+- `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator` name spans `<method> <route>`, concrete values going in attributes
+- `HttpTraceContext.toHeaders` and `fromHeaders` pass W3C headers, and `TRACEPARENT` passes them to a child process
 
 ## [04]-[DEVTOOLS]
 
-`effect/devtools` (`DevTools`, `DevToolsClient`, `DevToolsServer`, `DevToolsSchema`) streams live Effect runtime spans, metrics, and fibers:
-- `DevTools.layer(url)` and `DevTools.layerWebSocket(url)` connect a running Effect runtime to an inspector collector over `Socket`
-- `DevToolsClient` streams runtime telemetry frames; `DevToolsServer` collects streams for IDE and CLI inspectors
-- `DevToolsSchema` defines wire protocol schemas for runtime inspection events
+`effect/devtools` streams a runtime's spans, metrics, and fibers to an inspector:
+- `DevTools.layer(url)` and `DevTools.layerWebSocket(url)` connect a runtime to a `DevToolsServer`
+- `DevToolsSchema` defines the frames for a custom inspector

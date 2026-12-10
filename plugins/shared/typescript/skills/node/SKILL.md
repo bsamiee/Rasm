@@ -5,9 +5,9 @@ description: Use when writing or configuring TypeScript for Node, covering execu
 
 # [TYPESCRIPT_NODE]
 
-Runtime execution, package manifests, V8 host limits, `node:*` built-ins, CLI flags, and `@effect/platform-node` layers for TypeScript on Node.
+Node packages, runtime, and platform layers.
 
-Use `typescript:coding` for Effect and Schema patterns, `typescript:effect` for data, AI, and process modules, `typescript:transport` for HTTP, RPC, sockets, and GraphQL, and `typescript:debugging` for profiling and inspector diagnostics.
+Use `typescript:coding` for Effect and Schema, `typescript:effect` for domain modules, `typescript:transport` for HTTP, RPC, sockets, and GraphQL, and `typescript:debugging` for runtime faults.
 
 [REFERENCES]:
 - [01]-[PACKAGES_AND_BUILD](references/packages-and-build.md): Source-first ESM manifests, `tsconfig`, Rolldown, Vite, `node:sea`
@@ -18,17 +18,19 @@ Use `typescript:coding` for Effect and Schema patterns, `typescript:effect` for 
 
 ## [01]-[DECISION_ROUTE]
 
+Each need has one source, taken in this order:
+
 | [INDEX] | [NEED]                                         | [SOURCE]                     |
 | :-----: | :--------------------------------------------- | :--------------------------- |
-|  [01]   | Effect service for OS, HTTP, sockets, crypto   | `@effect/platform-node/*`    |
-|  [02]   | Native SQLite, ZIP, Zstd, VFS, FFI, SEA, bench | `node:*` built-in module     |
-|  [03]   | Portable date, encoding, error guards          | Core `effect` modules        |
-|  [04]   | Node-only math, iterators, regex, disposables  | Live V8 globals              |
+|  [01]   | Date, encoding, or guard on every host         | Core `effect` modules        |
+|  [02]   | Effect service for OS, HTTP, sockets, crypto   | `@effect/platform-node/*`    |
+|  [03]   | Native SQLite, ZIP, Zstd, VFS, FFI, SEA, bench | `node:*` built-in module     |
+|  [04]   | Math, iterators, regex, disposables on Node    | Live V8 globals              |
 |  [05]   | Package entry, compiler preset, bundle target  | Manifest and `tsconfig` pair |
 
 ## [02]-[ENTRY_SEQUENCE]
 
-- Separate shared contracts from host entry points before adding `node:*` specifiers or V8-only globals
-- Declare source-first ESM subpaths in `package.json` and inherit shared `tsconfig` presets before writing modules
-- Compose `@effect/platform-node/*` subpath layers at the process root and reserve `node:*` handles for primitives without a platform service
-- Configure timeout, permission, and source-map flags before running production processes or batch jobs
+1. Keep contracts in modules free of `node:*` specifiers and V8-only globals, and import those in entry modules
+2. Declare ESM subpaths in `package.json` and inherit a shared `tsconfig` preset
+3. Compose `@effect/platform-node/*` layers once at the process entry
+4. Set timeout, permission, and source map flags on the process that runs it

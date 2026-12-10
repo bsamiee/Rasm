@@ -2,7 +2,7 @@
 
 ## [01]-[EFFECT_UI_TIERS]
 
-`effect/ui/testing` tests MVU components without a browser across progressive tiers:
+Each tier tests what the tier above it skips, and the first that reaches a fault holds its test:
 
 | [INDEX] | [TIER] | [MODULES]                                | [VERIFIES]                                             |
 | :-----: | :----- | :--------------------------------------- | :----------------------------------------------------- |
@@ -11,67 +11,113 @@
 |  [03]   | Full   | `Play`, `TestHost`, `Steps`, `TestQuery` | Mounted runtime, effects, async queries, error bounds  |
 |  [04]   | Cases  | `Case.make(component, cases)`            | Reusable scenarios shared with DevTools Workbench      |
 
-Core `effect/ui/testing` rules:
-- Run `Story.check`, `Story.explore`, `Story.parts`, and `Story.fromLog` to verify state transitions deterministically without a DOM
-- `TestHost.layer()` runs mounted trees in Node; call `TestHost.settle` to drain commands and queries, `setVisible`/`setOnline` for connectivity
-- Assert expected errors on `TestHost` via `expectProblem` and `expectFailure`; stub features via `TestHost.stub(feature)`
-- `TestHost.formatLog` and `formatTimeline` format `MessageLog` entries; `TestQuery.layer()` inspects recorded `fetches`, `entry`, and `problems`
-- Declare `Case.make` records in `*.cases.ts` to drive `Play.fromCase`, `HtmlPlay.fromCase`, `BrowserCase.mount`, and `DevToolsVite.plugin`
+State rules take `Story`, and a user step takes `HtmlPlay` over `TestHost`, both in Node:
+
+```ts
+import { it } from '@effect/vitest';
+import { Effect, Number, Schema } from 'effect';
+import { UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
+import { Story, TestHost } from 'effect/ui/testing';
+
+const Change = UiSchema.TaggedEnum({ Added: {}, Removed: {} });
+
+const Quantity = Html.component({
+    name: 'Quantity',
+    props: Schema.Struct({ maximum: Schema.Natural }),
+    model: Schema.Struct({ count: Schema.Natural }),
+    message: Change,
+}).make({
+    init: ($) => $.set({ count: 0 }),
+    update: ($, message) => {
+        const change = Change.match(message, { Added: () => 1, Removed: () => -1 });
+        return $.set({ count: Number.clamp($.model.count + change, { minimum: 0, maximum: $.props.maximum }) });
+    },
+    view: (h, { count }) =>
+        h.div(h.button.on('click', Change.Removed()).children('Remove'), h.output(`${count}`), h.button.on('click', Change.Added()).children('Add')),
+});
+
+it.effect('keeps its count within bounds', () =>
+    Story.check(Quantity, { maximum: 2 }, { invariant: ({ model, props }) => model.count <= props.maximum }),
+);
+
+it.effect(
+    'counts a press',
+    Effect.fnUntraced(function* () {
+        const play = yield* HtmlPlay.make(Quantity, { maximum: 2 });
+        yield* play.click(HtmlLocator.role('button', { name: 'Add' }));
+        yield* play.expect(HtmlLocator.role('status')).toHaveText('1');
+    }, Effect.provide(TestHost.layer())),
+);
+```
+
+- `Story.check` draws messages from their schema, and `Story.explore` visits every state within `depth` of given messages
+- `Story.fromLog` replays a recorded `MessageLog` and reports where it diverges
+- `TestHost.settle` drains commands and queries, and `setVisible` and `setOnline` change what queries see
+- `TestHost.expectProblem` and `expectFailure` claim an expected error, which otherwise fails its test
+- `TestHost.stub(feature)` stands in for a capability, and `TestQuery.fetches` lists reads a tree started
+- `Case.make` records in `*.cases.ts` feed `Play.fromCase`, `HtmlPlay.fromCase`, `BrowserCase.mount`, and a DevTools workbench
 
 ## [02]-[HTML_AND_SSR]
 
-`effect/ui/html/testing` extends `effect/ui/testing` for HTML views, SSR hydration parity, and deterministic browser API doubles:
-- `HtmlScene` (`make`, `start`) requires `Scope.Scope` alone and renders static HTML views in Node
-- `HtmlPlay` (`make`, `fromCase`) runs user steps (`click`, `type`, `keydown`, `submit`) over `TestHost.layer()`, supplying `TestHtmlHost` by default
-- `HtmlLocator` queries by ARIA role (`role`, `getByRole`, `queryAllByRole`, `roleOf`, `nameOf`), `label`, and `placeholder`
-- `HtmlLocator` reads live states (`dialogState`, `popoverState`, `value`, `checked`)
-- `Ssr.ssr(component, props, options)` renders server HTML, hydrates client output, and verifies structural parity between server and client trees
-- `BrowserCase.mount(caseRecord)` mounts a `Case` inside real Chromium under Vitest browser mode
-- Browser doubles (`TestHtmlHost`, `TestAnimationFrames`, `TestFiles`, `TestGlobalEvents`, `TestImages`, `TestMediaQueries`) control browser APIs
-- Trigger `TestAnimationFrames.fire`, `TestFiles.choose`/`dismiss`/`downloads`, `TestImages.load`/`fail`, and `TestMediaQueries.set` deterministically
-- Validate SSR markup from `HtmlServer.renderToHtml` or `HtmlServer.document` with `html-validate` in Node
+`effect/ui/html/testing` adds HTML views, server rendering, and doubles of browser APIs:
+- `HtmlScene` renders one view without a runtime and takes messages and child events as steps
+- `HtmlPlay` dispatches the events a browser derives from one step (`click`, `type`, `keydown`, `submit`)
+- `HtmlLocator` finds by `role`, `label`, and `placeholder`, and reads live state (`dialogState`, `popoverState`, `value`, `checked`)
+- `Ssr.ssr(component, props)` renders on a server, hydrates, and compares the trees
+- `TestAnimationFrames`, `TestFiles`, `TestImages`, `TestMediaQueries`, and `TestGlobalEvents` hold each browser API until a test fires it
+- `html-validate` reads markup of `HtmlServer.renderToHtml`
 
 ## [03]-[TERMINAL_UI]
 
-`@effect/ui-opentui/testing` tests OpenTUI terminal components in Node:
-- `TestOpenTuiEvents` drives FFI-free `TestHost` tests without loading native OpenTUI bindings
-- `OpenTuiPlay` scripts interactive terminal flows over `TestHost` and `Case` records
-- `OpenTuiTest` renders components against OpenTUI's native test renderer when layout and cell output matter
+`@effect/ui-opentui/testing` runs terminal components in Node:
+- `OpenTuiPlay` scripts keys and text over `TestHost`, with `TestOpenTuiEvents` in place of the native library
+- `OpenTuiTest` mounts on OpenTUI's test renderer for layout and cell output
 
 ## [04]-[VITEST_BROWSER]
 
-Vitest browser mode runs real layout, focus, popover, and accessibility checks in headless Chromium via `@vitest/browser-playwright`:
+Browser mode covers layout, focus, popovers, and accessibility in Chromium:
 
-| [INDEX] | [OPTION]                | [VALUE]                                        | [EFFECT]                                            |
-| :-----: | :---------------------- | :--------------------------------------------- | :-------------------------------------------------- |
-|  [01]   | `provider`              | `playwright()` of `@vitest/browser-playwright` | Chromium driven by Playwright                       |
-|  [02]   | `headless`, `instances` | `true`, `[{ browser: 'chromium' }]`            | Headless Chromium per project                       |
-|  [03]   | `locators.errorFormat`  | `'aria'` (or `'html'`, `'all'`)                | Prints accessibility tree on locator failures       |
-|  [04]   | `traceView`             | `{ mode: 'failure-only', ariaSnapshot: true }` | Captures interactive step traces and ARIA snapshots |
-|  [05]   | `screenshotDirectory`   | `<artifacts>/screenshots`                      | Captures failure screenshots                        |
+| [INDEX] | [OPTION]                | [VALUE]                                        | [EFFECT]                                         |
+| :-----: | :---------------------- | :--------------------------------------------- | :----------------------------------------------- |
+|  [01]   | `provider`              | `playwright()` of `@vitest/browser-playwright` | Chromium driven by Playwright                    |
+|  [02]   | `headless`, `instances` | `true`, `[{ browser: 'chromium' }]`            | One headless Chromium per project                |
+|  [03]   | `locators.errorFormat`  | `'aria'`                                       | Accessibility tree printed when a locator misses |
+|  [04]   | `traceView`             | `{ ariaSnapshot: true }`                       | ARIA snapshot beside each step of a failed test  |
+|  [05]   | `screenshotDirectory`   | `<artifacts>/screenshots`                      | Failure screenshots outside source folders       |
 
-Browser component test rules:
-- Mount components via `BrowserHost.mount`, `HtmlHydrate.hydrate`, or `BrowserCase.mount`
-- Query via accessible locators (`getByRole(role, { name })`) inside containers; drive keyboard/pointer input via `userEvent` (`vitest/browser`)
-- Assert ARIA matchers (`toHaveAccessibleDescription`, `toHaveFocus`, `toBeDisabled`, `toHaveTextContent`) and scan roots with `axe-core` WCAG 2.2 AA
+- Components mount through `BrowserHost.mount`, `HtmlHydrate.hydrate`, or `BrowserCase.mount`
+- `getByRole(role, { name })` finds an element as a screen reader does, and `userEvent` of `vitest/browser` sends trusted input
+- `axe-core` scans the mounted root against WCAG 2.2 AA
 
 ## [05]-[PLAYWRIGHT]
 
-End-to-end suites run built web apps and browser extensions under `playwright.config.ts` with `trace: 'retain-on-failure'`, `screenshot: 'only-on-failure'`, and `--forbid-only`:
+End-to-end suites run a built app or extension, with `trace: 'retain-on-failure'` as evidence of a failed run:
 
 ```ts
-const appTest = test.extend<{ readonly page: Page }, { readonly server: ServedApp }>({
-    server: [resource(Effect.provide(startServer, platform)), { scope: 'worker' }],
-    baseURL: ({ server: { origin } }, use) => use(origin),
-});
+import { test } from '@playwright/test';
+import { Effect, Exit, Scope } from 'effect';
 
-const resetTest = appTest.extend<{ readonly resetState: void }>({ resetState: [({ server: { reset } }, use) => reset().then(use), { auto: true }] });
+type Server = Effect.Success<typeof startServer>;
+
+const appTest = test.extend<{ readonly resetState: void }, { readonly server: Server }>({
+    server: [
+        async ({}, use) => {
+            const scope = Scope.makeUnsafe();
+            await use(await Effect.runPromise(Scope.provide(startServer, scope)));
+            await Effect.runPromise(Scope.close(scope, Exit.void));
+        },
+        { scope: 'worker' },
+    ],
+    baseURL: ({ server }, use) => use(server.origin),
+    resetState: [({ server }, use) => Effect.runPromise(server.reset).then(use), { auto: true }],
+});
 ```
 
-`startServer` is a scoped Effect returning `{ origin, reset }`, and `resource` runs an Effect inside a scope closed on fixture teardown:
-- Declare worker fixtures `[fn, { scope: 'worker' }]` and resets `{ auto: true }`; built-in overrides (`baseURL`, `context`) take plain functions
-- Derive `baseURL` from the worker server origin to target ephemeral ports in `page.goto('/')` and `request`
-- Release extra browser contexts via `await using` (`Symbol.asyncDispose`) or `Effect.acquireDisposable`; combine modular fixtures with `mergeTests`
-- Run `@axe-core/playwright` (`wcag2a` through `wcag22aa` tags) after landmarks render, comparing mapped `{ id, targets }` against `[]`
-- Test Manifest V3 extensions in Chromium (`channel: 'chromium'`, drop `--disable-extensions`, add `--enable-unsafe-extension-debugging`)
-- Load unpacked extensions via CDP `Extensions.loadUnpacked`, wait for an `activated` service worker, and uninstall on teardown
+`startServer` is a scoped Effect that returns `origin` and a `reset` Effect:
+- One server per worker listens on port 0, and `baseURL` from its origin keeps `page.goto('/')` and `request` relative
+- `mergeTests` joins fixtures of separate modules
+- `@axe-core/playwright` runs once landmarks render, its `{ id, targets }` pairs compared against `[]`
+- Extensions run in `channel: 'chromium'` without `--disable-extensions` and with `--enable-unsafe-extension-debugging`
+- CDP `Extensions.loadUnpacked` loads an unpacked extension, which is ready once its service worker is `activated`

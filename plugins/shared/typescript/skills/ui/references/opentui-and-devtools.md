@@ -1,53 +1,67 @@
 # [UI_OPENTUI_AND_DEVTOOLS]
 
-Terminal UI applications with `@effect/ui-opentui` and DevTools overlay, headless forwarding, workbench, and MCP setup with `@effect/ui-devtools`.
+Components run in a terminal through `@effect/ui-opentui`, and `@effect/ui-devtools` reads their message log.
 
 ## [01]-[OPENTUI_TERMINAL_HOST]
 
-| [INDEX] | [MODULE]              | [CAPABILITY]                                                                                     |
-| :-----: | :-------------------- | :----------------------------------------------------------------------------------------------- |
-|  [01]   | `OpenTui`             | `component`, `vocabulary`, `ref`, layout (`box`, `scrollbox`, `lineNumber`), text                |
-|  [02]   | `OpenTui` (tags)      | `span`, `b`, `i`, `u`, `a`, `input`, `textarea`, `select`, `tabSelect`, `slider`, `code`, `diff` |
-|  [03]   | `OpenTui` (extra)     | `markdown`, `asciiFont`, `br` void elements                                                      |
-|  [04]   | `OpenTuiHost`         | `run`, `mount`, `mountEffect`, `makeHost`, `layer`, `layerFromRenderer`                          |
-|  [05]   | `OpenTuiCommand`      | `focus`, `blur`, `scrollTo`, `scrollBy`, `measure`, `quit`, clipboard commands                   |
-|  [06]   | `OpenTuiKeyboard`     | `shortcuts` declarative key-binding table mapper                                                 |
-|  [07]   | `OpenTuiSubscription` | Global `onKeyPress`, `onKeyRelease`, `onPaste`, `onResize`, and `shortcuts` subscriptions        |
-
-- Build terminal applications with `OpenTui.component` and run the root via `OpenTuiHost.run(App, props)` piped into `NodeRuntime.runMain`
-
-## [02]-[DEVTOOLS_AND_MCP]
-
-| [INDEX] | [IMPORT_PATH]                          | [EXPORTS]                        | [ROLE]                                                   |
-| :-----: | :------------------------------------- | :------------------------------- | :------------------------------------------------------- |
-|  [01]   | `@effect/ui-devtools`                  | `DevTools`, `Inspector`          | Browser iframe overlay, timeline, and time travel        |
-|  [02]   | `@effect/ui-devtools/DevToolsHeadless` | `layer`, `layerWebSocket`        | Subpath-only log forwarder for OpenTUI and non-DOM hosts |
-|  [03]   | `@effect/ui-devtools/node`             | `DevToolsServer`, `DevToolsVite` | Loopback HTTP/WS/MCP server (`4774`) and Vite dev plugin |
-|  [04]   | `effect-ui-devtools` (CLI bin)         | Standalone server binary         | Serves read-only viewer and `/mcp` for headless apps     |
-
-- Mount `DevToolsVite.plugin({ workbench, overlay, hot, dispatch, size, fields })` in Vite dev config to run `DevToolsServer` on `127.0.0.1:4774`
-- `DevToolsVite.plugin` serves `/__workbench/` for isolated `Case` views, preserves compatible Models across reloads, and exposes `/mcp`
-- Import headless forwarding exclusively from `@effect/ui-devtools/DevToolsHeadless`, avoiding browser overlay imports on non-DOM hosts
-- `DevToolsServer` binds strictly to `127.0.0.1`, rejects `/mcp` requests with an `Origin` header, and leaves `dispatch` disabled by default
-- `DevTools.layer` registers WebMCP (`document.modelContext`) read tools (`effect_ui_*`) by default; pass `webMcp: false` or `{ dispatch: true }`
-- Protect tokens, passwords, and PII inside Models and messages with `Schema.Redacted`; `exclude` hides rows without redacting later Model diffs
-- Use `typescript:debugging` for live timeline inspection, time travel, and MCP troubleshooting workflows
+Terminal components draw OpenTUI elements, and a running application ends when its renderer closes:
 
 ```ts
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/ui-devtools/DevToolsHeadless';
-import { OpenTui, OpenTuiHost } from '@effect/ui-opentui';
-import { Effect, Schema } from 'effect';
+import { OpenTui, OpenTuiCommand, OpenTuiHost, OpenTuiSubscription } from '@effect/ui-opentui';
+import { Effect, Number, Schema } from 'effect';
+import { UiSchema } from 'effect/ui';
 
-const App = OpenTui.component({
-    name: 'StatusApp',
-    model: Schema.Struct({}),
-    message: Schema.Never,
+const MenuMessage = UiSchema.TaggedEnum({ Moved: { by: Schema.Int }, Left: {} });
+
+const Menu = OpenTui.component({
+    name: 'Menu',
+    model: Schema.Struct({ row: Schema.Int }),
+    message: MenuMessage,
 }).make({
-    init: () => ({}),
-    update: ($) => $.model,
-    view: (h) => h.text('Ready'),
+    init: () => ({ row: 0 }),
+    update: {
+        Moved: ($, { by }) => $.evolve({ row: Number.sum(by) }),
+        Left: ($) => $.run(OpenTuiCommand.quit()),
+    },
+    subscriptions: () => [
+        OpenTuiSubscription.shortcuts([
+            { key: 'down', message: MenuMessage.Moved({ by: 1 }), repeat: true },
+            { key: 'up', message: MenuMessage.Moved({ by: -1 }), repeat: true },
+            { key: 'q', message: MenuMessage.Left() },
+        ]),
+    ],
+    view: (h, { row }) => h.box(h.text(`Row ${row}`)),
 });
 
-OpenTuiHost.run(App, {}).pipe(Effect.provide(layer()), runMain);
+OpenTuiHost.run(Menu, {}).pipe(Effect.provide(layer()), runMain);
 ```
+
+Modules divide a terminal's output, input, and lifetime:
+
+| [INDEX] | [MODULE]              | [CAPABILITY]                                                                 |
+| :-----: | :-------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `OpenTui`             | Elements for layout, text, input, selection, code, diffs, and Markdown       |
+|  [02]   | `OpenTuiHost`         | `run` for a program, `mount` for a layer, `layerFromRenderer` for a renderer |
+|  [03]   | `OpenTuiCommand`      | Focus, scroll, measurement, clipboard, and `quit`                            |
+|  [04]   | `OpenTuiKeyboard`     | `shortcuts` as one element's `keydown` handler                               |
+|  [05]   | `OpenTuiSubscription` | Keys, paste, and resize of the whole terminal                                |
+
+## [02]-[DEVTOOLS_AND_MCP]
+
+Each host sends its log to the inspector through one entry:
+
+| [INDEX] | [ENTRY]                          | [HOST]                                                 |
+| :-----: | :------------------------------- | :----------------------------------------------------- |
+|  [01]   | `DevToolsVite.plugin` of `/node` | Vite application, with overlay, hot reload, and server |
+|  [02]   | `DevTools.layer`                 | Browser page another bundler builds                    |
+|  [03]   | `layer` of `/DevToolsHeadless`   | Terminal or other program without a DOM                |
+|  [04]   | `DevToolsServer` of `/node`      | Server inside a development program                    |
+|  [05]   | `effect-ui-devtools`             | Server from a shell, with a viewer and `/mcp`          |
+
+- `workbench` in `DevToolsVite.plugin` serves one `Case` at a time under `/__workbench/`
+- `fields` lists message and argument values that timeline rows show, and `exclude` the rows a busy message floods
+- `dispatch: true` lets an agent send messages, which runs `update` and its real commands
+- Pages with `document.modelContext` register the same tools through WebMCP, with a `dispatch` of their own
+- `Schema.Redacted` fields reach the log, the overlay, and every tool as placeholders

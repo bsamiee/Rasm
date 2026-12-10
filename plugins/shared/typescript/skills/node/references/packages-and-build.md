@@ -1,13 +1,14 @@
 # [NODE_PACKAGES_AND_BUILD]
 
-Source-first ESM package manifests, multi-`extends` `tsconfig` presets, Rolldown and Vite bundling, and single-executable packaging for Node.
+Packages run from source in the workspace and from compiled files once published.
 
 ## [01]-[MANIFESTS]
 
-- Set `"type": "module"`, `"sideEffects"`, and `"engines.node"`, omitting `main`, `module`, and `types`
-- Export `.ts` subpaths directly in `exports` without a root `.` barrel, include `"./package.json"`, and map `"#/*": "./*.ts"` in `imports`
-- Rewrite `imports` and `exports` to `./dist/*.js` in `publishConfig` and publish `"files": ["dist/**/*.js", "dist/**/*.d.ts"]` without maps
-- Block internal subpaths with `null` entries (`"./internal/*": null`) to prevent consumers from importing private files
+Manifests export each module as a `.ts` subpath, and `publishConfig` points the published form at `dist`:
+- Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
+- `"#/*"` in `imports` resolves files of the package itself
+- `null` entries close internal folders
+- `sideEffects` and `engines.node` state what bundlers and installers read
 
 ```json
 {
@@ -41,20 +42,7 @@ Source-first ESM package manifests, multi-`extends` `tsconfig` presets, Rolldown
 
 ## [02]-[TSCONFIG]
 
-- Compose presets through multi-entry `extends` arrays using `${configDir}` and keep only non-default overrides in package `tsconfig.json`
-- Place `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `lib: ["esnext"]` in the shared base preset
-- Run `.ts` sources directly under Node `amaro` type stripping; omit `enum`, runtime `namespace`, parameter properties, and `@decorator` syntax
-- Omit `isolatedDeclarations` (breaks Effect inference), `declarationMap`, `rewriteRelativeImportExtensions`, `baseUrl`, and `outFile`
-- Omit removed options (`importsNotUsedAsValues`, `preserveValueImports`) and resolve internal paths via `#/*` in `package.json` `imports`
-- Drive programmatic compiler tooling via `typescript/{sync,async,ast,ast/factory,ast/scanner,ast/visitor,wasm,fs,path}`
-- Use `typescript:debugging` for `--pprofDir`, `--extendedDiagnostics`, and `--generateTrace` compiler profiling
-
-| [INDEX] | [FLAG]                                     | [PURPOSE]                                                                           |
-| :-----: | :----------------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | `--checkers <n>`                           | Tune parallel type-checker worker count on large workspaces                         |
-|  [02]   | `--builders <n>`                           | Tune parallel project-reference build workers under `-b`                            |
-|  [03]   | `--stopBuildOnErrors`                      | Halt composite `-b` graph immediately on first failing project                      |
-|  [04]   | `--disableDynamicImportExtensionRewriting` | Suppresses dynamic `import()` rewrites when `rewriteRelativeImportExtensions` is on |
+Presets compose through an `extends` array, and a package states only what differs:
 
 ```json
 {
@@ -64,18 +52,27 @@ Source-first ESM package manifests, multi-`extends` `tsconfig` presets, Rolldown
 }
 ```
 
+- Shared presets hold `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `lib: ["esnext"]`
+- `erasableSyntaxOnly` keeps sources runnable under Node's own type stripping
+- Effect code leaves `isolatedDeclarations` off, as it refuses inferred exports
+- `--checkers` sets parallel checkers per project, `--builders` parallel projects under `--build`, and `--stopBuildOnErrors` ends at the first failure
+- Programs drive the compiler through `typescript/sync`, `async`, `ast`, and `wasm`
+- Use `typescript:debugging` for compiler profiling
+
 ## [03]-[BUNDLING_AND_SEA]
 
-- Configure Vite with Rolldown (`build.rolldownOptions` and `optimizeDeps.rolldownOptions`, replacing `rollupOptions`) and Oxc transforms
-- Keep workspace libraries unbundled through `tsc -b` unless a target host requires a single bundle
-- Keep `effect` and `node:*` external in library and SSR builds; placing `effect` in `ssr.noExternal` duplicates `Context.Service` keys
-- Build standalone single-executable Node binaries with `--build-sea <config.json>` targeting one bundled ESM or CJS entry
-- Read embedded assets at runtime through `node:sea` (`isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset`)
-- Set `disableExperimentalSEAWarning: true` and `useCodeCache: true` in SEA configuration files when distributing CLI binaries
+Libraries compile file by file through `tsc --build`, and a bundle serves a host that loads one file:
+- Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
+- Library and server bundles leave `effect` and `node:*` external, as a second copy of `effect` duplicates every service key
+- `node --build-sea <config.json>` writes one executable from a bundled entry, `mainFormat` naming its module format
+- `useCodeCache` stores compiled bytecode in the executable
+- `codesign --sign - <output>` follows on macOS, where an unsigned executable is killed at launch
+- `getAsset` and `getAssetKeys` of `node:sea` read embedded `assets`
 
 ```json
 {
     "main": "./dist/cli.mjs",
+    "mainFormat": "module",
     "output": "./dist/app",
     "disableExperimentalSEAWarning": true,
     "useCodeCache": true,

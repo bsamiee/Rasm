@@ -1,50 +1,49 @@
 # [GENERATED]
 
-`Arbitrary` (`effect`) derives shrinking generators from schemas, `@effect/vitest` registers property tests, and `TestSchema.Asserts` validates decoding, encoding, construction, AST equality, generation, and round trips.
+Schemas state what inputs a property holds for, so their checks double as generators.
 
 ## [01]-[CHECKS]
 
-`it.prop` and `it.effect.prop` accept a title, schema or arbitrary inputs, a callback, and Vitest options containing `arbitrary: CheckOptions`:
+`it.prop` and `it.effect.prop` take schemas or arbitraries by name and a callback that asserts or returns `false`:
 
 ```ts
+import { assert, it } from '@effect/vitest';
+import { Effect, Schema } from 'effect';
+
+const Line = Schema.Struct({ sku: Schema.NonEmptyString, cents: Schema.Natural });
+const LineJson = Schema.fromJsonString(Schema.Array(Line));
+
 it.effect.prop(
-    'omits customer name from serialized ledger',
-    { events: Schema.Array(OrderEvent).check(Schema.isMinLength(1), Schema.isMaxLength(10)), customer: Customer },
-    Effect.fnUntraced(function* ({ events, customer }) {
-        const ledger = events.reduce((state, event) => Ledger.apply(state, event, customer), Ledger.empty);
-        const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(ledger);
-        assert.notInclude(json, customer.name);
+    'lines survive their JSON form',
+    { lines: Schema.Array(Line).check(Schema.isMaxLength(10)) },
+    Effect.fnUntraced(function* ({ lines }) {
+        assert.deepStrictEqual(yield* Effect.flatMap(Schema.encodeEffect(LineJson)(lines), Schema.decodeEffect(LineJson)), lines);
     }),
-    { arbitrary: { seed: 2026, runs: 300 } },
+    { arbitrary: { runs: 300 } },
 );
 ```
 
-`OrderEvent` and `Customer` are schemas and `Ledger` is the module under test:
-- Inputs accept a tuple or record joined via `Arbitrary.all` at registration, failing file load if any schema is underivable
-- `it.prop` runs synchronously returning `boolean | void` (`false` or throw falsifies; other returns throw `TypeError`)
-- `it.effect.prop` falsifies on `false`, typed failure, throw, or defect while propagating interruptions
-- Each evaluation runs in its own scope; inside `layer(L)`, evaluations share `L` unless `{ buildPerTest: true }` builds `L` per evaluation
-- Timeouts interrupt generation, evaluation, and shrinking except synchronous callbacks that never yield
-- `Arbitrary.checkEffect` outside tests returns a `CheckResult`, requiring explicit `true` to pass while letting defects and interruptions propagate
+- Inputs join at registration, so a schema without a generator fails its file at load
+- `it.effect.prop` counts a typed failure, throw, or defect as falsified and passes an interruption on
+- Every evaluation has its own scope and shares services of an enclosing `layer`, built per evaluation under `buildPerTest: true`
+- Inputs stay unmutated and properties deterministic, as shrinking and replay run one draw again
+- `Arbitrary.checkEffect` runs a property outside a test and returns a `CheckResult`
 
-`CheckOptions` configures each run:
+`CheckOptions` sets each run, and `Arbitrary.configureGlobal({ check, sample })` sets every run of a process:
 
-| [INDEX] | [OPTION]      | [DEFAULT]             | [EFFECT]                                          |
-| :-----: | :------------ | :-------------------- | :------------------------------------------------ |
-|  [01]   | `runs`        | 100                   | Passing evaluations required                      |
-|  [02]   | `size`        | 10                    | Maximum complexity scale reached on final run     |
-|  [03]   | `maxDiscards` | `max(100, 10 × runs)` | Rejected draws allowed before `Exhausted`         |
-|  [04]   | `maxShrinks`  | 100                   | Shrink candidates evaluated after first failure   |
-|  [05]   | `seed`        | Drawn from `Random`   | Master seed governing draws                       |
-|  [06]   | `concurrency` | 1                     | Concurrent evaluations before sequential shrink   |
-|  [07]   | `replay`      | None                  | Recorded falsification token ignoring all options |
-
-- `Arbitrary.configureGlobal({ check, sample })` overrides process defaults except `replay`
-- Keep properties deterministic without mutating inputs; shrinking and replay re-evaluate drawn values without cloning
+| [INDEX] | [OPTION]      | [EFFECT]                                            |
+| :-----: | :------------ | :-------------------------------------------------- |
+|  [01]   | `runs`        | Passing evaluations required                        |
+|  [02]   | `size`        | Complexity draws grow to by the last run            |
+|  [03]   | `maxDiscards` | Rejected draws before a check ends as `Exhausted`   |
+|  [04]   | `maxShrinks`  | Candidates evaluated after a failure                |
+|  [05]   | `seed`        | Fixed draws, otherwise seeded by `Random`           |
+|  [06]   | `concurrency` | Evaluations run at once, with shrinking in sequence |
+|  [07]   | `replay`      | One recorded failure, every other option ignored    |
 
 ## [02]-[GENERATORS]
 
-`Arbitrary` (`effect`) combinators compose shrinking generators:
+Combinators keep shrinking of the generators they join:
 
 | [INDEX] | [MEMBER]                                | [DRAWS]                               | [SHRINKS]                              |
 | :-----: | :-------------------------------------- | :------------------------------------ | :------------------------------------- |
@@ -57,35 +56,24 @@ it.effect.prop(
 |  [07]   | `flatMap(f)`                            | Dependent generator chosen by draw    | Source value then dependent value      |
 |  [08]   | `sampleEffect(a, options)`              | `count` draws (10 default)            | None                                   |
 
-Generation rules:
-- Constructive checks (`isBetween`, `isInt`, `isMinLength`, `isMaxLength`, `isPattern`) guide draws; other checks filter against `maxDiscards`
-- Keep `Arbitrary.flatMap` callbacks synchronous and deterministic; shrinking and replay re-invoke them
-- Early attempts bias toward bounds, hostile strings (`''`, `'\0'`, `'__proto__'`, `'constructor'`, lone surrogates, `'😀'`), and null prototypes
-- Map `structuredClone` over drawn records when plain `Object.prototype` is required
-- Union members receive uniform draw weight; include a `Schema.Literals` member to boost targeted corner cases
+- Range, length, and pattern checks guide draws, and any other check filters them against `maxDiscards`
+- Early draws favor bounds, hostile strings (`''`, `'__proto__'`, lone surrogates), and records without a prototype
+- Union members draw with equal weight, so a `Schema.Literals` member raises the share of a case worth hitting
+- `structuredClone` mapped over records restores `Object.prototype`
 
 ## [03]-[PATTERNS]
 
-`Schema.isPattern` and pattern checks (`isAscii`, `isUUID`, `isULID`, `isStartingWith`, `isEndingWith`, `isIncluding`) compile constructive generators when syntax permits, falling back to filtering otherwise:
-
-| [INDEX] | [SYNTAX]                                                                        | [GENERATION] |
-| :-----: | :------------------------------------------------------------------------------ | :----------- |
-|  [01]   | Literals, `.`, classes and ranges, `\d`, `\w`, `\s` and negations               | Constructive |
-|  [02]   | `\n`, `\t`, `\xHH`, `\uHHHH`, `\u{H}`, `\cX`                                    | Constructive |
-|  [03]   | `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}`, lazy quantifiers                         | Constructive |
-|  [04]   | `(...)`, `(?:...)`, `(?<name>...)`, `\|`, `^`, `$`                              | Constructive |
-|  [05]   | Flags `i`, `m`, `v`                                                             | Filter alone |
-|  [06]   | `\p{...}`, `\P{...}`, `\k<name>`, `\1`, lookaround, `\b` and `\B` outside class | Filter alone |
-
-- Unanchored patterns add printable ASCII around matches; patterns without flag `u` draw BMP code points alone
-- Lengths cap at `max(minLength, shortest match, size)` within `maxLength`; exhausted filter-only patterns report `UnsupportedPattern`
+Pattern checks (`isPattern`, `isUUID`, `isStartingWith`) generate matches from regular expression syntax:
+- Literals, classes, ranges, escapes, quantifiers, groups, and alternation build a match directly
+- Flags `i`, `m`, and `v`, property escapes, backreferences, lookaround, and `\b` filter draws, and exhaust on a rare match
+- Unanchored patterns draw text around a match, and patterns without flag `u` draw code points of the basic plane
 
 ## [04]-[SHRINKING]
 
-Shrinking explores up to `maxShrinks` candidates keeping smaller inputs that fail with the same failure class (`false` vs failed effect):
-- Rejected candidates and opposite-class failures spend budget; results are the smallest found within budget, never a proven minimum
-- Every shrunk candidate satisfies all schema checks and filters; union values try cheaper members first
-- Override shrinking via `Arbitrary.schema(S, { shrink })` with a synchronous deterministic callback validated by `S`
+Shrinking keeps a smaller input that fails as the first one did, by `false` or by an error:
+- Results are the smallest input found within `maxShrinks`
+- Candidates satisfy every check and filter of their generator
+- `Arbitrary.schema(S, { shrink })` replaces a schema's candidates with those a domain knows to be simpler
 
 ## [05]-[REPLAY]
 
@@ -98,25 +86,41 @@ Failure: <returned false | Cause>
 Replay: [<0 or 1>,"<seed>",<attempt>,<size>,[<shrink path>],"<ReturnedFalse | PropertyError>"]
 ```
 
-Convert counterexamples into permanent regression cases:
-1. Run `vitest run <file> -t '<title>'` with `{ arbitrary: { replay: '<token>' } }` to inspect the shrunk input
-2. Add a named `it.effect` or `it.effect.each` case containing the literal counterexample and verify it fails before fixing
-3. Remove `replay` (tokens fail `PropertyPassed` once fixed) and raise coverage of that input class via bounds, patterns, or literal unions
-4. Fix defect until both named regression test and property check pass
+Counterexamples become permanent cases:
+1. Run `vitest run <file> -t '<title>'` with `{ arbitrary: { replay: '<token>' } }` to see the shrunk input
+2. Add an `it.effect` case holding that input as a literal, and see it fail
+3. Fix the defect until both tests pass
+4. Delete `replay`, as its token fails `PropertyPassed` once the defect is gone
 
 ## [06]-[SCHEMA_ASSERTS]
 
-`new TestSchema.Asserts(S)` (`effect/testing`) covers construction, codecs, AST structure, generation, and round trips:
+`TestSchema.Asserts` checks a schema by what it accepts, refuses, and returns unchanged:
 
-| [INDEX] | [MEMBER]                                      | [CHECKS]                                                             |
-| :-----: | :-------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `decoding({ parseOptions }).succeed` / `fail` | Unknown input decodes to expected `Type` or fails with exact message |
-|  [02]   | `encoding({ parseOptions }).succeed` / `fail` | `Type` encodes to expected `Encoded` or fails with exact message     |
-|  [03]   | `make(options).succeed` / `fail`              | `Schema.make` constructs expected value or fails with exact message  |
-|  [04]   | `verifyRoundTrip(options)` / `Effect`         | Encoded arbitrary values decode equal via `Schema.toEquivalence(S)`  |
-|  [05]   | `arbitrary().verifyGeneration(options)`       | Drawn values satisfy `Schema.is(S)` synchronously (20 runs default)  |
-|  [06]   | `Asserts.ast.fields.equals(a, b)`             | Own enumerable struct field ASTs match deeply                        |
-|  [07]   | `Asserts.ast.elements.equals(a, b)`           | Tuple element ASTs match deeply                                      |
+```ts
+import { it } from '@effect/vitest';
+import { Effect, Schema } from 'effect';
+import { TestSchema } from 'effect/testing';
 
-- `decoding`, `encoding`, and `make` expose `*Effect` variants (`succeedEffect`, `failEffect`) keeping schema service requirements in context
-- `verifyRoundTrip` and `verifyRoundTripEffect` (100 runs default) shrink failing codecs and print replay tokens, passing defects unshrunk
+const Port = new TestSchema.Asserts(Schema.FiniteFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65_535 })));
+
+it.effect(
+    'reads a port and refuses zero',
+    Effect.fnUntraced(function* () {
+        yield* Port.decoding().succeedEffect('443', 443);
+        yield* Port.decoding().failEffect('0', 'Expected a value between 1 and 65535');
+        yield* Port.verifyRoundTripEffect();
+    }),
+);
+```
+
+Members check one input or a drawn set:
+
+| [INDEX] | [MEMBER]                                | [CHECKS]                                      |
+| :-----: | :-------------------------------------- | :-------------------------------------------- |
+|  [01]   | `decoding()`, `encoding()`, `make()`    | One input by its result or exact message      |
+|  [02]   | `verifyRoundTrip(options)`              | Drawn values decode equal to what they encode |
+|  [03]   | `arbitrary().verifyGeneration(options)` | Drawn values satisfy `Schema.is(S)`           |
+|  [04]   | `Asserts.ast.fields.equals(a, b)`       | Struct fields hold matching ASTs              |
+|  [05]   | `Asserts.ast.elements.equals(a, b)`     | Tuple elements hold matching ASTs             |
+
+- `succeedEffect`, `failEffect`, and `verifyRoundTripEffect` keep services a schema needs in context

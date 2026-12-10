@@ -5,9 +5,9 @@ description: Use when building HTTP APIs, HTTP clients and servers, RPC endpoint
 
 # [TYPESCRIPT_TRANSPORT]
 
-Typed HTTP APIs, HTTP clients and servers, RPC protocols, raw sockets, datagrams, network primitives, and GraphQL clients in Effect.
+Network contracts, clients, and servers in Effect.
 
-Use `typescript:coding` for Effect and Schema patterns, `typescript:node` for `@effect/platform-node` servers and sockets, and `typescript:ui` for browser query and state bindings.
+Use `typescript:node` for Node servers and sockets, `typescript:ui` for browser queries, and `typescript:testing` for in-memory clients.
 
 [REFERENCES]:
 - [01]-[HTTP_API](references/http-api.md): `effect/http-api` contracts, parse options, security, ProblemDetails, OpenAPI
@@ -17,6 +17,8 @@ Use `typescript:coding` for Effect and Schema patterns, `typescript:node` for `@
 - [05]-[GRAPHQL](references/graphql.md): `effect/graphql` operations, pagination, subscriptions, resolvers, codegen
 
 ## [01]-[SELECTION]
+
+Peers decide the family:
 
 | [INDEX] | [NEED]                                   | [FAMILY]          | [ENTRY]                                                          |
 | :-----: | :--------------------------------------- | :---------------- | :--------------------------------------------------------------- |
@@ -29,7 +31,8 @@ Use `typescript:coding` for Effect and Schema patterns, `typescript:node` for `@
 
 ## [02]-[BOUNDARY_SEQUENCE]
 
-- Declare module-level wire contracts and error schemas before choosing a server or client transport
-- Select the transport protocol and framing codec that matches peer requirements and streaming semantics
-- Layer client timeout, retry, rate-limit, and circuit-breaker policies once at service construction rather than per call
-- Bind host adapters (`@effect/platform-node/*`, `FetchHttpClient`, `HttpRouter.toWebHandler`) strictly at entry points
+Work runs from contract to host:
+1. Declare the contract and its error schemas in a module both sides import
+2. Implement handlers against services, and derive clients, documentation, and test clients from the contract
+3. Set timeout, retry, rate limit, and circuit breaker once, as the client service is built
+4. Bind a host at the entry module (`@effect/platform-node/*`, `FetchHttpClient`, `HttpRouter.toWebHandler`)
