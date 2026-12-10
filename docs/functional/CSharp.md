@@ -24,7 +24,7 @@ public closed record Order {
     public sealed record Draft(Id<Order> Id, Seq<(Positive<int> Count, Positive<decimal> Price)> Lines) : Order;
     public sealed record Placed(Draft Cart, DateTimeOffset At) : Order;
     public decimal Total => this switch {
-        Draft { Lines: var lines } => lines.Fold(0m, static (sum, line) => sum + (line.Count.To() * line.Price.To())),
+        Draft { Lines: var lines } => lines.Sum(static line => line.Count.To() * line.Price.To()),
         Placed { Cart.Total: var total } => total,
     };
 }
@@ -39,6 +39,7 @@ Parameters run from configuration to policy to data, so one body serves partial 
 - `INumber<T>` replaces an overload per numeric type, `params ReadOnlySpan<T>` one per arity, and `Monad<M>, Fallible<M>` one per container
 - `K<F, A>` operators: `f * fa * fb` applies a lambda by its natural type, `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows to `F<A>`
 - Same-typed parameters take distinct refined types so a swapped call fails to compile, and a group becomes a type only for a rule across it
+- Overloads over raw input decode once and bind the overload taking the refined type (`Table.Validated(raw).Bind(Uploaded)`)
 
 ```csharp
 public union Due(DateTimeOffset, TimeSpan) {
@@ -54,12 +55,13 @@ public static class Orders {
 
 ## [03]-[BRANCHING]
 
-Each `if` becomes a case the compiler checks, a table row, a composed predicate, or a delegate an item holds:
+Each `if` choosing a value becomes a checked case, table row, composed predicate, or item delegate, and one running a host statement stays an `if`:
 - Tuple switches are decision tables, where the compiler rejects a subsumed row (CS8510) and warns on an uncovered combination (CS8509)
 - Predicates compose as values under extension operators (`Large & not(Late)`), and `(When, Then)` rows read by `Find` replace first-match chains
-- Flag parameters become a smart enum item delegate (`tier.Shipping(weight)`) or a union case, and generated `Switch` and `Map` dispatch per item
-- Comparisons become relational, property, and list patterns (`At.Hour: >= 17`), and null checks become `Option` combinators (`Filter`, `Map`, `|`)
-- Preconditions are lazy `guard<Error>(rule, () => error)` clauses, and `when`, `unless`, and `Monad.iff` choose effects by a flag
+- Strategy interfaces and flag parameters become a smart enum item delegate (`tier.Shipping(weight)`) or a union case under generated `Switch`
+- Comparisons become relational and list patterns (`> 0d and < double.PositiveInfinity` also rejects NaN), and null checks `Option` combinators
+- Preconditions are lazy `guard<Error>(rule, () => error)` clauses, and `when`, `unless`, and `iff` choose effects by a flag or an `IO<bool>`
+- Host predicates with `out` results chain under `&&`, `is var x` names each value between them, and one conditional states result and fallback
 
 ```csharp
 public static class Predicates {
@@ -89,12 +91,13 @@ public sealed partial class Tier {
 ## [04]-[ITERATION]
 
 Each loop is a named traversal taking its seed, step, and stop condition as arguments, and laziness supplies the early exit:
-- Loops, `try`, `using`, and `lock` have no expression form, so traversals, `Try.lift`, `use` under `Bracket()`, and `Atom` replace them
+- `try` and `using` become `Try.lift` and `use` under `Bracket()`, counters `Enumerable.Sequence` or `InfiniteSequence(0, 1).TakeWhile(rule)`
+- One `switch` inside one `SelectMany` yields rows of every case of a mixed sequence, with `_ => []` for cases yielding none
 - `Fold` on a recursive union is its catamorphism: recursion lives once, and each result (`Value`, `Depth`) is one algebra of per-case functions
 - C# has no guaranteed tail calls, so pure recursion past a small fixed depth runs through `Trampoline<A>` and an effectful loop through `Monad.recur`
 - Fixed points seed a frontier beside the visited set in a lazy `Generate`, each step expands only new nodes, and `First` ends at an empty frontier
 - `FoldWhile` and `FoldUntil` test `(State, Value)` before each step, `FoldM` stops at the first failure, and `TakeUntil` keeps the element ending it
-- `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Lag` and `Segment` read neighbors, and `TraverseDepthFirst` walks trees
+- `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
 
 ```csharp
 public closed record Expr {
@@ -141,7 +144,7 @@ public static class Checkout {
 Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, and the host runs each effect once:
 - One record of `Func` and `IO` fields (`Now` in place of `TimeProvider`) holds what its member workflow reads, `Has<Eff<RT>, T>` serves many readers
 - `Traverse`, tuple `Apply`, and `*` start every `IO.liftAsync` effect before awaiting any, while `from`, `>>`, and `TraverseM` run in order
-- `Atom.Swap` and `atomic` over `Ref` rerun their update after a conflicting write, so the update function stays free of effects
+- `Atom.Swap` and `atomic` over `Ref` rerun their update after a conflicting write, so updates stay pure and `lock` holds one calling a host
 
 ```csharp
 public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<DateTimeOffset> Now) {
@@ -184,16 +187,13 @@ public static partial class Wire {
 
 Each smell sits beside its rebuild:
 
-| [INDEX] | [SMELL]                                                          | [REBUILD]                                                         |
-| :-----: | :--------------------------------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | One id struct or value object per entity or numeric rule         | `Id<T>` over a phantom parameter, `Positive<T>` over `INumber<T>` |
-|  [02]   | Record read once, carrying only arguments, or mirroring an owner | Tuple, owner's converters, `with`, Mapperly into a foreign schema |
-|  [03]   | Union or enum listing the keys of a separate table               | Smart enum whose items hold each row                              |
-|  [04]   | Wrapper record per alternative of an existing type               | `union` over the existing types                                   |
-|  [05]   | Interface and class per strategy, or `bool` flag parameter       | Smart enum item delegate, union case argument                     |
-|  [06]   | Positional record of many `string` and number parameters         | Refined value objects, grouped only under a rule across them      |
-|  [07]   | Static class holding unrelated members                           | Each member on the type it reads                                  |
-|  [08]   | Ternary or `if` on a comparison choosing a value                 | Relational pattern, `guard`, decision table                       |
-|  [09]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind | Query `let` and `guard` clauses                                   |
-|  [10]   | `out` parameter, `object?` subject, or `ValueUnsafe`             | `Option` or tuple return, typed subject                           |
-|  [11]   | Lambda mutating captured state, `ConcurrentDictionary` as a set  | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`                   |
+| [INDEX] | [SMELL]                                                          | [REBUILD]                                                    |
+| :-----: | :--------------------------------------------------------------- | :----------------------------------------------------------- |
+|  [01]   | Wrapper record per alternative of an existing type               | `union` over the existing types                              |
+|  [02]   | Positional record of many `string` and number parameters         | Refined value objects, grouped only under a rule across them |
+|  [03]   | Static class holding unrelated members                           | Each member on the type it reads                             |
+|  [04]   | Ternary or `if` on a comparison choosing a value                 | Relational pattern, `guard`, decision table                  |
+|  [05]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind | Query `let` and `guard` clauses                              |
+|  [06]   | Declared `out` parameter, `object?` subject, or `ValueUnsafe`    | `Option` or tuple return, typed subject                      |
+|  [07]   | Lambda mutating captured state, `ConcurrentDictionary` as a set  | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`              |
+|  [08]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`  | `Sum(selector)`, `IO.lift(fin)`                              |

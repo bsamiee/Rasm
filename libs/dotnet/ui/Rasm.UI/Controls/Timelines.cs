@@ -16,7 +16,7 @@ public abstract partial record Timing {
     internal StyleRole Role { get; }
 
     internal Timing Moved(Seq<(int Handle, float To)> moves) =>
-        Switch<Seq<(int Handle, float To)>, Timing>(
+        Switch(
             moves,
             clip: static (held, clip) => held.Find(static move => move.Handle is 0).Match(
                 Some: body => clip.Span.Shifted(body.To - clip.Span.Mid),

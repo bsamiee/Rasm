@@ -119,7 +119,7 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
     internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<FillKey, Option<SKImageFilter>> Backdrops { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
-    internal Slot<(LayoutNode Layout, Option<SKColorF> Color, bool AlphaOnly), SKPaint> Images { get; } = new(static value => value.Dispose());
+    internal Slot<(LayoutNode Layout, SKColorF Color), SKPaint> Images { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, SKImage Source, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(static value => value.Dispose());
     internal Slot<(MarkKey Mark, Option<Marker> Marker, SKColorF Color), SKPicture> Atlases { get; } = new(static value => value.Dispose());
@@ -252,7 +252,7 @@ internal sealed class PaintCache : IDisposable {
     internal void Framed(Painter.Pass pass) {
         _frameSlots.Iter(static slot => slot.Evict());
         _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Now)));
-        Leaves.Values.Iter(leaf => leaf.Framed(pass));
+        Leaves.Values.Iter(leaf => leaf.Drawn.Swap(held => held with { Pass = pass }));
     }
 
     internal Option<LoadedMedia> Art(LayoutNode layout, GlyphSource source) => _retained.Bind(held => held.Art.Find((layout, source)));

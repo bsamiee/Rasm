@@ -151,12 +151,12 @@ internal static class Marks {
         return new SKPaint { IsAntialias = true, Shader = shader };
     }
 
-    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling, bool alphaOnly) =>
+    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling) =>
         Ramp(Resolved(layout, scale)).Map(ramp => {
             using SKImage owned = ramp;
             using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
-            using SKShader shader = Looked(raw, colors, alphaOnly ? s_coverage : s_luma);
+            using SKShader shader = Looked(raw, colors, source.IsAlphaOnly ? s_coverage : s_luma);
             return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
         });
 

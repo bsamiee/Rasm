@@ -1,9 +1,7 @@
-using System.Globalization;
 using System.Numerics;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
@@ -15,11 +13,7 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<Func<float, string>> Format { get; init; }
     public float Angle { get; init; }
 
-    internal float TitleAngle => Along.Map(horizontal: 0f, vertical: -90f);
-
     internal Vector2 Anchor(PlotPlane plane, float value) => Along.With(Along.Cross.With(Vector2.Zero, plane.Value(Along.Cross, (float)Edge)), value);
-
-    internal string Label(Axis axis, float value, CultureInfo culture) => Format.Match(Some: format => format(value), None: () => axis.Formatted(value, culture));
 }
 
 internal sealed record Gutter(Vector2 Start, Vector2 End) {
@@ -31,8 +25,6 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     private static readonly View s_container = new View.Box();
 
     internal static Gutter Empty { get; } = new(Vector2.Zero, Vector2.Zero);
-
-    private static Gutter Of(LayoutNode plot) => Outside(plot.Data, plot.ContentBox);
 
     private static Gutter Outside(SKRect data, SKRect reach) =>
         new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
@@ -46,101 +38,105 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     // --- [PLOTS]
 
     private sealed record Marked(Guide Guide, float Spacing, Seq<(float Value, LayoutNode Layout)> Labels, Option<LayoutNode> Title) {
-        internal static Gutter Reached(Seq<Marked> marks, PlotPlane plane, SKRect data, float gap) =>
-            Outside(data, marks.Bind(marked => marked.Placements(plane, data, gap)).Fold(data, static (reach, placement) => SKRect.Union(reach, placement.Reach)));
-
-        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotPlane plane, SKRect data, float gap) {
-            PlotFrame frame = plane.In(data);
+        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotFrame frame, SKRect data, float gap) {
             PhysicalAxis cross = Guide.Along.Cross;
-            float outward = frame.Sign(cross) * ((float)Guide.Edge < 0.5f ? -1f : 1f);
-            float edge = outward < 0f ? cross.Of(data.Location) : cross.End(data);
-            Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> labels = Labels.Map(label =>
-                Placement(label.Layout, Guide.Angle, Guide.Along.With(cross.With(Vector2.Zero, edge + (outward * gap)), Guide.Along.Of(frame.Point(Guide.Anchor(plane, label.Value)))), cross, outward));
-            float depth = labels.Map(placement => outward < 0f ? edge - cross.Of(placement.Reach.Location) : cross.End(placement.Reach) - edge).Max(gap);
-            return labels + Title.Map(title => Placement(title, Guide.TitleAngle, Guide.Along.With(cross.With(Vector2.Zero, edge + (outward * (depth + gap))), Guide.Along.Of(new Vector2(data.MidX, data.MidY))), cross, outward)).ToSeq();
+            float outward = frame.Sign(cross) * MathF.CopySign(1f, (float)Guide.Edge - (float)Fraction.Half);
+            float edge = outward switch { < 0f => cross.Of(data.Location), _ => cross.End(data) };
+            Seq<(LayoutNode Layout, SKSize Turned, float Along, float Clear)> labels = Labels.Map(label => (label.Layout, Turned(label.Layout), Guide.Along.Of(frame.Point(Guide.Anchor(frame.Plane, label.Value))), gap));
+            float clear = gap + labels.Map(label => cross.Of(label.Turned)).Max(0f) + gap;
+            return (labels + Title.Map(title => (Layout: title, Turned: Turned(title), Along: Guide.Along.Of(new Vector2(data.MidX, data.MidY)), Clear: clear)).ToSeq()).Map(text => {
+                Vector2 center = Guide.Along.With(cross.With(Vector2.Zero, edge + (outward * text.Clear) + (outward * cross.Of(text.Turned) / 2f)), text.Along);
+                return (text.Layout, Centered(center, text.Layout.Intrinsic), Centered(center, text.Turned));
+            });
         }
     }
 
     internal LayoutNode Plot(AvailableSpace available, View.Plot plot) {
-        LayoutNode layout = available.Layout;
-        SKRect content = layout.ContentBox;
-        Seq<LayoutNode> callers = layout.Members.Filter(static member => !Generated(member));
-        if (available.Along == PhysicalAxis.Horizontal) {
-            Seq<LayoutNode> provisional = Layouts.Pins(available, content, callers, plot.Plane.In(content).Point, Layouts.Filled);
-            return layout with { Data = content, Members = provisional + layout.Members.Filter(Generated), Children = provisional };
-        }
-        RoleStyle tick = layout.Within(StyleRole.Tick);
-        float gap = tick.Metrics[Metric.Gap];
-        Seq<LayoutNode> earlier = layout.Members.Filter(Generated).Bind(static held => held.Members);
-        SKRect first = Inside(content);
-        Gutter rough = Max(Marked.Reached(Marks(available, plot, first, tick, refit: false, earlier), plot.Plane, first, gap));
-        SKRect second = rough.Inside(content);
-        Seq<Marked> marks = Marks(available, plot, second, tick, refit: true, earlier);
-        SKRect data = rough.Max(Marked.Reached(marks, plot.Plane, second, gap)).Inside(content);
-        Seq<LayoutNode> grids = toSeq(from marked in marks
-                                      from role in Seq(StyleRole.Grid, StyleRole.GridFine)
-                                      select (View)new View.Mark(new Figure.Grid(marked.Guide.Along) { Major = role == StyleRole.Grid, Spacing = Some(marked.Spacing) }) { Role = role })
-            .Map((node, index) => Built(available, layout.Path.Add(s_grids).Add(new Key.Ordinal((uint)index)), node, earlier));
-        Seq<LayoutNode> members = Contained(layout, s_grids, grids.Map(grid => Layouts.Framed(available.Pass, grid, Local(data, content))))
-            + Layouts.Pins(available, data, callers, plot.Plane.In(data).Point, (room, member) => Layouts.Framed(room.Pass, member, data))
-            + Contained(layout, s_labels, marks.Bind(marked => marked.Placements(plot.Plane, data, gap)).Map(placement => Layouts.Framed(available.Pass, placement.Layout, Local(placement.Frame, content))));
-        return layout with { Data = data, Members = members, Children = members };
+        (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = available.Layout.Members.Partition(static member => member.Path.Last.Exists(static last => last == s_grids || last == s_labels));
+        return available.Along.Switch(
+            (Shared: this, Room: available, Plot: plot, Content: available.Layout.ContentBox, Generated: generated, Callers: callers),
+            horizontal: static held => Layouts.Pins(held.Room, held.Content, held.Callers, held.Plot.Plane.In(held.Content).Point, Layouts.Filled) switch {
+                var provisional => held.Room.Layout with { Data = held.Content, Members = provisional + held.Generated, Children = provisional },
+            },
+            vertical: static held => {
+                RoleStyle tick = held.Room.Layout.Within(StyleRole.Tick);
+                float gap = tick.Metrics[Metric.Gap];
+                Seq<LayoutNode> earlier = held.Generated.Bind(static member => member.Members);
+                (Gutter reached, Seq<Marked> marks) = Seq(float.PositiveInfinity, 0f).Fold((Reached: held.Shared, Marks: Seq<Marked>()), (pass, overlap) => {
+                    SKRect box = pass.Reached.Inside(held.Content);
+                    PlotFrame boxed = held.Plot.Plane.In(box);
+                    Seq<Marked> marked = Marks(held.Room, held.Plot.Guides, boxed, tick, overlap, earlier);
+                    return (pass.Reached.Max(Outside(box, marked.Bind(mark => mark.Placements(boxed, box, gap)).Fold(box, static (reach, placed) => SKRect.Union(reach, placed.Reach)))), marked);
+                });
+                SKRect data = reached.Inside(held.Content);
+                PlotFrame frame = held.Plot.Plane.In(data);
+                Seq<View.Mark> grids = from mark in marks
+                                       from role in Seq(StyleRole.Grid, StyleRole.GridFine)
+                                       select new View.Mark(new Figure.Grid(mark.Guide.Along) { Major = role == StyleRole.Grid, Spacing = mark.Spacing }) { Role = role };
+                Seq<LayoutNode> members = Contained(held.Room, s_grids, grids.Map((grid, index) => (Layout: Built(held.Room, s_grids, (uint)index, grid, earlier), Frame: data)))
+                    + Layouts.Pins(held.Room, data, held.Callers, frame.Point, (room, member) => Layouts.Framed(room.Pass, member, data))
+                    + Contained(held.Room, s_labels, marks.Bind(mark => mark.Placements(frame, data, gap)).Map(static placed => (placed.Layout, placed.Frame)));
+                return held.Room.Layout with { Data = data, Members = members, Children = members };
+            });
     }
 
-    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line) {
-        if (available.Along != PhysicalAxis.Vertical) return placed;
-        HashMap<int, Gutter> widest = placed.Map((child, index) => (Child: child, Line: line(index))).Filter(static held => held.Child.View is View.Plot)
-            .Fold(HashMap<int, Gutter>(), (held, plot) => held.AddOrUpdate(plot.Line, Some: shared => shared.Max(Of(plot.Child).Along(axis)), None: () => Of(plot.Child).Along(axis)));
-        return placed.Map((child, index) => (from plot in Optional(child.View as View.Plot)
-                                             from shared in widest.Find(line(index))
-                                             where shared != Of(child).Along(axis)
-                                             select shared.Plot(available with { Layout = child, Start = child.ContentBox.Top, Space = child.ContentBox.Height }, plot)).IfNone(child));
-    }
+    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line) =>
+        available.Along.Switch(
+            (Room: available, Placed: placed, Axis: axis, Line: line),
+            horizontal: static held => held.Placed,
+            vertical: static held => {
+                Seq<(LayoutNode Child, Option<(View.Plot View, int Line, Gutter Own)> Plot)> rows = held.Placed.Map((child, index) =>
+                    (child, Optional(child.View as View.Plot).Map(plot => (plot, held.Line(index), Outside(child.Data, child.ContentBox).Along(held.Axis)))));
+                HashMap<int, Gutter> widest = rows.Choose(static row => row.Plot).Fold(HashMap<int, Gutter>(), static (lines, plot) => lines.AddOrUpdate(plot.Line, plot.Own.Max, plot.Own));
+                return rows.Map(row => (from plot in row.Plot
+                                        from shared in widest.Find(plot.Line)
+                                        where shared != plot.Own
+                                        select shared.Plot(held.Room with { Layout = row.Child, Start = row.Child.ContentBox.Top, Space = row.Child.ContentBox.Height }, plot.View)).IfNone(row.Child));
+            });
 
     // --- [LABELS]
 
-    private static Seq<Marked> Marks(AvailableSpace available, View.Plot plot, SKRect data, RoleStyle tick, bool refit, Seq<LayoutNode> earlier) =>
-        plot.Guides.Fold((Offset: 0u, Marks: Seq<Marked>()), (held, guide) => plot.Plane.Dimension(guide.Along).Match(
-            Some: axis => Mark(available, plot, guide, axis, plot.Plane.In(data), tick, refit, held.Offset, earlier) switch {
-                var marked => (held.Offset + (uint)marked.Labels.Count + (marked.Title.IsSome ? 1u : 0u), held.Marks.Add(marked)),
-            },
-            None: () => held)).Marks;
+    private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, RoleStyle tick, float overlap, Seq<LayoutNode> earlier) =>
+        guides.Choose(guide => frame.Plane.Dimension(guide.Along).Map(axis => (Guide: guide, Axis: axis))).Fold((Offset: 0u, Marks: Seq<Marked>()), (held, row) => {
+            (Guide guide, Axis axis) = row;
+            Func<float, string> format = guide.Format.IfNone(value => axis.Formatted(value, available.Pass.Culture));
+            float spacing = tick.Metrics[Metric.Spacing];
+            Seq<(float Value, LayoutNode Layout)> labels = Labels(spacing);
+            float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + tick.Metrics[Metric.Gap];
+            Seq<SKPoint> anchors = frame.Points(labels.Map(label => guide.Anchor(frame.Plane, label.Value)));
+            float apart = anchors.Zip(anchors.Tail, (from, to) => MathF.Abs(guide.Along.Of(to) - guide.Along.Of(from))).Min(float.PositiveInfinity);
+            (float fitted, Seq<(float Value, LayoutNode Layout)> kept) = (widest > apart + overlap, widest > spacing) switch {
+                (true, true) => (widest, Labels(widest)),
+                (true, false) => (widest, labels),
+                (false, _) => (spacing, labels),
+            };
+            Option<LayoutNode> title = guide.Title.Map(text => Text(text, StyleRole.Caption, guide.Along.Map(horizontal: 0f, vertical: -90f), kept.Count));
+            return (held.Offset + (uint)(kept.Count + title.Count()), held.Marks.Add(new Marked(guide, fitted, kept, title)));
 
-    private static Marked Mark(AvailableSpace available, View.Plot plot, Guide guide, Axis axis, PlotFrame frame, RoleStyle tick, bool refit, uint offset, Seq<LayoutNode> earlier) {
-        float pixels = frame.Pixels(guide.Along);
-        float spacing = tick.Metrics[Metric.Spacing];
-        Seq<(float Value, LayoutNode Layout)> labels = Label(available, guide, axis, spacing / pixels, offset, earlier);
-        float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout.Intrinsic, guide.Angle))).Max(0f) + tick.Metrics[Metric.Gap];
-        float apart = toSeq(frame.Points(labels.Map(label => guide.Anchor(plot.Plane, label.Value))).Map(at => guide.Along.Of(at)).Window(2).Select(static pair => MathF.Abs(pair[1] - pair[0]))).Min(float.PositiveInfinity);
-        float fitted = refit && widest > apart ? widest : spacing;
-        Seq<(float Value, LayoutNode Layout)> kept = fitted > spacing ? Label(available, guide, axis, fitted / pixels, offset, earlier) : labels;
-        return new Marked(guide, fitted, kept, guide.Title.Map(title => Built(available, available.Layout.Path.Add(s_labels).Add(new Key.Ordinal(offset + (uint)kept.Count)),
-            new View.Text([title]) { Role = StyleRole.Caption, Align = UnitPoint.Center, Transform = Rotation(guide.TitleAngle) }, earlier)));
-    }
+            Seq<(float Value, LayoutNode Layout)> Labels(float least) =>
+                axis.Ticks(least / frame.Pixels(guide.Along)).Filter(static at => at.Major).Map((at, index) => (at.Value, Text(format(at.Value), StyleRole.Tick, guide.Angle, index)));
 
-    private static Seq<(float Value, LayoutNode Layout)> Label(AvailableSpace available, Guide guide, Axis axis, float least, uint offset, Seq<LayoutNode> earlier) =>
-        axis.Ticks(least).Filter(static tick => tick.Major).Map((tick, index) => (tick.Value, Built(available, available.Layout.Path.Add(s_labels).Add(new Key.Ordinal(offset + (uint)index)),
-            new View.Text([guide.Label(axis, tick.Value, available.Pass.Culture)]) { Role = StyleRole.Tick, Align = UnitPoint.Center, Transform = Rotation(guide.Angle) }, earlier)));
+            LayoutNode Text(string text, StyleRole role, float degrees, int index) =>
+                Built(available, s_labels, held.Offset + (uint)index, new View.Text([text]) {
+                    Role = role,
+                    Align = UnitPoint.Center,
+                    Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => Matrix4x4.CreateRotationZ(float.DegreesToRadians(turn))),
+                }, earlier);
+        }).Marks;
 
-    private static (LayoutNode Layout, SKRect Frame, SKRect Reach) Placement(LayoutNode layout, float degrees, Vector2 near, PhysicalAxis cross, float outward) {
-        SKSize turned = Turned(layout.Intrinsic, degrees);
-        Vector2 center = cross.With(near, cross.Of(near) + (outward * cross.Of(turned) / 2f));
-        return (layout, Centered(center, layout.Intrinsic), Centered(center, turned));
-    }
-
-    private static SKSize Turned(SKSize size, float degrees) => SKMatrix.CreateRotationDegrees(degrees).MapRect(SKRect.Create(size)).Size;
+    private static SKSize Turned(LayoutNode text) => text.View.Transform.Map(turn => ((SKMatrix44)turn).Matrix.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
 
     private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - (size.Width / 2f), center.Y - (size.Height / 2f), size.Width, size.Height);
 
-    private static Option<Matrix4x4> Rotation(float degrees) => degrees.CompareTo(0f) is 0 ? None : Some(Matrix4x4.CreateRotationZ(float.DegreesToRadians(degrees)));
+    private static LayoutNode Built(AvailableSpace available, Key layer, uint ordinal, View node, Seq<LayoutNode> earlier) =>
+        available.Layout.Path.Add(layer).Add(new Key.Ordinal(ordinal)) switch {
+            var path => Layouts.Built(available.Pass, available.Layout.Inner, path, node, Layouts.Held(available.Pass, earlier, path)),
+        };
 
-    private static LayoutNode Built(AvailableSpace available, Seq<Key> path, View node, Seq<LayoutNode> earlier) =>
-        Layouts.Built(available.Pass, available.Layout.Inner, path, node, Layouts.Held(available.Pass, earlier, path));
-
-    private static Seq<LayoutNode> Contained(LayoutNode plot, Key key, Seq<LayoutNode> children) =>
-        children.IsEmpty ? [] : [new LayoutNode.Box { Path = plot.Path.Add(key), View = s_container, Cascade = plot.Inner, Inner = plot.Inner, Style = plot.Inner.Enclosing, Frame = plot.ContentBox, Members = children, Children = children }];
-
-    private static SKRect Local(SKRect rect, SKRect content) => SKRect.Create(rect.Location - content.Location, rect.Size);
-
-    private static bool Generated(LayoutNode member) => member.Path.Last.Exists(static last => last == s_grids || last == s_labels);
+    private static Seq<LayoutNode> Contained(AvailableSpace available, Key layer, Seq<(LayoutNode Layout, SKRect Frame)> placed) {
+        (LayoutNode plot, SKRect content) = (available.Layout, available.Layout.ContentBox);
+        return placed.Map(held => Layouts.Framed(available.Pass, held.Layout, SKRect.Create(held.Frame.Location - content.Location, held.Frame.Size))).Match(
+            Empty: static () => Seq<LayoutNode>(),
+            Seq: children => [new LayoutNode.Box { Path = plot.Path.Add(layer), View = s_container, Cascade = plot.Inner, Inner = plot.Inner, Style = plot.Inner.Enclosing, Frame = content, Members = children, Children = children }]);
+    }
 }
