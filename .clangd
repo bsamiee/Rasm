@@ -25,3 +25,13 @@ If:
     PathExclude: [libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*]
 Diagnostics:
     Suppress: '*'
+---
+# --- [INDEX] ----------------------------------------------------------------------------
+
+Index:
+    StandardLibrary: false
+---
+If:
+    PathMatch: .*\.hpp
+Index:
+    Background: Skip

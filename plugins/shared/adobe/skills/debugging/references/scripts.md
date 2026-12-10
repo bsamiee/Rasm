@@ -4,7 +4,7 @@ ExtendScript and Acrobat JavaScript run inside host engines outside UXP, answeri
 
 ## [01]-[EXTENDSCRIPT]
 
-`<package>` locates `dist/core` of Adobe's ExtendScript Debugger (`adobe.extendscript-debug`): `~/.vscode/extensions/adobe.extendscript-debug-<version>` or the `extension` folder of an unpacked VSIX. `ESDCore.js` and `ESTK3DebuggingProtocol.js` load in plain Node without a host or editor.
+`<package>` locates `dist/core` of Adobe's ExtendScript Debugger (`adobe.extendscript-debug`): the `extension` folder of the VSIX that derang installs as mise tool `http:extendscript-debug`, or of any unpacked VSIX. `ESDCore.js` and `ESTK3DebuggingProtocol.js` load in plain Node without a host or editor.
 
 Diagnose ExtendScript failures in order:
 1. Run failing snippets through `osascript` (`do javascript` or `do script`) to read reported error number and body line

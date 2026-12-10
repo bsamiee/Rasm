@@ -1,9 +1,7 @@
 {
-    // --- [WORKBENCH] -------------------------------------------------------------------
+    // --- [GIT] -------------------------------------------------------------------------
 
-    "chat.disableAIFeatures": true,
     "git.autoRepositoryDetection": false,
-    "problems.showCurrentInStatus": true,
 
     // --- [FILES] -----------------------------------------------------------------------
 
@@ -71,14 +69,8 @@
         "products/apps/unreal/**/Saved/**": true
     },
 
-    // --- [SEARCH]
-
-    "search.experimental.useIgnoreFilesInFindFiles": true,
-    "search.followSymlinks": false,
-
     // --- [EXPLORER] --------------------------------------------------------------------
 
-    "explorer.compactFolders": false,
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
@@ -104,13 +96,12 @@
 
     // --- [CLANGD] ----------------------------------------------------------------------
 
+    "clangd.arguments": ["-j=4", "--background-index-priority=background"],
     "clangd.path": "${workspaceFolder}/.cache/mise-vscode/clangd",
 
     // --- [CMAKE] -----------------------------------------------------------------------
 
     "cmake.allowUnsupportedPresetsVersions": true,
-    "cmake.cmakePath": "${workspaceFolder}/.cache/mise-vscode/cmake",
-    "cmake.languageServerOnlyMode": true,
 
     // --- [CSS] -------------------------------------------------------------------------
 
@@ -119,40 +110,14 @@
 
     // --- [DOTNET] ----------------------------------------------------------------------
 
-    "dotnet.codeLens.enableReferencesCodeLens": false,
     "dotnet.defaultSolution": "disable",
     "dotnet.diagnostics.reportInformationAsHint": false,
+    "dotnet.fileBasedApps.enableAutomaticDiscovery": false,
     "dotnet.projects.enableAutomaticRestore": false,
     "dotnet.projects.loadOnDemand": true,
+    "dotnet.server.environmentVariables": { "DOTNET_GCConserveMemory": "7" },
+    "dotnet.server.sourceGeneratorExecution": "Automatic",
     "dotnet.server.useServerGC": false,
-
-    // --- [JAVA] ------------------------------------------------------------------------
-
-    "java.configuration.runtimes": [{ "default": true, "name": "JavaSE-27", "path": "${JAVA_HOME}" }],
-    "java.import.exclusions": [
-        "**/.archive/**",
-        "**/.artifacts/**",
-        "**/.build/**",
-        "**/.cache/**",
-        "**/.cargo/rustc-source/**",
-        "**/.cloudflare/**",
-        "**/.metadata/**",
-        "**/.nx/**",
-        "**/.pixi/**",
-        "**/.swiftpm/**",
-        "**/.venv/**",
-        "**/__pycache__/**",
-        "**/archetype-resources/**",
-        "**/dist/**",
-        "**/META-INF/maven/**",
-        "**/node_modules/**",
-        "**/xcuserdata/**"
-    ],
-    "java.import.gradle.enabled": false,
-    "java.import.maven.enabled": false,
-    "java.project.referencedLibraries": ["${GHIDRA_INSTALL_DIR}/Ghidra/**/lib/*.jar"],
-    "java.project.resourceFilters": ["__pycache__", "dist", "node_modules", "rustc-source", "xcuserdata", "\\.(archive|artifacts|build|cache|cloudflare|git|nx|pixi|swiftpm|venv)"],
-    "java.project.sourcePaths": ["plugins/shared/tool/skills/ghidra/scripts"],
 
     // --- [JSON] ------------------------------------------------------------------------
 
@@ -161,7 +126,6 @@
     // --- [MATERIAL_ICON_THEME] ---------------------------------------------------------
 
     "material-icon-theme.files.associations": {
-        "*.entitlements": "xml",
         "*.gh": "3d",
         "*.ghz": "3d",
         "*.globalconfig": "editorconfig",
@@ -176,6 +140,8 @@
     // --- [METAL] -----------------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/xcode/metal.cfg"],
+    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
+    "metal-analyzer.indexing.excludePaths": ["assets", "docs"],
     "metal-analyzer.serverPath": ".cache/mise-vscode/metal-analyzer",
 
     // --- [MISE] ------------------------------------------------------------------------
@@ -185,10 +151,9 @@
     "mise.customBinaryExtensions": [
         { "binName": "metal-analyzer", "extensionId": "eugenebokhan.metal-analyzer", "toolSources": ["github:computer-graphics-tools/metal-analyzer"], "vscodeSetting": { "key": "metal-analyzer.serverPath" } },
         { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } },
-        { "extensionId": "ms-vscode.cmake-tools", "toolSources": ["cmake"], "vscodeSetting": { "key": "cmake.cmakePath" } }
+        { "extensionId": "justinwme.swiftlint-vsx", "toolSources": ["swiftlint"], "vscodeSetting": { "key": "swiftlint.path" } }
     ],
     "mise.enableCodeLens": false,
-    "mise.enableConfigDiagnostics": false,
 
     // --- [OXC] -------------------------------------------------------------------------
 
@@ -197,38 +162,18 @@
 
     // --- [PYTHON] ----------------------------------------------------------------------
 
-    "ruff.configurationPreference": "filesystemFirst",
-    "ty.experimental.useUv": "on",
+    "ruff.path": ["${workspaceFolder}/.cache/mise-vscode/ruff"],
 
-    // --- [SHELL] -----------------------------------------------------------------------
+    // --- [SWIFTLINT] -------------------------------------------------------------------
 
-    "bashIde.backgroundAnalysisIgnore": [
-        "**/.archive/**",
-        "**/.artifacts/**",
-        "**/.build/**",
-        "**/.cache/**",
-        "**/.cargo/rustc-source/**",
-        "**/.cloudflare/**",
-        "**/.git/**",
-        "**/.nx/**",
-        "**/.pixi/**",
-        "**/.swiftpm/**",
-        "**/.venv/**",
-        "**/__pycache__/**",
-        "**/dist/**",
-        "**/node_modules/**",
-        "**/xcuserdata/**",
-        "assets/**"
-    ],
+    "swiftlint.autoLintWorkspace": false,
+    "swiftlint.configSearchPaths": [".config/swiftlint.yml"],
+    "swiftlint.lintOnType": true,
+    "swiftlint.path": ".cache/mise-vscode/swiftlint",
 
     // --- [TYPESCRIPT] ------------------------------------------------------------------
 
     "js/ts.experimental.useTsgo": true,
-    "js/ts.trace.server": "off",
     "js/ts.tsdk.path": "./node_modules/@typescript/native",
-    "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
-
-    // --- [YAML] ------------------------------------------------------------------------
-
-    "yaml.format.enable": false
+    "js/ts.tsserver.automaticTypeAcquisition.enabled": false
 }
