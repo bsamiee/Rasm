@@ -81,6 +81,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             }),
             options?.cause,
         );
+    static readonly normalize = (cause: unknown): CauseValue => normalizeCause(cause, 0);
 
     // --- [SCHEMAS]
 
@@ -206,7 +207,7 @@ const readErrorText = (value: unknown) => (Predicate.isString(value) ? value : F
 
 const attachCause = <E extends Error>(error: E, cause: unknown): E => (cause === undefined ? error : Object.defineProperty(error, 'cause', { value: cause, configurable: true, writable: true }));
 
-const normalizeCause = (cause: unknown, depth = 1): CauseValue =>
+const normalizeCause = (cause: unknown, depth: number): CauseValue =>
     Match.value(cause).pipe(
         Match.when(Schema.is(AutomationError), (error) => error),
         Match.when(Schema.is(SearchError), (error) => error),
@@ -225,4 +226,4 @@ const normalizeCause = (cause: unknown, depth = 1): CauseValue =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AutomationError };
+export { AutomationError, type ForeignError };

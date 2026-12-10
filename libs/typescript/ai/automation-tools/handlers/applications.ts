@@ -56,10 +56,10 @@ const Applications = {
                 const launched = yield* server.launch({ url: row.url, documents, ...Struct.pick(given, ['arguments', 'environment', 'new', 'opening']) }, ({ instance }) =>
                     Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })),
                 );
-                const front = yield* server.activate({ instance: launched.instance }).pipe(Effect.result, Effect.when(Effect.succeed(activate)));
+                const front = yield* server.activate({ instance: launched.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(activate)));
                 const live = yield* Effect.fromOption(yield* claim(launched.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
-                const read = yield* Effect.result(InterfaceIndex.read({ row, live }));
+                const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
                 return {
                     target: live.instance,
                     instances: [live],
@@ -93,9 +93,13 @@ const Applications = {
                     onNonEmpty: Effect.fnUntraced(function* (closing) {
                         const bound = wait ?? Duration.infinity;
                         yield* Target.hold(closing.map(({ instance }) => Target.Hold.Quitting({ instance })));
-                        const outcomes = yield* Effect.forEach(closing, ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.result), {
-                            concurrency: 'unbounded',
-                        });
+                        const outcomes = yield* Effect.forEach(
+                            closing,
+                            ({ instance }) => server.quit({ instance, ...Struct.pick(given, ['mode']) }).pipe(Effect.timeoutOrElse({ duration: bound, orElse: () => Effect.fail(new Cause.TimeoutError(`quit unanswered in ${Duration.format(bound)}`)) }), Effect.mapError(AutomationError.normalize), Effect.result),
+                            {
+                                concurrency: 'unbounded',
+                            },
+                        );
                         const exited = Array.zipWith(closing, outcomes, ({ instance }, outcome) => (outcome.pipe(Result.getSuccess, Option.exists(Predicate.not(Instance.isAlive))) ? [instance] : [])).flat();
                         const listed = yield* SubscriptionRef.changes(server.running).pipe(
                             Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
@@ -115,7 +119,12 @@ const Applications = {
                 UndefinedOr.match(application, {
                     onDefined: Effect.fnUntraced(function* (named: string) {
                         const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Server.Handle, Target.find(named)]);
-                        const [dictionary, mapped, instances, target] = yield* Effect.all([server.dictionary({ url: row.url }).pipe(Effect.result, Effect.when(Effect.succeed(Option.isNone(row.drivenBy)))), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target)]);
+                        const [dictionary, mapped, instances, target] = yield* Effect.all([
+                            server.dictionary({ url: row.url }).pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(Option.isNone(row.drivenBy)))),
+                            maps.read(row.identifier).pipe(Effect.mapError(AutomationError.normalize), Effect.result),
+                            SubscriptionRef.get(server.running),
+                            handle.get(Target),
+                        ]);
                         const opening = Option.flatMap(dictionary, Result.getSuccess).pipe(Option.flatMap(Struct.get('open')));
                         return {
                             ...aimed(target, instances),

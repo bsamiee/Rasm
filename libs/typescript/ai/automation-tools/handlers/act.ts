@@ -3,6 +3,7 @@ import type { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -146,7 +147,7 @@ const Act = {
                         Stream.mapAccumEffect(
                             () => HashSet.empty<Contact>(),
                             Effect.fnUntraced(function* (held, each) {
-                                const outcome = yield* Effect.result(resolve(target, state, each));
+                                const outcome = yield* resolve(target, state, each).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
                                 const nextHeld = Result.isFailure(outcome)
                                     ? HashSet.empty<Contact>()
                                     : Array.reduce(outcome.success, held, (current, { step }) =>
@@ -171,9 +172,9 @@ const Act = {
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
                                 const { operation, step } = Array.headNonEmpty(group);
-                                const drawn = yield* Option.map(operation, (payload) => linked(target.row).pipe(Effect.flatMap(Option.match({ onNone: () => AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name), onSome: (from) => from.operate(payload) })), Effect.result)).pipe(
-                                    Effect.transposeOption,
-                                );
+                                const drawn = yield* Option.map(operation, (payload) =>
+                                    linked(target.row).pipe(Effect.flatMap(Option.match({ onNone: () => AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name), onSome: (from) => from.operate(payload) })), Effect.mapError(AutomationError.normalize), Effect.result),
+                                ).pipe(Effect.transposeOption);
                                 const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => recording);
                                 const delivered = yield* Effect.when(
                                     server.act({ instance: live.instance, steps: Array.map(group, (each) => each.step), ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }),

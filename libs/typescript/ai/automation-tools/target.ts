@@ -3,6 +3,7 @@ import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.n
 import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, SchemaGetter, Stream, Struct, SubscriptionRef } from 'effect';
@@ -189,7 +190,7 @@ const condition = Effect.fnUntraced(function* (instances: readonly Instance['ins
     const [{ session, running }, { pressure }] = yield* Effect.all([AutomationClient, Host]);
     const listed = Instance.byInstance(yield* SubscriptionRef.get(running));
     const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
-    const [screen, strain] = yield* Effect.all([session, pressure.pipe(Effect.result, Effect.when(Effect.succeed(strained)))]);
+    const [screen, strain] = yield* Effect.all([session, pressure.pipe(Effect.mapError(AutomationError.normalize), Effect.result, Effect.when(Effect.succeed(strained)))]);
     return {
         ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })),
         ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
@@ -280,9 +281,9 @@ const Target = Object.assign(Key, {
                                             onSome: ({ row, mode, attempt }) =>
                                                 server.watch({ instance: row.instance, mode }).pipe(
                                                     Effect.result,
-                                                    Effect.tap((read) => SubscriptionRef.update(replies, HashMap.set(row.instance, { mode, attempt, read }))),
+                                                    Effect.tap((read) => SubscriptionRef.update(replies, (held) => HashMap.set(held, row.instance, { mode, attempt, read }))),
                                                     Effect.flatMap(Effect.fromResult),
-                                                    Effect.catch((error) => failed.pipe(PubSub.publish({ row, failure: error }), Effect.asVoid)),
+                                                    Effect.catch((error) => PubSub.publish(failed, { row, failure: error }).pipe(Effect.asVoid)),
                                                 ),
                                         }),
                                     ),
