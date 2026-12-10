@@ -206,10 +206,16 @@ class Workspace {
         return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(workspaceRoot, interpolate(options.outputPath, { projectName }))));
     }
     static graphOf(projects: (ProjectConfiguration & { readonly name: string }) | Record.ReadonlyRecord<string, ProjectConfiguration>, dependencies: ProjectGraph['dependencies'] = {}): ProjectGraph {
-        const entries: readonly (readonly [string, ProjectConfiguration])[] = Predicate.hasProperty(projects, 'name') && Predicate.isString(projects.name) && Predicate.hasProperty(projects, 'root') && Predicate.isString(projects.root) ? [[projects.name, projects]] : Record.toEntries(projects);
+        const entries = Match.value(projects).pipe(
+            Match.when(
+                (value): value is ProjectConfiguration & { readonly name: string } => Predicate.hasProperty(value, 'name') && Predicate.isString(value.name) && Predicate.hasProperty(value, 'root') && Predicate.isString(value.root),
+                (value): readonly (readonly [string, ProjectConfiguration])[] => [[value.name, value]],
+            ),
+            Match.orElse((record) => Record.toEntries(record)),
+        );
         return {
             nodes: Record.fromEntries(
-                entries.map(([name, data]) => [
+                entries.map(([name, data]): readonly [string, ProjectGraph['nodes'][string]] => [
                     name,
                     {
                         name,

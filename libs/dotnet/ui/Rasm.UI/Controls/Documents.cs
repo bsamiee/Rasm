@@ -129,8 +129,8 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         (int Original, int Modified, Seq<(Option<int> Left, Option<int> Right)> Rows) walked = ordered.Fold((Original: 0, Modified: 0, Rows: Seq<(Option<int> Left, Option<int> Right)>()), static (held, hunk) =>
             (int.Max(held.Original, hunk.Original.Start.Value)..int.Max(held.Original, hunk.Original.End.Value),
              int.Max(held.Modified, hunk.Modified.Start.Value)..int.Max(held.Modified, hunk.Modified.End.Value)) switch {
-                var (original, modified) => (original.End.Value, modified.End.Value, held.Rows + Paired(held.Original..original.Start, held.Modified..modified.Start) + Paired(original, modified)),
-            });
+                 var (original, modified) => (original.End.Value, modified.End.Value, held.Rows + Paired(held.Original..original.Start, held.Modified..modified.Start) + Paired(original, modified)),
+             });
         Seq<(Option<int> Left, Option<int> Right)> rows = walked.Rows + Paired(walked.Original..originals, walked.Modified..modifieds);
         Option<Seq<Key>> linked = Some(Seq(Key));
         return new View.Flex(PhysicalAxis.Horizontal, [
