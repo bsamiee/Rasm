@@ -158,7 +158,7 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scop
     with scope(span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
         valid = span.get_span_context().is_valid
     assert not valid
-    assert exported.get_finished_spans() == ()
+    assert not exported.get_finished_spans()
 
 
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

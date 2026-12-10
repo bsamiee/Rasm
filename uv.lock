@@ -7903,21 +7903,37 @@ name = "rasm-cli-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/runtime/cli" }
 dependencies = [
+    { name = "anyio" },
+    { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "opentelemetry-test-utils" },
+    { name = "platformdirs" },
     { name = "pytest" },
     { name = "rasm-cli" },
     { name = "rasm-records" },
+    { name = "rasm-telemetry" },
     { name = "sysexits" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio" },
+    { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "opentelemetry-semantic-conventions" },
+    { name = "opentelemetry-test-utils" },
+    { name = "platformdirs" },
     { name = "pytest" },
     { name = "rasm-cli", editable = "libs/python/runtime/cli" },
     { name = "rasm-records", editable = "libs/python/data/records" },
+    { name = "rasm-telemetry", editable = "libs/python/runtime/telemetry" },
     { name = "sysexits" },
 ]
 
@@ -8149,10 +8165,14 @@ dependencies = [
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-common" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-proto" },
     { name = "opentelemetry-sdk" },
     { name = "opentelemetry-test-utils" },
     { name = "pytest" },
-    { name = "rasm-telemetry", extra = ["configuration", "process"] },
+    { name = "rasm-telemetry", extra = ["configuration", "otlp-http", "process"] },
+    { name = "rasm-testing", extra = ["hosting"] },
     { name = "structlog" },
 ]
 
@@ -8161,10 +8181,14 @@ requires-dist = [
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-common" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-proto" },
     { name = "opentelemetry-sdk" },
     { name = "opentelemetry-test-utils" },
     { name = "pytest" },
-    { name = "rasm-telemetry", extras = ["configuration", "process"], editable = "libs/python/runtime/telemetry" },
+    { name = "rasm-telemetry", extras = ["configuration", "otlp-http", "process"], editable = "libs/python/runtime/telemetry" },
+    { name = "rasm-testing", extras = ["hosting"], editable = "tests/support/python" },
     { name = "structlog" },
 ]
 

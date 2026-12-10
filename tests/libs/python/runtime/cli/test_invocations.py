@@ -1,6 +1,6 @@
 """CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm_cli`."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import os
 from pathlib import Path
 from typing import Annotated
@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.test.globals_test import reset_logging_globals, reset_metrics_globals, reset_trace_globals
 from opentelemetry.trace import StatusCode
-from platformdirs import PlatformDirs
+from platformdirs import PlatformDirs, PlatformDirsABC
 import pytest
 import sysexits
 
@@ -41,23 +41,20 @@ def _entries(path: Path, /) -> list[dict[str, object]]:
 
 
 @pytest.mark.parametrize(
-    "kind, expected_attr, subkind",
+    "kind, expected",
     [
-        (Folder.LOG, "user_log_path", None),
-        (Folder.IMAGE, "user_cache_path", "image"),
-        (Folder.VIDEO, "user_cache_path", "video"),
-        (Folder.AUDIO, "user_cache_path", "audio"),
-        (Folder.CACHE, "user_cache_path", None),
-        (Folder.STATE, "user_state_path", None),
-        (Folder.RUNTIME, "user_runtime_path", None),
+        (Folder.LOG, lambda platform: platform.user_log_path),
+        (Folder.IMAGE, lambda platform: platform.user_cache_path / "image"),
+        (Folder.VIDEO, lambda platform: platform.user_cache_path / "video"),
+        (Folder.AUDIO, lambda platform: platform.user_cache_path / "audio"),
+        (Folder.CACHE, lambda platform: platform.user_cache_path),
+        (Folder.STATE, lambda platform: platform.user_state_path),
+        (Folder.RUNTIME, lambda platform: platform.user_runtime_path),
     ],
 )
-def test_default_folders_derive_from_platformdirs(kind: Folder, expected_attr: str, subkind: str | None) -> None:
+def test_default_folders_derive_from_platformdirs(kind: Folder, expected: Callable[[PlatformDirsABC], Path]) -> None:
     """With no directory overrides set, every `Folder` resolves to its platform per-user directory."""
-    platform = PlatformDirs("probe-tool", appauthor=False)
-    base: Path = getattr(platform, expected_attr)
-    expected = base / subkind if subkind is not None else base
-    assert Settings().folder(kind, "probe-tool") == expected
+    assert Settings().folder(kind, "probe-tool") == expected(PlatformDirs("probe-tool", appauthor=False))
 
 
 @pytest.mark.parametrize("kind", [Folder.LOG, Folder.IMAGE, Folder.VIDEO, Folder.AUDIO])
@@ -68,16 +65,17 @@ def test_output_dir_routes_media_and_log_folders_and_expands_tilde(kind: Folder)
 
 
 @pytest.mark.parametrize(
-    "kind, field_name",
-    [(Folder.CACHE, "cache_dir"), (Folder.STATE, "state_dir"), (Folder.RUNTIME, "runtime_dir")],
+    "kind, settings",
+    [
+        (Folder.CACHE, Settings(output_dir=Path("/ignored"), cache_dir=Path("~/custom"))),
+        (Folder.STATE, Settings(output_dir=Path("/ignored"), state_dir=Path("~/custom"))),
+        (Folder.RUNTIME, Settings(output_dir=Path("/ignored"), runtime_dir=Path("~/custom"))),
+    ],
 )
-def test_per_user_folder_overrides_expand_tilde_and_ignore_output_dir(kind: Folder, field_name: str) -> None:
+def test_per_user_folder_overrides_expand_tilde_and_ignore_output_dir(kind: Folder, settings: Settings) -> None:
     """`cache_dir`, `state_dir`, and `runtime_dir` expand `~` and take precedence even when `output_dir` is set."""
-    override = Path(f"~/custom-{kind}")
-    overridden = Settings(output_dir=Path("/ignored"), **{field_name: override}).folder(kind, "probe-tool")
-    fallback = Settings(output_dir=Path("/ignored")).folder(kind, "probe-tool")
-    assert overridden == override.expanduser()
-    assert fallback == Settings().folder(kind, "probe-tool")
+    assert settings.folder(kind, "probe-tool") == Path("~/custom").expanduser()
+    assert Settings(output_dir=Path("/ignored")).folder(kind, "probe-tool") == Settings().folder(kind, "probe-tool")
 
 
 def _attributes(record: dict[str, object], /) -> dict[str, object]:

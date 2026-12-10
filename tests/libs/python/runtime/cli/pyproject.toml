@@ -5,4 +5,27 @@ name            = "rasm-cli-tests"
 version         = "0.1.0"
 requires-python = ">=3.15"
 
-dependencies = ["expression", "msgspec", "pytest", "rasm-cli", "rasm-records", "sysexits"]
+dependencies = [
+    # --- [CORE]
+
+    "anyio",                              # Event loop each invocation runs on
+    "expression",                         # Results commands answer in
+    "msgspec",                            # Decoding of result lines and log entries
+    "pytest",                             # Fixtures, parameters, captured streams, and raised exits
+    "rasm-cli",                           # Library under test
+    "rasm-records",                       # Faults of refused commands and their reasons
+    "rasm-telemetry",                     # Log settings an invocation takes
+
+    # --- [COMMANDS]
+
+    "cyclopts",                           # App each invocation parses
+    "platformdirs",                       # Per-user folders settings default to
+    "sysexits",                           # Exit statuses of refused commands
+
+    # --- [OPENTELEMETRY]
+
+    "opentelemetry-api",                  # Status code of a root span
+    "opentelemetry-sdk",                  # Readable span of an ended invocation
+    "opentelemetry-semantic-conventions", # `error.type` attribute of a refused invocation
+    "opentelemetry-test-utils",           # Resets of the provider globals
+]

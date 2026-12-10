@@ -36,21 +36,13 @@ def _clear_otlp(monkeypatch: pytest.MonkeyPatch, /) -> None:
         monkeypatch.delenv(name)
 
 
-@pytest.mark.parametrize(
-    "compression, expected_encoding",
-    [
-        (Compression.NoCompression, None),
-        (Compression.Gzip, "gzip"),
-        (Compression.Deflate, "deflate"),
-        (http.Compression.GZIP, "gzip"),
-    ],
-)
+@pytest.mark.parametrize("compression, expected_encoding", [(Compression.NoCompression, None), (Compression.Gzip, "gzip"), (Compression.Deflate, "deflate"), (http.Compression.GZIP, "gzip")])
 def test_collector_forwards_endpoint_headers_timeout_and_compression_matching_in_memory_spans(
     hosted: Hosted, monkeypatch: pytest.MonkeyPatch, compression: Compression | http.Compression, expected_encoding: str | None
 ) -> None:
     """Explicit collector options post protobuf spans to the exact URL with headers and encoding, matching `InMemorySpanExporter` span IDs and attributes."""
     _clear_otlp(monkeypatch)
-    base, received = hosted(lambda _: Answer(status=200))
+    base, received = hosted(lambda _: Answer())
     collector = Collector(endpoint=f"{base}/custom/traces", headers={"x-api-key": "tok-42", "x-tenant": "north"}, timeout=5.0, compression=compression)
     exporter = collector.exporter()
     memory = InMemorySpanExporter()
@@ -79,7 +71,7 @@ def test_collector_forwards_endpoint_headers_timeout_and_compression_matching_in
 def test_collector_defers_none_options_to_otlp_environment_variables(hosted: Hosted, monkeypatch: pytest.MonkeyPatch) -> None:
     """Leaving `Collector` fields `None` falls back to `OTEL_EXPORTER_OTLP_TRACES_*` and `OTEL_EXPORTER_OTLP_*` environment variables."""
     _clear_otlp(monkeypatch)
-    base, received = hosted(lambda _: Answer(status=200))
+    base, received = hosted(lambda _: Answer())
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"{base}/env/traces")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "x-from-env=yes")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "gzip")
@@ -99,7 +91,7 @@ def test_collector_defers_none_options_to_otlp_environment_variables(hosted: Hos
 def test_collector_base_endpoint_env_appends_traces_signal_path(hosted: Hosted, monkeypatch: pytest.MonkeyPatch) -> None:
     """When only the generic `OTEL_EXPORTER_OTLP_ENDPOINT` is set, the exporter appends `/v1/traces`."""
     _clear_otlp(monkeypatch)
-    base, received = hosted(lambda _: Answer(status=200))
+    base, received = hosted(lambda _: Answer())
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", base)
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(Collector().exporter()))
