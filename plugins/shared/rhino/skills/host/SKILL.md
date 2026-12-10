@@ -15,35 +15,26 @@ Covers Rhino and Grasshopper 2 work through the `rhino-mcp-platform` server, wit
 
 ## [01]-[TOOLS]
 
-Tools load through ToolSearch as `mcp__plugin_rhino_rhino-mcp-platform__<tool>` and take an optional `slot`, the Rhino last used when omitted:
-- Slots: `list_slots`, `spawn_slot`, `close_slot`
-- Reads: `get_context`, `list_objects`, `get_selection`, `get_viewport_image`, `get_commands`
-- Edits: `run_command`, `run_csharp`, `set_selection`, `set_camera`, `zoom_to_layer`, `zoom_to_object`, `set_layer_material`
-- Documents: `open_doc` (imports into the current document), `save_doc`, `close_doc`
-- Grasshopper 2: `g2_start`, `g2_search_components`, `g2_describe_component`, `g2_apply_graph`, `g2_place_component`, `g2_place_slider`, `g2_connect`, `g2_connect_many`, `g2_delete_component`, `g2_get_canvas_graph`, `g2_solve_canvas`, `g2_clear_canvas`
+Tools load through ToolSearch as `mcp__plugin_rhino_rhino-mcp-platform__<tool>`:
+- `run_csharp` compiles C# 10 on Rhino's main thread, and `#r "<assembly>"` goes below line 1, where its server inserts `using` lines
+- `g2_apply_graph` opens the Grasshopper 2 editor where none is open, then places, connects, and solves a whole definition in one call
+
+Members come from installed assemblies, with `/Applications/Rhino 9.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources` as `<rhcore>`:
+- Referenced build of a project -> `inspect_external_assembly` of `roslyn-codelens`, `mode` `namespace` with one `namespaceFilter`
+- Installed RhinoCommon -> `ilspycmd -t <Namespace.Type> <rhcore>/RhinoCommon.dll`
+- Installed Grasshopper 2 -> `ilspycmd -t <Namespace.Type> <rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/Grasshopper2.dll`
 
 ## [02]-[SESSION]
 
 Sessions run in order:
-1. `list_slots` lists each Rhino serving a document listener, and `dotnet run scripts/Instances.cs` lists the documents of each
-2. With none listed, Rhino launched in the background with argument `-nosplash` opens an untitled document the router adopts, as `-nosplash` skips the Start window
-3. `get_context` reads the slot's selection, viewport, document, and canvas state before the first edit
-4. `g2_start` opens the Grasshopper 2 editor on an empty definition, and `g2_apply_graph` places, wires, and solves it in one call
-5. `close_doc` discards the task's document, or saves it first with `path`, and Rhino then quits with no prompt
+1. `dotnet run scripts/Instances.cs` lists each Rhino with its slots, documents, and Grasshopper definitions
+2. With none listed, `open -g -a "Rhino 9" --args -nosplash` opens an untitled document in the background, which the router adopts as a slot
+3. `close_doc` saves the task's document to `path` or discards it, and Rhino then quits with no prompt
 
-Rhino and the router follow host rules:
-- Rhinos started without `-nosplash` (Dock, Finder) open the Start window, holding no document and no listener, so the router lists none
-- Launch arguments reach only a new instance, so a Rhino already at its Start window keeps it
-- Tool calls with no Rhino listening spawn one with `-nosplash -runscript=_MCPSpawn`, taking focus while it launches, and `close_slot` closes it saving nothing
-- Spawns while a Rhino sits at its Start window run `_MCPSpawn` in that Rhino behind a "Please Wait..." panel, failing `startup_timeout` after 120 seconds
-- Start windows clear through File > New, or a quit and the launch above
-- Rhino's Start window, progress, Settings, and About panels hide while Rhino is inactive and read off screen, and a window capture still shows them
-- `close_slot` refuses an adopted slot with `cannot_close_adopted`, and quitting Rhino closes it
-- Quitting with an edited document asks in a file panel whose `discard` answer reads Delete
-- User-started Rhinos announce a listener per document while `RHINO_MCP_AUTOSTART_PORT` holds a value or RhinoAI's MCP auto-load option is on
-- `run_csharp` runs C# 10 against `__rhino_doc__`, one call per application at a time on its main-thread queue, with `#r "<assembly>"` below line 1
-
-Members of RhinoCommon and Grasshopper 2 read from their assemblies:
-- `inspect_external_assembly` on `roslyn-codelens` lists the build a project compiles against by `assemblyName`, `mode` `namespace`, and one `namespaceFilter`
-- `ilspycmd -t <Namespace.Type> <rhcore>/RhinoCommon.dll` prints the installed build with generics and `out` parameters, Grasshopper 2 from `<rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/Grasshopper2.dll`
-- `<rhcore>` is `/Applications/Rhino 9.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources`
+Rhino and its router follow host rules:
+- Documents hold the listener a slot names, and a Rhino opened from Dock or Finder waits at its Start window with no document
+- Launch arguments reach a new instance alone, so a Rhino at its Start window leaves it through File > New or a quit and the launch above
+- Tool calls with no slot listed start a Rhino that takes focus, and one already at its Start window fails that start with `startup_timeout`
+- Listeners start where RhinoAI's MCP auto-load option is on and one of its agents is enabled, or where `RHINO_MCP_AUTOSTART_PORT` holds a value
+- Start, progress, Settings, and About panels hide while Rhino is inactive, and a window capture still shows them
+- Quits with an edited document ask in a file panel, where Delete discards

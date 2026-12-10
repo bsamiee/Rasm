@@ -1,11 +1,11 @@
 # [RHINO_TESTS]
 
-Covers built test assemblies run by Rhino's .NET host, `<rhcore>/dotnet/arm64/dotnet`. Pass the project's `RuntimeEnvironmentVariable` items in the environment, as running the assembly directly skips MSBuild.
+Covers built Debug test assemblies run directly by Rhino's .NET host, `<rhcore>/dotnet/arm64/dotnet`, with the project's `RuntimeEnvironmentVariable` items passed in the environment.
 
 ## [01]-[MANAGED]
 
 Managed test sessions run in order:
-1. Start the built Debug test assembly with Rhino's host in the background:
+1. Start the test assembly in the background, as `dotnet test` can buffer the PID line until its child exits:
 
 ```bash
 "<rhcore>/dotnet/arm64/dotnet" exec "<tests.dll>" --debug --filter-method '<pattern>'
@@ -13,14 +13,11 @@ Managed test sessions run in order:
 
 2. Output prints `Waiting for debugger to attach... Process Id: <pid>, Name: dotnet` before Rhino boots
 3. `session` `attach` to `<pid>` with language `dotnet` and its breakpoints, then `resume` `wait`
-    - Second `Waiting for debugger` after the attach -> attach to the child PID printed on that line
-    - `--report-trx`, `--hangdump`, and `--crashdump` can start a test controller and child
-
-`dotnet test` can buffer the child's PID line until after it exits. Running the assembly directly prints the PID while the process waits.
+    - Second `Waiting for debugger` line -> attach to its child PID, as `--report-trx`, `--hangdump`, and `--crashdump` can start one
 
 ## [02]-[NATIVE]
 
-`session` launches Rhino's host under LLDB with the project folder as `cwd`:
+`session` launches Rhino's host under LLDB with the project folder as `cwd` and the project's runtime variables in `env`:
 
 ```json
 {"action": "launch", "language": "cpp", "program": "<rhcore>/dotnet/arm64/dotnet",
@@ -28,7 +25,6 @@ Managed test sessions run in order:
  "settings": {"initCommands": ["process handle SIGUSR1 -p true -s false -n false"]}}
 ```
 
-- Pass the project's runtime variables in the launch's `env`
 - `initCommands` pass `SIGUSR1` before any target exists, as CoreCLR suspends threads with it and each signal otherwise stops the run
-- `--debug` stays off a native run, as the test platform waits for a managed debugger alone
+- `--debug` belongs to managed runs, as the test platform waits for a managed debugger
 - `repl` `bt` names the native frames a stop lists without a file

@@ -1,27 +1,24 @@
-using System.Collections.Immutable;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using Microsoft.VisualStudio.Threading;
 using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InProcess;
 using Xunit;
+using Xunit.MicrosoftTestingPlatform;
 using Xunit.Sdk;
 using Xunit.v3;
-using Xunit.MicrosoftTestingPlatform;
 
 [assembly: AssemblyFixture(typeof(Tests.RhinoTestHost))]
 [assembly: Parallelization(Mode = ParallelMode.None)]
-[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace Tests;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum RhinoMode {
-    Headless = 0,
-    Interface = 1,
+    Headless = (int)WindowStyle.NoWindow,
+    Interface = (int)WindowStyle.Hidden,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -30,71 +27,64 @@ public sealed class RhinoTestHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     // --- [CHECKS]
 
-    private bool started;
-
     public async ValueTask InitializeAsync() {
-        await RhinoProcess.BootAsync().ConfigureAwait(false);
-        started = true;
-        TestContext.Current.SendDiagnosticMessage($"Rhino is licensed in {RhinoProcess.Mode} mode.");
+        await RhinoProcess.BootAsync();
+        Diagnose($"Rhino is licensed in {RhinoProcess.Mode} mode.");
     }
 
     public async ValueTask DisposeAsync() {
-        if (!started)
-            return;
-
         ExceptionAggregator failures = new();
-        await failures.RunAsync(static () => CheckAsync(static line => TestContext.Current.SendDiagnosticMessage(line), "after the last test")).ConfigureAwait(false);
-        await failures.RunAsync(RhinoProcess.StopAsync).ConfigureAwait(false);
+        if (RhinoProcess.Ready) {
+            await failures.RunAsync(static () => CheckAsync(Diagnose, "after the last test"));
+            await failures.RunAsync(RhinoProcess.StopAsync);
+        }
         failures.ThrowIfFaulted();
     }
 
-    public ValueTask OnTestStartingAsync(IXunitTest test) =>
-        CheckAsync(static line => TestContext.Current.SendDiagnosticMessage(line), $"before {test.TestDisplayName}");
+    public ValueTask OnTestStartingAsync(IXunitTest test) => CheckAsync(Diagnose, $"before {test.TestDisplayName}");
 
     public ValueTask OnTestFinishedAsync(IXunitTest test) =>
         CheckAsync(static line => TestContext.Current.TestOutputHelper?.Write(line), $"during {test.TestDisplayName}");
 
     private static async ValueTask CheckAsync(Action<string> write, string phase) {
-        foreach (string line in await OnMainThread(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).ConfigureAwait(false))
-            write(line);
-        RhinoFaults.Current.Check(phase);
+        Array.ForEach(await OnMainThread(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)), write);
+        RhinoFaults.Check(phase);
     }
+
+    private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
     // --- [MAIN_THREAD]
 
-    public static Task OnMainThread(Action work) => OnMainThread(() => {
-        work();
-        return true;
-    });
+    public static Task OnMainThread(Action work) => Post(new Task(work, TaskCreationOptions.RunContinuationsAsynchronously));
 
-    public static Task<T> OnMainThread<T>(Func<T> work) {
-        TaskCompletionSource<T> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        RhinoApp.InvokeOnUiThread(() => {
-            try {
-                done.SetResult(work());
-            } catch (Exception exception) {
-                done.SetException(exception);
-            }
-        });
-        return done.Task;
+    public static Task<T> OnMainThread<T>(Func<T> work) => Post(new Task<T>(work, TaskCreationOptions.RunContinuationsAsynchronously));
+
+    private static readonly ConcurrentQueue<Task> Posted = new();
+
+    private static T Post<T>(T task) where T : Task {
+        Posted.Enqueue(task);
+        RunPosted();
+        return task;
     }
+
+    internal static void RunPosted() => RhinoApp.InvokeOnUiThread(static () => {
+        while (Posted.TryDequeue(out Task? task))
+            task.RunSynchronously();
+    });
 }
 
-internal sealed class RhinoFaults {
+internal static class RhinoFaults {
 
-    internal static RhinoFaults Current { get; } = new();
+    private static readonly ConcurrentQueue<Exception> Faults = new();
 
-    private int seen;
-    private ImmutableArray<Exception> faults = [];
+    internal static void Report(string source, Exception exception) => Faults.Enqueue(exception);
 
-    internal void Reported(string source, Exception exception) =>
-        ImmutableInterlocked.Update(ref faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
-
-    internal void Check(string phase) {
-        string[] logged = Environment.GetEnvironmentVariable("RHINO_TEST_ALERTS") is { } path && File.Exists(path) ? File.ReadAllLines(path) : [];
-        IEnumerable<Exception> refused = logged.Skip(Interlocked.Exchange(ref seen, logged.Length)).Select(static alert => new InvalidOperationException(alert));
-        ImmutableArray<Exception> raised = ImmutableInterlocked.InterlockedExchange(ref faults, []).AddRange(refused);
-        if (!raised.IsEmpty)
+    internal static void Check(string phase) {
+        Exception[] raised = [
+            .. Enumerable.Range(0, Faults.Count).Select(static _ => Faults.TryDequeue(out Exception? fault) ? fault : null).OfType<Exception>(),
+            .. RhinoProcess.TakeRefusals().Select(static refusal => new InvalidOperationException(refusal)),
+        ];
+        if (raised is not [])
             throw new AggregateException($"Rhino reported faults {phase}", raised);
     }
 }
@@ -103,96 +93,23 @@ internal sealed class RhinoFaults {
 
 public static partial class RhinoProcess {
 
-    // --- [LIFETIME]
+    // --- [SIGNALS]
 
-    private static readonly ManualResetEventSlim Requested = new();
-    private static readonly Startup Booted = new();
-    private static readonly TaskCompletionSource ShutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TaskCompletionSource Requested = Signal();
+    private static readonly TaskCompletionSource Hosted = Signal();
+    private static readonly TaskCompletionSource Licensed = Signal();
+    private static readonly TaskCompletionSource ShutdownRequested = Signal();
+    private static readonly TaskCompletionSource Stopped = Signal();
 
-    public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
+    internal static bool Ready => Hosted.Task.IsCompletedSuccessfully && Licensed.Task.IsCompletedSuccessfully;
 
-    private static string Option(string name) =>
-        AppContext.GetData(name) as string is { Length: > 0 } value
-            ? value
-            : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
-
-    [STAThread]
-    private static int Main(string[] args) {
-        IDisposable? lease = null;
-        bool nativeStartupAttempted = false;
-        try {
-            int status;
-            using (Prepare(Option("RhinoApplication"))) {
-                using JoinableTaskContext mainThread = new();
-                JoinableTask<int> tests = mainThread.Factory.RunAsync(() => Task.Run(() => TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions), CancellationToken.None));
-                using WaitHandle completed = ((IAsyncResult)tests.Task).AsyncWaitHandle;
-                if (WaitHandle.WaitAny([Requested.WaitHandle, completed]) is 0)
-                    nativeStartupAttempted = RunOnMainThread(tests.Task, out lease);
-                status = tests.Join(CancellationToken.None);
-            }
-            if (nativeStartupAttempted) {
-                Console.Out.Flush();
-                Console.Error.Flush();
-                EndHostedProcess(status);
-            }
-            return status;
-        } finally {
-            lease?.Dispose();
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool RunOnMainThread(Task<int> tests, out IDisposable? lease) {
-        try {
-            lease = Reserve();
-        } catch (Exception error) when (Booted.Failed(error)) {
-            lease = null;
-            return false;
-        }
-        ExceptionAggregator failures = new();
-        failures.Run(() => {
-            HostUtils.OnExceptionReport += RhinoFaults.Current.Reported;
-            RhinoApp.LicenseStateChanged += Booted.LicenseChanged;
-            try {
-                string[] arguments = OperatingSystem.IsMacOS() ? ["/batchmode", "/nosplash"] : ["/batchmode", "/nosplash", "/notemplate"];
-                using RhinoCore core = new(arguments, Mode switch {
-                    RhinoMode.Headless => WindowStyle.NoWindow,
-                    RhinoMode.Interface => WindowStyle.Hidden,
-                    _ => throw new InvalidOperationException($"Unsupported Rhino test mode {Mode}."),
-                });
-                RhinoApp.CommandWindowCaptureEnabled = true;
-                if (RhinoApp.Version < SdkBuild)
-                    throw new InvalidOperationException($"Rhino {RhinoApp.Version} is older than RhinoCommon {SdkBuild}, which the tests compile against.");
-                if (RhinoApp.IsRunningHeadless != (Mode is RhinoMode.Headless) || !RhinoApp.IsOnMainThread || !RhinoApp.IsRunningUnattended)
-                    throw new InvalidOperationException($"Rhino did not start in unattended {Mode} mode on the main thread.");
-                if (!RhinoApp.CanSave && Mode is RhinoMode.Interface)
-                    RequestWindowedLicense();
-                RhinoFaults.Current.Check("during startup");
-                Booted.Initialized(RhinoApp.CanSave);
-                Pump(core, Task.WhenAny(tests, ShutdownRequested.Task));
-            } finally {
-                RhinoApp.LicenseStateChanged -= Booted.LicenseChanged;
-                HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
-            }
-        });
-        failures.Run(static () => RhinoFaults.Current.Check(Booted.Ready ? "during shutdown" : "during startup"));
-        try {
-            failures.ThrowIfFaulted();
-            Stopped.SetResult();
-        } catch (Exception error) when (Booted.Failed(error)) {
-        } catch (Exception error) when (ShutdownRequested.Task.IsCompleted) {
-            Stopped.SetException(error);
-        }
-        return true;
-    }
-
-    internal static Task BootAsync() {
-        Requested.Set();
-        TimeSpan startup = Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
-        return Booted.WaitAsync(startup, TestContext.Current.CancellationToken);
+    internal static async Task BootAsync() {
+        Requested.SetResult();
+        TimeSpan limit = Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
+        await Hosted.Task.WaitAsync(limit, TestContext.Current.CancellationToken);
+        await Licensed.Task.WaitAsync(limit, TestContext.Current.CancellationToken);
     }
 
     internal static ValueTask StopAsync() {
@@ -200,57 +117,102 @@ public static partial class RhinoProcess {
         return new(Stopped.Task);
     }
 
-    private sealed class Startup {
+    // --- [LIFETIME]
 
-        private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly Lock sync = new();
-        private bool initialized;
-        private bool? allowed;
+    public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
 
-        internal bool Ready => completion.Task.IsCompletedSuccessfully;
+    private static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
 
-        internal void Initialized(bool canSave) {
-            lock (sync) {
-                initialized = true;
-                allowed ??= canSave;
-                SignalIfReady();
-            }
+    private static string Option(string name) =>
+        AppContext.GetData(name) as string ?? throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
+
+    [STAThread]
+    private static int Main(string[] args) {
+        int status = Run(args);
+        Console.Out.Flush();
+        Console.Error.Flush();
+        EndProcess(status);
+        return status;
+    }
+
+    private static int Run(string[] args) {
+        DirectoryInfo? profile = CreateProfile();
+        try {
+            Prepare(Option("RhinoApplication"), profile);
+            Task<int> tests = Task.Run(() => TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions));
+            if (Task.WaitAny(Requested.Task, tests) is 0)
+                HostRhino(tests);
+            return tests.GetAwaiter().GetResult();
+        } finally {
+            profile?.Delete(recursive: true);
         }
+    }
 
-        internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
-            lock (sync) {
-                bool authorized = args.CallingRhinoCommonAllowed;
-                allowed = authorized;
-                if (!authorized && Ready)
-                    RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged), new InvalidOperationException("Rhino no longer permits licensed operations."));
-                SignalIfReady();
-            }
-        }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void HostRhino(Task<int> tests) {
+        ExceptionAggregator failures = new();
+        failures.Run(() => {
+            Reserve();
+            HostUtils.OnExceptionReport += RhinoFaults.Report;
+            HostUtils.OnExceptionReport += static (_, _) => RhinoTestHost.RunPosted();
+            RhinoApp.LicenseStateChanged += LicenseChanged;
+            using RhinoCore core = new(["/batchmode", "/nosplash", .. OperatingSystem.IsWindows() ? (string[])["/notemplate"] : []], (WindowStyle)Mode);
+            RhinoApp.CommandWindowCaptureEnabled = true;
+            Assert.True(RhinoApp.Version >= SdkBuild, $"Rhino {RhinoApp.Version} is older than RhinoCommon {SdkBuild}, which the tests compile against.");
+            Assert.True(
+                RhinoApp.IsRunningHeadless == Mode is RhinoMode.Headless && RhinoApp.IsOnMainThread && RhinoApp.IsRunningUnattended,
+                $"Rhino did not start in unattended {Mode} mode on the main thread.");
+            if (Mode is RhinoMode.Interface && !RhinoApp.CanSave)
+                RequestWindowedLicense();
+            if (RhinoApp.CanSave)
+                Licensed.TrySetResult();
+            RhinoFaults.Check("during startup");
+            Hosted.SetResult();
+            Pump(core, Task.WhenAny(tests, ShutdownRequested.Task));
+        });
+        failures.Run(static () => RhinoFaults.Check(Ready ? "during shutdown" : "during startup"));
+        if (failures.ToException() is { } fault)
+            _ = Hosted.TrySetException(fault) || Licensed.TrySetException(fault) || Stopped.TrySetException(fault);
+        else
+            Stopped.SetResult();
+    }
 
-        internal bool Failed(Exception error) => completion.TrySetException(error);
+    private static void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
+        if (args.CallingRhinoCommonAllowed)
+            Licensed.TrySetResult();
+        else if (Ready)
+            RhinoFaults.Report(nameof(RhinoApp.LicenseStateChanged), new InvalidOperationException("Rhino no longer permits licensed operations."));
+    }
 
-        internal Task WaitAsync(TimeSpan timeout, CancellationToken cancellation) =>
-            completion.Task.WaitAsync(timeout, TimeProvider.System, cancellation);
+    // --- [DOCUMENTS]
 
-        private void SignalIfReady() {
-            if (initialized && allowed is true)
-                completion.TrySetResult();
+    public static T Viewed<T>(Func<RhinoDoc, T> body) {
+        RhinoDoc doc = Untitled();
+        try {
+            return body(doc);
+        } finally {
+            doc.Modified = false;
+            Close(doc);
         }
     }
 
     // --- [PLATFORM]
 
-    private static partial IDisposable? Prepare(string application);
+    private static partial DirectoryInfo? CreateProfile();
 
-    private static partial IDisposable? Reserve();
+    private static partial void Prepare(string application, DirectoryInfo? profile);
 
-    static unsafe partial void RequestWindowedLicense();
+    static partial void Reserve();
+
+    static partial void RequestWindowedLicense();
 
     private static partial void Pump(RhinoCore core, Task tests);
 
-    static partial void EndHostedProcess(int status);
+    static partial void EndProcess(int status);
 
-    public static partial RhinoDoc? Untitled();
+    internal static partial string[] TakeRefusals();
 
-    public static partial void Close(RhinoDoc doc);
+    private static partial RhinoDoc Untitled();
+
+    private static partial void Close(RhinoDoc doc);
 }
