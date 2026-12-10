@@ -17,7 +17,7 @@ const raised = (value: unknown): readonly unknown[] =>
         Match.orElse(() => []),
     );
 
-const refused = (refusal: RegExp | Schema.Constraint) => (error: Error) => raised(error).some(Predicate.isRegExp(refusal) ? (each) => Schema.is(Stated)(each) && refusal.test(each.message) : Schema.is(refusal));
+const refused = (refusal: RegExp | Schema.Constraint) => (error: unknown) => raised(error).some(Predicate.isRegExp(refusal) ? (each) => Schema.is(Stated)(each) && refusal.test(each.message) : Schema.is(refusal));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -52,8 +52,11 @@ const median = (values: Array.NonEmptyReadonlyArray<number>): number => {
 };
 
 const mannWhitneyU = (baseline: Array.NonEmptyReadonlyArray<number>, candidate: Array.NonEmptyReadonlyArray<number>) => {
-    const tagged = [...baseline.map((value) => ({ group: 'baseline' as const, value })), ...candidate.map((value) => ({ group: 'candidate' as const, value }))];
-    const groups = Array.groupWith(Array.sortWith(tagged, Struct.get('value'), Order.Number), (left, right) => left.value === right.value);
+    const tagged = Array.appendAll(
+        Array.map(baseline, (value) => ({ group: 'baseline' as const, value })),
+        Array.map(candidate, (value) => ({ group: 'candidate' as const, value })),
+    );
+    const groups = Array.groupWith(Array.sort(tagged, Order.Struct({ value: Order.Number })), (left, right) => left.value === right.value);
     const [, ranked] = Array.mapAccum(groups, 0, (offset, group) => {
         const count = group.length;
         const midrank = offset + (count + 1) / 2;
