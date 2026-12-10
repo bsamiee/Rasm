@@ -1,5 +1,5 @@
-import type { PDF, SignOptions, SignWarning, SubFilter as Format, TimestampOptions, ValidationDataOptions } from '@libpdf/core';
-import { Array, Bytes, Cause, DateTime, Effect, Equal, HashSet, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import type { PDF, SignOptions, SignResult, SubFilter as Format, TimestampOptions, ValidationDataOptions } from '@libpdf/core';
+import { Array, Bytes, Cause, DateTime, Effect, Equal, flow, HashSet, Option, Order, Record, Schema, Struct } from 'effect';
 import { Hex } from 'effect/encoding';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import type { Certificate, CertificateChainValidationEngine, SignedData } from 'pkijs';
@@ -9,15 +9,15 @@ import { PdfError } from '#/errors';
 import { Libpdf } from '#/libpdf';
 import { PdfObject } from '#/pdf-object';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Pkijs = Effect.Success<typeof pkijs>;
-
-type Stamp = (engine: Pkijs, cms: SignedData, data: ArrayBuffer) => Option.Option<{ readonly token: SignedData; readonly imprinted: ArrayBuffer }>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUB_FILTERS = ['adbe.x509.rsa_sha1', 'adbe.pkcs7.sha1', 'adbe.pkcs7.detached', 'ETSI.CAdES.detached', 'ETSI.RFC3161'] as const;
+const STAMPS = {
+    'adbe.x509.rsa_sha1': undefined,
+    'adbe.pkcs7.sha1': undefined,
+    'adbe.pkcs7.detached': 'attribute',
+    'ETSI.CAdES.detached': 'attribute',
+    'ETSI.RFC3161': 'contents',
+} as const satisfies Record<string, string | undefined> & Record<Format, string>;
 const PERMISSIONS = [1, 2, 3] as const satisfies readonly NonNullable<SignOptions['certification']>['permissions'][];
 const DOC_MDP = { method: 'DocMDP', permissions: 2 } as const;
 const SHORT_NAMES: Readonly<Record<string, string>> = { '2.5.4.3': 'CN', '2.5.4.7': 'L', '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C', '2.5.4.9': 'STREET', '0.9.2342.19200300.100.1.25': 'DC', '0.9.2342.19200300.100.1.1': 'UID' };
@@ -31,7 +31,7 @@ const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['r
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
-const SubFilter = Schema.Literals<[Format] extends [(typeof SUB_FILTERS)[number]] ? typeof SUB_FILTERS : never>(SUB_FILTERS);
+const SubFilter = Schema.Literals(Struct.keys(STAMPS));
 
 const Dictionary = Schema.Struct({
     subFilter: SubFilter,
@@ -44,8 +44,6 @@ const Field = Schema.TaggedUnion({
     Unsigned: { field: Schema.String },
     Signed: { field: Schema.String, ...Struct.omit(Dictionary.fields, ['contents']), revision: Revision },
 });
-
-const Later = Schema.Literals(['ValidationData', 'Signature', 'Modification']);
 
 const History = Schema.TaggedUnion({ Valid: {}, Violated: { revision: Revision } });
 
@@ -60,23 +58,25 @@ class Verification extends Schema.Opaque<Verification>()(
                 signedAt: Schema.Option(Schema.DateTimeUtc),
                 chain: Schema.Literals(['Trusted', 'Untrusted', 'Incomplete']),
                 revision: Schema.Struct({ signed: Revision, total: Revision }),
-                later: Schema.Array(Later),
+                later: Schema.Array(Schema.Literals(['ValidationData', 'Signature', 'Modification'])),
             }),
         ),
     }),
 ) {}
 
-const Catalog = Schema.Record(Schema.String, Schema.Unknown);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pkijs = Effect.tryPromise({ try: () => import('pkijs'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pkijs') });
 
-const terminals = (node: PDFObject, parents: readonly string[], seen: HashSet.HashSet<number>): readonly { readonly name: string; readonly node: PDFObject }[] => {
-    const title = node.get('T');
-    const name = title.isString() ? [...parents, title.asString()] : parents;
-    const kids = PdfObject.elements(node.get('Kids')).filter((kid) => kid.get('T').isString() && !(kid.isIndirect() && HashSet.has(seen, kid.asIndirect())));
-    return Array.isArrayNonEmpty(kids) ? kids.flatMap((kid) => terminals(kid, name, kid.isIndirect() ? HashSet.add(seen, kid.asIndirect()) : seen)) : [{ name: name.join('.'), node }];
+const terminals = (node: PDFObject, parents: readonly string[] = [], seen: HashSet.HashSet<number> = HashSet.empty()): readonly { readonly field: string; readonly node: PDFObject }[] => {
+    const path = [...parents, ...Option.toArray(PdfObject.text(node.get('T')))];
+    return Array.match(
+        PdfObject.elements(node.get('Kids')).filter((kid) => kid.get('T').isString() && !(kid.isIndirect() && HashSet.has(seen, kid.asIndirect()))),
+        {
+            onEmpty: () => [{ field: path.join('.'), node }],
+            onNonEmpty: (kids) => kids.flatMap((kid) => terminals(kid, path, HashSet.add(seen, kid.asIndirect()))),
+        },
+    );
 };
 
 const cut = (bytes: Uint8Array, end: number) => Effect.map(Document.open(bytes.subarray(0, end)), (document) => ({ end, document, version: document.countVersions() }));
@@ -86,10 +86,10 @@ const listed = Effect.fnUntraced(function* (bytes: Uint8Array) {
     const read = yield* Effect.try({
         try: () =>
             PdfObject.elements(document.getTrailer().get('Root', 'AcroForm', 'Fields'))
-                .flatMap((root) => terminals(root, [], HashSet.empty()))
+                .flatMap((root) => terminals(root))
                 .filter(({ node }) => node.getInheritable('FT').asName() === 'Sig')
-                .map(({ name, node }) => ({
-                    field: name,
+                .map(({ field, node }) => ({
+                    field,
                     signature: Option.liftPredicate(node.getInheritable('V'), (value) => value.isDictionary()).pipe(
                         Option.map((signature) => ({
                             subFilter: signature.get('SubFilter').asName(),
@@ -109,53 +109,39 @@ const listed = Effect.fnUntraced(function* (bytes: Uint8Array) {
             Option.map((raw) =>
                 Schema.decodeUnknownEffect(Dictionary)(raw).pipe(
                     Effect.mapError(PdfError.from({ _tag: 'Malformed' }, `signature field ${field}`)),
-                    Effect.flatMap((held) => Effect.map(cut(bytes, held.byteRange[2] + held.byteRange[3]), (revision) => ({ ...held, revision }))),
+                    Effect.flatMap((held) => Effect.map(cut(bytes, held.byteRange[2] + held.byteRange[3]), (revision) => ({ field, ...held, revision }))),
                 ),
             ),
             Effect.transposeOption,
             Effect.map((dictionary) => ({ field, signature: dictionary })),
         ),
     );
-    return { document, fields, signed: Array.getSomes(fields.map(({ field, signature }) => Option.map(signature, (held) => ({ field, ...held })))) };
+    return { document, fields, signed: Array.getSomes(fields.map(Struct.get('signature'))) };
 });
 
-const examine = (engine: Pkijs, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>
+const examine = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>
     Effect.tryPromise({ try: () => cms.verify({ signer: 0, data, extendedMode: true }), catch: (cause) => (cause instanceof engine.SignedDataVerifyError ? cause : PdfError.of(PKIJS, subject, cause)) }).pipe(
-        Effect.map(({ signatureVerified, signerCertificate, date }) => ({ intact: signatureVerified === true, certificate: Option.fromNullishOr(signerCertificate), date: Option.fromUndefinedOr(date) })),
-        Effect.catchIf(
-            (failure) => failure instanceof engine.SignedDataVerifyError,
-            ({ signerCertificate }) => Effect.succeed({ intact: false, certificate: Option.fromNullishOr(signerCertificate), date: Option.none<Date>() }),
-        ),
+        Effect.catchIf((failure) => failure instanceof engine.SignedDataVerifyError, Effect.succeed),
+        Effect.map(({ signatureVerified, signerCertificate, date }) => ({
+            intact: signatureVerified === true,
+            certificate: Option.fromNullishOr(signerCertificate),
+            signedAt: Option.filter(Option.fromUndefinedOr(date), () => signatureVerified === true),
+        })),
     );
 
-const rooted = (validation: CertificateChainValidationEngine, certificate: Certificate, path: HashSet.HashSet<Certificate>): Effect.Effect<'Untrusted' | 'Incomplete', PdfError> =>
-    Effect.tryPromise({ try: () => validation.defaultFindIssuer(certificate, validation), catch: PdfError.from(PKIJS, 'certificate issuer') }).pipe(
-        Effect.flatMap((issuers) =>
-            Option.match(Array.head(issuers), {
-                onNone: () => Effect.succeed('Incomplete' as const),
-                onSome: (issuer) => (HashSet.has(path, issuer) ? Effect.succeed('Untrusted' as const) : rooted(validation, issuer, HashSet.add(path, issuer))),
-            }),
-        ),
-    );
+const rooted = (validation: CertificateChainValidationEngine, certificate: Certificate, path: HashSet.HashSet<Certificate> = HashSet.empty()): Effect.Effect<'Untrusted' | 'Incomplete', PdfError> =>
+    HashSet.has(path, certificate)
+        ? Effect.succeed('Untrusted')
+        : Effect.tryPromise({ try: () => validation.defaultFindIssuer(certificate, validation), catch: PdfError.from(PKIJS, 'certificate issuer') }).pipe(
+              Effect.flatMap(Array.match({ onEmpty: () => Effect.succeed('Incomplete' as const), onNonEmpty: ([issuer]) => rooted(validation, issuer, HashSet.add(path, certificate)) })),
+          );
 
-const attached: Stamp = (engine, cms) =>
-    Option.flatMap(Array.head(cms.signerInfos), (signer) =>
-        Option.fromNullishOr<unknown>(signer.unsignedAttrs?.attributes.find(({ type }) => type === '1.2.840.113549.1.9.16.2.14')?.values[0]).pipe(
-            Option.map((schema) => ({ token: new engine.SignedData({ schema: new engine.ContentInfo({ schema }).content }), imprinted: signer.signature.valueBlock.valueHexView.slice().buffer })),
-        ),
-    );
+const catalog = flow(
+    (document: PDFDocument) => Effect.try({ try: (): unknown => document.getTrailer().get('Root').resolve().asJS(), catch: PdfError.from(MUPDF, 'catalog') }),
+    Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown)), Effect.mapError(PdfError.from({ _tag: 'Malformed' }, 'catalog')))),
+);
 
-const STAMPS = {
-    'adbe.x509.rsa_sha1': Option.none(),
-    'adbe.pkcs7.sha1': Option.none(),
-    'adbe.pkcs7.detached': Option.some(attached),
-    'ETSI.CAdES.detached': Option.some(attached),
-    'ETSI.RFC3161': Option.some<Stamp>((_, cms, data) => Option.some({ token: cms, imprinted: data })),
-} as const satisfies Record<typeof SubFilter.Type, Option.Option<Stamp>>;
-
-const catalog = (document: PDFDocument) => Effect.try({ try: (): unknown => document.getTrailer().get('Root').resolve().asJS(), catch: PdfError.from(MUPDF, 'catalog') }).pipe(Effect.flatMap((root) => Schema.decodeUnknownEffect(Catalog)(root).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, 'catalog')))));
-
-const write = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, run: (document: PDF) => Promise<{ readonly bytes: Uint8Array; readonly warnings: readonly SignWarning[] }>) {
+const write = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, run: (document: PDF) => Promise<Pick<SignResult, 'bytes' | 'warnings'>>) {
     const [{ TimestampError }, document] = yield* Effect.all([Libpdf.engine, Libpdf.load(bytes)]);
     const { bytes: written, warnings } = yield* Effect.tryPromise({
         try: () => run(document),
@@ -177,19 +163,13 @@ const Signatures = {
         return fields.map(({ field, signature }) =>
             Option.match(signature, {
                 onNone: () => Field.cases.Unsigned.make({ field }),
-                onSome: ({ subFilter, byteRange, certification, revision }) => Field.cases.Signed.make({ field, subFilter, byteRange, certification, revision: revision.version }),
+                onSome: ({ contents: _, revision, ...held }) => Field.cases.Signed.make({ ...held, revision: revision.version }),
             }),
         );
     }, Effect.scoped),
-    sign: Effect.fn('Signatures.sign')(function* (bytes: Uint8Array, options: SignOptions) {
-        return yield* write(bytes, 'signature', (document) => document.sign(options));
-    }),
-    timestamp: Effect.fn('Signatures.timestamp')(function* (bytes: Uint8Array, options: TimestampOptions) {
-        return yield* write(bytes, 'document timestamp', (document) => document.addTimestamp(options));
-    }),
-    validationData: Effect.fn('Signatures.validationData')(function* (bytes: Uint8Array, options?: ValidationDataOptions) {
-        return yield* write(bytes, 'validation data', (document) => document.addValidationData(options));
-    }),
+    sign: Effect.fn('Signatures.sign')((bytes: Uint8Array, options: SignOptions) => write(bytes, 'signature', (document) => document.sign(options))),
+    timestamp: Effect.fn('Signatures.timestamp')((bytes: Uint8Array, options: TimestampOptions) => write(bytes, 'document timestamp', (document) => document.addTimestamp(options))),
+    validationData: Effect.fn('Signatures.validationData')((bytes: Uint8Array, options?: ValidationDataOptions) => write(bytes, 'validation data', (document) => document.addValidationData(options))),
     verify: Effect.fn('Signatures.verify')(function* (bytes: Uint8Array, trust: { readonly anchors: readonly Uint8Array[] }) {
         const engine = yield* pkijs;
         const { document, signed } = yield* listed(bytes);
@@ -200,41 +180,32 @@ const Signatures = {
         const stored = yield* Effect.try({ try: () => PdfObject.elements(document.getTrailer().get('Root', 'DSS', 'Certs')), catch: PdfError.from(MUPDF, 'document security store') }).pipe(
             Effect.flatMap(Effect.forEach((stream) => Document.acquire(() => stream.readStream(), 'document security store').pipe(Effect.flatMap((buffer) => certificate(buffer.asUint8Array(), 'document security store certificate'))))),
         );
-        const earliest = Array.match(signed, {
-            onEmpty: () => ({ end: bytes.length, version: total }),
-            onNonEmpty: (held) =>
-                Array.min(
-                    Array.map(held, ({ revision }) => revision),
-                    Order.mapInput(Number.Order, ({ version }: { readonly version: number }) => version),
-                ),
-        });
+        const whole = { end: bytes.length, document, version: total };
+        const sealed = signed.map(Struct.get('revision'));
+        const earliest = Array.match(sealed, { onEmpty: () => whole, onNonEmpty: (held) => Array.min(held, Order.Struct({ version: Order.Number })) });
+        const ends = HashSet.fromIterable(sealed.map(Struct.get('end')));
         const later = yield* Effect.forEach(
             text
                 .matchAll(END_OF_FILE)
                 .map((match) => match.index + match[0].length)
-                .filter((end) => end > earliest.end && end < bytes.length && !signed.some(({ revision }) => revision.end === end))
-                .toArray(),
+                .filter((end) => end > earliest.end && end < bytes.length && !HashSet.has(ends, end)),
             (end) => cut(bytes, end),
         );
-        const revisions = new Map([...signed.map(({ revision }) => revision), ...later, { end: bytes.length, document, version: total }].map((revision) => [revision.version, revision.document]));
-        const signing = HashSet.fromIterable(signed.map(({ revision }) => revision.version));
+        const revisions = new Map([...sealed, ...later, whole].map((revision) => [revision.version, revision.document]));
+        const signing = HashSet.fromIterable(sealed.map(Struct.get('version')));
         const kinds = yield* Effect.forEach(
             Array.allocate(total - earliest.version)
                 .keys()
-                .map((offset) => earliest.version + offset + 1)
-                .toArray(),
+                .map((offset) => earliest.version + offset + 1),
             (version) =>
                 HashSet.has(signing, version)
                     ? Effect.succeed('Signature' as const)
                     : Option.match(Option.all([Option.fromUndefinedOr(revisions.get(version - 1)), Option.fromUndefinedOr(revisions.get(version))]), {
                           onNone: () => Effect.succeed('Modification' as const),
                           onSome: Effect.fnUntraced(function* ([before, after]) {
-                              const [prior, next] = yield* Effect.all([catalog(before), catalog(after)]);
-                              const secured = Record.has(next, 'DSS') && !Equal.equals(Record.get(prior, 'DSS'), Record.get(next, 'DSS')) && Equal.equals(Struct.omit(prior, ['DSS']), Struct.omit(next, ['DSS']));
-                              const unchanged = secured
-                                  ? yield* Effect.map(Effect.all([Comparison.text(before, after), Comparison.structure(before, after)]), ([changes, { pages, differences }]) => !Array.isReadonlyArrayNonEmpty(changes) && !Array.isReadonlyArrayNonEmpty(differences) && pages.before === pages.after)
-                                  : false;
-                              return unchanged ? ('ValidationData' as const) : ('Modification' as const);
+                              const [{ DSS: held, ...prior }, { DSS: store, ...next }] = yield* Effect.all([catalog(before), catalog(after)]);
+                              const compared = yield* Effect.when(Effect.all([Comparison.text(before, after), Comparison.structure(before, after)]), Effect.succeed(store !== undefined && !Equal.equals(held, store) && Equal.equals(prior, next)));
+                              return Option.exists(compared, ([changes, { pages, differences }]) => Array.isReadonlyArrayEmpty(changes) && Array.isReadonlyArrayEmpty(differences) && pages.before === pages.after) ? ('ValidationData' as const) : ('Modification' as const);
                           }),
                       }),
         );
@@ -242,27 +213,32 @@ const Signatures = {
             signed,
             Effect.fnUntraced(function* ({ field, subFilter, byteRange: [start, first, resume, second], contents, revision: { version } }) {
                 const subject = `signature field ${field}`;
-                const stamp = yield* Effect.fromOption(STAMPS[subFilter], () => PdfError.of({ _tag: 'Unsupported', engine: 'pkijs' }, `${subject} ${subFilter}`));
+                const stamp = yield* Effect.fromOption(Option.fromUndefinedOr(STAMPS[subFilter]), () => PdfError.of({ _tag: 'Unsupported', engine: 'pkijs' }, `${subject} ${subFilter}`));
                 const cms = yield* Effect.try({ try: () => new engine.SignedData({ schema: engine.ContentInfo.fromBER(contents.slice()).content }), catch: PdfError.from({ _tag: 'Malformed' }, subject) });
                 const data = Bytes.concat([bytes.subarray(start, start + first), bytes.subarray(resume, resume + second)]).buffer;
                 const signature = yield* examine(engine, { cms, data, subject });
                 const signer = yield* Effect.fromOption(signature.certificate, () => PdfError.of({ _tag: 'Malformed' }, `${subject} signer certificate`));
-                const stamped = yield* Effect.try({ try: () => stamp(engine, cms, data), catch: PdfError.from({ _tag: 'Malformed' }, `${subject} timestamp token`) }).pipe(
-                    Effect.flatMap((token) =>
-                        token.pipe(
-                            Option.map(({ token: held, imprinted }) => examine(engine, { cms: held, data: imprinted, subject: `${subject} timestamp token` })),
-                            Effect.transposeOption,
-                        ),
-                    ),
-                );
-                const signedAt = Option.flatMap(stamped, ({ intact, date }) => Option.filter(date, () => intact));
+                const signedAt = yield* {
+                    contents: Effect.succeed(signature.signedAt),
+                    attribute: Effect.try({
+                        try: () =>
+                            Option.flatMap(Array.head(cms.signerInfos), ({ signature: imprinted, unsignedAttrs }) =>
+                                Option.fromNullishOr<unknown>(unsignedAttrs?.attributes.find(({ type }) => type === '1.2.840.113549.1.9.16.2.14')?.values[0]).pipe(
+                                    Option.map((schema) => examine(engine, { cms: new engine.SignedData({ schema: new engine.ContentInfo({ schema }).content }), data: imprinted.valueBlock.valueHexView.slice().buffer, subject: `${subject} timestamp token` })),
+                                ),
+                            ),
+                        catch: PdfError.from({ _tag: 'Malformed' }, `${subject} timestamp token`),
+                    }).pipe(Effect.flatMap(Effect.transposeOption), Effect.map(Option.flatMap(Struct.get('signedAt')))),
+                }[stamp];
                 const validation = new engine.CertificateChainValidationEngine({
-                    trustedCerts: [...anchors],
-                    certs: [...Array.getSomes([...(cms.certificates ?? []).filter((held) => held instanceof engine.Certificate), ...stored].map((candidate) => Option.fromNullishOr(engine.checkCA(candidate, signer)))), signer],
+                    trustedCerts: anchors,
+                    certs: Array.append(
+                        [...(cms.certificates ?? []).filter((held) => held instanceof engine.Certificate), ...stored].filter((candidate) => engine.checkCA(candidate, signer) !== null),
+                        signer,
+                    ),
                     ...Record.getSomes({ checkDate: signedAt }),
                 });
-                const anchored = anchors.some((anchor) => anchor.issuer.isEqual(signer.issuer) && anchor.serialNumber.isEqual(signer.serialNumber));
-                const { result } = anchored ? { result: true } : yield* Effect.tryPromise({ try: () => validation.verify(), catch: PdfError.from(PKIJS, 'certificate chain') });
+                const trusted = anchors.some((anchor) => anchor.issuer.isEqual(signer.issuer) && anchor.serialNumber.isEqual(signer.serialNumber)) || (yield* Effect.tryPromise({ try: () => validation.verify(), catch: PdfError.from(PKIJS, 'certificate chain') })).result;
                 return {
                     field,
                     intact: signature.intact && start === 0 && CONTENTS.test(text.slice(start + first, resume)),
@@ -271,12 +247,12 @@ const Signatures = {
                         .map(({ type, value }) =>
                             Option.match(Record.get(SHORT_NAMES, type), {
                                 onNone: () => `${type}=#${Hex.encode(new Uint8Array(value.toBER()))}`,
-                                onSome: (short) => `${short}=${value.valueBlock.value.replaceAll(RESERVED, (character) => `\\${character}`)}`,
+                                onSome: (short) => `${short}=${value.valueBlock.value.replaceAll(RESERVED, String.raw`\$&`)}`,
                             }),
                         )
                         .join(','),
                     signedAt: Option.map(signedAt, DateTime.fromDateUnsafe),
-                    chain: result ? ('Trusted' as const) : yield* rooted(validation, signer, HashSet.make(signer)),
+                    chain: trusted ? ('Trusted' as const) : yield* rooted(validation, signer),
                     revision: { signed: version, total },
                     later: kinds.slice(version - earliest.version),
                 };

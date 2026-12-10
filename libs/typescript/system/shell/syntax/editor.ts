@@ -284,7 +284,7 @@ class Editor {
 
     #bodies(node: Node, after: number): readonly Change[] {
         const { tree, source } = this.script;
-        const inside = tree.heredocs.filter(({ start }) => start >= node.start && start < (tree.ends.get(node) ?? node.end));
+        const inside = tree.heredocs.filter((redirect) => redirect.start >= node.start && tree.start(redirect) < tree.visible(node));
         return inside.flatMap(({ hdoc }) => {
             const [from, to] = hdoc === null ? [-1, -1] : [tree.start(hdoc), tree.located(hdoc.end)];
             const lineEnd = to + (source[to] === '\n' ? 1 : 0);
@@ -409,7 +409,7 @@ class Editor {
         ).pipe(
             Option.map((found) => {
                 const [, kept] = Array.mapAccum(found.flat(), true, (opening, unit) => (strips && opening && unit.text === '\t' ? [true, { ...unit, text: '' }] : [source[unit.end - 1] === '\n', unit]));
-                return kept.flatMap((unit) => Array.makeBy(unit.text.length, (at) => ({ ...unit, text: unit.text.charAt(at) })));
+                return kept.flatMap((unit) => unit.text.split('').map((text) => ({ ...unit, text })));
             }),
         );
     }
