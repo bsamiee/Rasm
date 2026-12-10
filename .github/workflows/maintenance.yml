@@ -74,7 +74,7 @@ jobs:
     # Deletes all but the newest entry of each cache family per ref
     caches:
         name: Prune Actions caches
-        runs-on: ubuntu-slim
+        runs-on: ubuntu-26.04
         timeout-minutes: 5
         permissions:
             actions: write # deletes superseded cache entries

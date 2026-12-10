@@ -7,10 +7,9 @@ def table($align):
         | (map(length) | max) as $width
         | ({":-": 0, ":-:": 0.5, "-:": 1}[.[1]] // error({kind: "unknown_rule", rule: .[1], $__loc__})) as $shift
         | .[1] |= (split("-") | join("-" * ($width - (add | length))))
-        | map(($width - length) as $gap | ($gap * $shift | floor) as $left | " " * $left + . + " " * ($gap - $left))]
-    | transpose
-    | map("| \(join(" | ")) |")
-    | join("\n");
+        | map(" " * (($width - length) * $shift | floor) + . | . + " " * ($width - length))]
+    | transpose[]
+    | "| \(join(" | ")) |";
 
 def iec:
     first((["GiB", 3], ["MiB", 2], ["KiB", 1]) as [$unit, $exponent]
@@ -19,7 +18,7 @@ def iec:
         | round
         | "\(. / 10 | floor).\(. % 10) \($unit)") // "\(.) B";
 
-def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+def epoch: sub("\\.[0-9]+"; "") | fromdate;
 
 def duration:
     round

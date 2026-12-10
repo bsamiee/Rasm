@@ -7,8 +7,7 @@ def families:
     | group_by(.ref, .kept.version, .family) | map(sort_by(.kept.created_at) | last + {deleted: [.[:-1][].kept]});
 
 def summary($ref; $now):
-    map({cache: add("`\(.family)`", (.ref | select(. != $ref) | " on `\(.)`")), kept: .kept.size_in_bytes, idle: ($now - (.kept.last_accessed_at | epoch) | duration), deleted: (.deleted | length), freed: add(0, .deleted[].size_in_bytes)})
-    | "### [CACHE_PRUNE]", "",
-      (select(length > 0) | "Deleted \(add(.[].deleted)) superseded entries (\(add(.[].freed) | iec)) and kept the newest entry of \(length) families (\(add(.[].kept) | iec)):", "",
-          (sort_by(-.kept) | map((.kept, .freed) |= iec) | table({kept: "-:", idle: "-:", deleted: "-:", freed: "-:"})))
-      // "No cache entries exist.";
+    "### [CACHE_PRUNE]", "",
+    (select(length > 0) | "Deleted \(add(.[].deleted | length)) superseded entries (\(add(0, .[].deleted[].size_in_bytes) | iec)) and kept the newest entry of \(length) families (\(add(.[].kept.size_in_bytes) | iec)):", "",
+        (sort_by(-.kept.size_in_bytes) | map({cache: add("`\(.family)`", (select(.ref != $ref) | " on `\(.ref)`")), kept: (.kept.size_in_bytes | iec), idle: ($now - (.kept.last_accessed_at | epoch) | duration), deleted: (.deleted | length), freed: (add(0, .deleted[].size_in_bytes) | iec)}) | table(first | del(.cache) | .[] = "-:")))
+    // "No cache entries exist.";

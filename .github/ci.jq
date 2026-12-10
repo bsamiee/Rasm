@@ -101,29 +101,26 @@ def rows: [
 
 # --- [PLAN]
 
-def engines: map(.EngineAssociation | strings | select(test("^[0-9.]+$"))) | unique;
-
-def plan($base; $files; $engines):
+def plan($base; $files; $uprojects):
     (triggers | map_values(join("|") as $re | [$files[] | select(test($re))] | select(length > 0))) as $hits
     | (selectors | map_values([("all" | select($hits.all or $base == "")), (.[] | select($hits[.]))] | select(length > 0))) as $fired
     | [rows[] | select($fired[.when])] as $selected
     | {
         $base,
         files: ($files | length),
-        rows: (rows | length),
         matrix: [$selected[] | . as {$runner, $steps}
             | .hk |= ([strings | "\(.) \($steps // ([rows[] | select(.runner == $runner).steps[]?] | unique) | .[])"] | join(" "))
             | del(.when, .steps)],
         selected: [$selected[] | {row: .name, runner, mise, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
         skipped: [(rows - $selected)[].name],
         hits: [$hits | del(.any) | to_entries[] | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
-        engines: ($engines | map(select($fired.unreal)))
+        engines: ([select($fired.unreal) | $uprojects[].EngineAssociation | strings | select(test("^[0-9.]+$"))] | unique)
       };
 
 def summary($repository; $head):
     "### [CI_PLAN]", "",
-    (select(.base == "") | "Plan selected all \(.rows) rows without a comparison base:")
-        // "Plan selected \(.matrix | length) of \(.rows) rows from \(.files) files changed since [`\(.base[:7])`](\($repository)/compare/\(.base)...\($head))\((.matrix | select(length > 0) | ":") // "")",
+    (select(.base == "") | "Plan selected all \(rows | length) rows without a comparison base:")
+        // (["Plan selected \(.selected | length) of \(rows | length) rows from \(.files) files changed since [`\(.base[:7])`](\($repository)/compare/\(.base)...\($head))", (select(.selected != []) | ":")] | join("")),
     (.selected | select(length > 0) | "", table({})),
     (.hits | select(length > 0) | "", "Changed files per trigger:", "", table({files: "-:"})),
     ({"Skipped rows": .skipped, "Unreal Engine versions on pushes and dispatches": .engines} | to_entries[] | select(.value != []) | "", "\(.key): `\(.value | join("`, `"))`");
@@ -147,17 +144,15 @@ def members($group; $affected):
         unreal: [{when: {technologies: ["unreal"]}}]
       }[$group] // error({kind: "unknown_group", $group, $__loc__}) | map(.when.root[]? |= "tests/products/developer/nx/" + . | .when |= to_entries)) as $rules
     | INDEX($affected[]; .) as $in
-    | [.nodes[] | select($in[.name]).data]
-    | {
-        list: [.[] | select(.root != ".") | select((.metadata + {root}) as $node | first($rules[] | select(all(.when[]; .value - [$node[.key] | .[]? // .] != .value))).then != false).name] | join(","),
-        root: [.[] | select(.root == ".").name] | join(",")
-      };
+    | reduce (.nodes[] | select($in[.name]).data | .metadata + {name, root}) as $node ({list: [], root: []};
+        (first((.root | select($node.root == ".")), (.list | select(first($rules[] | select(all(.when[]; .value - [$node[.key] | .[]? // .] != .value))).then != false))) | .[length]) = $node.name)
+    | map_values(join(","));
 
 def configurations($projects):
     [.nodes[($projects / ",")[]].data
-        | {project: .name, configuration: (.targets["build", "test"] | (.configurations | objects | keys_unsorted) - [.defaultConfiguration] | .[])}]
+        | {name, configuration: (.targets["build", "test"] | (.configurations | objects | keys_unsorted) - [.defaultConfiguration] | .[])}]
     | group_by(.configuration)[]
-    | "\(.[0].configuration) \(map(.project) | unique | join(","))";
+    | "\(.[0].configuration) \(map(.name) | unique | join(","))";
 
 # --- [TASKS]
 
