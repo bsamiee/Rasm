@@ -473,3 +473,12 @@ CustomChecks:
             Message: '`gnu::packed`, order fields by descending alignment'
           - BindName: load
             Message: "`gnu::constructor` or `gnu::destructor`, run the work from the interface's opening entry"
+    - Name: try-boundary
+      Query: |-
+          let callableRecord recordType(hasDeclaration(cxxRecordDecl(anyOf(isLambda(), hasMethod(hasOverloadedOperatorName("()"))))))
+          let callableType qualType(hasCanonicalType(anyOf(templateTypeParmType(), references(templateTypeParmType()), callableRecord, references(callableRecord), pointerType(pointee(functionType())), references(functionType()), references(qualType(hasCanonicalType(pointerType(pointee(functionType()))))))))
+          let combinator functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl()))))), hasAnyParameter(parmVarDecl(hasType(callableType))))
+          match stmt(anyOf(cxxTryStmt(), objcTryStmt()), unless(forCallable(combinator)), unless(isExpansionInSystemHeader())).bind("try")
+      Diagnostic:
+          - BindName: try
+            Message: 'Raw `try` outside a generic callable boundary combinator, wrap the throwing work through `boundary` or `contain`'

@@ -20,19 +20,16 @@ typedef enum Channel_source_code {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct Pull_parameters {
-    rasm_metal_table_texture color;
-    float alpha;
-} Pull_parameters;
-
 typedef struct Pull_illumination_parameters {
-    Pull_parameters pull;
+    rasm_metal_table_texture color;
     rasm_metal_projection_parameters lens;
+    float alpha;
 } Pull_illumination_parameters;
 
 typedef struct Pull_coverage_parameters {
-    Pull_parameters pull;
+    rasm_metal_table_texture color;
     rasm_metal_field_program_parameters program;
+    float alpha;
     float band;
 } Pull_coverage_parameters;
 

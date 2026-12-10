@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -13,6 +17,7 @@
 
 #include "rhino/display/display.h"
 #include "rhino/display/state.hpp"
+#include "rhino/runtime/boundary.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -109,15 +114,28 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const rasm_rhino_viewpo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_display_bitmap_image_define(rasm_rhino_session* session, rasm_rhino_bitmap bitmap, rasm_rhino_handle* image) noexcept {
-    return status_of(session->display->images.add([&bitmap](rasm_rhino_handle) { return bitmap_of(bitmap); }), *image);
+    return boundary(borrowed(image), [session, bitmap] {
+        return present(session, Refusal::invalid).and_then([&bitmap](rasm_rhino_session& held) { return held.display->images.add([&bitmap](rasm_rhino_handle) { return bitmap_of(bitmap); }); });
+    });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_display_svg_image_define(rasm_rhino_session* session, const void* svg, rasm_rhino_handle* image) noexcept {
-    return status_of(session->display->images.add([svg](rasm_rhino_handle) { return svg_of(*static_cast<const ON_wString*>(svg)); }), *image);
+    return boundary(borrowed(image), [session, svg] {
+        return build_from([](rasm_rhino_session& held, const ON_wString& text) { return held.display->images.add([&text](rasm_rhino_handle) { return svg_of(text); }); },
+                          present(session, Refusal::invalid),
+                          present(static_cast<const ON_wString*>(svg), Refusal::invalid));
+    });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_display_image_draw(rasm_rhino_session* session, void* pipeline, rasm_rhino_handle image, rasm_rhino_viewport_rectangle destination) noexcept {
-    return status_of(session->display->images.find(image).and_then([pipeline, &destination](Image& found) { return draw(found, *static_cast<CRhinoDisplayPipeline*>(pipeline), destination); }));
+    return boundary([session, pipeline, image, destination] {
+        return build_from(
+            [image, destination](rasm_rhino_session& held, CRhinoDisplayPipeline& target) {
+                return held.display->images.find(image).and_then([&target, &destination](Image& found) { return draw(found, target, destination); });
+            },
+            present(session, Refusal::invalid),
+            present(static_cast<CRhinoDisplayPipeline*>(pipeline), Refusal::invalid));
+    });
 }
 
 }

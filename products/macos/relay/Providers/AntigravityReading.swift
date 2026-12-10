@@ -1,4 +1,5 @@
 import Encoding
+import Errors
 import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -54,7 +55,7 @@ nonisolated struct AntigravityReading: Sendable {
     let identity: AccountIdentity
     let usage: AccountUsage
 
-    static func decode(_ data: Data, observedAt: Date) throws(AccountFailure) -> Self? {
+    static func decode(_ data: Data, observedAt: Date) throws(AccountError) -> Self? {
         let status = try decoder.decode(StatusLine.self, from: data, subject: "Antigravity status line")
         guard let email = status.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty, let quota = status.quota else { return nil }
         let samples = quota.compactMap { id, bucket -> (id: String, remaining: Double, resetsAt: Date?)? in
@@ -65,15 +66,15 @@ nonisolated struct AntigravityReading: Sendable {
         let ordered = samples.sorted { lhs, rhs in (KnownBucket.positions[lhs.id] ?? .max, lhs.id) < (KnownBucket.positions[rhs.id] ?? .max, rhs.id) }
         let windows = try AggregateError.traverse(ordered) { sample in
             AggregateError.lift(
-                Result { () throws(AccountFailure) in
+                Result { () throws(AccountError) in
                     let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
-                    guard (0...1).contains(sample.remaining) else { throw AccountFailure(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
+                    guard (0...1).contains(sample.remaining) else { throw AccountError(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
                     return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
                 },
                 \.self,
             )
         }
-        .mapError { causes in AccountFailure(subject: "Antigravity usage", reason: .invalid(causes)) }
+        .mapError { causes in AccountError(subject: "Antigravity usage", reason: .invalid(causes)) }
         .get()
         let identity = try AccountIdentity(accountID: email.lowercased(), organizationID: nil, email: email, plan: status.planTier)
         let usage = AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil)

@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: do_statement
+    all:
+        - has: { kind: catch_block }
+        - has:
+              kind: statements
+              has:
+                  stopBy: { kind: 'catch_block, lambda_literal, function_declaration' }
+                  kind: assignment
+                  all:
+                      - has: { field: operator, regex: '^=$' }
+                      - has: { field: target, has: { kind: simple_identifier, pattern: $TARGET } }
+                      - has: { field: result, any: [{ kind: try_expression }, { kind: await_expression, has: { stopBy: end, kind: try_operator } }] }
+        - inside:
+              stopBy: { matches: swift-function-scope }
+              matches: swift-function-scope
+              has:
+                  stopBy: { matches: swift-function-scope }
+                  kind: property_declaration
+                  all:
+                      - has: { kind: pattern, has: { field: bound_identifier, pattern: $TARGET } }
+                      - not: { has: { field: value, pattern: $_ } }
+                      - not: { has: { kind: computed_property } }
+                      - inside: { kind: statements, stopBy: { matches: swift-function-scope } }
+message: 'Uninitialized `$TARGET` assigned inside `do/catch`, bind `$TARGET` directly from a `Result` pipeline or a typed-throws helper combinator'

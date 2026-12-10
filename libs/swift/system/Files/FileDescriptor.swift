@@ -1,5 +1,6 @@
 import Darwin
-import Encoding
+package import Dispatch
+import Errors
 package import Foundation
 package import System
 
@@ -55,15 +56,16 @@ extension FileDescriptor {
     ) throws(Errno) -> FileDescriptor {
         guard permissions != nil || !options.contains(.create) else { throw .invalidArgument }
         let flags = mode.rawValue | options.rawValue
-        let result: Result<FileDescriptor, Errno> = unsafe path.withPlatformString { path in
-            while true {
-                let descriptor: Int32 = unsafe openat(directory.rawValue, path, flags, permissions?.rawValue ?? 0)
-                if descriptor >= 0 { return .success(FileDescriptor(rawValue: descriptor)) }
-                let failure = Errno(rawValue: errno)
-                if !retryOnInterrupt || failure != .interrupted { return .failure(failure) }
+        let modeBits = permissions?.rawValue ?? 0
+        func attempt() -> Result<FileDescriptor, Errno> {
+            let descriptor: Int32 = unsafe path.withPlatformString { platformPath in
+                unsafe openat(directory.rawValue, platformPath, flags, modeBits)
             }
+            if descriptor >= 0 { return .success(FileDescriptor(rawValue: descriptor)) }
+            let failure = Errno(rawValue: errno)
+            return retryOnInterrupt && failure == .interrupted ? attempt() : .failure(failure)
         }
-        return try result.get()
+        return try attempt().get()
     }
 
     package func path() throws(Errno) -> FilePath {
@@ -82,6 +84,52 @@ extension FileDescriptor {
             case (.failure(let error), .success): throw error
             case (.success, .failure(let closing)): throw closing
             case (.failure(let error), .failure(let closing)): throw AggregateError<any Error>(first: error, remaining: [closing])
+        }
+    }
+
+    // --- [READING]
+
+    package func closeTyped() throws(Errno) {
+        do {
+            try close()
+        } catch let error as Errno {
+            throw error
+        } catch {
+            throw Errno.ioError
+        }
+    }
+
+    package func readData(fromAbsoluteOffset offset: Int64, length: Int) throws(Errno) -> Data {
+        guard length > 0 else { return Data() }
+        var data = Data(count: length)
+        let count: Int = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
+            let readCount = unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset))
+            guard readCount >= 0 else { throw Errno(rawValue: errno) }
+            return readCount
+        }
+        if count < length { data.count = count }
+        return data
+    }
+
+    package func chunks(
+        ofSize chunkSize: Int = 64 << 10,
+        queue: DispatchQueue = .global(),
+    ) -> AsyncStream<Result<Data, Errno>> {
+        let boundedSize = max(1, chunkSize)
+        return AsyncStream { continuation in
+            let channel = DispatchIO(type: .stream, fileDescriptor: rawValue, queue: queue) { _ in }
+            channel.setLimit(lowWater: 1)
+            channel.setLimit(highWater: boundedSize)
+            continuation.onTermination = { _ in channel.close(flags: .stop) }
+            channel.read(offset: 0, length: .max, queue: queue) { done, data, error in
+                if let data, !data.isEmpty { continuation.yield(.success(Data(data))) }
+                if error != 0 {
+                    if error != Errno.canceled.rawValue { continuation.yield(.failure(Errno(rawValue: error))) }
+                    continuation.finish()
+                } else if done {
+                    continuation.finish()
+                }
+            }
         }
     }
 
@@ -105,9 +153,7 @@ extension FileDescriptor {
         if flock(rawValue, operation | LOCK_NB) == 0 { return }
         let initial = Errno(rawValue: errno)
         guard initial == .wouldBlock else { throw initial }
-        let watched: Int32 = fcntl(rawValue, F_DUPFD_CLOEXEC, 0)
-        guard watched != -1 else { throw Errno(rawValue: errno) }
-        for await _ in FileEvent.events(of: FileHandle(fileDescriptor: watched, closeOnDealloc: true), eventMask: .funlock) {
+        for await _ in try FileEvent.events(of: self, eventMask: .funlock) {
             guard flock(rawValue, operation | LOCK_NB) != 0 else { return }
             let error = Errno(rawValue: errno)
             guard error == .wouldBlock else { throw error }

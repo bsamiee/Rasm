@@ -1,4 +1,5 @@
 // swift-tools-version: 6.4
+import CompilerPluginSupport
 import PackageDescription
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,9 +12,11 @@ let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("MemberImportVisibility"),
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
     .strictMemorySafety(),
+    .unsafeFlags(["-Xcc", "-std=c23"]),
     .unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "200"]),
     .treatAllWarnings(as: .error),
     .treatWarning("ExplicitSendable", as: .error),
+    .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
     .treatWarning("StrictLanguageFeatures", as: .error),
 ]
 let softDeprecations: SwiftSetting = .unsafeFlags(["-warn-soft-deprecated"])
@@ -22,18 +25,127 @@ let privateFrameworks: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-F/System/L
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+let cTargets: [Target] = [
+    .target(
+        name: "DarwinExportsABI",
+        path: "libs/swift/macos/DarwinExportsABI",
+        publicHeadersPath: "include",
+        cSettings: [.unsafeFlags(["-std=c23"])],
+    ),
+    .target(
+        name: "DarwinMacros",
+        path: "libs/swift/system/DarwinMacros",
+        publicHeadersPath: "include",
+        cSettings: [.unsafeFlags(["-std=c23"])],
+    ),
+    .target(
+        name: "PrivateSPI",
+        path: "libs/swift/macos/PrivateSPI",
+        publicHeadersPath: "include",
+        cSettings: [.unsafeFlags(["-std=c23"])],
+        cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])],
+        linkerSettings: [
+            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"),
+            .linkedFramework("IOKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreGraphics"),
+            .unsafeFlags([
+                "-Xlinker", "-F/System/Library/PrivateFrameworks", "-Xlinker", "-weak_framework", "-Xlinker", "SkyLight",
+                "-Xlinker", "-weak_framework", "-Xlinker", "TCC", "-Xlinker", "-weak_framework", "-Xlinker", "MultitouchSupport",
+                "-Xlinker", "-weak_framework", "-Xlinker", "WindowManagement",
+            ]),
+        ],
+    ),
+    .target(
+        name: "ShaderABI",
+        path: "libs/swift/graphics/ShaderABI",
+        publicHeadersPath: "include",
+        cSettings: [.unsafeFlags(["-std=c23"])],
+    ),
+    .target(
+        name: "SystemSPI",
+        path: "libs/swift/macos/SystemSPI",
+        publicHeadersPath: "include",
+        cSettings: [.unsafeFlags(["-std=c23"])],
+        cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])],
+    ),
+]
+let plugins: [Target] = [
+    .plugin(
+        name: "MetalShaderPlugin",
+        capability: .buildTool(),
+        path: "libs/swift/graphics/MetalShaderPlugin",
+    )
+]
+let macros: [Target] = [
+    .target(
+        name: "MacroSupport",
+        dependencies: [
+            .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        ],
+        path: "libs/swift/data/MacroSupport",
+    ),
+    .macro(
+        name: "ErrorsMacros",
+        dependencies: [
+            "MacroSupport",
+            .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+            .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        ],
+        path: "libs/swift/data/ErrorsMacros",
+    ),
+    .macro(
+        name: "CodingMacros",
+        dependencies: [
+            "MacroSupport",
+            .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+            .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        ],
+        path: "libs/swift/data/CodingMacros",
+    ),
+]
 let modules: [Target] = [
 
     // --- [DATA]
 
-    .target(name: "Encoding", path: "libs/swift/data/Encoding"),
+    .target(name: "Search", dependencies: [.product(name: "HeapModule", package: "swift-collections")], path: "libs/swift/data/Search"),
+    .target(name: "Errors", dependencies: ["ErrorsMacros", "Search"], path: "libs/swift/data/Errors"),
+    .target(name: "Encoding", dependencies: ["CodingMacros", "Errors"], path: "libs/swift/data/Encoding"),
+
+    // --- [GRAPHICS]
+
+    .target(
+        name: "Imaging",
+        dependencies: [
+            "Errors",
+            "Host",
+            "MetalPipeline",
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/graphics/Imaging",
+    ),
+    .target(
+        name: "MetalPipeline",
+        dependencies: ["Errors", "ShaderABI"],
+        path: "libs/swift/graphics/MetalPipeline",
+        exclude: ["shaders.json"],
+        plugins: [.plugin(name: "MetalShaderPlugin")],
+    ),
 
     // --- [NETWORK]
 
     .target(
         name: "RPC",
         dependencies: [
-            "Concurrency", "Encoding", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            "Concurrency", "Encoding", "Errors", "Processes",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
             .product(name: "W3CTraceContext", package: "swift-w3c-trace-context"),
@@ -47,76 +159,100 @@ let modules: [Target] = [
     .target(
         name: "Files",
         dependencies: [
-            "Concurrency", "Encoding", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+            "Concurrency", "Errors", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
         ],
         path: "libs/swift/system/Files",
     ),
     .target(
         name: "Processes",
         dependencies: [
-            "Concurrency", "Encoding", "SPI", .product(name: "CasePaths", package: "swift-case-paths"),
+            "Concurrency", "Errors", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/system/Processes",
         linkerSettings: [.linkedLibrary("bsm")],
     ),
     .target(
-        name: "Diagnostics",
-        dependencies: [
-            "CodeSigning", "Concurrency", "Encoding", "Files", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "Subprocess", package: "swift-subprocess"),
-        ],
-        path: "libs/swift/system/Diagnostics",
-    ),
-    .target(
         name: "Host",
         dependencies: [
-            "Encoding", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "DarwinMacros", "Errors", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"),
         ],
         path: "libs/swift/system/Host",
     ),
+    .target(name: "WindowLayout", dependencies: ["Encoding", "Search"], path: "libs/swift/system/WindowLayout"),
 
     // --- [OBSERVABILITY]
 
     .target(
+        name: "Diagnostics",
+        dependencies: [
+            "Concurrency", "Encoding", "Errors", "Files", "Processes", "Trust", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Subprocess", package: "swift-subprocess"),
+        ],
+        path: "libs/swift/observability/Diagnostics",
+    ),
+    .target(
         name: "Telemetry",
         dependencies: [
-            "Applications", "Diagnostics", "Encoding", "Files", "Host", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Encoding", "Errors", "Files", "Host", "Processes", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
-            .product(name: "CoreMetrics", package: "swift-metrics"), .product(name: "Instrumentation", package: "swift-distributed-tracing"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "CoreMetrics", package: "swift-metrics"), .product(name: "Instrumentation", package: "swift-distributed-tracing"),
+            .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
             .product(name: "OTel", package: "swift-otel"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
-            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
-            .product(name: "Tracing", package: "swift-distributed-tracing"),
+            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
         path: "libs/swift/observability/Telemetry",
     ),
 
     // --- [MACOS]
 
-    .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
-        name: "CodeSigning",
-        dependencies: ["Encoding", "Processes", .product(name: "CasePaths", package: "swift-case-paths")],
-        path: "libs/swift/macos/CodeSigning",
+        name: "Trust",
+        dependencies: ["Encoding", "Errors", "Files", "Processes", "SystemSPI", .product(name: "CasePaths", package: "swift-case-paths")],
+        path: "libs/swift/macos/Trust",
     ),
+    .target(name: "KeyLayout", dependencies: ["Encoding", "Errors"], path: "libs/swift/macos/KeyLayout"),
     .target(
-        name: "Keychain",
-        dependencies: ["Encoding", .product(name: "CasePaths", package: "swift-case-paths")],
-        path: "libs/swift/macos/Keychain",
+        name: "Desktop",
+        dependencies: ["Encoding", "Errors", "KeyLayout", "WindowLayout", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms")],
+        path: "libs/swift/macos/Desktop",
     ),
     .target(
         name: "Privacy",
-        dependencies: ["Encoding", "Host", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
+        dependencies: [
+            "Errors", "Host", "PrivateSPI", "Processes", "Trust",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+        ],
         path: "libs/swift/macos/Privacy",
+        linkerSettings: privateFrameworks,
+    ),
+    .target(
+        name: "WindowServer",
+        dependencies: [
+            "Concurrency", "Desktop", "Encoding", "Errors", "Imaging", "Privacy", "PrivateSPI", "Trust", "WindowLayout",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+        ],
+        path: "libs/swift/macos/WindowServer",
+        linkerSettings: privateFrameworks + [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")],
+    ),
+    .target(
+        name: "DesktopInput",
+        dependencies: [
+            "Concurrency", "Desktop", "Encoding", "Errors", "KeyLayout", "Privacy", "PrivateSPI", "Trust", "WindowServer",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+        ],
+        path: "libs/swift/macos/DesktopInput",
         linkerSettings: privateFrameworks,
     ),
     .target(
         name: "Applications",
         dependencies: [
-            "CodeSigning", "Encoding", "Files", "Processes",
+            "Encoding", "Errors", "Files", "Processes", "Trust",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
@@ -127,15 +263,17 @@ let modules: [Target] = [
     .target(
         name: "Launchd",
         dependencies: [
-            "Applications", "CodeSigning", "Encoding", "Files", .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
+            "Applications", "Encoding", "Errors", "Files", "Trust",
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
+            .product(name: "Logging", package: "swift-log"),
         ],
         path: "libs/swift/macos/Launchd",
     ),
     .target(
         name: "AppleEvents",
         dependencies: [
-            "Encoding", "Files", "Processes", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "Encoding", "Errors", "Files", "Processes",
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",
@@ -143,11 +281,11 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "Applications", "CodeSigning", "Concurrency", "Diagnostics", "DocumentRecognition", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
-            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "Logging", package: "swift-log"),
-            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
+            "AppleEvents", "Applications", "Concurrency", "DarwinExports", "Desktop", "Diagnostics", "Encoding", "Errors", "Files", "Host", "Imaging",
+            "KeyLayout", "Privacy", "PrivateSPI", "Processes", "Trust", "WindowLayout", "WindowServer",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/Automation",
         linkerSettings: privateFrameworks,
@@ -155,32 +293,93 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Applications", "Automation", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry",
-            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
-            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
-            .product(name: "Tracing", package: "swift-distributed-tracing"), .product(name: "UnixSignals", package: "swift-service-lifecycle"),
+            "AppleEvents", "Applications", "Automation", "Desktop", "Diagnostics", "Encoding", "Errors", "Host", "Launchd", "Privacy", "Processes", "RPC",
+            "Telemetry", "Trust",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tracing", package: "swift-distributed-tracing"),
+            .product(name: "UnixSignals", package: "swift-service-lifecycle"),
         ],
         path: "libs/swift/macos/AutomationServer",
     ),
 ]
 let sharedLibraries: [Target] = [
     .target(
-        name: "DocumentRecognition",
-        dependencies: ["Encoding", .product(name: "OrderedCollections", package: "swift-collections")],
-        path: "libs/swift/macos/DocumentRecognition",
+        name: "DarwinExports",
+        dependencies: [
+            "CodingMacros", "Encoding", "Errors", "ErrorsMacros",
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/macos/DarwinExports",
     )
 ]
 let userInterface: [Target] = [
     .target(
+        name: "Appearance",
+        dependencies: [
+            "Encoding", "Errors", "Files", "Motion",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Logging", package: "swift-log"),
+        ],
+        path: "libs/swift/ui/Appearance",
+        resources: [.process("Localizable.xcstrings")],
+    ),
+    .target(
+        name: "Effects",
+        dependencies: ["Appearance", "MetalPipeline", "Motion", "ShaderABI"],
+        path: "libs/swift/ui/Effects",
+        exclude: ["shaders.json"],
+        plugins: ["MetalShaderPlugin"],
+    ),
+    .target(
+        name: "Interaction",
+        dependencies: [
+            "Appearance",
+            "KeyLayout",
+            "Motion",
+            "Pointer",
+            "Search",
+            "Windowing",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/ui/Interaction",
+    ),
+    .target(
         name: "Interface",
         dependencies: [
-            "Files", "Host", "Windowing", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "HeapModule", package: "swift-collections"),
+            "Files", "Host", "Search", "Windowing", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "HeapModule", package: "swift-collections"),
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/ui/Interface",
         resources: [.process("Graphics/refraction.metal"), .process("Localizable.xcstrings")],
     ),
-    .target(name: "Windowing", dependencies: ["Host"], path: "libs/swift/ui/Windowing"),
+    .target(name: "Motion", path: "libs/swift/ui/Motion"),
+    .target(
+        name: "Pointer",
+        dependencies: ["Appearance", "Desktop", "KeyLayout", "Motion"],
+        path: "libs/swift/ui/Pointer",
+    ),
+    .target(
+        name: "Windowing",
+        dependencies: [
+            "Appearance",
+            "Desktop",
+            "Host",
+            "KeyLayout",
+            "Motion",
+            "Pointer",
+            "WindowLayout",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/ui/Windowing",
+        resources: [.process("Localizable.xcstrings")],
+    ),
 ]
 let applications: [Target] = [
     .target(
@@ -192,8 +391,9 @@ let applications: [Target] = [
     .target(
         name: "Relay",
         dependencies: [
-            "Applications", "Concurrency", "Encoding", "Files", "Interface", "Processes", "RPC", "Telemetry", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+            "Applications", "Concurrency", "Diagnostics", "Encoding", "Errors", "Files", "Interface", "Processes", "RPC", "Telemetry",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
@@ -209,54 +409,186 @@ let applications: [Target] = [
         exclude: ["Rasad.xcodeproj", "icons", "server"],
     ),
 ]
+let supportTargets: [Target] = [
+    .target(
+        name: "TestSupport",
+        dependencies: [.product(name: "Clocks", package: "swift-clocks"), .product(name: "IssueReporting", package: "swift-issue-reporting")],
+        path: "tests/support/swift",
+    )
+]
 let tests: [Target] = [
+    .testTarget(
+        name: "AppearanceTests",
+        dependencies: ["Appearance", "Errors", "TestSupport", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/ui/Appearance",
+    ),
+    .testTarget(
+        name: "EffectsTests",
+        dependencies: ["Appearance", "Effects", "MetalPipeline", "Motion", "ShaderABI", "TestSupport"],
+        path: "tests/libs/swift/ui/Effects",
+    ),
+    .testTarget(
+        name: "InteractionTests",
+        dependencies: [
+            "Appearance",
+            "Interaction",
+            "KeyLayout",
+            "Motion",
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "tests/libs/swift/ui/Interaction",
+    ),
     .testTarget(
         name: "InterfaceTests",
         dependencies: ["Interface", .product(name: "OrderedCollections", package: "swift-collections")],
         path: "tests/libs/swift/ui/Interface",
     ),
     .testTarget(
+        name: "MotionTests",
+        dependencies: ["Motion", "TestSupport", .product(name: "Clocks", package: "swift-clocks")],
+        path: "tests/libs/swift/ui/Motion",
+    ),
+    .testTarget(
+        name: "PointerTests",
+        dependencies: ["KeyLayout", "Motion", "Pointer", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/ui/Pointer",
+    ),
+    .testTarget(
+        name: "WindowingTests",
+        dependencies: [
+            "Appearance",
+            "Motion",
+            "Windowing",
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "tests/libs/swift/ui/Windowing",
+    ),
+    .testTarget(
+        name: "ErrorsTests",
+        dependencies: [
+            "Errors", .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "PropertyBased", package: "swift-property-based"),
+        ],
+        path: "tests/libs/swift/data/Errors",
+    ),
+    .testTarget(
         name: "EncodingTests",
         dependencies: [
-            "Encoding", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CustomDump", package: "swift-custom-dump"),
-            .product(name: "PropertyBased", package: "swift-property-based"),
+            "Encoding", "Errors", "MacroSupport", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "PropertyBased", package: "swift-property-based"),
+            .product(name: "SwiftDiagnostics", package: "swift-syntax"), .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
         ],
         path: "tests/libs/swift/data/Encoding",
     ),
     .testTarget(
+        name: "SearchTests",
+        dependencies: ["Search", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/data/Search",
+    ),
+    .testTarget(
+        name: "ImagingTests",
+        dependencies: [
+            "Host", "Imaging", "MetalPipeline", "TestSupport",
+            .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/graphics/Imaging",
+    ),
+    .testTarget(
+        name: "MetalPipelineTests",
+        dependencies: ["MetalPipeline", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/graphics/MetalPipeline",
+    ),
+    .testTarget(
         name: "RPCTests",
         dependencies: [
-            "Encoding", "RPC", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "CustomDump", package: "swift-custom-dump"),
+            "Encoding", "Errors", "RPC", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
         ],
         path: "tests/libs/swift/network/RPC",
     ),
     .testTarget(
         name: "ConcurrencyTests",
-        dependencies: ["Concurrency", .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump")],
+        dependencies: ["Concurrency", "TestSupport", .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump")],
         path: "tests/libs/swift/system/Concurrency",
     ),
     .testTarget(
         name: "FilesTests",
-        dependencies: ["Files", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Logging", package: "swift-log")],
+        dependencies: ["Errors", "Files", "TestSupport", .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump")],
         path: "tests/libs/swift/system/Files",
     ),
     .testTarget(
         name: "ProcessesTests",
-        dependencies: ["CodeSigning", "Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Subprocess", package: "swift-subprocess")],
+        dependencies: [
+            "Errors", "Processes", "TestSupport", .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Subprocess", package: "swift-subprocess"),
+        ],
         path: "tests/libs/swift/system/Processes",
     ),
-    .testTarget(name: "DiagnosticsTests", dependencies: ["Diagnostics", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Diagnostics"),
-    .testTarget(name: "DiagnosticsPerformanceTests", dependencies: ["Diagnostics"], path: "tests/libs/swift/system/DiagnosticsPerformance"),
-    .testTarget(name: "HostTests", dependencies: ["Host", "Processes", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Host"),
+    .testTarget(name: "HostTests", dependencies: ["Errors", "Host", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/system/Host"),
+    .testTarget(
+        name: "WindowLayoutTests",
+        dependencies: [
+            "Search", "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "PropertyBased", package: "swift-property-based"),
+        ],
+        path: "tests/libs/swift/system/WindowLayout",
+    ),
+    .testTarget(
+        name: "DiagnosticsTests",
+        dependencies: [
+            "Diagnostics", "Encoding", "Files", "Processes", "TestSupport", .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/observability/Diagnostics",
+    ),
     .testTarget(
         name: "TelemetryTests",
         dependencies: [
-            "Applications", "Encoding", "Files", "Telemetry", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "InMemoryLogging", package: "swift-log"),
+            "Encoding", "Errors", "Files", "Telemetry", .product(name: "Configuration", package: "swift-configuration"),
+            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "InMemoryLogging", package: "swift-log"),
             .product(name: "InMemoryTracing", package: "swift-distributed-tracing"), .product(name: "Instrumentation", package: "swift-distributed-tracing"),
             .product(name: "Logging", package: "swift-log"), .product(name: "OTel", package: "swift-otel"),
         ],
         path: "tests/libs/swift/observability/Telemetry",
+    ),
+    .testTarget(
+        name: "SPITests",
+        dependencies: ["SystemSPI", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/macos/SPI",
+    ),
+    .testTarget(
+        name: "TrustTests",
+        dependencies: ["Encoding", "Errors", "Processes", "Trust", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/macos/Trust",
+    ),
+    .testTarget(
+        name: "KeyLayoutTests",
+        dependencies: ["Errors", "KeyLayout", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/macos/KeyLayout",
+    ),
+    .testTarget(
+        name: "DesktopTests",
+        dependencies: ["Desktop", "Errors", "KeyLayout", "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/macos/Desktop",
+    ),
+    .testTarget(
+        name: "WindowServerTests",
+        dependencies: [
+            "Desktop", "Encoding", "Errors", "Imaging", "PrivateSPI", "TestSupport", "Trust", "WindowLayout", "WindowServer",
+            .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/macos/WindowServer",
+    ),
+    .testTarget(
+        name: "DesktopInputTests",
+        dependencies: [
+            "Desktop", "DesktopInput", "Encoding", "Errors", "KeyLayout", "PrivateSPI", "TestSupport", "WindowServer",
+            .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/macos/DesktopInput",
     ),
     .testTarget(
         name: "ApplicationsTests",
@@ -266,7 +598,7 @@ let tests: [Target] = [
     .testTarget(
         name: "AppleEventsTests",
         dependencies: [
-            "AppleEvents", "Encoding", .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "AppleEvents", "Encoding", "Errors", .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "PropertyBased", package: "swift-property-based"),
         ],
         path: "tests/libs/swift/macos/AppleEvents",
@@ -274,13 +606,18 @@ let tests: [Target] = [
     .testTarget(
         name: "AutomationTests",
         dependencies: [
-            "AppleEvents", "Applications", "Automation", "AutomationServer", "Diagnostics", "DocumentRecognition", "Encoding", "Host", "Processes", "RPC",
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
-            .product(name: "PropertyBased", package: "swift-property-based"), .product(name: "Subprocess", package: "swift-subprocess"),
+            "AppleEvents", "Applications", "Automation", "AutomationServer", "DarwinExports", "Desktop", "Diagnostics", "Encoding", "Errors", "Host", "KeyLayout",
+            "Processes", "RPC", "TestSupport", "WindowLayout", "WindowServer",
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "PropertyBased", package: "swift-property-based"),
         ],
         path: "tests/libs/swift/macos/Automation",
     ),
-    .testTarget(name: "AutomationPerformanceTests", dependencies: ["Automation"], path: "tests/libs/swift/macos/AutomationPerformance"),
+    .testTarget(
+        name: "DarwinExportsTests",
+        dependencies: ["DarwinExports", "DarwinExportsABI", "Encoding", .product(name: "CustomDump", package: "swift-custom-dump")],
+        path: "tests/libs/swift/macos/DarwinExports",
+    ),
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -289,8 +626,9 @@ let package = Package(
     name: "Rasm",
     defaultLocalization: "en",
     platforms: [.macOS(.v27)],
-    products: (userInterface + applications).map { module in .library(name: module.name, targets: [module.name]) }
-        + sharedLibraries.map { module in .library(name: module.name, type: .dynamic, targets: [module.name]) },
+    products: (modules.filter { module in module.type != .system } + userInterface + applications + supportTargets).map { module in .library(name: module.name, targets: [module.name]) }
+        + sharedLibraries.map { module in .library(name: module.name, type: .dynamic, targets: [module.name]) }
+        + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) },
     dependencies: [
 
         // --- [LANGUAGE]
@@ -299,6 +637,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"),
         .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-collections", from: "1.7.7"),
+        .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
 
         // --- [SYSTEM]
 
@@ -315,6 +654,10 @@ let package = Package(
         .package(url: "https://github.com/swift-otel/swift-otel-semantic-conventions", .upToNextMinor(from: "1.44.0"), traits: [.defaults, "Experimental"]),
         .package(url: "https://github.com/swift-otel/swift-w3c-trace-context", from: "1.0.0"),
 
+        // --- [USER_INTERFACE]
+
+        .package(url: "https://github.com/pointfreeco/swift-navigation", from: "2.11.2", traits: ["CasePaths", "CustomDump", "IssueReporting"]),
+
         // --- [DISTRIBUTION]
 
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0-beta.2"),
@@ -324,13 +667,18 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.1"),
         .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"),
         .package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"),
+        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.7"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"),
     ],
-    targets: modules + sharedLibraries + userInterface + applications + tests,
+    targets: cTargets + macros + plugins + modules + sharedLibraries + userInterface + applications + supportTargets + tests,
 )
 
-for target: Target in package.targets where target.type != .system {
-    target.swiftSettings = swiftSettings + (target.resources == nil ? [softDeprecations] : []) + (target.swiftSettings ?? [])
+let cTargetNames = Set(cTargets.map(\.name))
+
+for target: Target in package.targets where target.type != .system && target.type != .plugin {
+    if !cTargetNames.contains(target.name) {
+        target.swiftSettings = swiftSettings + (target.resources == nil && (target.plugins?.isEmpty ?? true) ? [softDeprecations] : []) + (target.swiftSettings ?? [])
+        target.dependencies += target.type == .test ? [.product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")] : []
+    }
     target.linkerSettings = linkerSettings + (target.linkerSettings ?? [])
-    target.dependencies += target.type == .test ? [.product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")] : []
 }

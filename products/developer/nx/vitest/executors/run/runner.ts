@@ -118,66 +118,69 @@ const runGroup = (raw: unknown): Promise<RunnerOutcome> => {
                             ),
                         ] as const),
               )
-              .then(([prepared, vitest]): Promise<readonly [typeof prepared, typeof vitest, TestRunResult | Error]> => {
+              .then(([prepared, vitest]): Promise<readonly [typeof prepared, typeof vitest, ReadonlyMap<string, string | undefined>, TestRunResult | Error]> => {
                   const prior = [prepared, vitest].find((value): value is Error => Error.isError(value));
-                  return !Error.isError(prepared) && !Error.isError(vitest)
-                      ? Promise.all([
-                            Promise.resolve(prepared),
-                            Promise.resolve(vitest),
+                  const ready = !Error.isError(prepared) && !Error.isError(vitest) ? { prepared, vitest } : undefined;
+                  const byProjectName =
+                      ready === undefined
+                          ? new Map<string, string>()
+                          : new Map(
+                                ready.prepared.group.flatMap(({ id, options: { projects } }) =>
+                                    selectProjects(projects, ready.prepared.benchmark)
+                                        .filter((name) => name !== '')
+                                        .map((name) => [name, id] as const),
+                                ),
+                            );
+                  const owners =
+                      ready === undefined
+                          ? new Map<string, string | undefined>()
+                          : new Map(
+                                ready.vitest.projects.map((project) => {
+                                    const suffix = ` (${project.config.browser.name})`;
+                                    const bench: unknown = project.config.benchmark;
+                                    const benchName = isRecord(bench) && typeof bench['projectName'] === 'string' ? bench['projectName'] : undefined;
+                                    const benchOwner =
+                                        ready.prepared.benchmark && benchName !== undefined
+                                            ? [benchName, ...(project.config.browser.enabled && project.config.browser.name !== '' && benchName.endsWith(suffix) ? [benchName.slice(0, -suffix.length)] : [])].map((candidate) => byProjectName.get(candidate)).find((id) => id !== undefined)
+                                            : undefined;
+                                    const dir = 'dir' in project.config && typeof project.config.dir === 'string' && project.config.dir !== '' ? resolve(project.config.root, project.config.dir) : project.config.root;
+                                    return [project.name, byProjectName.get(project.name) ?? benchOwner ?? ownerOf(ready.prepared.root, ready.prepared.homes, dir)] as const;
+                                }),
+                            );
+                  ready?.vitest.projects.forEach((project) => {
+                      const folder = ready.prepared.group.find(({ id }) => id === owners.get(project.name))?.options.attachmentsDir;
+                      Object.assign(project.config, folder === undefined ? {} : { attachmentsDir: resolve(ready.prepared.root, folder) });
+                  });
+                  return ready === undefined
+                      ? Promise.resolve([prepared, vitest, owners, prior ?? new Error('Vitest failed')] as const)
+                      : Promise.all([
+                            Promise.resolve(ready.prepared),
+                            Promise.resolve(ready.vitest),
+                            Promise.resolve(owners),
                             attempt(
-                                () => vitest.start(prepared.filter),
-                                (error): TestRunResult | Error => (error instanceof prepared.node.TestsNotFoundError ? { testModules: [], unhandledErrors: [] } : new Error(`vitest ${prepared.mode} over ${prepared.config} stops before it reports: ${errorReason(error)}`)),
+                                () => ready.vitest.start(ready.prepared.filter),
+                                (error): TestRunResult | Error => (error instanceof ready.prepared.node.TestsNotFoundError ? { testModules: [], unhandledErrors: [] } : new Error(`vitest ${ready.prepared.mode} over ${ready.prepared.config} stops before it reports: ${errorReason(error)}`)),
                             ),
-                        ] as const)
-                      : Promise.resolve([prepared, vitest, prior ?? new Error('Vitest failed')] as const);
+                        ] as const);
               })
-              .then(([prepared, vitest, runResult]): Promise<readonly [typeof prepared, typeof vitest, typeof runResult, Error | void]> =>
+              .then(([prepared, vitest, owners, runResult]): Promise<readonly [typeof prepared, typeof vitest, typeof owners, typeof runResult, Error | void]> =>
                   !Error.isError(prepared) && !Error.isError(vitest)
                       ? Promise.all([
                             Promise.resolve(prepared),
                             Promise.resolve(vitest),
+                            Promise.resolve(owners),
                             Promise.resolve(runResult),
                             attempt(
                                 () => vitest.close(),
                                 (error) => new Error(`vitest close over ${prepared.config} fails: ${errorReason(error)}`),
                             ),
                         ] as const)
-                      : Promise.resolve([prepared, vitest, runResult, undefined] as const),
+                      : Promise.resolve([prepared, vitest, owners, runResult, undefined] as const),
               )
-              .then(([prepared, vitest, runResult, closeResult]): RunnerOutcome => {
+              .then(([prepared, vitest, owners, runResult, closeResult]): RunnerOutcome => {
                   const failure = [prepared, vitest, runResult, closeResult].find((value): value is Error => Error.isError(value));
                   const errorMessage = failure === undefined ? 'Vitest failed' : (failure.stack ?? failure.message);
                   const active = !Error.isError(prepared) && !Error.isError(vitest) && !Error.isError(runResult) && failure === undefined ? { prepared, vitest, runResult } : undefined;
-                  const byProjectName =
-                      active === undefined
-                          ? new Map<string, string>()
-                          : new Map(
-                                active.prepared.group.flatMap(({ id, options: { projects } }) =>
-                                    selectProjects(projects, active.prepared.benchmark)
-                                        .filter((name) => name !== '')
-                                        .map((name) => [name, id] as const),
-                                ),
-                            );
-                  const owners =
-                      active === undefined
-                          ? new Map<string, string | undefined>()
-                          : new Map(
-                                active.vitest.projects.map((project) => {
-                                    const suffix = ` (${project.config.browser.name})`;
-                                    const bench: unknown = project.config.benchmark;
-                                    const benchName = isRecord(bench) && typeof bench['projectName'] === 'string' ? bench['projectName'] : undefined;
-                                    const benchOwner =
-                                        active.prepared.benchmark && benchName !== undefined
-                                            ? [benchName, ...(project.config.browser.enabled && project.config.browser.name !== '' && benchName.endsWith(suffix) ? [benchName.slice(0, -suffix.length)] : [])].map((candidate) => byProjectName.get(candidate)).find((id) => id !== undefined)
-                                            : undefined;
-                                    const dir = 'dir' in project.config && typeof project.config.dir === 'string' && project.config.dir !== '' ? resolve(project.config.root, project.config.dir) : project.config.root;
-                                    return [project.name, byProjectName.get(project.name) ?? benchOwner ?? ownerOf(active.prepared.root, active.prepared.homes, dir)] as const;
-                                }),
-                            );
-                  active?.vitest.projects.forEach((project) => {
-                      const folder = active.prepared.group.find(({ id }) => id === owners.get(project.name))?.options.attachmentsDir;
-                      Object.assign(project.config, folder === undefined ? {} : { attachmentsDir: resolve(active.prepared.root, folder) });
-                  });
                   const moduleErrorGroups =
                       active === undefined
                           ? []

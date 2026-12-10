@@ -8,6 +8,8 @@ package struct SocketPeer: Sendable {
     package let auditToken: audit_token_t
     package let effectivePID: pid_t
     package let effectiveUUID: UUID
+
+    package var effectiveUID: uid_t { audit_token_to_euid(auditToken) }
 }
 
 extension SocketPeer {

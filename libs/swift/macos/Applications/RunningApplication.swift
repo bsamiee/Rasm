@@ -1,8 +1,8 @@
 package import AppKit
-package import CodeSigning
 package import Foundation
 package import Processes
 import System
+package import Trust
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,14 +22,14 @@ package struct RunningApplication: Hashable, Sendable {
     package var isTerminated: Bool { application.isTerminated }
     package var activationPolicy: NSApplication.ActivationPolicy { application.activationPolicy }
 
-    package init(_ application: NSRunningApplication) throws(ApplicationsFailure) {
+    package init(_ application: NSRunningApplication) throws(ApplicationError) {
         let name = application.localizedName ?? application.bundleIdentifier ?? "process \(application.processIdentifier)"
-        guard !application.isTerminated, application.processIdentifier > 0 else { throw ApplicationsFailure(subject: name, reason: .notRunning) }
-        do throws(Errno) {
-            process = try ProcessInstance(of: application.processIdentifier)
-        } catch {
-            throw ApplicationsFailure(subject: name, reason: .system(error))
+        guard !application.isTerminated, application.processIdentifier > 0 else {
+            throw ApplicationError(subject: name, reason: .notRunning)
         }
+        process = try Result { () throws(Errno) in try ProcessInstance(of: application.processIdentifier) }
+            .mapError { error in ApplicationError(subject: name, reason: .system(error)) }
+            .get()
         self.application = application
     }
 
@@ -41,27 +41,28 @@ package struct RunningApplication: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
-    package static func current() throws(ApplicationsFailure) -> Self {
+    package static func current() throws(ApplicationError) -> Self {
         try Self(.current)
     }
 
-    package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(ApplicationsFailure) -> [Self] {
-        var running: [Self] = []
-        for application in NSWorkspace.shared.runningApplications where filter(application) {
-            do throws(ApplicationsFailure) {
-                running.append(try Self(application))
-            } catch  where error.reason == .notRunning || error.reason == .system(.noSuchProcess) {
-                continue
+    package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(ApplicationError) -> [Self] {
+        try NSWorkspace.shared.runningApplications
+            .filter(filter)
+            .map { application throws(ApplicationError) -> Self? in
+                do throws(ApplicationError) {
+                    return try Self(application)
+                } catch  where error.reason == .notRunning || error.reason == .system(.noSuchProcess) {
+                    return nil
+                }
             }
-        }
-        return running
+            .compactMap(\.self)
     }
 
-    package static func matching(bundleIdentifier: String) throws(ApplicationsFailure) -> [Self] {
+    package static func matching(bundleIdentifier: String) throws(ApplicationError) -> [Self] {
         try all { application in application.bundleIdentifier == bundleIdentifier }
     }
 
-    package func runsInstalledCode() throws(CodeSigningFailure) -> Bool {
+    package func runsInstalledCode() throws(TrustError) -> Bool {
         try CodeSignature.runsInstalledCode(process)
     }
 

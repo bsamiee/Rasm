@@ -1,17 +1,14 @@
-import AppKit
 package import Darwin
-@unsafe @preconcurrency package import Dispatch
-import Encoding
-package import Foundation
+import Errors
+import Foundation
 import MachO.dyld.utils
-import SPI.Quarantine
 package import Subprocess
 package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct ProcessInstance: Codable, Hashable, Sendable {
-    package struct Invocation: Sendable {
+    package struct Invocation: Equatable, Sendable {
         package let arguments: [String]
         package let environment: [Environment.Key: String]?
     }
@@ -45,7 +42,7 @@ extension ProcessInstance {
         try unsafe self.init(Self.entry(of: pid))
     }
 
-    private init(_ entry: kinfo_proc) {
+    init(_ entry: kinfo_proc) {
         let start: timeval = unsafe entry.kp_proc.p_starttime
         unsafe self.init(pid: entry.kp_proc.p_pid, started: UInt64(start.tv_sec) * USEC_PER_SEC + UInt64(start.tv_usec))
     }
@@ -64,7 +61,7 @@ extension ProcessInstance {
         }
     }
 
-    var absence: ProcessFailure { ProcessFailure(subject: rawValue, reason: .system(.noSuchProcess)) }
+    var absence: ProcessError { ProcessError(subject: rawValue, reason: .system(.noSuchProcess)) }
 
     func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         let value = Result(catching: body)
@@ -72,13 +69,12 @@ extension ProcessInstance {
         return try value.get()
     }
 
-    package static func current() throws(ProcessFailure) -> Self {
+    package static func current() throws(ProcessError) -> Self {
         let pid: pid_t = getpid()
-        do throws(Errno) { return try Self(of: pid) } catch { throw ProcessFailure(subject: String(pid), reason: .system(error)) }
+        do throws(Errno) { return try Self(of: pid) } catch { throw ProcessError(subject: String(pid), reason: .system(error)) }
     }
 
     package static func name(of pid: pid_t) -> String? {
-        if let localized = NSRunningApplication(processIdentifier: pid)?.localizedName { return localized }
         var name = [CChar](repeating: 0, count: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name))
         let length = unsafe proc_name(pid, &name, UInt32(name.count))
         return length > 0 ? String(decoding: name.prefix(Int(length)).map { byte in UInt8(bitPattern: byte) }, as: UTF8.self) : nil
@@ -160,9 +156,13 @@ extension ProcessInstance {
             guard status == 0 else { throw Errno(rawValue: status) }
             return area
         }
-        guard let argumentCount = area.span.bytes.loadUnaligned(fromByteOffset: 0, as: Int32.self).map({ count in Int(count) }), argumentCount >= 0 else {
-            throw .invalidArgument
-        }
+        return try Self.parseInvocation(from: area)
+    }
+
+    static func parseInvocation(from area: [UInt8]) throws(Errno) -> Invocation {
+        guard area.count >= MemoryLayout<Int32>.size else { throw .invalidArgument }
+        let argumentCount = Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self))
+        guard argumentCount >= 0 else { throw .invalidArgument }
         let pathLength: Int = area.dropFirst(MemoryLayout<Int32>.size).prefix { (byte: UInt8) -> Bool in byte != 0 }.count
         let strings = area.dropFirst(MemoryLayout<Int32>.size + (pathLength / MemoryLayout<user_addr_t>.size + 1) * MemoryLayout<user_addr_t>.size)
             .split(separator: 0, omittingEmptySubsequences: false)
@@ -237,30 +237,6 @@ extension ProcessInstance {
         guard unsafe setrlimit(RLIMIT_NOFILE, &limit) == 0 else { throw Errno(rawValue: errno) }
     }
 
-    // --- [RESPONSIBILITY]
-
-    package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
-        let responsible = responsibility_get_pid_responsible_for_pid(pid)
-        guard responsible > 0 else { throw Errno(rawValue: errno) }
-        return responsible
-    }
-
-    package static func disclaimResponsibility() throws(Errno) {
-        let process: pid_t = getpid()
-        guard try responsible(for: process) != process else { return }
-        let executable = try Self(of: process).executable()
-        var attributes: posix_spawnattr_t?
-        let initialized = unsafe posix_spawnattr_init(&attributes)
-        guard initialized == 0 else { throw Errno(rawValue: initialized) }
-        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-        let disclaimed = unsafe responsibility_spawnattrs_setdisclaim(&attributes, true)
-        guard disclaimed == 0 else { throw Errno(rawValue: disclaimed) }
-        let flagged = unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC))
-        guard flagged == 0 else { throw Errno(rawValue: flagged) }
-        let spawned = unsafe executable.withPlatformString { path in unsafe posix_spawn(nil, path, nil, &attributes, CommandLine.unsafeArgv, environ) }
-        throw Errno(rawValue: spawned)
-    }
-
     // --- [KERNEL_TOKEN]
 
     package init(auditToken token: audit_token_t) throws(Errno) {
@@ -268,85 +244,53 @@ extension ProcessInstance {
         _ = try Self.executable(of: token)
     }
 
-    package func auditToken() throws(ProcessFailure) -> audit_token_t {
-        try read(exited: absence) { () throws(ProcessFailure) -> audit_token_t in
+    package func auditToken() throws(ProcessError) -> audit_token_t {
+        try read(exited: absence) { () throws(ProcessError) -> audit_token_t in
             var name = mach_port_name_t()
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-            guard found == KERN_SUCCESS else { throw ProcessFailure(subject: rawValue, reason: .mach(ProcessFailure.Status(kernel: found))) }
+            guard found == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(found))) }
             let port = Mach.Port<Mach.SendRight>(name: name)
             var words = [integer_t](repeating: 0, count: MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size)
             var count = mach_msg_type_number_t(words.count)
             let copied: kern_return_t = port.withBorrowedName { (name: mach_port_name_t) -> kern_return_t in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), &words, &count) }
-            guard copied == KERN_SUCCESS else { throw ProcessFailure(subject: rawValue, reason: .mach(ProcessFailure.Status(kernel: copied))) }
+            guard copied == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(copied))) }
             return words.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> audit_token_t in unsafe bytes.loadUnaligned(as: audit_token_t.self) }
         }
     }
 
-    package func signal(_ signal: Int32) throws(ProcessFailure) {
+    package func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
         let status = unsafe proc_signal_with_audittoken(&token, signal)
-        guard status == 0 else { throw ProcessFailure(subject: rawValue, reason: .system(Errno(rawValue: status))) }
+        guard status == 0 else { throw ProcessError(subject: rawValue, reason: .system(Errno(rawValue: status))) }
     }
 
     package func listeningPorts() throws(Errno) -> [in_port_t] {
         try read(exited: .noSuchProcess) { () throws(Errno) -> [in_port_t] in
             let descriptors = try fileDescriptors(of: pid)
-            let ports = descriptors.compactMap { descriptor -> in_port_t? in
+            let sockets: [socket_fdinfo] = descriptors.compactMap { descriptor in
                 var socket = socket_fdinfo()
                 let size = Int32(MemoryLayout<socket_fdinfo>.size)
                 guard descriptor.proc_fdtype == PROX_FDTYPE_SOCKET, unsafe proc_pidfdinfo(pid, descriptor.proc_fd, PROC_PIDFDSOCKETINFO, &socket, size) == size else { return nil }
-                let tcp = unsafe socket.psi.soi_proto.pri_tcp
-                return socket.psi.soi_kind == SOCKINFO_TCP && tcp.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)) : nil
+                return socket
             }
-            return Set(ports).sorted()
+            return Self.parseListeningPorts(from: sockets)
         }
     }
 
-    // --- [PROFILE]
-
-    private var reports: URL { URL.temporaryDirectory.appending(components: "sample", rawValue, directoryHint: .isDirectory) }
-
-    package func samples(since earliest: Date) throws(ProcessFailure) -> [URL] {
-        let written: [(report: URL, at: Date)]
-        do {
-            written = try FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]).compactMap {
-                (report: URL) throws -> (report: URL, at: Date)? in
-                try report.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate.map { (at: Date) -> (report: URL, at: Date) in (report, at) }
-            }
-        } catch CocoaError.fileReadNoSuchFile {
-            return []
-        } catch {
-            throw ProcessFailure(subject: reports.path(percentEncoded: false), error)
+    static func parseListeningPorts(from sockets: [socket_fdinfo]) -> [in_port_t] {
+        let ports: [in_port_t] = sockets.compactMap { socket in
+            let tcp = unsafe socket.psi.soi_proto.pri_tcp
+            return socket.psi.soi_kind == SOCKINFO_TCP && tcp.tcpsi_state == TSI_S_LISTEN
+                ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport))
+                : nil
         }
-        return written.filter { sample in sample.at >= earliest }.sorted { first, second in first.at > second.at }.map(\.report)
-    }
-
-    package func sample(for duration: Duration) async throws(ProcessFailure) -> URL {
-        let report: URL = reports.appending(component: "\(Date.now.formatted(.iso8601)).sample.txt")
-        do { try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true) } catch { throw ProcessFailure(subject: reports.path(percentEncoded: false), error) }
-        do throws(ProcessFailure) {
-            try await Configuration(executable: .name("sample"), arguments: [String(pid), String(Int((duration / .seconds(1)).rounded(.up))), "-mayDie", "-file", report.path(percentEncoded: false)])
-                .run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in }
-        } catch  where hasExited {
-            throw absence
-        }
-        switch Result(catching: { () throws(Errno) -> Self in try Self(of: pid) }) {
-            case .success(let holder) where holder != self:
-                do { try FileManager.default.removeItem(at: report) } catch { throw ProcessFailure(subject: report.path(percentEncoded: false), error) }
-                throw absence
-            case .success, .failure:
-                return report
-        }
+        return Set(ports).sorted()
     }
 
     // --- [EVENTS]
 
     package func exits() -> AsyncStream<Result<ProcessExit, Errno>> {
         ProcessExit.watch(self)
-    }
-
-    package func events(_ mask: DispatchSource.ProcessEvent) -> AsyncStream<Result<DispatchSource.ProcessEvent, Errno>> {
-        ProcessExit.events(mask, of: self)
     }
 }
 
@@ -382,11 +326,10 @@ func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?,
         guard code == 0 else { throw Errno(rawValue: code) }
         return []
     }
-    var capacity = Int(initial) / stride
-    for attempt in 0..<8 {
-        capacity = min(capacity + max(capacity / 4, 16), maxCapacity)
+    func attempt(capacity: Int, remaining: Int) throws(Errno) -> [Element] {
+        let bounded = min(capacity + max(capacity / 4, 16), maxCapacity)
         var outcome: (written: Int32, code: Int32) = (0, 0)
-        let listed = unsafe [Element](unsafeUninitializedCapacity: capacity) { buffer, count in
+        let listed = unsafe [Element](unsafeUninitializedCapacity: bounded) { buffer, count in
             errno = 0
             let written = unsafe query(buffer.baseAddress, Int32(buffer.count * stride))
             outcome = (written, errno)
@@ -397,8 +340,8 @@ func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?,
             guard outcome.code == 0 else { throw Errno(rawValue: outcome.code) }
             return []
         }
-        if listed.count < capacity || capacity == maxCapacity || attempt == 7 { return listed }
-        capacity = min(capacity * 2, maxCapacity)
+        guard listed.count >= bounded, bounded < maxCapacity, remaining > 1 else { return listed }
+        return try attempt(capacity: min(bounded * 2, maxCapacity), remaining: remaining - 1)
     }
-    return []
+    return try attempt(capacity: Int(initial) / stride, remaining: 8)
 }

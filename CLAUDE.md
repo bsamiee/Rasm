@@ -1,39 +1,48 @@
 # [MONOREPO_STANDARDS]
 
 @README.md
+- Run `fd . docs/functional` before writing or reviewing code and read each touched language file in full for functional, expression-oriented design
+- Read `docs/FileOrganization.md` for source file sections, member groups, and section dividers
 
-- Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc)
-- Sessions run `nx affected -t check` once before their last commit and fix every finding, as CI skips `host:` projects no runner serves
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
+- Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path, and commits hold no breaking marker
+- Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
+- Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
+- Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
+- Sessions run `nx affected -t check` once before their last commit and fix every finding
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
-- Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
-- Apps and windows an agent opens take no focus and stay behind the user's work, inside or outside the project unless requested
-- Tests are written only at the user's request
-- Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path, and commits hold no breaking marker
+- Tests are written only at user request
 
-[DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, deep usage over surface usage:
-- ALWAYS close a dependency gap with a package, its configuration, a newer release, or a typed decode at the boundary, never a copy of its types
-- ALWAYS target the newest package, host, and language release, prereleases included, an older release from memory is a defect
-- ALWAYS reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
+## [01]-[ARCHITECTURE]
 
-Values come from the code, host, or package that already states them:
-- NEVER let a string decide behavior: rebuild the logic over the value it stands for, never an enum renaming the strings
-- Code calls the API that provides a capability directly
+[CONCEPT_OVER_INSTANCE]: Libraries encode reusable concepts (degrees of freedom, invariants, and behavior) in place of frozen snapshots, hardcoded presentation, or styled shells lacking interaction contracts:
+- Derive outcomes from requirements and rules in place of freezing one caller's literal constants, counts, or layout numbers
+- Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
+- Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
+- Never drop capability because no current consumer reads it; rebuild capability into the new shape
+- Reject cosmetic compliance: mutable folds or callbacks, wrapper chains, helper extractions to appease linters, shallow collapses, or checker swaps
+
+[DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
+- Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
+- Target the newest package, host, and language release, prereleases included, an older release from memory is a defect
+- Reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
+
+[DERIVATION]: Values and behavior derive from the code, host, or package that already states them:
+- Decode boundary strings once into the typed value or union they stand for, never let a string decide behavior or rename strings in an enum
+- Call the API providing a capability directly, never a hand-rolled copy or restated tool default
 - Reference members by compiler-checked symbol or generated accessor, never a name string, hand-written lookup per member, or custom generator
-- Derive values and logic from the host, packages, and declarations, a hand-rolled, hardcoded, or wrapped form of them is a defect
 - Derive values from the operation and its target, a caller passing what the operation knows (value, flag, description) is a defect
 
-## [01]-[TOOLING]
+## [02]-[TOOLING]
 
 [TOOL_ROUTING]:
-- ALWAYS load the coding skill of each language a change writes or reviews
+- Load the coding skill of each language a change writes or reviews
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
-- Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat, etc)
+- Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat)
 - Use `Rasad` app to drive all work inside any app except Adobe apps
 - Use `search:web` skill for any fact outside the repository
 - Use `search:code` skill for any fact regarding an external dependency
-- Use `writing:prose` skill for when writing, editing, or reviewing prose of any kind
 
 [CLI_TOOLING]:
 - Use `hk check` and `hk fix` to lint and format changed files, and `nx affected -t <target>` to build, check, and test affected projects
@@ -51,63 +60,3 @@ Values come from the code, host, or package that already states them:
 |  [08]   | `xh`        | Exits 4 or 5 on a 4xx or 5xx, `Name:value` sets a header, `k==v` a query, `k=v` a JSON body sent by POST           |
 |  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                               |
 |  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions     |
-
-## [02]-[FILE_ORGANIZATION]
-
-Source files group declarations into sections and a type's members into groups named by what they do, `<marker>` is the language's line comment:
-- Group project file items and dependency rows by responsibility and order each group consistently
-
-```text
-<marker> --- [<SECTION>] -----------------------------------------------------------------
-
-<type>
-
-    <marker> --- [<GROUP>]
-
-    <member>
-```
-
-[SECTIONS]: Sections follow table order, and a file omits a section it holds no declaration for
-
-| [INDEX] | [LABEL]         | [HOLDS]                                                        |
-| :-----: | :-------------- | :------------------------------------------------------------- |
-|  [01]   | `[TYPES]`       | Aliases, interfaces, protocols, delegates, enums               |
-|  [02]   | `[CONSTANTS]`   | Literals, limits, and error codes reading no later declaration |
-|  [03]   | `[MODELS]`      | Records, unions, value objects, schemas, data classes          |
-|  [04]   | `[ERRORS]`      | Error variants                                                 |
-|  [05]   | `[SERVICES]`    | Types owning a resource, handle, or host dependency            |
-|  [06]   | `[OPERATIONS]`  | Pure transforms, effects, and algorithms over models           |
-|  [07]   | `[COMPOSITION]` | Host entry points, command registration, layers, wiring        |
-|  [08]   | `[EXPORTS]`     | Export lists, `__all__`                                        |
-
-[DIVIDERS]: One label names one concept in every file
-- ALWAYS keep code files free of comments other than section and subsection dividers
-- ALWAYS open a section with a full divider: comment marker, `---`, one `[UPPER_SNAKE]` label, dashes to column 90
-- ALWAYS open a subsection with a divider without dashes, indented with its members, when one type or section holds more than one member group
-- ALWAYS place every declaration under a divider, the preamble (imports, namespace, shebang, `set` flags, assembly attributes) precedes the first one
-- ALWAYS place every member of a subdivided type or section under a `[<GROUP>]` subsection that names what its members do
-- ALWAYS keep a type's fields in one group with the members that only set or compute them, and each constant or helper in the group reading it
-- ALWAYS place every declaration and table of one concept in one section, each group under a subsection in place of a separate section
-- ALWAYS add a `[<SECTION>]` label the table lacks only when it names its declarations better, placed after the closest table section
-- ALWAYS keep a type's members, nested types, union cases, and companion factories in the section of the type
-- ALWAYS order inside a section by type, then dependency, then domain order (lifecycle, severity, case order), then public before private
-- ALWAYS place a registry, lookup table, or decoder that reads a later declaration in a section after it, `[CONSTANTS]` holds no such value
-
-[LANGUAGES]: Each language maps its constructs to the same labels
-- C#: a static class of extension or IO functions is `[OPERATIONS]`, a `PlugIn` or `Command` subclass `[COMPOSITION]`
-- C#: static fields keep declaration order when a later initializer reads an earlier field
-- Python: `TYPE_CHECKING` blocks and conditional imports join the preamble, `__all__` under `[EXPORTS]` closes a module other modules import
-- TypeScript: runtime schemas and data classes are `[MODELS]`, Effect services `[SERVICES]`, `Layer` values `[COMPOSITION]`
-- Swift: `@main` types are `[COMPOSITION]`, an `extension` sits in the section of the type it extends
-- Rust: traits and unit enums are `[TYPES]`, payload enums `[MODELS]`, error enums `[ERRORS]`
-- Rust: `impl` blocks sit in the section of their type, a lint pass `impl` in `[COMPOSITION]`
-- Rust: `mod` lines are `[COMPOSITION]`, `pub use` lists `[EXPORTS]`
-- C++: concepts and unit enumerations are `[TYPES]`, classes and aggregates `[MODELS]`, refusal enumerations `[ERRORS]`
-- C++: module declarations, the global module fragment, imports, and includes join the preamble, `export import` lines are `[EXPORTS]`
-- MSL: `[[kernel]]` functions are `[COMPOSITION]`, `[[stitchable]]` and `[[visible]]` functions `[OPERATIONS]`, `constant` values `[CONSTANTS]`
-- CMake: `find_package` calls are `[DEPENDENCIES]`, targets with their sources and links `[TARGETS]`, `install` calls `[INSTALL]`
-- CMake: config-file `find_*` and `find_package_handle_standard_args` calls are `[RESULTS]`, imported targets `[TARGETS]`, version files `[VERSION]`
-- Bash: `readonly` values are `[CONSTANTS]`, `declare -Ar` maps `[TABLES]`, `main` `[COMPOSITION]`
-- SQL: types and domains are `[TYPES]`, tables `[MODELS]`, functions `[OPERATIONS]`, indexes, triggers, and grants `[COMPOSITION]`
-- XML: a divider fills with `─` to column 90 (`<!-- [ITEMS] ─── -->`), as XML forbids `--` inside a comment
-- Configuration files: sections name the tool or table they configure (`[RUFF]`, `[TOOLS]`)

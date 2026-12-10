@@ -2,6 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "adobe",
     "displayName": "Adobe",
+    "version": "0.1.0",
     "description": "Adobe application code, app control through Atelier and Adobe MCP servers, and debugging inside Adobe applications",
     "author": {
         "name": "Bardia Samiee"

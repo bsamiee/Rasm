@@ -64,27 +64,34 @@ inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { retur
 
 template <typename Element, std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
-auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> void {
+auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> bool {
     array.Empty();
-    array.Reserve(static_cast<std::size_t>(std::ranges::size(range)));
-    for (const auto& element : range) {
-        array.Append(std::invoke(projection, element));
+    const auto count = static_cast<std::size_t>(std::ranges::size(range));
+    if (count > 0U) {
+        if (!std::in_range<int>(count) || array.Reserve(count) == nullptr) {
+            return false;
+        }
+        for (const auto& element : range) {
+            array.Append(std::invoke(projection, element));
+        }
     }
+    return true;
 }
 
 template <std::ranges::sized_range Range,
           std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity,
           typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
-auto simple_array_of(const Range& range, Projection projection = {}) -> ON_SimpleArray<Element> {
+auto simple_array_of(const Range& range, Projection projection = {}) -> std::expected<ON_SimpleArray<Element>, Refusal> {
     ON_SimpleArray<Element> array;
-    assign_range(array, range, projection);
-    return array;
+    return assign_range(array, range, projection) ? std::expected<ON_SimpleArray<Element>, Refusal>{std::move(array)} : std::unexpected{Refusal::out_of_memory};
 }
 
 // --- [TEXT]
 
 template <typename Unit, typename Code>
-auto transcoded(int (&convert)(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**), std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
+auto transcoded(
+    int (&convert)(int, const Unit* _Null_unspecified, int, Code* _Null_unspecified, int, unsigned int* _Null_unspecified, unsigned int, ON__UINT32, const Unit* _Null_unspecified* _Null_unspecified),
+    std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
     const auto into = [&convert, units, &masked = ON_UnicodeErrorParameters::MaskErrors](std::span<Code> codes) {
         return static_cast<std::size_t>(
             std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
@@ -122,8 +129,8 @@ auto cast(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std
 }
 
 template <std::derived_from<ON_Geometry> Derived>
-auto geometry_of(const void* lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
-    return cast<Derived>(*static_cast<const ON_Geometry*>(lent));
+auto geometry_of(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
+    return present(static_cast<const ON_Geometry*>(lent), Refusal::invalid).and_then([](const ON_Geometry& geometry) { return cast<Derived>(geometry); });
 }
 
 inline auto adopt(std::unique_ptr<ON_Geometry> geometry) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {

@@ -1,0 +1,166 @@
+internal import Appearance
+public import OrderedCollections
+public import SwiftUI
+internal import WindowLayout
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    public let id: WindowID
+    public let title: String
+    public let frame: CGRect
+    public let tint: Color?
+    public let isFocused: Bool
+    public let isMinimized: Bool
+
+    public init(
+        id: WindowID,
+        title: String,
+        frame: CGRect,
+        tint: Color? = nil,
+        isFocused: Bool = false,
+        isMinimized: Bool = false,
+    ) {
+        self.id = id
+        self.title = title
+        self.frame = frame
+        self.tint = tint
+        self.isFocused = isFocused
+        self.isMinimized = isMinimized
+    }
+
+    public func normalizedRect(within displayFrame: CGRect) -> CGRect {
+        DisplayFrame.normalizedRect(frame, within: displayFrame)
+    }
+
+    public func accessibilityDimensionsLabel(within displayFrame: CGRect) -> String {
+        let normalized = normalizedRect(within: displayFrame)
+        let style = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
+        let widthText = Double(min(max(normalized.width, 0), 1)).formatted(style)
+        let heightText = Double(min(max(normalized.height, 0), 1)).formatted(style)
+        let leftText = Double(min(max(normalized.minX, 0), 1)).formatted(style)
+        let topText = Double(min(max(normalized.minY, 0), 1)).formatted(style)
+        return String(
+            localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top",
+            bundle: .module,
+        )
+    }
+}
+
+private struct NormalizedFrameLayoutKey: LayoutValueKey {
+    static let defaultValue: CGRect = .zero
+}
+
+private struct WindowArrangementCanvasLayout: Layout {
+    private static let defaultCanvasSize = CGSize(width: 280, height: 175)
+    private static let minimumTileDimension: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? Self.defaultCanvasSize.width, height: proposal.height ?? Self.defaultCanvasSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        for subview in subviews {
+            let norm = subview[NormalizedFrameLayoutKey.self]
+            let targetRect = CGRect(
+                x: bounds.minX + norm.minX * bounds.width,
+                y: bounds.minY + norm.minY * bounds.height,
+                width: max(Self.minimumTileDimension, norm.width * bounds.width),
+                height: max(Self.minimumTileDimension, norm.height * bounds.height),
+            )
+            subview.place(
+                at: targetRect.origin,
+                anchor: .topLeading,
+                proposal: ProposedViewSize(targetRect.size),
+            )
+        }
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
+    private static var minimumAspectRatio: CGFloat { 0.5 }
+    private static var minimizedTileOpacity: Double { 0.45 }
+
+    @Environment(\.theme) private var theme
+
+    public let displayFrame: CGRect
+    public let windows: OrderedDictionary<WindowID, WindowArrangementItem<WindowID>>
+    @Binding public var selectedID: WindowID?
+    public let onActivate: ((WindowID) -> Void)?
+
+    @State private var hoveredID: WindowID?
+
+    public init(
+        displayFrame: CGRect,
+        windows: some Sequence<WindowArrangementItem<WindowID>>,
+        selectedID: Binding<WindowID?> = .constant(nil),
+        onActivate: ((WindowID) -> Void)? = nil,
+    ) {
+        self.displayFrame = displayFrame
+        self.windows = OrderedDictionary(windows.map { item in (item.id, item) }, uniquingKeysWith: { _, latest in latest })
+        self._selectedID = selectedID
+        self.onActivate = onActivate
+    }
+
+    private var aspectRatio: CGFloat {
+        let height = displayFrame.height > 0 ? displayFrame.height : 1
+        return max(Self.minimumAspectRatio, displayFrame.width / height)
+    }
+
+    public var body: some View {
+        Group {
+            if windows.isEmpty {
+                Text("No windows", bundle: .module)
+                    .font(theme.typography.callout)
+                    .foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas]))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                WindowArrangementCanvasLayout {
+                    ForEach(windows.values) { item in
+                        windowTile(for: item)
+                            .layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame))
+                    }
+                }
+            }
+        }
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .padding(theme.spacing.sm)
+        .surface(.panel)
+    }
+
+    private func windowTile(for item: WindowArrangementItem<WindowID>) -> some View {
+        let isSelected = selectedID == item.id
+        let isHovered = hoveredID == item.id
+        let surfaceTier: SurfaceTier =
+            switch (isSelected, isHovered || item.isFocused) {
+                case (true, _):
+                    .accent(item.tint ?? Color(theme.colors[.accent]))
+                case (false, true):
+                    .control(isInteractive: true)
+                case (false, false):
+                    .clearPanel
+            }
+
+        return Button {
+            selectedID = item.id
+            onActivate?(item.id)
+        } label: {
+            Text(item.title)
+                .font(theme.typography.caption)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, theme.spacing.xs)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .surface(surfaceTier, in: theme.radii.concentricShape(tier: .control))
+        }
+        .buttonStyle(.plain)
+        .opacity(item.isMinimized ? Self.minimizedTileOpacity : 1)
+        .onHover { hovering in
+            hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
+        }
+        .accessibilityLabel(Text(item.title))
+        .accessibilityValue(Text(item.accessibilityDimensionsLabel(within: displayFrame)))
+    }
+}

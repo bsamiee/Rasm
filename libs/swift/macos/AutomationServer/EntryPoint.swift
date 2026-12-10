@@ -2,8 +2,10 @@ import AppKit
 package import Applications
 import Automation
 import CasePathsCore
+import Diagnostics
 import Dispatch
 import Encoding
+import Errors
 package import Foundation
 import Launchd
 import Logging
@@ -16,6 +18,7 @@ import Synchronization
 import System
 import Telemetry
 import Tracing
+import Trust
 import UnixSignals
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -92,7 +95,7 @@ package enum AutomationServer {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let disclaimed: Result<Void, Errno> = Result { () throws(Errno) in
             guard serving else { return }
-            try ProcessInstance.disclaimResponsibility()
+            try ProcessResponsibility.disclaim()
         }
         let (quits, quit) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let termination = Termination(quit: quit)
@@ -102,23 +105,23 @@ package enum AutomationServer {
         exit(EXIT_SUCCESS)
     }
 
-    private static func registrationService(services: Result<[LaunchdService], LaunchdFailure>, logger: Logger) -> ClosureService {
+    private static func registrationService(services: Result<[LaunchdService], LaunchdError>, logger: Logger) -> ClosureService {
         let installed: Bool = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask).map(\.standardizedFileURL).contains(
             Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
         )
         return ClosureService {
-            guard installed else { return logger.notice("service registration skipped") }
-            let declared: [LaunchdService] = try services.get()
-            let failures: [LaunchdFailure] = await withTaskGroup(of: LaunchdFailure?.self) { group in
-                for service in declared {
-                    group.addTask { () async -> LaunchdFailure? in
-                        do throws(LaunchdFailure) { try await service.register() } catch { return error }
-                        return nil
-                    }
-                }
-                return await group.compactMap(\.self).reduce(into: []) { failures, failure in failures.append(failure) }
+            guard installed else {
+                logger.notice("service registration skipped")
+                return
             }
-            switch AggregateError(failures) {
+            let declared: [LaunchdService] = try services.get()
+            let outcomes: [Result<Void, LaunchdError>] = await withTaskGroup { group in
+                for service in declared {
+                    group.addTask { await Result { () async throws(LaunchdError) in try await service.register() } }
+                }
+                return await Array(group)
+            }
+            switch AggregateError(outcomes.compactMap { outcome in outcome[case: \.failure] }) {
                 case nil:
                     break
                 case let refused? where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }):
@@ -144,7 +147,7 @@ package enum AutomationServer {
             let observations = ObservationRequests()
             let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
             let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
-            let served = await Result { () async throws(RPCFailure) in
+            let served = await Result { () async throws(RPCError) in
                 try await RPCServer.serve(
                     reading: JSONLines.chunks(standardInputChunks(), maxBytes: .max).cancelOnGracefulShutdown(),
                     writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
@@ -157,16 +160,31 @@ package enum AutomationServer {
                 )
             }
             await withTaskCancellationShield { await sessions.finish() }
-            do throws(RPCFailure) { try served.get() } catch  where error.reason.is(\.cancelled) { logger.info("canceled") }
+            do throws(RPCError) { try served.get() } catch  where error.reason.is(\.cancelled) { logger.info("canceled") }
         }
     }
 
     private static func serve(serving: Bool, disclaimed: Result<Void, Errno>, quits: AsyncStream<Void>, cachedDefinition: @escaping @Sendable (Installation) -> URL?) async -> Int32 {
-        let telemetry = Telemetry.bootstrap(scopes: [AutomationRequest.self])
+        let identity = AppIdentity.current
+        let telemetry = Telemetry.bootstrap(
+            scopes: [AutomationRequest.self],
+            configuration: Telemetry.Configuration(
+                serviceName: identity.identifier,
+                logsDirectory: identity.logs,
+                serviceVersion: identity.version,
+                preferences: identity.preferences,
+                settings: identity.settings,
+                registerAccepted: { key, values in identity.unrecognized.key(key, accepting: values) },
+                reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
+                logUnrecognized: { logger in identity.unrecognized.log(to: logger) },
+                preferencesFile: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
+                syncPreferences: { previous in identity.syncPreferences(previous: previous) },
+            ),
+        )
         let logger = Logger(label: String(reflecting: AutomationRequest.self))
         var context = InstrumentationContext.topLevel
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
-        let declared = Result { () throws(LaunchdFailure) in try LaunchdService.declared() }
+        let declared = Result { () throws(LaunchdError) in try LaunchdService.declared() }
         let primary =
             serving
             ? requestService(disclaimed: disclaimed, logger: logger, cachedDefinition: cachedDefinition)
@@ -207,14 +225,10 @@ package enum AutomationServer {
             continuation.onTermination = { _ in io.close(flags: .stop) }
             io.read(offset: 0, length: .max, queue: queue) { done, data, error in
                 if let data, !data.isEmpty { continuation.yield(Data(data)) }
-                if error != 0 {
-                    if error == Errno.canceled.rawValue {
-                        continuation.finish()
-                    } else {
-                        continuation.finish(throwing: Errno(rawValue: error))
-                    }
-                } else if done {
-                    continuation.finish()
+                switch (error, done) {
+                    case (Errno.canceled.rawValue, _), (0, true): continuation.finish()
+                    case (let code, _) where code != 0: continuation.finish(throwing: Errno(rawValue: code))
+                    default: break
                 }
             }
         }

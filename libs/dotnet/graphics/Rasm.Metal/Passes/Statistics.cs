@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -44,7 +45,6 @@ internal static class Statistics {
 
     private const int MaximumCells = 1 << 24;
     private const int ExactBins = 1 << 15;
-    private const uint MinimumMpsHistogramEntries = 256;
     private const int RegionCount = 8;
 
     private static readonly int s_steepest = RegionCount + LuminanceBand.Items.Count + 2;
@@ -223,24 +223,26 @@ internal static class Statistics {
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
         IMTLDevice device = target.Scope.Encoder.Device;
+        uint entries = (uint)histogram.Bins;
+        nuint length = entries * (nuint)histogram.Planes * sizeof(uint);
         return (
-            from bounded in IO.lift(Fault.Unless(histogram.Bins <= ExactBins, MetalReason.Oversize, histogram.Bins))
-            let entries = uint.Max(MinimumMpsHistogramEntries, BitOperations.RoundUpToPowerOf2((uint)histogram.Bins))
-            from bins in target.Scratch
-            from placed in target.Scope.Dispatch(
-                Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, top_stop = histogram.TopStop }).Called(ShaderCalls.Named(histogram)),
-                bins, [target.Source])
-            from kernel in use(() => {
-                MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
-                return new MPSImageHistogram(device, ref info);
-            })
-            let length = kernel.GetHistogramSize(bins.PixelFormat)
-            from sized in IO.lift(Fault.Unless(length >= entries * (nuint)histogram.Planes * sizeof(uint), MetalReason.Mismatch, (length, entries)))
+            from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= ExactBins, MetalReason.Oversize, histogram.Bins))
             from counts in use(IO.lift(() => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))))
-            from counted in IO.lift(() => {
-                kernel.EncodeToCommandBuffer(target.Scope.Buffer, bins.Texture, counts, 0);
-                return unit;
+            from cleared in IO.lift(() => {
+                using NSAutoreleasePool pool = new();
+                using IMTLCommandBuffer root = target.Scope.Buffer.RootCommandBuffer;
+                if (root.BlitCommandEncoder is not { } blit)
+                    return Fault.Of(MetalReason.Refused, nameof(Binned));
+                using (blit) {
+                    blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
+                    blit.EndEncoding();
+                }
+                return Fin.Succ(unit);
             })
+            from accumulated in target.Scope.Dispatch(
+                Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, top_stop = histogram.TopStop, bins = entries })
+                    .Called("histogram_accumulate"),
+                target.Source, [], inputBuffer: Some(counts))
             from written in target.Scope.Dispatch(Parameters.Of(entries).Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
             select written).Bracket();
     }

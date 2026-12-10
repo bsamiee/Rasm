@@ -1,0 +1,428 @@
+public import AppKit
+internal import KeyLayout
+internal import Motion
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public typealias WindowSpaceBinder = @MainActor @Sendable (NSWindow) -> Void
+
+public enum PanelDismissReason: Hashable, Sendable {
+    case programmatic
+    case resignedKey
+    case outsideClick
+    case escapeKey
+    case closed
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+open class SurfacePanelWindow: NSPanel {
+    public var allowsKeyFocus = true
+    public var allowsMainFocus = false
+    public var constrainsToVisibleFrame = true
+    public var onEscapeKey: (@MainActor () -> Bool)?
+    public var onClickOutsideTextInput: (@MainActor () -> Void)?
+
+    public override var canBecomeKey: Bool {
+        allowsKeyFocus
+    }
+
+    public override var canBecomeMain: Bool {
+        allowsMainFocus
+    }
+
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect
+    }
+
+    public override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+            CGKeyCode(event.keyCode) == Key.Special.escape.codes.key,
+            onEscapeKey?() == true
+        {
+            return
+        }
+        if event.type == .leftMouseDown,
+            let textResponder = firstResponder as? NSTextView,
+            unsafe textResponder.window === self
+        {
+            let hitView = contentView?.hitTest(event.locationInWindow)
+            if hitView?.isDescendant(of: textResponder) != true {
+                makeFirstResponder(nil)
+                onClickOutsideTextInput?()
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+public final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    public var acceptsFirstMouseClick = true
+
+    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        acceptsFirstMouseClick
+    }
+}
+
+@MainActor
+public class RegionHostingView<Content: View>: NSHostingView<Content> {
+    public var acceptsFirstMouseClick = true
+    public var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
+
+    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+        acceptsFirstMouseClick
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hitRegion else { return super.hitTest(point) }
+        let localPoint = unsafe convert(point, from: superview)
+        guard hitRegion(localPoint, bounds) else { return nil }
+        return super.hitTest(point)
+    }
+}
+
+@MainActor
+public final class DragInterceptingView: NSView {
+    public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
+    public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
+
+    public override func hitTest(_: NSPoint) -> NSView? {
+        nil
+    }
+
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        acceptsDrop?(sender) ?? []
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        performsDrop?(sender) ?? false
+    }
+}
+
+@MainActor
+@Observable
+public final class SurfacePanelContentBox<Content: View> {
+    public var content: Content
+
+    public init(content: Content) {
+        self.content = content
+    }
+}
+
+private struct SurfacePanelRootView<Content: View>: View {
+    let box: SurfacePanelContentBox<Content>
+    let sleepGate: SurfaceSleepGate
+    let windowObserver: WindowObserver
+
+    var body: some View {
+        box.content
+            .environment(\.renderActivity, sleepGate.activity)
+            .environment(\.windowState, windowObserver.state)
+    }
+}
+
+@MainActor
+@Observable
+public final class SurfacePanel<Content: View> {
+    private static var fallbackPanelSize: CGSize { CGSize(width: 320, height: 240) }
+
+    public private(set) var profile: PanelProfile
+    public private(set) var isPresented = false
+    public private(set) var panelWindow: SurfacePanelWindow?
+    public private(set) var glassView: SurfaceGlassView?
+    public let sleepGate: SurfaceSleepGate
+    public let notchBehavior: NotchBehavior?
+
+    public var onDismiss: (@MainActor (PanelDismissReason) -> Void)?
+    public var onClickOutsideTextInput: (@MainActor () -> Void)?
+
+    private let contentBox: SurfacePanelContentBox<Content>
+    private let makePanel: @MainActor () -> SurfacePanelWindow
+    private let spaceBinder: WindowSpaceBinder
+    private let transitionAnimator = SurfaceTransitionAnimator()
+    private let transitionConfiguration: SurfaceTransitionConfiguration
+    private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
+    private var dragOverlayView: DragInterceptingView?
+    private var observer: WindowObserver?
+    private var observerToken: WindowObservationToken?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private weak var previousActiveApplication: NSRunningApplication?
+    private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
+
+    public init(
+        archetype: PanelArchetype,
+        profileOverride: PanelProfile? = nil,
+        transitionConfiguration: SurfaceTransitionConfiguration = .standard,
+        sleepGate: SurfaceSleepGate? = nil,
+        notchBehavior: NotchBehavior? = nil,
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
+        spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        @ViewBuilder content: () -> Content,
+    ) {
+        let resolvedProfile = profileOverride ?? archetype.profile
+        self.profile = resolvedProfile
+        self.transitionConfiguration = transitionConfiguration
+        self.sleepGate = sleepGate ?? SurfaceSleepGate()
+        self.notchBehavior = notchBehavior ?? (resolvedProfile.archetype == .notch ? NotchBehavior() : nil)
+        self.makePanel = makePanel
+        self.spaceBinder = spaceBinder
+        self.contentBox = SurfacePanelContentBox(content: content())
+    }
+
+    isolated deinit {
+        tearDownMonitorsAndObservers()
+        sleepGate.performTeardown()
+    }
+
+    public func updateContent(_ content: Content) {
+        contentBox.content = content
+    }
+
+    public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
+        hitRegion = predicate
+        hostingView?.hitRegion = predicate
+        glassView?.hitRegion = predicate
+    }
+
+    public func installDragOverlay(_ configure: @MainActor (DragInterceptingView) -> Void) {
+        let panel = ensureWindow()
+        guard let rootView = panel.contentView else { return }
+        let overlay =
+            dragOverlayView
+            ?? {
+                let created = DragInterceptingView(frame: rootView.bounds)
+                created.autoresizingMask = [.width, .height]
+                rootView.addSubview(created, positioned: .above, relativeTo: nil)
+                dragOverlayView = created
+                return created
+            }()
+        configure(overlay)
+    }
+
+    public func show(
+        relativeToStatusAnchor anchorControl: NSControl?,
+        statusAnchor: inout PanelPlacement.StatusAnchor?,
+        placement: PanelPlacement = .center(),
+        size: CGSize? = nil,
+        referenceScreen: NSScreen? = nil,
+    ) {
+        let resolvedSize = resolvedPanelSize(explicit: size)
+        let frame =
+            if let anchorControl {
+                PanelPlacementResolver.below(anchorControl, size: resolvedSize, fallbackScreen: referenceScreen, retaining: &statusAnchor)
+            } else {
+                PanelPlacementResolver.resolve(placement, size: resolvedSize, referenceScreen: referenceScreen)
+            }
+        present(frame: frame)
+    }
+
+    public func show(
+        at placement: PanelPlacement,
+        size: CGSize? = nil,
+        referenceScreen: NSScreen? = nil,
+    ) {
+        present(frame: resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen))
+    }
+
+    public func updateFrame(
+        at placement: PanelPlacement,
+        size: CGSize? = nil,
+        referenceScreen: NSScreen? = nil,
+    ) {
+        guard let panelWindow else { return }
+        panelWindow.setFrame(resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen), display: true)
+    }
+
+    public func dismiss(reason: PanelDismissReason = .programmatic, animated: Bool = true) {
+        guard isPresented, let panelWindow else { return }
+        isPresented = false
+        tearDownMonitorsAndObservers()
+        notchBehavior?.stopMonitoring()
+
+        let effectiveConfiguration = animated ? transitionConfiguration : .instant
+        transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: effectiveConfiguration) { [weak self] in
+            guard let self else { return }
+            panelWindow.orderOut(nil)
+            sleepGate.stopMonitoring()
+            sleepGate.setOccluded(true)
+            restorePreviousApplicationActivation()
+            onDismiss?(reason)
+        }
+    }
+
+    public func applyProfile(_ updated: PanelProfile) {
+        profile = updated
+        guard let panelWindow else { return }
+        configure(panelWindow, with: updated)
+        glassView?.apply(updated.chrome)
+    }
+
+    private func present(frame: CGRect) {
+        let panel = ensureWindow()
+        configure(panel, with: profile)
+        panel.setFrame(frame, display: false)
+        spaceBinder(panel)
+
+        if profile.activatesApplication {
+            previousActiveApplication = NSWorkspace.shared.frontmostApplication
+            NSApp.activate()
+        } else {
+            previousActiveApplication = nil
+        }
+
+        let windowObserver = WindowObserver.for(panel)
+        observer = windowObserver
+        if let notchBehavior, let targetScreen = panel.screen ?? NSScreen.main {
+            notchBehavior.bind(to: targetScreen)
+            notchBehavior.startMonitoring()
+        }
+
+        attachLifecycleMonitors(observer: windowObserver)
+        isPresented = true
+
+        if profile.allowsKeyWindow {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
+
+        windowObserver.synchronize()
+        sleepGate.attach(to: windowObserver)
+        sleepGate.startMonitoring()
+
+        transitionAnimator.animate(window: panel, phase: .opening, configuration: transitionConfiguration)
+    }
+
+    private func ensureWindow() -> SurfacePanelWindow {
+        if let existing = panelWindow {
+            return existing
+        }
+
+        let panel = makePanel()
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.animationBehavior = .none
+        configure(panel, with: profile)
+
+        let windowObserver = WindowObserver.for(panel)
+        let rootView = SurfacePanelRootView(box: contentBox, sleepGate: sleepGate, windowObserver: windowObserver)
+        let host = RegionHostingView(rootView: rootView)
+        host.acceptsFirstMouseClick = profile.usesFirstMouse
+        host.hitRegion = hitRegion
+        host.autoresizingMask = [.width, .height]
+
+        let wrappedContent = SurfaceChrome.makeGlassHost(chrome: profile.chrome, contentView: host)
+        glassView = wrappedContent as? SurfaceGlassView
+        glassView?.hitRegion = hitRegion
+        panel.contentView = wrappedContent
+
+        panelWindow = panel
+        hostingView = host
+        observer = windowObserver
+        return panel
+    }
+
+    private func configure(_ panel: SurfacePanelWindow, with profile: PanelProfile) {
+        panel.styleMask = profile.isNonactivating ? [.borderless, .nonactivatingPanel] : [.borderless]
+        panel.level = profile.level.appKitLevel
+        panel.collectionBehavior = profile.collectionPolicy.appKitBehavior
+        panel.allowsKeyFocus = profile.allowsKeyWindow
+        panel.allowsMainFocus = profile.allowsMainWindow
+        panel.constrainsToVisibleFrame = profile.constrainToVisibleFrame
+        panel.ignoresMouseEvents = profile.ignoresMouseEvents
+        panel.hidesOnDeactivate = profile.hidesOnDeactivate
+        panel.allowsToolTipsWhenApplicationIsInactive = profile.allowsInactiveToolTips
+        panel.acceptsMouseMovedEvents = profile.prefersMouseMovedEvents
+        panel.hasShadow = profile.chrome.hasShadow
+        hostingView?.acceptsFirstMouseClick = profile.usesFirstMouse
+
+        panel.onClickOutsideTextInput = { [weak self] in
+            self?.onClickOutsideTextInput?()
+        }
+        panel.onEscapeKey =
+            if profile.dismissal.dismissOnEscape {
+                { [weak self] in
+                    self?.dismiss(reason: .escapeKey)
+                    return true
+                }
+            } else {
+                nil
+            }
+    }
+
+    private func attachLifecycleMonitors(observer: WindowObserver) {
+        tearDownMonitorsAndObservers()
+        observerToken = observer.addHandler { [weak self] event, _ in
+            guard let self else { return }
+            switch event {
+                case .resignedKey where profile.dismissal.dismissOnResignKey:
+                    dismiss(reason: .resignedKey)
+                case .changedScreen:
+                    if let notchBehavior, let screen = panelWindow?.screen {
+                        notchBehavior.bind(to: screen)
+                    }
+                case .willClose:
+                    dismiss(reason: .closed, animated: false)
+                default:
+                    break
+            }
+        }
+
+        guard profile.dismissal.dismissOnOutsideClick else { return }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.dismiss(reason: .outsideClick)
+            }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self, let panelWindow else { return event }
+            if event.window !== panelWindow {
+                dismiss(reason: .outsideClick)
+            }
+            return event
+        }
+    }
+
+    private func tearDownMonitorsAndObservers() {
+        if let observer, let observerToken {
+            observer.removeHandler(observerToken)
+        }
+        observerToken = nil
+        globalMouseMonitor.take().map(NSEvent.removeMonitor)
+        localMouseMonitor.take().map(NSEvent.removeMonitor)
+    }
+
+    private func resolvedFrame(
+        for placement: PanelPlacement,
+        size: CGSize?,
+        referenceScreen: NSScreen?,
+    ) -> CGRect {
+        PanelPlacementResolver.resolve(
+            placement,
+            size: resolvedPanelSize(explicit: size),
+            referenceScreen: referenceScreen,
+        )
+    }
+
+    private func restorePreviousApplicationActivation() {
+        guard profile.activatesApplication,
+            let previousActiveApplication,
+            previousActiveApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        NSApp.yieldActivation(to: previousActiveApplication)
+        self.previousActiveApplication = nil
+    }
+
+    private func resolvedPanelSize(explicit: CGSize?) -> CGSize {
+        explicit
+            ?? hostingView.flatMap { view in
+                let fitting = view.fittingSize
+                return (fitting.width > 0 && fitting.height > 0) ? fitting : nil
+            }
+            ?? Self.fallbackPanelSize
+    }
+}

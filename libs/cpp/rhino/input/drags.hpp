@@ -17,10 +17,6 @@
 
 namespace rasm::rhino::input {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Now = auto() noexcept -> display::Clock::time_point;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino_input_kind_hold);
@@ -107,7 +103,7 @@ public:
     auto operator=(Lowering&&) noexcept -> Lowering& = default;
     ~Lowering() = default;
 
-    auto mark() -> void;
+    auto mark(display::Clock::time_point at) -> void;
 
     auto stop() -> void;
 
@@ -148,7 +144,12 @@ struct Gesture;
 
 class Gestures {
 public:
-    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part, CRhinoDoc& document)> entered, std::function<void(Hold held)> ended, Now& clock);
+    Gestures(std::weak_ptr<display::List> list,
+             std::uint32_t document,
+             std::function<void(std::uint32_t part, CRhinoDoc& document)> entered,
+             std::function<void(Hold held, display::Clock::time_point now)> ended,
+             display::Clock::time_point now,
+             double uptime_seconds);
     Gestures(const Gestures&) = delete("one event monitor serves one owner");
     Gestures(Gestures&&) = delete("one event monitor serves one owner");
     auto operator=(const Gestures&) -> Gestures& = delete("one event monitor serves one owner");
@@ -157,7 +158,6 @@ public:
 
 private:
     std::shared_ptr<Gesture> gesture_;
-    Now& clock_;
 };
 
 // --- [GETTERS]
@@ -171,7 +171,7 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
     virtual ~Subject();
 
-    virtual auto on_press(CRhinoGetPoint& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
+    virtual auto on_press(CRhinoGetXform& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
 
     virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 
@@ -237,6 +237,8 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optio
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void;
 
+auto apply(const Settings& settings, CRhinoGetXform& getter) -> void;
+
 auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> void;
 
 // --- [EVENTS]
@@ -253,6 +255,7 @@ auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> v
 
 // --- [ROUTES]
 
-auto drag(display::State& state, const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Now& clock) -> CRhinoCommand::result;
+auto drag(display::State& state, const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now)
+    -> CRhinoCommand::result;
 
 }

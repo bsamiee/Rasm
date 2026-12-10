@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+utils:
+    async-closure-launcher:
+        any:
+            - matches: swift-unstructured-task
+            - kind: call_expression
+              has:
+                  nthChild: 1
+                  kind: navigation_expression
+                  has: { field: suffix, has: { field: suffix, regex: '^(addTask|addTaskUnlessCancelled|addImmediateTask|addImmediateTaskUnlessCancelled)$' } }
+    async-enclosing:
+        any:
+            - inside:
+                  kind: function_declaration
+                  stopBy: { kind: 'lambda_literal, function_declaration, init_declaration, computed_getter' }
+                  has: { regex: '^async$' }
+            - inside:
+                  kind: init_declaration
+                  stopBy: { kind: 'lambda_literal, function_declaration, init_declaration, computed_getter' }
+                  has: { regex: '^async$' }
+            - inside:
+                  kind: computed_getter
+                  stopBy: { kind: 'lambda_literal, function_declaration, init_declaration, computed_getter' }
+                  has: { kind: getter_specifier, has: { regex: '^async$' } }
+            - inside:
+                  kind: lambda_literal
+                  stopBy: { kind: 'lambda_literal, function_declaration, init_declaration, computed_getter' }
+                  inside:
+                      any:
+                          - { kind: call_suffix, inside: { matches: async-closure-launcher } }
+                          - { kind: value_argument, inside: { kind: value_arguments, inside: { kind: call_suffix, inside: { matches: async-closure-launcher } } } }
+rule:
+    kind: call_expression
+    all:
+        - has: { nthChild: 1, kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^wait$' } } }
+        - matches: { swift-typed-use: { type: { regex: '^(Dispatch(\.|::))?DispatchSemaphore$' } } }
+        - matches: async-enclosing
+    pattern: $CALL
+message: '`$CALL` blocks a cooperative Swift Concurrency thread and risks thread-pool starvation, await a `CheckedContinuation`, `AsyncStream`, or `AsyncChannel` instead'

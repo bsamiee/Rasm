@@ -120,7 +120,14 @@ auto all(const std::expected<Values, Refusal>&... checks) -> std::expected<void,
 template <typename Build, typename... Values, typename Built = Outcome_of<std::invoke_result_t<Build&, Values...>>>
     requires std::invocable<Build&, Values...>
 auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
-    return all(parts...).and_then([&] { return Built{std::invoke(build, *std::move(parts)...)}; });
+    return all(parts...).and_then([&] -> Built {
+        if constexpr (std::is_void_v<std::invoke_result_t<Build&, Values...>>) {
+            std::invoke(build, *std::move(parts)...);
+            return {};
+        } else {
+            return Built{std::invoke(build, *std::move(parts)...)};
+        }
+    });
 }
 
 // --- [ENUMERATIONS]

@@ -1,26 +1,29 @@
-import AppKit
+import CoreGraphics
 import CustomDump
+import Encoding
+import Foundation
 import Testing
+@testable import WindowServer
 
 @testable import Automation
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let drags: [(row: String, draggingFrame: CGRect?)] = [
+private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
     (
-        row: #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":41,"kCGWindowLayer":500,"kCGWindowBounds":{"X":100,"Y":200,"Width":64,"Height":48},"kCGWindowIsOnscreen":true}"#,
+        record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48), level: DesktopCursor.draggingWindowLevel, alpha: 1),
         draggingFrame: CGRect(x: 100, y: 200, width: 64, height: 48),
     ),
     (
-        row: #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":41,"kCGWindowLayer":2147483630,"kCGWindowBounds":{"X":0,"Y":0,"Width":1512,"Height":982},"kCGWindowIsOnscreen":true}"#,
+        record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 0, y: 0, width: 1512, height: 982), level: CGWindowLevelForKey(.screenSaverWindow), alpha: 1),
         draggingFrame: nil,
     ),
     (
-        row: #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":41,"kCGWindowLayer":0,"kCGWindowBounds":{"X":10,"Y":30,"Width":800,"Height":600},"kCGWindowIsOnscreen":true}"#,
+        record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 10, y: 30, width: 800, height: 600), level: CGWindowLevelForKey(.normalWindow), alpha: 1),
         draggingFrame: nil,
     ),
     (
-        row: #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":41,"kCGWindowLayer":500,"kCGWindowBounds":{"X":100,"Y":200,"Width":64,"Height":48}}"#,
+        record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48), level: DesktopCursor.draggingWindowLevel, alpha: 0),
         draggingFrame: nil,
     ),
 ]
@@ -29,11 +32,38 @@ private let drags: [(row: String, draggingFrame: CGRect?)] = [
 
 @Suite
 struct PointerTests {
-    @Test(arguments: drags)
-    func statesADragOnlyWhileTheApplicationShowsAWindowAtTheDraggingLevel(row: String, draggingFrame: CGRect?) throws {
-        let listed: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any])
-        let window: InstanceState.Window = try #require(InstanceState.Window(row: listed))
-        let stated: CGRect? = try Pointer(of: .current, windows: [window])?.draggingFrame
-        expectNoDifference(stated, draggingFrame)
+    @Test(arguments: dragCases)
+    func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) {
+        let source = CursorSource(
+            cursorLocation: { _ in CGPoint(x: 120, y: 210) },
+            currentGlobalCursorDescriptor: { _ in nil },
+        )
+        let controller = CursorController(connection: ServerConnection.shared, source: source)
+        let desktopCursor = controller.currentCursor(windows: [record])
+        let pointer = InterfaceTree.Pointer(desktopCursor: desktopCursor)
+        expectNoDifference(pointer?.draggingFrame, draggingFrame)
+    }
+
+    @Test
+    func projectsSystemAndCustomCursorShapesIntoPointerWireFormat() throws {
+        let systemPointer = InterfaceTree.Pointer(
+            desktopCursor: DesktopCursor(location: CGPoint(x: 10, y: 20), shape: .system(name: "pointingHand"))
+        )
+        expectNoDifference(systemPointer?.cursor, .system(name: "pointingHand"))
+
+        let customPointer = InterfaceTree.Pointer(
+            desktopCursor: DesktopCursor(
+                location: CGPoint(x: 10, y: 20),
+                shape: .custom(width: 24, height: 24, hotSpot: CGPoint(x: 4, y: 6), hash: "abcd1234"),
+                draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40),
+            )
+        )
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(customPointer))
+        guard case .object(let fields) = encoded, case .object(let cursor)? = fields["cursor"] else {
+            Issue.record("Expected encoded cursor object")
+            return
+        }
+        expectNoDifference(cursor["_tag"], .string("custom"))
+        expectNoDifference(cursor["digest"], .string("abcd1234"))
     }
 }

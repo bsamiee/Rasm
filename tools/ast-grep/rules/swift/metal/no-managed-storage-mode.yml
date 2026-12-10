@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    any:
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(Metal(\.|::))?MTLStorageMode$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^managed$' } }
+        - kind: assignment
+          all:
+              - has: { field: target, has: { kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^storageMode$' } } } }
+              - has: { field: result, kind: prefix_expression, regex: '^\.managed$' }
+message: '`.managed` Metal storage mode is obsolete on Apple Silicon unified memory, use `.shared` for CPU/GPU access or `.private` for GPU-only resources'

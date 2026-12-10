@@ -1,0 +1,160 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Adjust theme seed colors or contrast mode to satisfy contrast minimums.": {
+      "comment": "Recovery suggestion when perceptual contrast solving cannot satisfy minimum WCAG/APCA targets.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust theme seed colors or contrast mode to satisfy contrast minimums."
+          }
+        }
+      }
+    },
+    "Assign a unique identifier or remove the duplicate theme file.": {
+      "comment": "Recovery suggestion when two theme files share the same UUID.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assign a unique identifier or remove the duplicate theme file."
+          }
+        }
+      }
+    },
+    "Break the circular parent reference between themes.": {
+      "comment": "Recovery suggestion when theme inheritance contains a cycle.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Break the circular parent reference between themes."
+          }
+        }
+      }
+    },
+    "Check file permissions and available disk space, then try again.": {
+      "comment": "Recovery suggestion for theme filesystem or coordination failures.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check file permissions and available disk space, then try again."
+          }
+        }
+      }
+    },
+    "Choose a valid local theme file or directory.": {
+      "comment": "Recovery suggestion when a theme URL or directory path is invalid.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a valid local theme file or directory."
+          }
+        }
+      }
+    },
+    "Ensure all color components are finite numbers and opacity is between 0 and 1.": {
+      "comment": "Recovery suggestion when a theme contains non-finite or out-of-bounds color channels.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ensure all color components are finite numbers and opacity is between 0 and 1."
+          }
+        }
+      }
+    },
+    "Ensure all theme properties can be encoded as finite JSON values.": {
+      "comment": "Recovery suggestion when encoding a theme document fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ensure all theme properties can be encoded as finite JSON values."
+          }
+        }
+      }
+    },
+    "Import or create the parent theme before resolving this theme.": {
+      "comment": "Recovery suggestion when a referenced parent theme cannot be found.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import or create the parent theme before resolving this theme."
+          }
+        }
+      }
+    },
+    "Provide a non-empty theme name.": {
+      "comment": "Recovery suggestion when a theme document has a blank or whitespace-only name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provide a non-empty theme name."
+          }
+        }
+      }
+    },
+    "Reduce the theme document size below 1 MiB.": {
+      "comment": "Recovery suggestion when a theme document or file exceeds the 1 MiB limit.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reduce the theme document size below 1 MiB."
+          }
+        }
+      }
+    },
+    "Reload the theme store before applying changes.": {
+      "comment": "Recovery suggestion when a theme file or document changed on disk since it was last read.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload the theme store before applying changes."
+          }
+        }
+      }
+    },
+    "Update the theme document to schema version 1.": {
+      "comment": "Recovery suggestion when a theme document specifies an unsupported schema version.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the theme document to schema version 1."
+          }
+        }
+      }
+    },
+    "Update the theme using a document with a matching identifier.": {
+      "comment": "Recovery suggestion when replacing a saved theme with a document that has a different UUID.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the theme using a document with a matching identifier."
+          }
+        }
+      }
+    },
+    "Verify the theme file contains valid JSON matching the theme schema.": {
+      "comment": "Recovery suggestion when decoding a theme JSON file fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify the theme file contains valid JSON matching the theme schema."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

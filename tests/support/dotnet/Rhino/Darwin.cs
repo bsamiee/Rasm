@@ -94,14 +94,18 @@ public static partial class RhinoProcess {
 
     private static partial IDisposable? Reserve() => new RhinoLease(Option("RhinoApplication"));
 
-    private static void InstallBackground() => Install(Required(ScratchProfile.Preferences), Required(ScratchProfile.Alerts));
+    private static void InstallBackground() {
+        if (!Install(Required(ScratchProfile.Preferences), Required(ScratchProfile.Alerts)))
+            throw new InvalidOperationException("Could not install the Rhino background host hooks.");
+    }
 
     private static string Required(string variable) =>
         Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial void Install(string preferences, string alerts);
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool Install(string preferences, string alerts);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

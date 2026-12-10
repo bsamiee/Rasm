@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSHapticFeedback.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -127,12 +131,15 @@ auto points_of(const display::Reader& reader, rasm_rhino_range places, const ON_
     return places_of(reader, places) | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; }) | std::ranges::to<std::vector>();
 }
 
+auto ruler_at(const display::Rows& rows, std::uint32_t primitive) noexcept -> std::optional<const rasm_rhino_ruler&> { return display::as<rasm_rhino_ruler>(rows.primitives[primitive]); }
+
 auto rulers_of(const display::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
     return display::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions)
            | std::views::filter([component](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_along && display::contains(motion.components, component); })
            | std::views::transform([&rows](const rasm_rhino_motion& motion) {
                  return display::indices_of(rows.primitives) | std::views::filter([&rows, rail = motion.rail](std::uint32_t primitive) {
-                            return rows.primitives[primitive].kind == rasm_rhino_primitive_kind_ruler && rows.primitives[primitive].data.ruler.rail == rail;
+                            const std::optional<const rasm_rhino_ruler&> ruler = ruler_at(rows, primitive);
+                            return ruler && ruler->rail == rail;
                         });
              })
            | std::views::join;
@@ -441,7 +448,11 @@ auto increment_of(const display::Reader& reader, std::uint32_t component) -> dou
     const double value = reader.list().values[component].current;
     for (const std::uint32_t primitive : rulers_of(rows, reader.part(), component)) {
         const display::Reader owner = reader.at(rows.owners[primitive]);
-        const rasm_rhino_ruler& ruler = rows.primitives[primitive].data.ruler;
+        const std::optional<const rasm_rhino_ruler&> maybe_ruler = ruler_at(rows, primitive);
+        if (!maybe_ruler) {
+            continue;
+        }
+        const rasm_rhino_ruler& ruler = *maybe_ruler;
         const ON_Xform placed = gauge_of(reader) * owner.placement().sized;
         for (const rasm_rhino_graduation& graduation :
              display::slice(rows.graduations, ruler.graduations) | std::views::filter([](const rasm_rhino_graduation& held) { return held.marks.count == 0U; })) {
@@ -649,7 +660,11 @@ auto round_to(const rasm_rhino_component& component, double increment, double va
 
 auto ruler_label(const display::Reader& reader, std::uint32_t primitive, double value, std::optional<const CRhinoDoc&> document) -> std::optional<ON_wString> {
     const display::Rows& rows = reader.rows();
-    const rasm_rhino_ruler& ruler = rows.primitives[primitive].data.ruler;
+    const std::optional<const rasm_rhino_ruler&> maybe_ruler = ruler_at(rows, primitive);
+    if (!maybe_ruler) {
+        return std::nullopt;
+    }
+    const rasm_rhino_ruler& ruler = *maybe_ruler;
     for (const rasm_rhino_graduation& graduation : display::slice(rows.graduations, ruler.graduations) | std::views::reverse) {
         const std::span<const rasm_rhino_scalar> marks = display::slice(rows.scalars, graduation.marks);
         const auto marked = std::ranges::find_if(marks, [&](const rasm_rhino_scalar& mark) { return display::equal(evaluate(reader, mark), value); });
@@ -693,9 +708,10 @@ auto attract(const display::Reader& reader,
     return std::ranges::fold_left(
                rulers_of(rows, reader.part(), component) | std::views::filter([&](std::uint32_t primitive) {
                    const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().sized;
-                   return magic_enum::enum_flags_test(rows.primitives[primitive].data.ruler.flags, rasm_rhino_ruler_flags_snaps)
-                          && std::ranges::any_of(reader.cache(primitive).marks.lines,
-                                                 [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
+                   const std::optional<const rasm_rhino_ruler&> ruler = ruler_at(rows, primitive);
+                   return ruler && magic_enum::enum_flags_test(ruler->flags, rasm_rhino_ruler_flags_snaps) && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
+                              return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
+                          });
                }),
                rested,
                [&](const std::optional<Pull>& best, std::uint32_t primitive) {
@@ -746,7 +762,7 @@ auto joined(const display::List& list, display::Evaluation& evaluation, const Ho
     return settlement;
 }
 
-auto settle(display::List& list, Hold& held, Settlement settlement) -> void {
+auto settle(display::List& list, Hold& held, Settlement settlement, display::Clock::time_point now) -> void {
     const display::Rows& rows = list.rows;
     for (const std::uint32_t component : held.increments.keys() | std::views::filter([&rows](std::uint32_t written) { return !display::is_locked(rows, written); })) {
         const bool asked = component == settlement.primary || (held.drag && std::ranges::contains(held.drag->order, component));
@@ -771,7 +787,7 @@ auto settle(display::List& list, Hold& held, Settlement settlement) -> void {
         held.drag->capture = std::move(settlement.capture);
         held.drag->clamped = settlement.clamped;
     }
-    held.lowering.mark();
+    held.lowering.mark(now);
 }
 
 auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
@@ -820,13 +836,14 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
         }
     }
     const rasm_rhino_range pressure = display::drag_of(rows, drag.part)->pressure;
-    const std::optional<double> pressed =
-        pressure.count == 0U ? std::nullopt : pointer.pressure.and_then([&](double force) { return display::value_at(rows.components[pressure.first], std::clamp(force, 0.0, 1.0)); });
+    const std::optional<double> pressed = pressure.count == 0U || display::is_locked(rows, pressure.first)
+                                              ? std::nullopt
+                                              : pointer.pressure.and_then([&](double force) { return display::value_at(rows.components[pressure.first], std::clamp(force, 0.0, 1.0)); });
     if (pressed) {
         settlement.settled[pressure.first] = *pressed;
         settlement.requested[pressure.first] = *pressed;
     }
-    settle(list, held, joined(list, evaluation, held, std::move(settlement)));
+    settle(list, held, joined(list, evaluation, held, std::move(settlement)), pointer.at);
 }
 
 auto pointer_evaluation(display::List& list, const Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {
@@ -837,7 +854,7 @@ auto require_hold(const display::Rows& rows, const Hold& held, std::uint32_t com
     return require(held.increments.contains(component) && !display::is_locked(rows, component), Refusal::declined);
 }
 
-auto assign(display::List& list, display::Evaluation& evaluation, Hold& held, std::uint32_t component, double value) -> void {
+auto assign(display::List& list, display::Evaluation& evaluation, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> void {
     const ON_Interval limit = limit_of(list, evaluation, held, component);
     Settlement settlement{
         .initials = display::values_of(list, &display::Value::initial),
@@ -847,7 +864,7 @@ auto assign(display::List& list, display::Evaluation& evaluation, Hold& held, st
     };
     settlement.requested[component] = value;
     settlement.settled[component] = std::clamp(value, limit.Min(), limit.Max());
-    settle(list, held, joined(list, evaluation, held, std::move(settlement)));
+    settle(list, held, joined(list, evaluation, held, std::move(settlement)), now);
 }
 
 }
@@ -874,8 +891,13 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
                 std::flat_map<std::uint32_t, double> increments = components
                                                                   | std::views::transform([&](std::uint32_t component) { return std::pair{component, increment_of(reader, component)}; })
                                                                   | std::ranges::to<std::flat_map<std::uint32_t, double>>();
-                display::hold(target);
                 display::List base = display::base_of(target, evaluation);
+                std::vector<std::uint32_t> order = display::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions)
+                                                   | std::views::transform([](const rasm_rhino_motion& motion) { return display::indices_of(motion.components); })
+                                                   | std::views::join
+                                                   | std::ranges::to<std::vector>();
+                Lowering lowering{list};
+                display::hold(target);
                 display::enter(target,
                                display::Interaction{
                                    .hovered = target.interaction.hovered,
@@ -885,16 +907,13 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
                                },
                                pointer.at);
                 return Hold{
-                    .lowering = Lowering{list},
+                    .lowering = std::move(lowering),
                     .increments = std::move(increments),
                     .drag =
                         Drag{
                             .settings = std::move(settings),
                             .base = std::move(base),
-                            .order = display::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions)
-                                     | std::views::transform([](const rasm_rhino_motion& motion) { return display::indices_of(motion.components); })
-                                     | std::views::join
-                                     | std::ranges::to<std::vector>(),
+                            .order = std::move(order),
                             .start = pointer.point,
                             .sampled = pointer.point,
                             .geared = pointer.point,
@@ -914,9 +933,10 @@ auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint
             std::flat_map<std::uint32_t, double> increments = components
                                                               | std::views::transform([&rows](std::uint32_t component) { return std::pair{component, rows.components[component].increment}; })
                                                               | std::ranges::to<std::flat_map<std::uint32_t, double>>();
+            Lowering lowering{list};
             display::hold(*list);
             return Hold{
-                .lowering = Lowering{list},
+                .lowering = std::move(lowering),
                 .increments = std::move(increments),
                 .document = document,
             };
@@ -939,12 +959,12 @@ auto apply_move(display::List& list, Hold& held, const CRhinoViewport& viewport,
 
 auto move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> void {
     if (require_hold(list.rows, held, component)) {
-        assign(list, display::viewless(list, now), held, component, value);
+        assign(list, display::viewless(list, now), held, component, value, now);
     }
 }
 
 auto apply_move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<void, Refusal> {
-    return require_hold(list.rows, held, component).transform([&] { assign(list, display::viewless(list, now), held, component, value); });
+    return require_hold(list.rows, held, component).transform([&] { assign(list, display::viewless(list, now), held, component, value, now); });
 }
 
 auto step_value(const display::List& list, std::uint32_t component, double value, double steps) -> double {
@@ -976,12 +996,11 @@ auto gear_of(std::uint32_t modifiers) -> double {
     return ratio(NSEventModifierFlagShift, aids.m_shift_nudge_key_step) * ratio(NSEventModifierFlagCommand, aids.m_ctrl_nudge_key_step);
 }
 
-// --- [GETTERS]
+namespace {
 
-auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
+auto apply_constraints(const Settings& settings, CRhinoGetPoint& getter) -> void {
     const auto flag = [mask = settings.flags](rasm_rhino_drag_flags bit) { return magic_enum::enum_flags_test(mask, bit); };
     const auto permits = [&flag](rasm_rhino_drag_flags bit) -> BOOL32 { return flag(bit) ? TRUE : FALSE; };
-    auto* const xform = dynamic_cast<CRhinoGetXform*>(&getter);
     settings.constraint.visit(Overloaded{
         [](std::monostate) {},
         [&getter]<typename Shape>(const Shape& shape) { getter.Constrain(shape); },
@@ -1000,11 +1019,6 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
         [&getter](Target_plane) { getter.ConstrainToTargetPlane(); },
         [&getter](const Virtual_plane& virtual_plane) { getter.ConstrainToVirtualCPlaneIntersection(virtual_plane.plane); },
     });
-    if (settings.base && xform != nullptr) {
-        xform->SetBasePoint(*settings.base, true);
-    } else if (settings.base) {
-        getter.SetBasePoint(*settings.base, true);
-    }
     if (settings.base_object) {
         getter.SetBaseObjRef(*settings.base_object);
     }
@@ -1026,11 +1040,27 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
     getter.EnableCurveSnapPerpBar(permits(rasm_rhino_drag_flags_curve_marks));
     getter.EnableCurveSnapArrow(permits(rasm_rhino_drag_flags_curve_marks));
     getter.PermitElevatorMode(settings.elevator);
-    if (xform != nullptr) {
-        for (const CRhinoObjRef& preview : settings.previews) {
-            if (const CRhinoObject* const object = preview.Object()) {
-                xform->AppendObject(object);
-            }
+}
+
+}
+
+// --- [GETTERS]
+
+auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
+    apply_constraints(settings, getter);
+    if (settings.base) {
+        getter.SetBasePoint(*settings.base, true);
+    }
+}
+
+auto apply(const Settings& settings, CRhinoGetXform& getter) -> void {
+    apply_constraints(settings, getter);
+    if (settings.base) {
+        getter.SetBasePoint(*settings.base, true);
+    }
+    for (const CRhinoObjRef& preview : settings.previews) {
+        if (const CRhinoObject* const object = preview.Object()) {
+            getter.AppendObject(object);
         }
     }
 }

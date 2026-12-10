@@ -26,40 +26,40 @@ nonisolated struct FileLocations: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 nonisolated extension URL {
-    func contents() throws(AccountFailure) -> Data? {
-        do { return try self.ifPresent { try Data(contentsOf: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
+    func contents() throws(AccountError) -> Data? {
+        do { return try self.ifPresent { try Data(contentsOf: self) } } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
-    func createDirectory() throws(AccountFailure) {
-        do { try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true) } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
+    func createDirectory() throws(AccountError) {
+        do { try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true) } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
-    func remove() throws(AccountFailure) {
-        do { _ = try self.ifPresent { try FileManager.default.removeItem(at: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
+    func remove() throws(AccountError) {
+        do { _ = try self.ifPresent { try FileManager.default.removeItem(at: self) } } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 }
 
 nonisolated extension Data {
-    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountFailure) {
+    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) {
         try writeAtomically(to: file, permissions: permissions)
     }
 
-    func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountFailure) {
+    func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
         try file.deletingLastPathComponent().createDirectory()
         let document = FileWrapper(regularFileWithContents: self)
         document.fileAttributes[FileAttributeKey.posixPermissions.rawValue] = Int(permissions.rawValue)
-        do { try document.write(to: file, options: .atomic, originalContentsURL: nil) } catch { throw AccountFailure(subject: file.lastPathComponent, reason: .filesystem(error)) }
+        do { try document.write(to: file, options: .atomic, originalContentsURL: nil) } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 }
 
 nonisolated extension JSONDecoder {
-    func decode<Value: Decodable>(_ type: Value.Type, from data: Data, subject: String) throws(AccountFailure) -> Value {
-        do { return try decode(type, from: data) } catch { throw AccountFailure(subject: subject, reason: .unreadable(error)) }
+    func decode<Value: Decodable>(_ type: Value.Type, from data: Data, subject: String) throws(AccountError) -> Value {
+        do { return try decode(type, from: data) } catch { throw AccountError(subject: subject, reason: .unreadable(error as NSError)) }
     }
 }
 
 nonisolated extension JSONEncoder {
-    func encode(_ value: some Encodable, subject: String) throws(AccountFailure) -> Data {
-        do { return try encode(value) } catch { throw AccountFailure(subject: subject, reason: .unreadable(error)) }
+    func encode(_ value: some Encodable, subject: String) throws(AccountError) -> Data {
+        do { return try encode(value) } catch { throw AccountError(subject: subject, reason: .unreadable(error as NSError)) }
     }
 }

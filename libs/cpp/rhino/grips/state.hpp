@@ -25,11 +25,22 @@ struct Grip_owner {
     rasm_rhino_handle list;
     unsigned int document;
     ON_UUID object;
+    std::uint64_t token{};
+};
+
+struct Active_grips {
+    std::uintptr_t address;
+    std::uint64_t token;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Enabler;
+class State;
+
+struct Enabler_slot {
+    std::optional<State&> state{};
+    bool registered{false};
+};
 
 class State {
 public:
@@ -42,22 +53,39 @@ public:
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
+    auto allocate_token() noexcept -> std::uint64_t { return next_token_ += 1U; }
+
+    auto reserve_owner() -> void { owners_.reserve(owners_.size() + 1U); }
+
     auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Grip_owner&>;
 
     auto add(Grip_owner owner) -> void;
 
     auto release(const Grip_owner& owner) noexcept -> void;
 
+    auto register_grips(const CRhinoObjectGrips& grips, std::uint64_t token) -> void;
+
+    auto unregister_grips(const CRhinoObjectGrips& grips) noexcept -> void;
+
+    auto owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) const noexcept -> bool;
+
 private:
     ON_UUID id_;
-    std::optional<Enabler&> enabler_;
+    std::shared_ptr<Enabler_slot> slot_;
     std::vector<Grip_owner> owners_;
+    std::vector<Active_grips> active_;
+    std::uint64_t next_token_{1U};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto enable(
-    const CRhinoObject& object, std::weak_ptr<display::State> display, rasm_rhino_handle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
-    -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
+auto enable(const CRhinoObject& object,
+            std::weak_ptr<display::State> display,
+            rasm_rhino_handle list,
+            const ON_UUID& id,
+            std::optional<std::uint32_t> inputs,
+            Drop drop,
+            display::Clock::time_point now,
+            std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>;
 
 }

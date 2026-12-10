@@ -1,15 +1,12 @@
-import Accelerate
 import AppKit
-import CoreGraphics
-import CoreImage.CIFilterBuiltins
+@unsafe @preconcurrency import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import Imaging
 import UniformTypeIdentifiers
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-let rendering = CIContext(options: [.workingColorSpace: NSNull()])
 
 private let annotationFill = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
 private let annotationText = CGColor(gray: 1, alpha: 1)
@@ -18,31 +15,35 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 
 extension CGImage {
     func png() throws(AutomationError) -> Data {
-        let encoded = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil) else {
-            throw AutomationError(subject: UTType.png.identifier, reason: .noEncoder(extensions: []))
+        try Result { () throws(ImagingError) -> Data in
+            try encodedData(as: .png)
         }
-        CGImageDestinationAddImage(destination, self, [kCGImageDestinationOptimizeColorForSharing: true] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw AutomationError(subject: "png \(width)x\(height)", reason: .absent) }
-        return encoded as Data
+        .mapError(AutomationError.init)
+        .get()
     }
 
     func scaled(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
-        guard width > 0, height > 0 else { throw AutomationError(subject: "scale \(width)x\(height)", reason: .absent) }
-        let longest = max(width, height)
-        guard longest > longestSide.rawValue else { return self }
-        let factor = CGFloat(longestSide.rawValue) / CGFloat(longest)
-        let targetWidth = max(1, Int((CGFloat(width) * factor).rounded()))
-        let targetHeight = max(1, Int((CGFloat(height) * factor).rounded()))
-        let source = CIImage(cgImage: self)
-        let placed = source.transformed(
-            by: CGAffineTransform(scaleX: CGFloat(targetWidth) / source.extent.width, y: CGFloat(targetHeight) / source.extent.height),
-            highQualityDownsample: true,
-        )
-        guard let scaled = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight), format: .RGBA8, colorSpace: colorSpace) else {
-            throw AutomationError(subject: "scale \(width)x\(height)", reason: .absent)
+        try Result { () throws(ImagingError) -> CGImage in
+            try scaled(longestSide: longestSide.rawValue)
         }
-        return scaled
+        .mapError(AutomationError.init)
+        .get()
+    }
+
+    func didDraw(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
+        try Result { () throws(ImagingError) -> Bool in
+            try drew(after: first, second)
+        }
+        .mapError(AutomationError.init)
+        .get()
+    }
+
+    func regionContrasts(in regions: [CGRect]) throws(AutomationError) -> [Float] {
+        try Result { () throws(ImagingError) -> [Float] in
+            try contrasts(in: regions)
+        }
+        .mapError(AutomationError.init)
+        .get()
     }
 
     func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
@@ -66,8 +67,40 @@ extension CGImage {
         }
         let scale: (x: CGFloat, y: CGFloat) = (CGFloat(width) / area.width, CGFloat(height) / area.height)
         let pixel: CGFloat = min(scale.x, scale.y)
-        let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * max(1, pixel) / pixel, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * max(1, pixel) / pixel, nil)
+        let font =
+            CTFontCreateUIFontForLanguage(.smallSystem, 11 * max(1, pixel) / pixel, nil)
+            ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * max(1, pixel) / pixel, nil)
         let frames: [CGRect] = meeting.map(\.frame)
+        let textAttributeKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let labels = Array(
+            sequence(state: (index: meeting.startIndex, placed: [CGRect]())) { state -> (label: CGRect, line: CTLine, baselineOffset: CGFloat)? in
+                guard state.index < meeting.endIndex else { return nil }
+                let annotation = meeting[state.index]
+                state.index += 1
+                let attributed = NSAttributedString(string: annotation.label, attributes: [.font: font, textAttributeKey: true])
+                let line = CTLineCreateWithAttributedString(attributed)
+                let bounds: CGRect = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
+                let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
+                let beside: [CGRect] = [
+                    CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.minY - size.height), size: size),
+                    CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.maxY), size: size),
+                    CGRect(origin: CGPoint(x: annotation.frame.maxX, y: annotation.frame.minY), size: size),
+                    CGRect(origin: CGPoint(x: annotation.frame.minX - size.width, y: annotation.frame.minY), size: size),
+                ]
+                let corner = CGPoint(
+                    x: min(max(annotation.frame.minX, area.minX), area.maxX - size.width),
+                    y: min(max(annotation.frame.minY, area.minY), area.maxY - size.height),
+                )
+                let label: CGRect =
+                    beside.first { spot in
+                        area.contains(spot)
+                            && state.placed.allSatisfy { held in !spot.intersects(held) }
+                            && frames.allSatisfy { other in other.contains(annotation.frame) || !spot.intersects(other) }
+                    } ?? CGRect(origin: corner, size: size)
+                state.placed.append(label)
+                return (label: label, line: line, baselineOffset: bounds.maxY)
+            }
+        )
         context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale.x, y: -scale.y)
@@ -77,257 +110,100 @@ extension CGImage {
         context.setStrokeColor(annotationFill)
         context.addRects(frames)
         context.strokePath()
-        var placed: [CGRect] = []
-        for annotation in meeting {
-            let line = CTLineCreateWithAttributedString(
-                NSAttributedString(string: annotation.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
-            )
-            let bounds: CGRect = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
-            let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)
-            let beside: [CGRect] = [
-                CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.minY - size.height), size: size),
-                CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.maxY), size: size),
-                CGRect(origin: CGPoint(x: annotation.frame.maxX, y: annotation.frame.minY), size: size),
-                CGRect(origin: CGPoint(x: annotation.frame.minX - size.width, y: annotation.frame.minY), size: size),
-            ]
-            let corner = CGPoint(x: min(max(annotation.frame.minX, area.minX), area.maxX - size.width), y: min(max(annotation.frame.minY, area.minY), area.maxY - size.height))
-            let label: CGRect =
-                beside.first { spot in
-                    area.contains(spot) && placed.allSatisfy { held in !spot.intersects(held) }
-                        && frames.allSatisfy { other in other.contains(annotation.frame) || !spot.intersects(other) }
-                } ?? CGRect(origin: corner, size: size)
-            placed.append(label)
+        for entry in labels {
             context.setFillColor(annotationFill)
-            context.fill(label)
+            context.fill(entry.label)
             context.setFillColor(annotationText)
-            context.textPosition = CGPoint(x: label.minX + bounds.maxY / 4, y: label.minY + bounds.maxY)
-            CTLineDraw(line, context)
+            context.textPosition = CGPoint(x: entry.label.minX + entry.baselineOffset / 4, y: entry.label.minY + entry.baselineOffset)
+            CTLineDraw(entry.line, context)
         }
         guard let marked = context.makeImage() else { throw AutomationError(subject: subject, reason: .absent) }
         return marked
     }
 
-    func drew(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
-        guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
-        guard width > 0, height > 0 else { return false }
-        if bitsPerPixel == 32, bitsPerComponent == 8,
-            first.bitsPerPixel == 32, first.bitsPerComponent == 8, first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace,
-            second.bitsPerPixel == 32, second.bitsPerComponent == 8, second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace,
-            let mask = Self.pixelMask(for: bitmapInfo),
-            let firstData = first.dataProvider?.data,
-            let secondData = second.dataProvider?.data,
-            let afterData = dataProvider?.data
-        {
-            let rowBytes = width * 4
-            let firstStride = first.bytesPerRow
-            let secondStride = second.bytesPerRow
-            let afterStride = bytesPerRow
-            let minFirst = (height - 1) * firstStride + rowBytes
-            let minSecond = (height - 1) * secondStride + rowBytes
-            let minAfter = (height - 1) * afterStride + rowBytes
-            if firstStride >= rowBytes, secondStride >= rowBytes, afterStride >= rowBytes,
-                CFDataGetLength(firstData) >= minFirst,
-                CFDataGetLength(secondData) >= minSecond,
-                CFDataGetLength(afterData) >= minAfter,
-                let firstBase = unsafe CFDataGetBytePtr(firstData),
-                let secondBase = unsafe CFDataGetBytePtr(secondData),
-                let afterBase = unsafe CFDataGetBytePtr(afterData)
-            {
-                let vectorCount = width / 8
-                let tailStart = vectorCount * 8
-                let vecMask = SIMD8<UInt32>(repeating: mask)
-                for row in 0..<height {
-                    let pA = unsafe UnsafeRawPointer(firstBase.advanced(by: row * firstStride))
-                    let pB = unsafe UnsafeRawPointer(secondBase.advanced(by: row * secondStride))
-                    let pC = unsafe UnsafeRawPointer(afterBase.advanced(by: row * afterStride))
-                    for chunk in 0..<vectorCount {
-                        let offset = chunk &* 32
-                        let vecB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
-                        let vecC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
-                        let changed = vecB .!= vecC
-                        if any(changed) {
-                            let vecA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: SIMD8<UInt32>.self) & vecMask
-                            if any(changed .& (vecA .== vecB)) { return true }
-                        }
-                    }
-                    for col in tailStart..<width {
-                        let offset = col &* 4
-                        let pxB = unsafe pB.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
-                        let pxC = unsafe pC.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
-                        if pxB != pxC {
-                            let pxA = unsafe pA.loadUnaligned(fromByteOffset: offset, as: UInt32.self) & mask
-                            if pxA == pxB { return true }
-                        }
-                    }
-                }
-                return false
+    func croppedAndScaled(
+        to targetFrame: CGRect,
+        within sourceFrame: CGRect,
+        longestSide: Capture.LongestSide?,
+        subject: String,
+    ) throws(AutomationError) -> CGImage {
+        guard width > 0, height > 0, sourceFrame.width > 0, sourceFrame.height > 0 else {
+            throw AutomationError(subject: subject, reason: .noBackingStore)
+        }
+        let scaleX = CGFloat(width) / sourceFrame.width
+        let scaleY = CGFloat(height) / sourceFrame.height
+        let pixelCrop = CGRect(
+            x: (targetFrame.minX - sourceFrame.minX) * scaleX,
+            y: (targetFrame.minY - sourceFrame.minY) * scaleY,
+            width: targetFrame.width * scaleX,
+            height: targetFrame.height * scaleY,
+        ).integral
+        guard !pixelCrop.isEmpty else {
+            throw AutomationError(subject: subject, reason: .absent)
+        }
+        let clipped: CGImage =
+            if targetFrame == sourceFrame {
+                self
+            } else if let cropped = cropping(to: pixelCrop) {
+                cropped
+            } else {
+                throw AutomationError(subject: subject, reason: .absent)
             }
-        }
-        return try drewWithCoreImage(after: first, second)
+        guard let longestSide else { return clipped }
+        return try clipped.scaled(longestSide: longestSide)
     }
 
-    func contrasts(in regions: [CGRect]) throws(AutomationError) -> [Float] {
-        guard !regions.isEmpty else { return [] }
-        guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
-        if bitsPerPixel == 32, bitsPerComponent == 8,
-            let offsets = Self.rgbByteOffsets(for: bitmapInfo),
-            let rawData = dataProvider?.data,
-            bytesPerRow >= width * 4,
-            CFDataGetLength(rawData) >= (height - 1) * bytesPerRow + width * 4,
-            let base = unsafe CFDataGetBytePtr(rawData)
-        {
-            let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
-            let stride = bytesPerRow
-            let (rOff, gOff, bOff) = offsets
-            return regions.map { region in
-                let clamped = region.integral.intersection(imageBounds)
-                guard !clamped.isNull, !clamped.isEmpty else { return 0 }
-                let colStart = max(0, Int(clamped.minX))
-                let colEnd = min(width, Int(clamped.maxX))
-                let rowStart = max(0, height - Int(clamped.maxY))
-                let rowEnd = min(height, height - Int(clamped.minY))
-                guard colStart < colEnd, rowStart < rowEnd else { return 0 }
-                var minLuma = Int.max
-                var maxLuma = Int.min
-                for row in rowStart..<rowEnd {
-                    let rowPtr = unsafe base.advanced(by: row &* stride)
-                    var byteOffset = colStart &* 4
-                    let endOffset = colEnd &* 4
-                    while byteOffset < endOffset {
-                        let r = unsafe Int(rowPtr[byteOffset &+ rOff])
-                        let g = unsafe Int(rowPtr[byteOffset &+ gOff])
-                        let b = unsafe Int(rowPtr[byteOffset &+ bOff])
-                        let luma = 54_426 &* r &+ 183_091 &* g &+ 18_483 &* b
-                        if luma < minLuma { minLuma = luma }
-                        if luma > maxLuma { maxLuma = luma }
-                        byteOffset &+= 4
-                    }
-                }
-                return Float(maxLuma - minLuma) / (256_000.0 * 255.0)
-            }
+    static func composite(
+        _ parts: [(image: CGImage, frame: CGRect)],
+        in totalFrame: CGRect,
+        size: (width: Int, height: Int),
+        subject: String,
+    ) throws(AutomationError) -> CGImage {
+        guard size.width > 0, size.height > 0, totalFrame.width > 0, totalFrame.height > 0 else {
+            throw AutomationError(subject: subject, reason: .absent)
         }
-        return try contrastsWithCoreImage(in: regions)
-    }
-
-    // --- [FALLBACKS]
-
-    private static func pixelMask(for info: CGBitmapInfo) -> UInt32? {
-        guard let offsets = rgbByteOffsets(for: info) else { return nil }
-        switch info.alpha {
-            case .noneSkipFirst, .noneSkipLast:
-                let unusedByte = 6 - offsets.r - offsets.g - offsets.b
-                return UInt32(littleEndian: ~(UInt32(0xFF) << (unusedByte * 8)))
-            case .premultipliedFirst, .first, .premultipliedLast, .last:
-                return UInt32.max
-            default:
-                return nil
+        let rawSpace = parts.first?.image.colorSpace
+        let space = (rawSpace?.model == .rgb ? rawSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
+        guard let space,
+            let context = unsafe CGContext(
+                data: nil,
+                width: size.width,
+                height: size.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            )
+        else {
+            throw AutomationError(subject: subject, reason: .absent)
         }
-    }
-
-    private static func rgbByteOffsets(for info: CGBitmapInfo) -> (r: Int, g: Int, b: Int)? {
-        guard info.component == .integer else { return nil }
-        switch (info.byteOrder, info.alpha) {
-            case (.order32Little, .premultipliedFirst), (.order32Little, .first), (.order32Little, .noneSkipFirst):
-                return (r: 2, g: 1, b: 0)
-            case (.order32Little, .premultipliedLast), (.order32Little, .last), (.order32Little, .noneSkipLast):
-                return (r: 3, g: 2, b: 1)
-            case (.order32Big, .premultipliedLast), (.order32Big, .last), (.order32Big, .noneSkipLast),
-                (.orderDefault, .premultipliedLast), (.orderDefault, .last), (.orderDefault, .noneSkipLast):
-                return (r: 0, g: 1, b: 2)
-            case (.order32Big, .premultipliedFirst), (.order32Big, .first), (.order32Big, .noneSkipFirst),
-                (.orderDefault, .premultipliedFirst), (.orderDefault, .first), (.orderDefault, .noneSkipFirst):
-                return (r: 1, g: 2, b: 3)
-            default:
-                return nil
+        context.interpolationQuality = .high
+        let scaleX = CGFloat(size.width) / totalFrame.width
+        let scaleY = CGFloat(size.height) / totalFrame.height
+        for part in parts {
+            let destination = CGRect(
+                x: (part.frame.minX - totalFrame.minX) * scaleX,
+                y: (totalFrame.maxY - part.frame.maxY) * scaleY,
+                width: part.frame.width * scaleX,
+                height: part.frame.height * scaleY,
+            )
+            context.draw(part.image, in: destination)
         }
-    }
-
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
-        let refusal = AutomationError(subject: "drawn \(width)x\(height)", reason: .refused)
-        let after = CIImage(cgImage: self)
-        let stills: [CIImage] = [CIImage(cgImage: first), CIImage(cgImage: second), after]
-        let alpha = CIVector(x: 0, y: 0, z: 0, w: 1)
-        let code = CGFloat(UInt8.max)
-        let lanes: [[CIImage]] = try [
-            stills.map { still in still.settingAlphaOne(in: still.extent) },
-            stills.map { still throws(AutomationError) -> CIImage in
-                let coverage = CIFilter.colorMatrix()
-                coverage.inputImage = still
-                coverage.rVector = alpha
-                coverage.gVector = alpha
-                coverage.bVector = alpha
-                coverage.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
-                coverage.biasVector = alpha
-                guard let lane = coverage.outputImage else { throw refusal }
-                return lane
-            },
-        ]
-        let drawn: [CIImage] = try lanes.map { lane throws(AutomationError) -> CIImage in
-            let changes: [CIImage] = try zip(lane, lane.dropFirst()).map { back, front throws(AutomationError) -> CIImage in
-                let difference = CIFilter.differenceBlendMode()
-                difference.inputImage = front
-                difference.backgroundImage = back
-                let scaled = CIFilter.colorMatrix()
-                scaled.inputImage = difference.outputImage
-                scaled.rVector = CIVector(x: code, y: 0, z: 0, w: 0)
-                scaled.gVector = CIVector(x: 0, y: code, z: 0, w: 0)
-                scaled.bVector = CIVector(x: 0, y: 0, z: code, w: 0)
-                let clamped = CIFilter.colorClamp()
-                clamped.inputImage = scaled.outputImage
-                guard let change = clamped.outputImage else { throw refusal }
-                return change
-            }
-            let stable = CIFilter.colorInvert()
-            stable.inputImage = changes.first
-            let drawing = CIFilter.multiplyBlendMode()
-            drawing.inputImage = changes.last
-            drawing.backgroundImage = stable.outputImage
-            guard let mask = drawing.outputImage else { throw refusal }
-            return mask
+        guard let image = context.makeImage() else {
+            throw AutomationError(subject: subject, reason: .absent)
         }
-        let joined = CIFilter.maximumCompositing()
-        joined.inputImage = drawn.last
-        joined.backgroundImage = drawn.first
-        let peak = CIFilter.areaMaximum()
-        peak.inputImage = joined.outputImage
-        peak.extent = after.extent
-        guard let output = peak.outputImage else { throw refusal }
-        var pixel: SIMD4<UInt8> = .zero
-        unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<UInt8>>.size, bounds: output.extent, format: .RGBA8, colorSpace: nil)
-        return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
-    }
-
-    private func contrastsWithCoreImage(in regions: [CGRect]) throws(AutomationError) -> [Float] {
-        let refusal = AutomationError(subject: "contrast \(width)x\(height)", reason: .refused)
-        let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let matrix = vImage_ARGBToYpCbCrMatrix.itu_R_709_2
-        let weights = CIVector(x: CGFloat(matrix.R_Yp), y: CGFloat(matrix.G_Yp), z: CGFloat(matrix.B_Yp), w: 0)
-        let luma = CIFilter.colorMatrix()
-        luma.inputImage = CIImage(cgImage: self)
-        luma.rVector = weights
-        luma.gVector = weights
-        luma.bVector = weights
-        let plane: CIImage? = luma.outputImage
-        return try regions.map { (region: CGRect) throws(AutomationError) -> Float in
-            let clamped = region.integral.intersection(imageBounds)
-            guard !clamped.isNull, !clamped.isEmpty else { return 0 }
-            let range = CIFilter.areaMinMaxRed()
-            range.inputImage = plane
-            range.extent = clamped
-            guard let output = range.outputImage else { throw refusal }
-            var pixel: SIMD4<Float> = .zero
-            unsafe rendering.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: output.extent, format: .RGBAf, colorSpace: nil)
-            return pixel.y - pixel.x
-        }
+        return image
     }
 }
 
 extension Data {
     func scale(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
-        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: longestSide.rawValue] as CFDictionary
-        guard let image = CGImageSourceCreateWithData(self as CFData, nil).flatMap({ source in CGImageSourceCreateThumbnailAtIndex(source, 0, options) }) else {
-            throw AutomationError(subject: "image", reason: .absent)
+        let subject = "image data (\(count) bytes)"
+        guard let source = CGImageSourceCreateWithData(self as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
+            throw AutomationError(subject: subject, reason: .absent)
         }
-        return image
+        return try image.scaled(longestSide: longestSide)
     }
 }

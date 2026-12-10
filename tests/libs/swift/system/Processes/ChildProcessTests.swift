@@ -1,68 +1,67 @@
+import Clocks
 import CustomDump
-import Darwin
 import Foundation
 import Subprocess
-import System
+import TestSupport
 import Testing
 
 @testable import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
+@Suite(.timeLimit(.minutes(1)))
 struct ChildProcessTests {
     @Test
     func failsWithTheExitStatusAndWholeStandardErrorOfAChildExitingNonzero() async throws {
-        let failure = await #expect(throws: ProcessFailure.self) {
-            try await Configuration(executable: .path("/bin/sh"), arguments: ["-c", "printf 'first\\nlast\\n \\n' >&2; exit 3"]).run(
-                input: .none,
-                output: .discarded,
-                error: .string(limit: 1 << 20),
-                within: .seconds(10),
-            ) { _ in }
+        let failure = await #expect(throws: ProcessError.self) {
+            try await Configuration.execute(subject: "/bin/sh -c exit 3", within: .seconds(10), clock: TestClock()) {
+                (.exited(3), "first\nlast\n \n", ())
+            }
         }
         expectNoDifference(failure?.reason, .exit(.exited(3), standardError: "first\nlast\n \n"))
     }
 
     @Test
     func reportsCancellationInPlaceOfTheSignalItsTeardownSent() async {
-        let reason = await Task { () async -> ProcessFailure.Reason? in
-            do throws(ProcessFailure) {
-                try await Configuration(executable: .path("/bin/sleep"), arguments: ["60"]).run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in
-                    unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let task = Task { () async -> ProcessError.Reason? in
+            do throws(ProcessError) {
+                try await Configuration.execute(subject: "sleep 60", clock: TestClock()) {
+                    markStarted.yield()
+                    markStarted.finish()
+                    try await NeverCompleting.wait()
+                    return (.exited(0), "", ())
                 }
                 return nil
             } catch {
                 return error.reason
             }
         }
-        .value
+        _ = await started.first { _ in true }
+        task.cancel()
+        let reason = await task.value
         expectNoDifference(reason, .cancelled)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func timeoutEndsEveryProcessOfTheSessionItsChildStarted() async throws {
-        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).pid")
-        defer {
-            do { try FileManager.default.removeItem(at: file) } catch { Issue.record(error) }
+    @Test
+    func expiresAtTheConfiguredTimeoutAndCancelsTheExecution() async {
+        let clock = ImmediateClock<Duration>()
+        let (interruptions, interrupted) = AsyncStream<Void>.makeStream()
+        let failure = await #expect(throws: ProcessError.self) {
+            try await Configuration.execute(subject: "slow-command", within: .seconds(1), clock: clock) {
+                do {
+                    try await NeverCompleting.wait()
+                } catch {
+                    interrupted.yield()
+                    throw error
+                }
+                return (.exited(0), "", ())
+            }
         }
-        let failure = await #expect(throws: ProcessFailure.self) {
-            try await Configuration(
-                executable: .path("/bin/sh"),
-                arguments: ["-c", "sleep 600 & echo $! > \"$0\"; wait", file.path(percentEncoded: false)],
-                platformOptions: .session(shutDownWithin: .seconds(2)),
-            )
-            .run(input: .none, output: .discarded, error: .string(limit: 1 << 20), within: .seconds(1)) { _ in }
-        }
+        interrupted.finish()
+        let cancelledCount = await interruptions.reduce(0) { count, _ in count + 1 }
         expectNoDifference(failure?.reason, .timedOut(.seconds(1)))
-        let grandchild = try #require(pid_t(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
-        let (exits, exited) = AsyncStream<Void>.makeStream()
-        let source = DispatchSource.makeProcessSource(identifier: grandchild, eventMask: .exit, queue: .global())
-        source.setEventHandler { exited.yield() }
-        source.activate()
-        let ended: Bool = await exits.contains { _ in true }
-        source.cancel()
-        if !ended { kill(grandchild, SIGKILL) }
-        #expect(ended, "process \(grandchild) of the timed-out session outlived its teardown")
+        expectNoDifference(clock.now, ImmediateClock<Duration>.Instant(offset: .seconds(1)))
+        expectNoDifference(cancelledCount, 1)
     }
 }

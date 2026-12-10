@@ -1,0 +1,1195 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "%@ wide, %@ high, %@ from left, %@ from top": {
+      "comment": "Window width, height, left offset, and top offset as percentages of the preview area.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ breit, %2$@ hoch, %3$@ vom linken Rand, %4$@ vom oberen Rand"
+          }
+        }
+      }
+    },
+    "Close %@": {
+      "comment": "Button label and help text to close the tab named by the argument.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ schließen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer %@"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutup %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudi %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@を閉じる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 닫기"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sluit %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamknij %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิด %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapat: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng %@"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉%@"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉%@"
+          }
+        }
+      }
+    },
+    "Close Tab": {
+      "comment": "Menu and accessibility action to close a document tab.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق علامة التبويب"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab schließen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar pestaña"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer l’onglet"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutup Tab"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiudi pannello"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブを閉じる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "탭 닫기"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sluit tabblad"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamknij kartę"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar Aba"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть вкладку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิดแถบ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sekmeyi Kapat"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng Tab"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉分頁"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭标签页"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉標籤頁"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉標籤頁"
+          }
+        }
+      }
+    },
+    "Collapse first pane": {
+      "comment": "Accessibility action to collapse the first pane of a split view.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "طي الجزء الأول"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ersten Bereich einklappen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Contraer el primer panel"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Réduire le premier volet"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ciutkan Panel Pertama"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Comprimi il primo riquadro"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "最初のペインを折りたたむ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "첫 번째 패널 접기"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Vouw het eerste paneel in"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Zwiń pierwszy panel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Recolher o primeiro painel"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Свернуть первую панель"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "ย่อบานหน้าต่างแรก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "İlk Bölmeyi Daralt"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Thu gọn ngăn đầu tiên"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "收合第一個窗格"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "折叠第一个窗格"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "收合第一個窗格"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "收合第一個窗格"
+          }
+        }
+      }
+    },
+    "Loading": {
+      "comment": "Accessibility status for a document tab loading its content.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird geladen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cargando"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chargement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caricamento"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み込み中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "불러오는 중"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carregando"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载"
+          }
+        }
+      }
+    },
+    "No windows": {
+      "comment": "Empty window arrangement preview.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "لا توجد نوافذ"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Fenster"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "No hay ventanas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Aucune fenêtre"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Tidak Ada Jendela"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Nessuna finestra"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "ウインドウがありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "윈도우 없음"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Geen vensters"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Brak okien"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Nenhuma janela"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Нет окон"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "ไม่มีหน้าต่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Pencere Yok"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Không có cửa sổ"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "沒有視窗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "没有窗口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "沒有視窗"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "沒有視窗"
+          }
+        }
+      }
+    },
+    "Pinned": {
+      "comment": "Accessibility status for a pinned document tab.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angeheftet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fijada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Épinglé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fissata"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定済み"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "고정됨"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixada"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закреплена"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已固定"
+          }
+        }
+      }
+    },
+    "Rename %@": {
+      "comment": "Accessible name of the field for renaming the tab named by the argument.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة تسمية %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ umbenennen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renombrar “%@”"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renommer « %@ »"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ubah Nama %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rinomina %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”を名称変更"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 이름 변경"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wijzig naam van %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zmień nazwę %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переименовать «%@»"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปลี่ยนชื่อ “%@”"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adını Değiştir: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đổi tên %@"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名「%@」"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "给“%@”重新命名"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名「%@」"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名「%@」"
+          }
+        }
+      }
+    },
+    "Rename Tab…": {
+      "comment": "Menu and accessibility action to open the inline document tab rename field.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "إعادة تسمية علامة التبويب…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Tab umbenennen…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Renombrar pestaña…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Renommer l’onglet…"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ubah Nama Tab…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Rinomina pannello…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "タブの名前を変更…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "탭 이름 변경…"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Wijzig naam van tabblad…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Zmień nazwę karty…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Renomear Aba…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Переименовать вкладку…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "เปลี่ยนชื่อแถบ…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Sekmeyi Yeniden Adlandır…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Đổi tên tab…"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重新命名分頁…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重命名标签页…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重新命名標籤頁…"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重新命名標籤頁…"
+          }
+        }
+      }
+    },
+    "Reset split": {
+      "comment": "Accessibility action to reset the split divider to its configured reset position.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "إعادة تعيين موضع الفاصل"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Trennlinie zurücksetzen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Restablecer la posición del separador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Réinitialiser la position du séparateur"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Atur Ulang Posisi Pembagi"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Reimposta la posizione del divisore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "分割位置をリセット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "분할 위치 재설정"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Zet de scheidingslijn terug"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Zresetuj położenie separatora"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Redefinir a posição do divisor"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Сбросить положение разделителя"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "รีเซ็ตตำแหน่งตัวแบ่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ayırıcı Konumunu Sıfırla"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Đặt lại vị trí thanh chia"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重設分隔線位置"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重置分隔线位置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重設分隔線位置"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "重設分隔線位置"
+          }
+        }
+      }
+    },
+    "Restore first pane": {
+      "comment": "Accessibility action to restore the first pane of a split view.",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "استعادة الجزء الأول"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ersten Bereich wiederherstellen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Restaurar el primer panel"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Rétablir le premier volet"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Pulihkan Panel Pertama"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Ripristina il primo riquadro"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "最初のペインを元に戻す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "첫 번째 패널 복원"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Herstel het eerste paneel"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Przywróć pierwszy panel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Restaurar o primeiro painel"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Восстановить первую панель"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "คืนค่าบานหน้าต่างแรก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "İlk Bölmeyi Geri Yükle"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "Khôi phục ngăn đầu tiên"
+          }
+        },
+        "zh-HK": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "還原第一個窗格"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "恢复第一个窗格"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "還原第一個窗格"
+          }
+        },
+        "zh-TW": {
+          "stringUnit": {
+            "state": "machine_translated",
+            "value": "還原第一個窗格"
+          }
+        }
+      }
+    },
+    "Unsaved Changes": {
+      "comment": "Accessibility status for a document tab with unsaved edits.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht gesicherte Änderungen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambios sin guardar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifications non enregistrées"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifiche non salvate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未保存の変更"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장되지 않은 변경 사항"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alterações não salvas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Несохранённые изменения"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有未保存的更改"
+          }
+        }
+      }
+    },
+    "Window %lld": {
+      "comment": "Window number in an arrangement preview.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fenster %lld"
+          }
+        }
+      }
+    },
+    "Show Menu": {
+      "comment": "Accessibility action label for toggling a status item menu."
+    },
+    "Copy": {
+      "comment": "Standard Edit menu item to copy the current selection."
+    },
+    "Cut": {
+      "comment": "Standard Edit menu item to cut the current selection."
+    },
+    "Delete": {
+      "comment": "Standard Edit menu item to delete the current selection."
+    },
+    "Edit": {
+      "comment": "Standard application Edit menu title."
+    },
+    "Paste": {
+      "comment": "Standard Edit menu item to paste from the clipboard."
+    },
+    "Redo": {
+      "comment": "Standard Edit menu item to redo the previous undone action."
+    },
+    "Select All": {
+      "comment": "Standard Edit menu item to select all items."
+    },
+    "Undo": {
+      "comment": "Standard Edit menu item to undo the previous action."
+    },
+    "Windowing.SplitDivider.Hint": {
+      "comment": "Accessibility hint for a workbench split divider.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to resize panes. Double-click or press Return to equalize."
+          }
+        }
+      }
+    }
+  }
+}

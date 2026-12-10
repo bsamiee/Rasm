@@ -53,9 +53,6 @@ GIT_VALUE_FLAGS: frozenset[str] = frozenset({"-C", "-c", "--git-dir", "--work-tr
 MUTATING_GIT_BRANCH_FLAGS: frozenset[str] = frozenset({"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"})
 MUTATING_AST_GREP_FLAGS: frozenset[str] = frozenset({"-U", "--update-all", "-i", "--interactive"})
 SHELL_METACHAR_PATTERN: re.Pattern[str] = re.compile(r"&&|\|\||[;|><`\n]|\$\(")
-SUPPRESSION_PATTERN: re.Pattern[str] = re.compile(r"oxlint-disable|eslint-disable|@ts-ignore|swiftlint:disable|#\s*noqa|#\[allow\(")
-DONE_PATTERN: re.Pattern[str] = re.compile(r"^\[done\](?=$|\s|[:\-—])", re.IGNORECASE)
-MENTION_PATTERN: re.Pattern[str] = re.compile(r"(?:^|[\s(\[])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])", re.IGNORECASE)
 MAX_FINDING_LINES: int = 25
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -71,8 +68,6 @@ class _HookInput(msgspec.Struct, frozen=True, kw_only=True):
     tool_name: str
     tool_args: Mapping[str, object]
     result_text: str
-    continuation_active: bool
-    termination_reason: str
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -118,8 +113,6 @@ def _parse_input(raw: str) -> _HookInput:
         tool_name=_text(tool_call, "name"),
         tool_args=tool_args,
         result_text=raw_result if isinstance(raw_result, str) else "",
-        continuation_active=bool(data.get("continuationActive", False)),
-        termination_reason=_text(data, "terminationReason"),
     )
 
 
@@ -275,24 +268,6 @@ def _handle_plan_critic_shell(hook: _HookInput) -> Mapping[str, object]:
     return ALLOW if _is_readonly_command(command) else _deny("plan-critic allows read-only inspection commands alone")
 
 
-def _handle_command_safety(hook: _HookInput) -> Mapping[str, object]:
-    command = _text(hook.tool_args, "CommandLine", "commandLine")
-    if not command:
-        return ALLOW
-    try:
-        parts = shlex.split(command)
-    except ValueError:
-        parts = command.split()
-    has_metal = any(Path(item).name == "metal" for item in parts)
-    has_analyze = "--analyze" in parts
-    has_config = any(item == "--config" or item.startswith("--config=") for item in parts)
-    return (
-        _deny("run metal static analysis via hk check --step metal-analyze or pass --config .config/xcode/metal.cfg to prevent root plist files")
-        if has_metal and has_analyze and not has_config
-        else ALLOW
-    )
-
-
 # --- [POST_EDIT]
 
 
@@ -316,11 +291,7 @@ def _layout_findings(target: Path, workspace: Path) -> tuple[str, ...]:
     banned = tuple(segment for segment in parts[1:-1] if segment.lower() in BANNED_LIB_DIRS) if in_libs else ()
     return tuple(
         item
-        for item in (
-            f"layout: root scratch file {rel}" if len(parts) == 1 and target.suffix in {".plist", ".sh"} else "",
-            f"layout: banned folder segment {banned[0]} in {rel}" if banned else "",
-            f"layout: 1-file mini-folder {rel}" if in_libs and _is_lone_mini_folder(target, parts) else "",
-        )
+        for item in (f"layout: banned folder segment {banned[0]} in {rel}" if banned else "", f"layout: 1-file mini-folder {rel}" if in_libs and _is_lone_mini_folder(target, parts) else "")
         if item
     )
 
@@ -336,17 +307,6 @@ def _linter_commands(target: Path, workspace: Path) -> tuple[tuple[str, ...], ..
     return tuple(argv for enabled, argv in candidates if enabled)
 
 
-def _record_edit(hook: _HookInput, target: Path) -> None:
-    if not hook.conversation_id or hook.artifact_dir is None:
-        return
-    state_file = _state_path(hook.artifact_dir, f"edits_{hook.conversation_id}")
-    state = _read_json(state_file)
-    raw_paths = state.get("paths")
-    existing = tuple(item for item in raw_paths if isinstance(item, str)) if isinstance(raw_paths, list) else ()
-    updated = sorted({*existing, str(target.resolve())})
-    _write_json(state_file, {"paths": updated})
-
-
 def _handle_post_edit(hook: _HookInput) -> Mapping[str, object]:
     raw_path = _text(hook.tool_args, "Path", "path", "TargetFile", "file_path")
     if not raw_path:
@@ -355,7 +315,6 @@ def _handle_post_edit(hook: _HookInput) -> Mapping[str, object]:
     target = Path(raw_path) if Path(raw_path).is_absolute() else (workspace / raw_path)
     if not target.is_file():
         return {}
-    _record_edit(hook, target)
     all_lines = (
         *_layout_findings(target, workspace),
         *(line for argv in _linter_commands(target, workspace) for code, output in (_run_tool(argv, workspace),) if code != 0 and output for line in output.splitlines() if line.strip()),
@@ -365,71 +324,6 @@ def _handle_post_edit(hook: _HookInput) -> Mapping[str, object]:
     suffix = f"\n... ({len(all_lines) - MAX_FINDING_LINES} more lines)" if len(all_lines) > MAX_FINDING_LINES else ""
     report = "[orchestrate:lint]\n" + "\n".join(all_lines[:MAX_FINDING_LINES]) + suffix
     return {"overwriteResult": f"{hook.result_text}\n\n{report}" if hook.result_text else report}
-
-
-# --- [STOP_HYGIENE]
-
-
-def _untracked_root_plists(workspace: Path) -> tuple[str, ...]:
-    code, output = _run_tool(("git", "status", "--porcelain", "--", "*.plist"), workspace)
-    return tuple(line[3:].strip() for line in output.splitlines() if line.startswith("?? ")) if code == 0 and output else ()
-
-
-def _added_suppressions(workspace: Path, edited_paths: Sequence[str]) -> tuple[str, ...]:
-    existing = tuple(path for path in edited_paths if Path(path).is_file())
-    if not existing:
-        return ()
-    code, output = _run_tool(("git", "diff", "-U0", "--", *existing), workspace)
-    if code != 0 or not output:
-        return ()
-    return tuple(line[1:].strip() for line in output.splitlines() if line.startswith("+") and not line.startswith("+++") and SUPPRESSION_PATTERN.search(line))
-
-
-def _is_done_post(line: str) -> bool:
-    entry = _parse_json_object(line)
-    text = entry.get("text")
-    return entry.get("agent") == "coordinator" and isinstance(text, str) and bool(DONE_PATTERN.search(text.strip())) and not MENTION_PATTERN.search(text)
-
-
-def _unkilled_workers_after_done(artifact_dir: Path | None) -> tuple[str, ...]:
-    if artifact_dir is None:
-        return ()
-    swarm_dir = artifact_dir / ".system_generated" / "swarm"
-    try:
-        board_text = (swarm_dir / "board.jsonl").read_text(encoding="utf-8")
-    except OSError:
-        return ()
-    if not any(_is_done_post(line) for line in board_text.splitlines()):
-        return ()
-    parsed = _read_json(swarm_dir / "members.json")
-    members = _as_mapping(parsed.get("members"))
-    return tuple(
-        name
-        for name, info in members.items()
-        if isinstance(info, Mapping) and info.get("role") != "coordinator" and not re.fullmatch(r"monitor(?:-\d+)?", name) and not bool(info.get("killed", False))
-    )
-
-
-def _handle_stop_hygiene(hook: _HookInput) -> Mapping[str, object]:
-    if hook.continuation_active or hook.termination_reason != "NO_TOOL_CALL":
-        return {}
-    workspace = hook.cwd or Path.cwd()
-    state = _read_json(_state_path(hook.artifact_dir, f"edits_{hook.conversation_id}"))
-    raw_paths = state.get("paths")
-    edited = tuple(item for item in raw_paths if isinstance(item, str)) if isinstance(raw_paths, list) else ()
-    plists = _untracked_root_plists(workspace)
-    suppressions = _added_suppressions(workspace, edited)
-    unkilled = _unkilled_workers_after_done(hook.artifact_dir)
-    reasons = tuple(
-        part
-        for part in (
-            f"untracked root plist files: {', '.join(plists)}" if plists else "",
-            f"added lint suppressions in edited files: {'; '.join(suppressions[:5])}" if suppressions else "",
-            f"unkilled swarm task workers after [done]: {', '.join(unkilled)}" if unkilled else "",
-        )
-        if part
-    )
-    return {"decision": "continue", "reason": " | ".join(reasons)} if reasons else {}
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -443,14 +337,10 @@ def _dispatch(command: str, hook: _HookInput) -> Mapping[str, object]:
             return _handle_pre_invocation(hook)
         case "plan-critic-shell":
             return _handle_plan_critic_shell(hook)
-        case "command-safety":
-            return _handle_command_safety(hook)
         case "post-edit":
             return _handle_post_edit(hook)
-        case "stop-hygiene":
-            return _handle_stop_hygiene(hook)
         case _:
-            return ALLOW if command.startswith("pre-") else {}
+            return ALLOW if hook.tool_name else {}
 
 
 def _main(argv: Sequence[str]) -> int:

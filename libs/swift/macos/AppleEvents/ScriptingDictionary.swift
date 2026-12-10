@@ -1,7 +1,8 @@
 import Carbon.OpenScripting
 import CasePathsCore
 package import CoreServices
-package import Encoding
+import Encoding
+package import Errors
 package import Foundation
 import OrderedCollections
 
@@ -191,17 +192,17 @@ package final class ScriptingDictionary: Encodable, Sendable {
         let commands = OrderedSet(parsed.commands).elements
         let scripting = commands.filter { command in command.parameters.contains { term in term.isDirect && term.acceptsText } }
         let classesByName = Dictionary(grouping: parsed.classes, by: \.term.name)
-        func lineage(of cls: DeclaredClass) -> [DeclaredClass] {
-            var visited: Set<String> = [cls.term.name]
-            var queue: [DeclaredClass] = [cls]
-            var index = 0
-            while index < queue.count {
-                if let parentName = queue[index].inherits, let parents = classesByName[parentName] {
-                    for parent in parents where visited.insert(parent.term.name).inserted { queue.append(parent) }
-                }
-                index += 1
+        func lineage(of root: DeclaredClass) -> [DeclaredClass] {
+            sequence(state: (frontier: [root], seen: Set([root.term.name]))) { state -> [DeclaredClass]? in
+                guard !state.frontier.isEmpty else { return nil }
+                let level = state.frontier
+                state.frontier =
+                    level
+                    .flatMap { current in current.inherits.flatMap { name in classesByName[name] } ?? [] }
+                    .filter { parent in state.seen.insert(parent.term.name).inserted }
+                return level
             }
-            return queue
+            .flatMap(\.self)
         }
         let classTerms: [Term] = OrderedSet(
             parsed.classes.map { cls in
@@ -247,9 +248,9 @@ package final class ScriptingDictionary: Encodable, Sendable {
         self.enumerations = parsed.enumerated.mapValues(Scope.init)
     }
 
-    package convenience init(definition data: Data) throws(AppleEventFailure) {
+    package convenience init(definition data: Data) throws(AppleEventError) {
         let document = try Result { try XMLDocument(data: data, options: .documentXInclude) }
-            .mapError { error in AppleEventFailure(subject: "scripting definition XML", reason: .foundation(error as NSError)) }.get()
+            .mapError { error in AppleEventError(subject: "scripting definition XML", reason: .foundation(error as NSError)) }.get()
         self.init(Self.parseSdef(document))
     }
 
@@ -304,38 +305,54 @@ extension ScriptingDictionary {
                 )
             }
         }
-        var parsed = Declarations()
-        for enumeration in kinds[.enumeration, default: []] {
+        let enumerated: [String: [Term]] = Dictionary(
+            kinds[.enumeration, default: []].compactMap { enumeration in
+                let items = enumeration.elements(forName: Kind.enumerator.rawValue).compactMap { item in makeTerm(item, ([], false), members: []) }
+                return enumeration[.name].map { name in (name, items) }
+            },
+            uniquingKeysWith: { existing, extra in OrderedSet(existing + extra).elements },
+        )
+        let enumerations: [Term] = kinds[.enumeration, default: []].compactMap { enumeration in
             let items = enumeration.elements(forName: Kind.enumerator.rawValue).compactMap { item in makeTerm(item, ([], false), members: []) }
-            if let name = enumeration[.name] { parsed.enumerated[name] = OrderedSet((parsed.enumerated[name] ?? []) + items).elements }
-            if let term = makeTerm(enumeration, declaredType(enumeration), members: items) { parsed.enumerations.append(term) }
+            return makeTerm(enumeration, declaredType(enumeration), members: items)
         }
         func typed(_ element: XMLElement) -> Term? {
             let type = declaredType(element)
-            return makeTerm(element, type, members: OrderedSet(type.types.sorted().flatMap { type in parsed.enumerated[type] ?? [] }).elements)
+            return makeTerm(element, type, members: OrderedSet(type.types.sorted().flatMap { type in enumerated[type] ?? [] }).elements)
         }
         func properties(of element: XMLElement) -> [Term] {
-            let props = (element.elements(forName: Kind.property.rawValue) + element.elements(forName: Kind.contents.rawValue)).compactMap(typed)
-            parsed.allProperties.append(contentsOf: props)
-            return props
+            (element.elements(forName: Kind.property.rawValue) + element.elements(forName: Kind.contents.rawValue)).compactMap(typed)
         }
         func respondsTo(of element: XMLElement) -> [String] {
             element.elements(forName: Kind.respondsTo.rawValue).compactMap { node in
                 node[.hidden] == Attribute.yes ? nil : (node[.command] ?? node[.name])
             }
         }
-        parsed.suites = kinds[.suite, default: []].compactMap { suite in makeTerm(suite, ([], false), members: []) }
-        parsed.recordTypes = kinds[.recordType, default: []].compactMap { record in makeTerm(record, declaredType(record), members: properties(of: record)) }
-        parsed.valueTypes = kinds[.valueType, default: []].compactMap { value in makeTerm(value, declaredType(value), members: properties(of: value)) }
-        for ext in kinds[.classExtension, default: []] {
-            guard let target = ext[.extends] else { continue }
-            var existing = parsed.extensions[target] ?? ClassExtension()
-            existing.properties.append(contentsOf: properties(of: ext))
-            existing.elements.append(contentsOf: ext.elements(forName: Kind.element.rawValue).compactMap { elem in elem[.type] })
-            existing.respondsTo.append(contentsOf: respondsTo(of: ext))
-            parsed.extensions[target] = existing
-        }
-        parsed.classes = kinds[.class, default: []].compactMap { element in
+        let suiteTerms = kinds[.suite, default: []].compactMap { suite in makeTerm(suite, ([], false), members: []) }
+        let recordTypes = kinds[.recordType, default: []].compactMap { record in makeTerm(record, declaredType(record), members: properties(of: record)) }
+        let valueTypes = kinds[.valueType, default: []].compactMap { value in makeTerm(value, declaredType(value), members: properties(of: value)) }
+        let extensions: [String: ClassExtension] = Dictionary(
+            kinds[.classExtension, default: []].compactMap { ext in
+                ext[.extends].map { target in
+                    (
+                        target,
+                        ClassExtension(
+                            properties: properties(of: ext),
+                            elements: ext.elements(forName: Kind.element.rawValue).compactMap { elem in elem[.type] },
+                            respondsTo: respondsTo(of: ext),
+                        ),
+                    )
+                }
+            },
+            uniquingKeysWith: { existing, extra in
+                ClassExtension(
+                    properties: existing.properties + extra.properties,
+                    elements: existing.elements + extra.elements,
+                    respondsTo: existing.respondsTo + extra.respondsTo,
+                )
+            },
+        )
+        let classes: [DeclaredClass] = kinds[.class, default: []].compactMap { element in
             guard let name = element[.name], let code = element[.code].flatMap(FourCharCode.init(codeString:)) else { return nil }
             let synonyms = element.elements(forName: Kind.synonym.rawValue)
             let term = Term(
@@ -356,7 +373,7 @@ extension ScriptingDictionary {
                 synonymPlurals: synonyms.compactMap { synonym in synonym[.name].map { name in (name, synonym[.plural]) } },
             )
         }
-        parsed.commands = kinds[.command, default: []].compactMap { element in
+        let parsedCommands: [Command] = kinds[.command, default: []].compactMap { element in
             guard let name = element[.name], let code = element[.code].flatMap(UInt64.init(codeString:)) else { return nil }
             let resultType = element.elements(forName: Kind.result.rawValue).first.map(declaredType)
             return Command(
@@ -371,25 +388,40 @@ extension ScriptingDictionary {
                 hidden: element[.hidden] == Attribute.yes,
             )
         }
-        return parsed
+        let recordProperties: [Term] = recordTypes.flatMap(\.members)
+        let valueProperties: [Term] = valueTypes.flatMap(\.members)
+        let extensionProperties: [Term] = extensions.values.flatMap(\.properties)
+        let classProperties: [Term] = classes.flatMap(\.term.members)
+        let allProperties: [Term] = recordProperties + valueProperties + extensionProperties + classProperties
+        return Declarations(
+            suites: suiteTerms,
+            commands: parsedCommands,
+            classes: classes,
+            extensions: extensions,
+            recordTypes: recordTypes,
+            valueTypes: valueTypes,
+            enumerations: enumerations,
+            enumerated: enumerated,
+            allProperties: allProperties,
+        )
     }
 
     // --- [DEFINITIONS]
 
-    package static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration = .seconds(120)) async throws(AppleEventFailure) -> Data {
+    package static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(AppleEventError) -> Data {
         let request = NSAppleEventDescriptor.event(class: AEEventClass(kASAppleScriptSuite), id: getScriptingDefinitionEvent, target: target)
         return try await NSAppleEventDescriptor.send(request, within: deadline) { reply in (reply.coerce(toDescriptorType: DescType(typeUTF8Text)) ?? reply).data }
     }
 
     @concurrent
-    package static func definition(terminology bundle: URL) async throws(AppleEventFailure) -> Data {
+    package static func definition(terminology bundle: URL) async throws(AppleEventError) -> Data {
         let (status, definition): (OSStatus, Data?) = await withTaskExecutorPreference(appleEventQueue) {
             var copied: Unmanaged<CFData>?
             let code: OSStatus = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
             let data: Data? = unsafe copied?.takeRetainedValue() as Data?
             return (code, data)
         }
-        guard status == noErr, let definition else { throw AppleEventFailure(subject: bundle.path(percentEncoded: false), reason: .osa(AppleEventFailure.Status(status))) }
+        guard status == noErr, let definition else { throw AppleEventError(subject: bundle.path(percentEncoded: false), reason: .osa(AppleEventError.Status(status))) }
         return definition
     }
 
@@ -427,10 +459,10 @@ extension ScriptingDictionary {
         _ command: Command,
         arguments: [String: AppleEventValue],
         target: NSAppleEventDescriptor,
-    ) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
+    ) throws(AggregateError<AppleEventError>) -> NSAppleEventDescriptor {
         let scopes = [Scope(command.parameters)]
         let event = try AggregateError.traverse(arguments.sorted { left, right in left.key < right.key }) { key, value in
-            Result { () throws(AggregateError<AppleEventFailure>) in
+            Result { () throws(AggregateError<AppleEventError>) in
                 let term = try Self.resolve(key, in: scopes).get()
                 return (term.code, try value.descriptor(as: term.types, in: self))
             }
@@ -450,7 +482,7 @@ extension ScriptingDictionary {
                 default: false
             }
         guard !activates else {
-            throw AggregateError(first: AppleEventFailure(subject: "\(command.name) (\(command.code.codeString))", reason: .activating))
+            throw AggregateError(first: AppleEventError(subject: "\(command.name) (\(command.code.codeString))", reason: .activating))
         }
         return event
     }
@@ -459,17 +491,22 @@ extension ScriptingDictionary {
         _ query: Command.Query?,
         arguments: [String: AppleEventValue],
         target: sending NSAppleEventDescriptor,
-        within deadline: Duration = .seconds(120),
-    ) async throws(AggregateError<AppleEventFailure>) -> AppleEventValue {
+        within deadline: Duration? = nil,
+    ) async throws(AggregateError<AppleEventError>) -> AppleEventValue {
         let command = try AggregateError.lift(Result { () throws(SearchError) in try command(query, taking: Set(arguments.keys)) }) { miss in
-            AppleEventFailure(subject: query?.description ?? miss.subject, reason: .unmatched(miss))
+            AppleEventError(subject: query?.description ?? miss.subject, reason: .unmatched(miss))
         }.get()
         let event = try event(command, arguments: arguments, target: target)
         do {
             return try await NSAppleEventDescriptor.send(
                 event,
                 within: deadline,
-                formatOffending: { object in (try? JSONLines.encoder().encode(AppleEventValue(object, in: self))).map { data in String(decoding: data, as: UTF8.self) } },
+                formatOffending: { object in
+                    switch Result(catching: { try JSONLines.encoder().encode(AppleEventValue(object, in: self)) }) {
+                        case .success(let data): String(decoding: data, as: UTF8.self)
+                        case .failure(let error): error.localizedDescription
+                    }
+                },
                 reading: { reply in AppleEventValue(reply, in: self) },
             )
         } catch {
@@ -479,22 +516,21 @@ extension ScriptingDictionary {
 
     // --- [TERMS]
 
-    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<AppleEventFailure>> {
+    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<AppleEventError>> {
         let named = scopes.lazy.compactMap { scope in scope.byName[name] }.first ?? []
         let codes = named.isEmpty ? [FourCharCode(codeString: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
         return AggregateError.lift(
             SearchError.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString)
                 .map { code in Term(name: name, code: code, types: Set(named.flatMap(\.types)), list: named.contains(where: \.list), members: []) }
-        ) { miss in AppleEventFailure(subject: name, reason: .unmatched(miss)) }
+        ) { miss in AppleEventError(subject: name, reason: .unmatched(miss)) }
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
         let found: [Term] = scopes.lazy.compactMap { scope in scope.byCode[code] }.first ?? []
-        for term in found {
+        return found.first { term in
             let matched = scopes.lazy.compactMap { scope in scope.byName[term.name] }.first ?? []
-            if !matched.isEmpty, matched.allSatisfy({ candidate in candidate.code == term.code }) { return term.name }
-        }
-        return code.codeString
+            return !matched.isEmpty && matched.allSatisfy { candidate in candidate.code == term.code }
+        }?.name ?? code.codeString
     }
 
     func scope(_ code: FourCharCode?) -> [Scope] {

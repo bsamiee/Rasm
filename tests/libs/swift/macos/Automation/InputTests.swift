@@ -1,6 +1,7 @@
 import AppKit
 import CasePathsCore
 import CustomDump
+import KeyLayout
 import PropertyBased
 import Testing
 

@@ -1,0 +1,203 @@
+import AppKit
+import OrderedCollections
+import SwiftUI
+import Testing
+@testable import Windowing
+
+@Suite("Windowing MenuBar")
+struct MenuBarTests {
+    // --- [OPERATIONS] ------------------------------------------------------------------
+
+    @Test
+    func statusItemVisibilityProbeClassifiesAllStatesAndNegativeXDisplays() {
+        let pid: pid_t = 9001
+        let leftDisplayStrip = DisplayMenuBarStrip(displayID: 2, quartzRect: CGRect(x: -1920, y: 0, width: 1920, height: 24))
+        let primaryStrip = DisplayMenuBarStrip(displayID: 1, quartzRect: CGRect(x: 0, y: 0, width: 1512, height: 38))
+        let strips = [leftDisplayStrip, primaryStrip]
+
+        let hidden = StatusItemVisibilityProbe.classify(
+            isItemVisible: false,
+            ownerPID: pid,
+            statusWindows: [],
+            menuBarStrips: strips,
+        )
+        let isHiddenNoProxy = hidden == .hiddenNoProxy
+        #expect(isHiddenNoProxy)
+
+        let blocked = StatusItemVisibilityProbe.classify(
+            isItemVisible: true,
+            ownerPID: pid,
+            statusWindows: [],
+            menuBarStrips: strips,
+        )
+        let isBlockedBySystem = blocked == .blockedBySystem
+        #expect(isBlockedBySystem)
+
+        let negativeXVisible = StatusItemVisibilityProbe.classify(
+            isItemVisible: true,
+            ownerPID: pid,
+            statusWindows: [
+                StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: -420, y: 2, width: 28, height: 20), alpha: 1, zOrder: 1)
+            ],
+            menuBarStrips: strips,
+        )
+        let isNegativeXVisible = negativeXVisible == .visible
+        #expect(isNegativeXVisible)
+
+        let occluded = StatusItemVisibilityProbe.classify(
+            isItemVisible: true,
+            ownerPID: pid,
+            statusWindows: [
+                StatusLayerWindowSnapshot(ownerPID: 5555, bounds: CGRect(x: 900, y: 0, width: 200, height: 38), alpha: 1, zOrder: 0),
+                StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 950, y: 4, width: 28, height: 22), alpha: 1, zOrder: 2),
+            ],
+            menuBarStrips: strips,
+        )
+        let isOccludedDisplaced = occluded == .displacedByManager
+        #expect(isOccludedDisplaced)
+
+        let displacedOffBar = StatusItemVisibilityProbe.classify(
+            isItemVisible: true,
+            ownerPID: pid,
+            statusWindows: [
+                StatusLayerWindowSnapshot(ownerPID: pid, bounds: CGRect(x: 500, y: -200, width: 28, height: 22), alpha: 1, zOrder: 1)
+            ],
+            menuBarStrips: strips,
+        )
+        let isOffBarDisplaced = displacedOffBar == .displacedByManager
+        #expect(isOffBarDisplaced)
+    }
+
+    @MainActor
+    @Test
+    func statusItemGlyphSnapsPixelGridAndEnforcesBoundedLRUCache() {
+        let snappedFloor = StatusItemPixelGrid.snap(10.23, scale: 2) == 10
+        let snappedHalf = StatusItemPixelGrid.snap(10.26, scale: 2) == 10.5
+        #expect(snappedFloor)
+        #expect(snappedHalf)
+
+        let sanitized = StatusItemGlyphSpec(sparklineValues: [Double.nan, -0.5, 0.4, 2.5, Double.infinity])
+        let sanitizedMatches = sanitized.sparklineValues == [0, 0, 0.4, 1, 0]
+        #expect(sanitizedMatches)
+
+        let oversizedSparkline = Array(repeating: 0.75, count: 24)
+        let columns = StatusItemPixelGrid.sparklineColumnRects(values: oversizedSparkline, in: CGRect(x: 0, y: 0, width: 36, height: 12))
+        let columnCountCapped = columns.count == 18
+        #expect(columnCountCapped)
+
+        let renderer = StatusItemGlyphRenderer()
+        for index in 0..<70 {
+            let spec = StatusItemGlyphSpec(
+                stackedLines: StatusItemStackedLines(top: "\(index)", bottom: "ms"),
+                sparklineValues: [0.2, 0.8],
+            )
+            let image = renderer.image(for: spec)
+            #expect(image.isTemplate)
+        }
+        let cacheBounded = renderer.cache.count == StatusItemGlyphRenderer.maximumCacheCount
+        #expect(cacheBounded)
+    }
+
+    @MainActor
+    @Test
+    func preferencePreservationAndHostedMenuOrdering() {
+        let suiteName = "windowing.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
+        let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
+        defaults.set(false, forKey: visibleKey)
+        defaults.set(184.5, forKey: positionKey)
+
+        let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
+        defaults.set(true, forKey: visibleKey)
+        StatusItemPreferenceKeys.restore(preserved, into: defaults)
+        let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
+        let restoredPosition = defaults.double(forKey: positionKey) == 184.5
+        #expect(restoredVisibleFalse)
+        #expect(restoredPosition)
+
+        let glyph = NSImage(size: NSSize(width: 14, height: 14))
+        let item = HostedMenu.makeMenuItem(
+            title: "Inspect",
+            image: glyph,
+            preferredImageVisibility: .visible,
+            badge: NSMenuItemBadge(count: 3),
+            keyEquivalent: "i",
+        )
+        let visibilityMatches = item.preferredImageVisibility == .visible
+        let imageMatches = item.image === glyph
+        let hasBadge = item.badge != nil
+        #expect(visibilityMatches)
+        #expect(imageMatches)
+        #expect(hasBadge)
+
+        let cache = MenuRowHeightCache()
+        for index in 0..<140 {
+            cache.storeHeight(CGFloat(30 + index % 10), forKey: "body-\(index)", width: 280)
+        }
+        let cacheAtCapacity = cache.count == MenuRowHeightCache.maximumEntries
+        #expect(cacheAtCapacity)
+
+        var measureCount = 0
+        let firstMeasured = cache.resolveHeight(forKey: "resolve-test", width: 280) {
+            measureCount += 1
+            return 44
+        }
+        let secondMeasured = cache.resolveHeight(forKey: "resolve-test", width: 280) {
+            measureCount += 1
+            return 99
+        }
+        let resolvedOnce = firstMeasured == 44 && secondMeasured == 44 && measureCount == 1
+        #expect(resolvedOnce)
+
+        let cardRow = HostedMenuCardRow(rootView: Text("Status"))
+        HostedMenu.installCardRow(cardRow, into: item, width: 260, typographyKey: "callout", heightCache: cache)
+        let rowViewMounted = item.view === cardRow
+        #expect(item.title.isEmpty)
+        #expect(rowViewMounted)
+        cardRow.updateHighlight(true)
+        #expect(cardRow.isRowHighlighted)
+
+        let interactiveMenu = InteractiveStatusMenu(title: "Status")
+        interactiveMenu.onKeyEquivalent = { event in event.charactersIgnoringModifiers == "r" }
+        var matchedTarget: AnyObject?
+        var matchedAction: Selector?
+        if let keyEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "r",
+            charactersIgnoringModifiers: "r",
+            isARepeat: false,
+            keyCode: 15,
+        ) {
+            let handled = unsafe interactiveMenu.delegate?.menuHasKeyEquivalent?(
+                interactiveMenu,
+                for: keyEvent,
+                target: &matchedTarget,
+                action: &matchedAction,
+            )
+            let keyEquivalentHandled = handled == true
+            let actionAssigned = matchedAction != nil
+            #expect(keyEquivalentHandled)
+            #expect(actionAssigned)
+        }
+    }
+
+    @MainActor
+    @Test
+    func statusItemSessionDisablesAndTearsDownCleanly() {
+        let session = StatusItemSession(autosaveName: "WindowingTestDisabledItem") {}
+        session.isEnabled = false
+        #expect(!session.isEnabled)
+        #expect(!session.isPresented)
+        session.tearDownSession()
+        let visibilityAfterTeardown = session.visibilityState() == .hiddenNoProxy
+        #expect(visibilityAfterTeardown)
+    }
+}

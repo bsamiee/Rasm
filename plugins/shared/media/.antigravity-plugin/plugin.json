@@ -2,6 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "media",
     "displayName": "Media",
+    "version": "0.1.0",
     "description": "Voicebox voice studio through MCP",
     "author": {
         "name": "Bardia Samiee"

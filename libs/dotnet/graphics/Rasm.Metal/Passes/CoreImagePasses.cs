@@ -142,7 +142,8 @@ internal static class CoreImagePasses {
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped) =>
         from extent in destination.Colored
         from context in IO.lift(scope.Encoder.Context.Value)
-        from target in use(() => new CIRenderDestination(destination.Texture, scope.Buffer.RootCommandBuffer) {
+        from root in use(IO.lift(() => scope.Buffer.RootCommandBuffer))
+        from target in use(() => new CIRenderDestination(destination.Texture, root) {
             AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
         })
         from task in use(IO.lift(() => PipelineCache.Refused(context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error), error, (extent.Width, extent.Height))))

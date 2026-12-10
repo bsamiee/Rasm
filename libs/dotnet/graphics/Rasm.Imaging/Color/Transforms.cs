@@ -162,7 +162,7 @@ public abstract partial record ColorTransform {
 
     public sealed record Range(Option<(float In, float Out)> Minimum, Option<(float In, float Out)> Maximum, bool Clamps = true) : ColorTransform {
         public override Fin<ColorTransform> Inverse() =>
-            Fault.Unless((from bottom in Minimum from top in Maximum select bottom.Out != top.Out).ForAll(identity), ImagingReason.NoInverse, (Minimum, Maximum))
+            Fault.Unless((from bottom in Minimum from top in Maximum select bottom.In != top.In && bottom.Out != top.Out).ForAll(identity), ImagingReason.NoInverse, (Minimum, Maximum))
                 .Map(_ => (ColorTransform)new Range(Minimum.Map(static bound => (bound.Out, bound.In)), Maximum.Map(static bound => (bound.Out, bound.In)), Clamps));
     }
 

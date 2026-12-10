@@ -27,25 +27,47 @@ template <Releasing Callbacks>
 class Registration {
 public:
     explicit Registration(Callbacks callbacks)
-        : callbacks_{callbacks}, context_{callbacks.context, callbacks.released} {}
+        : guard_{std::make_shared<Guard>(callbacks)} {}
+
+    auto adopt() noexcept -> void { guard_->adopted = true; }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto ask(const Event& event) const -> std::expected<void, Refusal> {
         const Protected_region region;
-        return outcome_of(callbacks_.on(std::shared_ptr{context_}.get(), &event));
+        const std::shared_ptr<Guard> pin = guard_;
+        return outcome_of(pin->callbacks.on(pin->callbacks.context, &event));
     }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto notify(const Event& event) const -> void {
         const Protected_region region;
-        callbacks_.on(std::shared_ptr{context_}.get(), &event);
+        const std::shared_ptr<Guard> pin = guard_;
+        pin->callbacks.on(pin->callbacks.context, &event);
     }
 
 private:
-    Callbacks callbacks_;
-    std::shared_ptr<void> context_;
+    struct Guard {
+        Callbacks callbacks;
+        bool adopted{false};
+
+        explicit Guard(Callbacks held) noexcept
+            : callbacks{held} {}
+
+        Guard(const Guard&) = delete("guard owns callback release uniqueness");
+        Guard(Guard&&) = delete("guard owns callback release uniqueness");
+        auto operator=(const Guard&) -> Guard& = delete("guard owns callback release uniqueness");
+        auto operator=(Guard&&) -> Guard& = delete("guard owns callback release uniqueness");
+
+        ~Guard() noexcept {
+            if (adopted && callbacks.released != nullptr) {
+                callbacks.released(callbacks.context);
+            }
+        }
+    };
+
+    std::shared_ptr<Guard> guard_;
 };
 
 template <Releasing Callbacks>

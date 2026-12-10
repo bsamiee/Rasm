@@ -9,7 +9,7 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true, "unusedCli": true },
+            "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true },
             "cacheVariables": {
                 "CMAKE_C_STANDARD": "23",
                 "CMAKE_CXX_STANDARD": "26",
@@ -24,7 +24,7 @@
             "inherits": "tree",
             "cacheVariables": {
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
-                "VCPKG_MANIFEST_FEATURES": "catch2;magic-enum",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;catch2;magic-enum",
                 "VCPKG_TARGET_TRIPLET": "llvm",
                 "VCPKG_HOST_TRIPLET": "llvm",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake"
@@ -101,7 +101,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
-                "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;oidn",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
@@ -116,6 +116,7 @@
                 "VCPKG_TARGET_TRIPLET": "xcode-asan"
             }
         },
+        { "name": "xcode-bench", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "xcode-fix", "inherits": ["xcode", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
@@ -130,6 +131,7 @@
         { "name": "unreal", "inherits": "report", "configurePreset": "unreal" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
         { "name": "xcode-asan", "inherits": "report", "configurePreset": "xcode-asan" },
+        { "name": "xcode-bench", "inherits": "report", "configurePreset": "xcode-bench" },
         { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" },
         { "name": "xcode-fix", "inherits": "report", "configurePreset": "xcode-fix" }
     ],

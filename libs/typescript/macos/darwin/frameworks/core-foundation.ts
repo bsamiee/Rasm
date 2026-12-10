@@ -13,7 +13,7 @@ type Value = PropertyList<URL | X509Certificate>;
 
 class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/frameworks/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
-        const { ffi, functions, symbols, send } = yield* Ffi;
+        const { ffi, functions, symbols } = yield* Ffi;
         const { kCFStringEncodingUTF16LE, kCFNumberFloat64Type, kCFNumberSInt64Type, kCFURLPOSIXPathStyle, kCFPropertyListImmutable, kCFAbsoluteTimeIntervalSince1970 } = sdk.constants;
         const dictionaryType = functions.CFDictionaryGetTypeID();
         const adopt = (stack: DisposableStack, ref: bigint) => Option.map(Option.liftPredicate(ref, Predicate.isTruthy), (owned) => stack.adopt(owned, functions.CFRelease));
@@ -111,7 +111,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 ),
                 Match.when(
                     (held: unknown): held is bigint => Predicate.isBigInt(held) && BigInt.asUintN(64, held) === held,
-                    (held) => Result.succeed({ syscall: 'NSNumber.initWithUnsignedLongLong:', ref: send['initWithUnsignedLongLong:'](send['NSNumber.alloc'](), held) }),
+                    (held) => Result.succeed({ syscall: 'rasm_cf_number_create_uint64', ref: functions.rasm_cf_number_create_uint64(held) }),
                 ),
                 Match.when(Match.bigint, (held) => Result.fail<PlatformError.PlatformError>(PlatformError.badArgument({ module: CoreFoundation.key, method: 'createValue', description: `${held} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
                 Match.when(

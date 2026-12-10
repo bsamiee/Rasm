@@ -94,12 +94,16 @@
                 "cache": true,
                 "inputs": [
                     "{projectRoot}/codegen.ts",
-                    "{projectRoot}/sdk.mm",
+                    "{projectRoot}/sdk.cpp",
                     {
                         "input": "default",
                         "projects": [
-                            "DocumentRecognition",
-                            "Encoding"
+                            "CodingMacros",
+                            "DarwinExports",
+                            "DarwinExportsABI",
+                            "Encoding",
+                            "Errors",
+                            "ErrorsMacros"
                         ]
                     },
                     "{workspaceRoot}/Package.swift",
@@ -129,10 +133,11 @@
                 ],
                 "outputs": [
                     "{projectRoot}/sdk.ts",
-                    "{projectRoot}/libDocumentRecognition.dylib"
+                    "{projectRoot}/libDarwinExports.dylib",
+                    "{workspaceRoot}/.artifacts/darwin/compile_commands.json"
                 ],
                 "metadata": {
-                    "description": "Builds the DocumentRecognition dynamic library, compiles sdk.mm against the macOS SDK and that library, writes the layouts, constants, names, os_log encoding, node:ffi signatures, and image install names it prints to sdk.ts, and copies the library beside it"
+                    "description": "Builds the DarwinExports dynamic library, compiles sdk.cpp against the macOS SDK and that library, writes the layouts, constants, names, node:ffi signatures, and image install names it prints to sdk.ts, writes the clangd compilation database, and copies the library beside it"
                 }
             }
         }

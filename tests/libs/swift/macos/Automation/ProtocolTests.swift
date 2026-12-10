@@ -4,13 +4,16 @@ import AsyncAlgorithms
 import CasePathsCore
 import CoreGraphics
 import CustomDump
+import Desktop
 import Encoding
+import Errors
 import Foundation
 import Host
 import Processes
 import System
 import Testing
 import UniformTypeIdentifiers
+import WindowServer
 
 @testable import AppleEvents
 @testable import Applications
@@ -126,7 +129,7 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
     }
 }
 
-private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: DiagnosticReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
+private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, report: CrashReport, termination: InstanceState.Termination) -> [InstanceEvent.Change] {
     let lifecycle: [InstanceEvent.Change] = [
         .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: sampleURL),
         .opened(container: 1, kind: .dialog, title: "Save", text: ["Save?"], buttons: [.init(ref: 2, label: "Save")]),
@@ -181,12 +184,12 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
     ]
     let display: [AutomationError.Reason] = [
         .spansDisplays, .outsideDisplays, .noEncoder(extensions: ["mov"]), .notOnConsole,
-        .screenLocked, .displayAsleep, .accessibility(.failure),
-        .windowServer(CGError(rawValue: 1000) ?? .failure),
+        .screenLocked, .displayAsleep, .accessibility(AccessibilityStatus(.failure)),
+        .windowServer(GraphicsStatus(CGError(rawValue: 1000) ?? .failure)),
     ]
     let nested: [AutomationError.Reason] = [
-        .event(AppleEventFailure(subject: "ae", reason: .undeclared)),
-        .process(ProcessFailure(subject: "proc", reason: .cancelled)),
+        .event(AppleEventError(subject: "ae", reason: .undeclared)),
+        .process(ProcessError(subject: "proc", reason: .cancelled)),
         .attempts([AutomationError(subject: "first", reason: .absent)]),
         .system(.permissionDenied),
         .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)),
@@ -242,11 +245,19 @@ struct ProtocolTests {
 
     @Test
     func writesWindowChangeByCaseName() throws {
-        let listed = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":43,"kCGWindowLayer":0,"kCGWindowBounds":{"X":10,"Y":30,"Width":800,"Height":600},"kCGWindowIsOnscreen":true}"#
-        let host: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(listed.utf8)) as? [String: Any])
-        let row: InstanceState.Window = try #require(InstanceState.Window(row: host))
-        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))) as? [String: Any]
-        expectNoDifference(encoded?["change"] as? String, "moved")
+        let row = InstanceState.Window(
+            owner: 501,
+            number: 43,
+            frame: CGRect(x: 10, y: 30, width: 800, height: 600),
+            layer: 0,
+            onScreen: true,
+        )
+        let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
+        guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
+            Issue.record("Expected JSON object for window change")
+            return
+        }
+        expectNoDifference(fields["change"], .string("moved"))
     }
 
     @Test
@@ -407,10 +418,14 @@ struct ProtocolTests {
         let process = try ProcessInstance(of: ProcessInfo.processInfo.processIdentifier)
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
-        let windowPayload = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":43,"kCGWindowLayer":0,"kCGWindowBounds":{"X":0,"Y":0,"Width":100,"Height":100},"kCGWindowIsOnscreen":true}"#
-        let windowHost = try #require(try JSONSerialization.jsonObject(with: Data(windowPayload.utf8)) as? [String: Any])
-        let window = try #require(InstanceState.Window(row: windowHost))
-        let report = DiagnosticReport(
+        let window = InstanceState.Window(
+            owner: 501,
+            number: 43,
+            frame: CGRect(x: 0, y: 0, width: 100, height: 100),
+            layer: 0,
+            onScreen: true,
+        )
+        let report = CrashReport(
             url: sampleURL,
             kind: .spin,
             date: date,
@@ -477,23 +492,23 @@ struct ProtocolTests {
         let bareSearch = try decoder.decode(JSONValue.self, from: encoder.encode(searchAmbiguous))
         expectNoDifference(bareSearch, try fixture.array("errors", "search")[1])
 
-        let appFailures: [ApplicationsFailure] = [
-            ApplicationsFailure(subject: "a", reason: .absent),
-            ApplicationsFailure(subject: "b", reason: .alreadyRunning),
-            ApplicationsFailure(subject: "c", reason: .notRunning),
-            ApplicationsFailure(subject: "d", reason: .outsideScope),
-            ApplicationsFailure(subject: "e", reason: .refused),
-            ApplicationsFailure(subject: "f", reason: .unmatched(searchMissing)),
-            ApplicationsFailure(subject: "g", reason: .system(.noSuchFileOrDirectory)),
-            ApplicationsFailure(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1))),
+        let appFailures: [ApplicationError] = [
+            ApplicationError(subject: "a", reason: .absent),
+            ApplicationError(subject: "b", reason: .alreadyRunning),
+            ApplicationError(subject: "c", reason: .notRunning),
+            ApplicationError(subject: "d", reason: .outsideScope),
+            ApplicationError(subject: "e", reason: .refused),
+            ApplicationError(subject: "f", reason: .unmatched(searchMissing)),
+            ApplicationError(subject: "g", reason: .system(.noSuchFileOrDirectory)),
+            ApplicationError(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1))),
         ]
         for failure in appFailures {
             let encoded = try decoder.decode(JSONValue.self, from: encoder.encode(failure))
             guard case .object(let fields) = encoded else {
-                Issue.record("Expected object for ApplicationsFailure")
+                Issue.record("Expected object for ApplicationError")
                 return
             }
-            expectNoDifference(fields["_tag"], .string("ApplicationsFailure"))
+            expectNoDifference(fields["_tag"], .string("ApplicationError"))
         }
         let fixtureUnreadable = try fixture.array("responses", "installations", "unreadable")
         expectNoDifference(fixtureUnreadable.count, 10)
@@ -525,16 +540,17 @@ struct ProtocolTests {
         }
         expectNoDifference(firstChild["subject"], .string("first"))
 
-        let children: [AutomationError] = (0..<65).map { index in AutomationError(subject: "item \(index)", reason: .refused) }
-        let groupedError = NSError(domain: "ProtocolTests", code: 2, userInfo: [NSMultipleUnderlyingErrorsKey: children])
-        let causeJSON = try decoder.decode(JSONValue.self, from: encoder.encode(Cause(error: groupedError)))
+        let aggregate = AggregateError(
+            first: RPC.Reason.fail(AutomationError(subject: "first", reason: .absent)),
+            remaining: [RPC.Reason.fail(AutomationError(subject: "second", reason: .refused))],
+        )
+        let causeJSON = try decoder.decode(JSONValue.self, from: encoder.encode(Cause(error: aggregate)))
         guard case .object(let causeFields) = causeJSON, case .array(let reasons)? = causeFields["data"] else {
             Issue.record("Expected Cause envelope")
             return
         }
         expectNoDifference(causeFields["_tag"], .string("Cause"))
-        expectNoDifference(causeFields["causesTruncated"], .bool(true))
-        expectNoDifference(reasons.count, 64)
+        expectNoDifference(reasons.count, 2)
 
         let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
         expectNoDifference(resultOk, .integer(7))

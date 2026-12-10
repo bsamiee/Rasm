@@ -313,3 +313,110 @@ describe('the graph as a whole', () => {
         expect({ unportable: Workspace.unportable(graph), machine: Formatter.formatJson(graph).includes(root) }).toStrictEqual({ unportable: [], machine: false });
     });
 });
+
+describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check inference', () => {
+    it('splits ClangTarget cFlags/cxxFlags, runs direct -x c-header clang-tidy, passes macos min version and sdk, and resolves -isysroot in run executor', async ({ workspace }) => {
+        workspace.install(...Fixture.INSTALLED).write({
+            'Package.swift': `${Fixture.TOOLS}let package = Package(
+    name: "Bridge",
+    platforms: [.macOS(.v27)],
+    targets: [
+        .target(
+            name: "Native",
+            path: "Sources/Native",
+            cSettings: [.unsafeFlags(["-std=c23"])],
+            cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])]
+        ),
+    ]
+)\n`,
+            'Sources/Native/include/native.h': 'int native_value(void);\n',
+            'Sources/Native/src/anchor.c': 'typedef int native_anchor;\n',
+            'Sources/Native/src/bridge.mm': 'int bridge_value() { return 1; }\n',
+        });
+
+        const graph = await workspace.graph(swiftPlugin);
+        const checkTarget = graph.nodes['Native']?.data.targets?.['check'];
+        const [bridgeCheckOptions, checkOptions, fixOptions] = await Promise.all([
+            Workspace.targetOptions(run.options, { graph, project: 'Bridge', target: 'check' }),
+            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }),
+            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' }),
+        ]);
+
+        const sdkPath = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim();
+        const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
+        const { success } = await workspace.execute(run, { graph, project: 'Native', target: 'check' }, { dryRun: true });
+        const logged = log.mock.calls.map((call) => String(call.at(-1)));
+        log.mockRestore();
+
+        expect({
+            success,
+            bridgeRuns: bridgeCheckOptions.runs,
+            hasSdkInput: checkTarget?.inputs?.some((entry) => typeof entry === 'object' && 'runtime' in entry && entry.runtime === 'xcrun --sdk macosx --show-sdk-build-version'),
+            checkSdk: checkOptions.sdk,
+            fixSdk: fixOptions.sdk,
+            runs: checkOptions.runs,
+            dryRunHasSysroot: logged.length === 3 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
+        }).toStrictEqual({
+            success: true,
+            bridgeRuns: [['swift', 'build', '--package-path', '.', '--force-resolved-versions', '--disable-index-store']],
+            hasSdkInput: true,
+            checkSdk: 'macosx',
+            fixSdk: 'macosx',
+            runs: [
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', `--header-filter=(?:^|/)${RegExp.escape('Sources/Native')}/`, 'Sources/Native/src/bridge.mm', '--', '-ISources/Native/include', '-std=c++26', '-fobjc-arc', '-mmacosx-version-min=27.0'],
+                ['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', 'Sources/Native/include/native.h', '--', '-x', 'c-header', '-ISources/Native/include', '-std=c23', '-mmacosx-version-min=27.0'],
+            ],
+            dryRunHasSysroot: true,
+        });
+    });
+
+    it('gates shaderAnalyses on workspace containers owning plugins or metal resources and propagates metal inputs to plugin-using targets', async ({ workspace }) => {
+        workspace.install(...Fixture.INSTALLED).write({
+            '.config/xcode/metal.cfg': '-std=metal4.1\n',
+            'libs/cpp/metal/shaders/demo.metal': '#include <metal_stdlib>\n',
+            'libs/swift/ShaderABI/include/abi.h': 'struct abi_t { int x; };\n',
+            'libs/swift/ShaderABI/src/anchor.c': 'typedef int abi_anchor;\n',
+            'libs/swift/MetalPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+            'libs/swift/Effects/Effects.swift': 'public let effects = 1\n',
+            'Package.swift': `${Fixture.TOOLS}let package = Package(
+    name: "MetalSuite",
+    platforms: [.macOS(.v27)],
+    products: [.library(name: "Effects", targets: ["Effects"])],
+    targets: [
+        .target(name: "ShaderABI", path: "libs/swift/ShaderABI"),
+        .plugin(name: "MetalPlugin", capability: .buildTool(), path: "libs/swift/MetalPlugin"),
+        .target(name: "Effects", path: "libs/swift/Effects", plugins: [.plugin(name: "MetalPlugin")]),
+    ]
+)\n`,
+            'apps/Viewer/Viewer.xcodeproj/project.xcproj': `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/Viewer.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "Viewer", "id": "A10000000000000000000002", "product": "Products/Viewer.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`,
+            'apps/Viewer/Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES" buildForArchiving="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="Viewer.app" BlueprintName="Viewer" ReferencedContainer="container:Viewer.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+            'Suite.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:apps/Viewer/Viewer.xcodeproj"/></Workspace>\n',
+            'Suite.xcworkspace/xcshareddata/xcschemes/MetalSuite-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES">${Fixture.PACKAGED('Effects')}</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+        });
+
+        const graph = await workspace.graph(swiftPlugin, {
+            metalConfig: '.config/xcode/metal.cfg',
+            metalIncludes: ['libs/cpp', 'libs/swift/ShaderABI/include'],
+            metalHeaders: ['libs/swift/ShaderABI/include/**/*.h'],
+            metalSources: ['libs/cpp/metal/shaders/**/*.metal'],
+        });
+        const [suiteCheck, viewerCheck] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'MetalSuite-Package', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' })]);
+        const suiteCheckInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['check']?.inputs ?? [];
+        const suiteBuildInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['build']?.inputs ?? [];
+
+        expect({
+            suiteRuns: suiteCheck.runs.filter(([cmd]) => cmd === 'xcrun'),
+            viewerHasXcrunMetal: viewerCheck.runs.some(([cmd]) => cmd === 'xcrun'),
+            hasMetalSourceInSuiteCheck: suiteCheckInputs.includes('{workspaceRoot}/libs/cpp/metal/shaders/**/*.metal'),
+            hasMetalHeaderInSuiteCheck: suiteCheckInputs.includes('{workspaceRoot}/libs/swift/ShaderABI/include/**/*.h'),
+            hasMetalSourceInSuiteBuild: suiteBuildInputs.includes('{workspaceRoot}/libs/cpp/metal/shaders/**/*.metal'),
+        }).toStrictEqual({
+            suiteRuns: [['xcrun', '-sdk', 'macosx', 'metal', '--config', '.config/xcode/metal.cfg', '-mmacosx-version-min=27.0', '-Ilibs/cpp', '-Ilibs/swift/ShaderABI/include', '-x', 'metal', '--analyze', 'libs/cpp/metal/shaders/demo.metal']],
+            viewerHasXcrunMetal: false,
+            hasMetalSourceInSuiteCheck: true,
+            hasMetalHeaderInSuiteCheck: true,
+            hasMetalSourceInSuiteBuild: true,
+        });
+    });
+});

@@ -1,5 +1,6 @@
 import Applications
 import Encoding
+import Errors
 import Files
 import Foundation
 
@@ -71,22 +72,22 @@ nonisolated enum CodexProtocol {
         let rateLimits: RateLimitSnapshot
         let rateLimitsByLimitId: [String: RateLimitSnapshot]?
 
-        func usage(identity: AccountIdentity, observedAt: Date) throws(AccountFailure) -> AccountUsage {
-            guard accountId == nil || accountId == identity.organizationID else { throw AccountFailure(.openAI, .signInRequired(.otherAccount)) }
+        func usage(identity: AccountIdentity, observedAt: Date) throws(AccountError) -> AccountUsage {
+            guard accountId == nil || accountId == identity.organizationID else { throw AccountError(.openAI, .signInRequired(.otherAccount)) }
             let fallback = [nil, RateLimitSnapshot.codexLimitID].contains(rateLimits.limitId) ? rateLimits : nil
             guard let limits = rateLimitsByLimitId?[RateLimitSnapshot.codexLimitID] ?? fallback else {
-                throw AccountFailure(subject: "Codex \(RateLimitSnapshot.codexLimitID) rate limits", reason: .missing)
+                throw AccountError(subject: "Codex \(RateLimitSnapshot.codexLimitID) rate limits", reason: .missing)
             }
             let weekly: [RateLimitWindow] = [limits.primary, limits.secondary].compactMap(\.self).filter { window in (window.windowDurationMins ?? 0) >= 7 * 24 * 60 }
             let windows = try AggregateError.traverse(weekly) { window in
                 AggregateError.lift(
-                    Result { () throws(AccountFailure) in
+                    Result { () throws(AccountError) in
                         try Relay.RateLimitWindow(kind: .weekly, percent: window.usedPercent, resetsAt: window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
                     },
                     \.self,
                 )
             }
-            .mapError { causes in AccountFailure(subject: "Codex usage", reason: .invalid(causes)) }
+            .mapError { causes in AccountError(subject: "Codex usage", reason: .invalid(causes)) }
             .get()
             return AccountUsage(windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil)
         }
@@ -158,21 +159,21 @@ nonisolated enum CodexAuthFile {
 
     static func file(in home: URL) -> URL { home.appending(path: "auth.json") }
 
-    static func read(in home: URL) throws(AccountFailure) -> (data: Data, identity: AccountIdentity?)? {
+    static func read(in home: URL) throws(AccountError) -> (data: Data, identity: AccountIdentity?)? {
         let url = file(in: home)
         guard let data = try url.contents() else { return nil }
         let subject = "Codex \(url.lastPathComponent)"
         let document = try decoder.decode(Document.self, from: data, subject: subject)
-        if let mode = document.authMode, mode != CodexProtocol.authMode { throw AccountFailure(subject: "ChatGPT", reason: .signInRequired(.missing)) }
+        if let mode = document.authMode, mode != CodexProtocol.authMode { throw AccountError(subject: "ChatGPT", reason: .signInRequired(.missing)) }
         guard let tokens = document.tokens, let idToken = tokens.idToken else { return (data, nil) }
         let segments = idToken.split(separator: ".")
         let encoded: String = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
         let padded: String = encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)
         guard let payload = Data(base64Encoded: padded), !payload.isEmpty else {
-            throw AccountFailure(subject: "\(subject) id token payload", reason: .missing)
+            throw AccountError(subject: "\(subject) id token payload", reason: .missing)
         }
         let claims = try decoder.decode(Claims.self, from: payload, subject: "\(subject) id token")
-        guard let workspace = claims.auth?.chatgptAccountId ?? tokens.accountId else { throw AccountFailure(subject: "OpenAI workspace", reason: .missing) }
+        guard let workspace = claims.auth?.chatgptAccountId ?? tokens.accountId else { throw AccountError(subject: "OpenAI workspace", reason: .missing) }
         return (data, try AccountIdentity(accountID: claims.auth?.chatgptUserId ?? claims.auth?.userId, organizationID: workspace, email: claims.email, plan: claims.auth?.chatgptPlanType))
     }
 }

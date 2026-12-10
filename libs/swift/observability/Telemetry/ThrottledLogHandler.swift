@@ -1,8 +1,8 @@
-import Encoding
+import Errors
 import Foundation
 package import Logging
-
-import struct os.OSAllocatedUnfairLock
+import OrderedCollections
+import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,27 +17,19 @@ private enum Diagnostic: Hashable, Sendable {
     case message(String, metadata: [String: String])
 }
 
-private struct Occurrences: Sendable {
-    private static let capacity = 1024
-    private var counts: [Diagnostic: Int] = [:]
-    private var insertionOrder: [Diagnostic] = []
-    private var oldest = 0
+private final class Occurrences: Sendable {
+    private let capacity: Int
+    private let counts: Mutex<OrderedDictionary<Diagnostic, Int>> = Mutex([:])
 
-    mutating func record(_ diagnostic: Diagnostic) -> Int {
-        if let count = counts[diagnostic] {
-            let next = count == .max ? count : count + 1
-            counts[diagnostic] = next
+    init(capacity: Int) { self.capacity = max(1, capacity) }
+
+    func record(_ diagnostic: Diagnostic) -> Int {
+        counts.withLock { held in
+            let next = held.removeValue(forKey: diagnostic).map { count in count == .max ? count : count + 1 } ?? 1
+            if held.count >= capacity { held.removeFirst() }
+            held[diagnostic] = next
             return next
         }
-        if insertionOrder.count < Self.capacity {
-            insertionOrder.append(diagnostic)
-        } else {
-            counts.removeValue(forKey: insertionOrder[oldest])
-            insertionOrder[oldest] = diagnostic
-            oldest = (oldest + 1) % Self.capacity
-        }
-        counts[diagnostic] = 1
-        return 1
     }
 }
 
@@ -47,9 +39,12 @@ package struct ThrottledLogHandler: LogHandler {
     // --- [STATE]
 
     private var handler: any LogHandler
-    private let occurrences = OSAllocatedUnfairLock(initialState: Occurrences())
+    private let occurrences: Occurrences
 
-    package init(_ handler: any LogHandler) { self.handler = handler }
+    package init(_ handler: any LogHandler, capacity: Int = 1024) {
+        self.handler = handler
+        occurrences = Occurrences(capacity: capacity)
+    }
 
     package var logLevel: Logger.Level {
         get { handler.logLevel }
@@ -75,18 +70,11 @@ package struct ThrottledLogHandler: LogHandler {
 
     package func log(event: LogEvent) {
         guard handler.logLevel <= event.level else { return }
-        let diagnostic: Diagnostic
-        if let error = event.error {
-            let causes = ErrorCauses(error)
-            guard causes.isComplete else {
-                handler.log(event: event)
-                return
-            }
-            diagnostic = .error(causes.nodes.map { node in Diagnostic.Cause(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code) })
-        } else {
-            diagnostic = .message(event.message.description, metadata: metadata.mapValues(\.description))
-        }
-        let count = occurrences.withLock { occurrences in occurrences.record(diagnostic) }
+        let diagnostic: Diagnostic =
+            event.error.map { error in
+                .error(ErrorCauseWalker(error).nodes.map { node in Diagnostic.Cause(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code) })
+            } ?? .message(event.message.description, metadata: metadata.mapValues(\.description))
+        let count = occurrences.record(diagnostic)
         guard count.nonzeroBitCount == 1 else { return }
         var passed = event
         if count > 1 { passed.metadata = (event.metadata ?? [:]).merging(["occurrences": .stringConvertible(count)]) { _, counted in counted } }

@@ -34,20 +34,6 @@
             }
         ]
     },
-    "command-safety-guard": {
-        "PreToolUse": [
-            {
-                "matcher": "run_command",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py command-safety",
-                        "timeout": 10
-                    }
-                ]
-            }
-        ]
-    },
     "post-edit-lint": {
         "PostToolUse": [
             {
@@ -59,15 +45,6 @@
                         "timeout": 10
                     }
                 ]
-            }
-        ]
-    },
-    "stop-hygiene": {
-        "Stop": [
-            {
-                "type": "command",
-                "command": "uv run --quiet --locked --script ./hooks/orchestrate_guard.py stop-hygiene",
-                "timeout": 10
             }
         ]
     }

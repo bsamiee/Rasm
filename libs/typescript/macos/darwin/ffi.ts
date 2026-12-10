@@ -22,15 +22,6 @@ interface Bind extends Struct.Lambda {
     (definition: Definition): (...args: readonly unknown[]) => unknown;
     readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Definition>>;
 }
-type Method = (typeof sdk.methods)[keyof typeof sdk.methods];
-interface Send extends Struct.Lambda {
-    (method: Method): (...args: readonly unknown[]) => unknown;
-    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Method>['signature']> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Output
-        ? Extract<this['~lambda.in'], Method> extends { readonly receiver: string }
-            ? (...rest: Rest) => Output
-            : (receiver: Receiver, ...rest: Rest) => Output
-        : never;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -88,29 +79,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             Struct.lambda<Bind>((definition) => Object.defineProperties((...args: readonly unknown[]): unknown => resolve(definition)(...args), { name: { value: definition.symbol }, pointer: { get: () => resolve(definition).pointer } })),
         );
         const symbols = Record.map(sdk.symbols, (image, name) => () => library(image).getSymbol(name));
-        const bind = Function.memoize((method: Method) => {
-            const message = library(sdk.symbols.objc_msgSend).toFunction<FunctionSignature>(symbols.objc_msgSend(), method.signature);
-            const selector = functions.sel_registerName(method.selector);
-            return 'receiver' in method
-                ? (...rest: readonly unknown[]): unknown => {
-                      library(method.image);
-                      return message(functions.objc_getClass(method.receiver), selector, ...rest);
-                  }
-                : (target: unknown, ...rest: readonly unknown[]): unknown => message(target, selector, ...rest);
-        });
         const failPosix = (call: Call, code: number) => systemError({ ...call, code: ERRNO_NAMES.get(code), description: `${ffi.toString(functions.strerror(code))} (${ERRNO_NAMES.get(code) ?? code})` });
         return {
             ffi,
             functions,
             symbols,
-            send: Struct.map(
-                sdk.methods,
-                Struct.lambda<Send>(
-                    (method) =>
-                        (...args: readonly unknown[]): unknown =>
-                            bind(method)(...args),
-                ),
-            ),
             failPosix,
             checkErrno: <A extends number | bigint>(call: Call, run: () => A, failed = (result: A, errno: number) => result < 0 || (result === 0 && errno !== 0)) =>
                 Effect.suspend(() => {

@@ -1,4 +1,5 @@
 import Encoding
+import Errors
 package import Files
 import Foundation
 package import Logging
@@ -168,7 +169,7 @@ extension LogEvent {
                 OTelAttribute.code.line.number: .stringConvertible(line),
             ] : [:]
         guard let error else { return location }
-        let nodes = ErrorCauses(error).nodes
+        let nodes = ErrorCauseWalker(error).nodes
         let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
         let stack: [String] =
             switch level >= .error ? Result(catching: { try Backtrace.capture(images: ImageMap.capture()) }) : nil {

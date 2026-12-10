@@ -1,6 +1,7 @@
 import Accessibility
 import AppKit
 import Foundation
+internal import Search
 public import SwiftUI
 
 // --- [COMPOSITION] -----------------------------------------------------------------------
@@ -100,7 +101,7 @@ public struct CommandPalette<ID: Hashable & Sendable, ScopeControl: View>: View 
 
     public var body: some View {
         let (prefix, terms) = resolvedQuery
-        let matcher = SearchRanking.Matcher(terms, locale: locale)
+        let matcher = SearchMatcher(terms, locale: locale)
         let scope = prefix.flatMap { scopes[$0] }
         let history: [ID] = prefix == nil && matcher.isEmpty ? recents?.wrappedValue ?? [] : []
         let commands = inventory.results(
@@ -144,7 +145,7 @@ public struct CommandPalette<ID: Hashable & Sendable, ScopeControl: View>: View 
         // --- [CONTENT]
 
         @Binding var query: Query
-        let matcher: SearchRanking.Matcher
+        let matcher: SearchMatcher
         let inventory: CommandInventory<ID>
         let commands: [InterfaceCommand<ID>]
         let eligible: [ID]

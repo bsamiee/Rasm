@@ -4,6 +4,7 @@ import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
 import Encoding
+import Errors
 import Files
 import Foundation
 import Logging
@@ -179,7 +180,7 @@ final class AccountStore {
         func readCodexPrecondition() async {
             guard accounts.contains(where: { model in model.account.provider == .openAI }) else { return }
             await withStores([.active(.openAI)]) { _ in
-                do throws(AccountFailure) {
+                do throws(AccountError) {
                     try await codex.preconditions()
                     logger.debug("Codex switch preconditions hold")
                 } catch {
@@ -189,11 +190,11 @@ final class AccountStore {
         }
         func reconcile() async {
             await withStores([.active(.claude)]) { active in
-                do throws(AccountFailure) {
+                do throws(AccountError) {
                     guard let pending = try claude.pendingSwitch() else { return }
                     logger.notice("completing pending Claude switch", metadata: ["copies": "\(pending.copies, privacy: .public)"])
                     await withStores(Set(pending.copies.map(CredentialStore.privateAccount)), owning: active) { _ in
-                        do throws(AccountFailure) {
+                        do throws(AccountError) {
                             try await claude.completePendingSwitch(pending)
                             logger.notice("completed Claude switch", metadata: Provider.claude.metadata(pending.incoming))
                         } catch {
@@ -222,7 +223,7 @@ final class AccountStore {
                     for provider in Provider.allCases {
                         guard let client = client(for: provider) else { continue }
                         group.addTask(name: "\(provider.name) orphan deletion") { [logger] in
-                            do throws(AccountFailure) {
+                            do throws(AccountError) {
                                 try await client.deletePrivateStore(id: id)
                             } catch {
                                 logger.error("orphan private store delete failed", error: error, metadata: provider.metadata(id))
@@ -393,7 +394,7 @@ final class AccountStore {
         await withStores([.active(provider)], owning: owning) { active in
             let activeAccount = accounts.first { model in model.account.provider == provider && model.isActive }?.account
             await withStores(Set([activeAccount.map { account in CredentialStore.privateAccount(account.id) }].compactMap(\.self)), owning: active) { stores in
-                do throws(AccountFailure) {
+                do throws(AccountError) {
                     let identity = try await client.activeIdentity(active: activeAccount)
                     let matching = accounts.filter { model in
                         model.account.provider == provider && (model.isActive || identity.map(model.account.identity.isSameAccount(as:)) == true)
@@ -451,7 +452,7 @@ final class AccountStore {
                 }
                 let outgoing = accounts.first { other in other.account.provider == account.provider && other.isActive && other.account.id != id }
                 await withStores(Set([id, outgoing?.account.id].compactMap(\.self).map(CredentialStore.privateAccount)), owning: active) { stores in
-                    do throws(AccountFailure) {
+                    do throws(AccountError) {
                         model.account.identity = try await client.activate(account, outgoing: outgoing?.account)
                         saves.continuation.yield()
                         logger.notice("switched account", metadata: model.account.metadata(["outgoing": "\([outgoing?.account.id].compactMap(\.self), privacy: .public)"]))
@@ -497,9 +498,9 @@ final class AccountStore {
         let account = model.account
         guard account.provider != .antigravity || !isManagingAntigravity else { return }
         run(model, .remove) { [self] stores in
-            do throws(AccountFailure) {
+            do throws(AccountError) {
                 if let client = client(for: account.provider) {
-                    do throws(AccountFailure) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
+                    do throws(AccountError) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
                     try await client.deletePrivateStore(id: id)
                 } else {
                     try await observations.forget(account.identity)
@@ -532,7 +533,7 @@ final class AccountStore {
             }
             await withStores(existing.map(stores(of:)) ?? [.privateAccount(id)]) { stores in
                 let target: SignInTarget = existing.map { model in .account(model.account, isActive: model.isActive) } ?? .newAccount(id)
-                switch await Result(catching: { () async throws(AccountFailure) in try await client.signIn(target) }) {
+                switch await Result(catching: { () async throws(AccountError) in try await client.signIn(target) }) {
                     case .success(let identity) where !Task.isCancelled: await connect(identity, owning: stores)
                     case .failure(let error) where !error.isCancellation && !Task.isCancelled:
                         if let existing {
@@ -594,7 +595,7 @@ final class AccountStore {
     private func deletePrivateStore(_ id: UUID, provider: Provider, owning: Set<CredentialStore>) async {
         guard let client = client(for: provider) else { return }
         await withStores([.privateAccount(id)], owning: owning) { _ in
-            do throws(AccountFailure) {
+            do throws(AccountError) {
                 try await client.deletePrivateStore(id: id)
                 logger.info("deleted private store", metadata: provider.metadata(id))
             } catch {
@@ -635,7 +636,7 @@ final class AccountStore {
         let startedAt = Date.now
         lastAntigravityCheck = .now
         antigravityNotice = nil
-        do throws(AccountFailure) {
+        do throws(AccountError) {
             let reading = try await antigravity.reading()
             guard !Task.isCancelled else { return }
             if verifiesSelection {
@@ -673,7 +674,7 @@ final class AccountStore {
             antigravityNotice = nil
             var refresh = false
             await withStores([.active(.antigravity)]) { _ in
-                do throws(AccountFailure) {
+                do throws(AccountError) {
                     try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
                     selectAntigravity(model.account.id)
                     _ = await confirmAntigravity(model.account.identity)
@@ -690,15 +691,15 @@ final class AccountStore {
 
     private func signInAntigravity(_ id: UUID, expected: AccountIdentity?) async {
         antigravityNotice = nil
-        do throws(AccountFailure) {
+        do throws(AccountError) {
             let login = try await antigravity.signIn()
-            guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
+            guard !Task.isCancelled else { throw AccountError(.antigravity, .cancelled) }
             if let expected, !expected.isSameAccount(as: login.identity) {
                 authentication?.phase = .refused(.differentAccount(email: expected.email, signedInAs: login.identity.email))
                 return
             }
             await withStores([.active(.antigravity)]) { _ in
-                do throws(AccountFailure) {
+                do throws(AccountError) {
                     let tracked = antigravityAccount(login.identity)
                     let account = tracked?.account ?? Account(id: id, provider: .antigravity, identity: login.identity)
                     try await antigravity.save(login, for: account.id)
@@ -717,7 +718,7 @@ final class AccountStore {
         }
     }
 
-    private func failAntigravitySignIn(_ error: AccountFailure) {
+    private func failAntigravitySignIn(_ error: AccountError) {
         guard !error.isCancellation, !Task.isCancelled else {
             authentication = nil
             return
@@ -737,7 +738,7 @@ final class AccountStore {
         guard antigravitySelection != nil else { return }
         await withStores([.active(.antigravity)]) { _ in
             guard !isStopping, let id = antigravitySelection, let selected = model(id), selected.account.provider == .antigravity else { return }
-            do throws(AccountFailure) {
+            do throws(AccountError) {
                 let active = try await antigravity.preserveSelection(selected.account)
                 if active.map(selected.account.identity.isSameAccount(as:)) != true { selectAntigravity(nil) }
                 if let active {
@@ -777,7 +778,7 @@ final class AccountStore {
     }
 
     private func trackAntigravity(_ identity: AccountIdentity) async {
-        do throws(AccountFailure) { try await observations.track(identity) } catch {
+        do throws(AccountError) { try await observations.track(identity) } catch {
             antigravityNotice = error.localizedDescription
             logger.error("Antigravity status line setup failed", error: error)
         }
@@ -809,20 +810,20 @@ final class AccountStore {
     private func observeAntigravity() async {
         for await enabled in Observations({ self.accounts.contains { model in model.account.provider == .antigravity } }) where enabled { break }
         guard !Task.isCancelled else { return }
-        do throws(AccountFailure) { try observations.directory.createDirectory() } catch {
+        do throws(AccountError) { try observations.directory.createDirectory() } catch {
             logger.error("Antigravity observations directory unavailable", error: error)
             return
         }
         for await delivery in FileEvent.events(of: [observations.directory], latency: .milliseconds(300)) {
             do {
-                let files: Set<URL>
-                switch try delivery.get() {
-                    case .fresh, .resumed: files = try Set(observations.snapshotFiles())
-                    case .events(let events, _) where events.contains(where: \.mustScanSubDirs): files = try Set(observations.snapshotFiles())
-                    case .events(let events, _): files = Set(events.map(\.url))
-                }
+                let files: Set<URL> =
+                    switch try delivery.get() {
+                        case .fresh, .resumed: try Set(observations.snapshotFiles())
+                        case .events(let events, _) where events.contains(where: \.mustScanSubDirs): try Set(observations.snapshotFiles())
+                        case .events(let events, _): Set(events.map(\.url))
+                    }
                 for file in files {
-                    do throws(AccountFailure) {
+                    do throws(AccountError) {
                         if let reading = try observations.reading(at: file), let tracked = antigravityAccount(reading.identity) {
                             accept(reading, for: tracked)
                         }
@@ -844,7 +845,7 @@ final class AccountStore {
 
     private func readUsage(_ model: AccountModel, for operation: AccountOperation, owning: Set<CredentialStore>) async {
         guard let client = client(for: model.account.provider) else { return }
-        do throws(AccountFailure) {
+        do throws(AccountError) {
             model.usage = .current(try await client.usage(for: model.account, isActive: model.isActive))
             mark(model, signIn: nil)
             if let cleared = failures.removeValue(forKey: model.account.id) {
@@ -864,7 +865,7 @@ final class AccountStore {
 
     // --- [FAILURES]
 
-    private func record(_ error: AccountFailure, of operation: AccountOperation, for model: AccountModel) {
+    private func record(_ error: AccountError, of operation: AccountOperation, for model: AccountModel) {
         guard !error.isCancellation else { return }
         let cause = String(describing: error)
         let last = failures[model.account.id]
@@ -899,8 +900,8 @@ final class AccountStore {
 
     private func load() {
         let file = locations.accountsFile
-        do throws(AccountFailure) {
-            let stored = try file.contents().map { data throws(AccountFailure) in try coding.decoder.decode(Records.self, from: data, subject: file.lastPathComponent) }
+        do throws(AccountError) {
+            let stored = try file.contents().map { data throws(AccountError) in try coding.decoder.decode(Records.self, from: data, subject: file.lastPathComponent) }
             (accounts, recordedDirectory) = (stored?.records ?? [], stored?.directory)
             antigravitySelection = stored?.antigravitySelection
             storageState = .available
@@ -922,7 +923,7 @@ final class AccountStore {
         let write = Task { [self] in
             await previous?.value
             let fields: Logging.Logger.Metadata = ["file": "\(file.lastPathComponent, privacy: .public)", "count": .stringConvertible(accounts.count)]
-            do throws(AccountFailure) {
+            do throws(AccountError) {
                 let records = Records(records: accounts, directory: recordedDirectory, antigravitySelection: antigravitySelection)
                 try await coding.encoder.encode(records, subject: file.lastPathComponent).write(to: file)
                 logger.debug("saved accounts", metadata: fields)
@@ -935,7 +936,7 @@ final class AccountStore {
     }
 
     private func removeAccountDirectory(_ id: UUID) {
-        do throws(AccountFailure) {
+        do throws(AccountError) {
             try locations.accountDirectory(id).remove()
         } catch {
             logger.error("account directory remove failed", error: error, metadata: ["account": "\(id, privacy: .public)"])

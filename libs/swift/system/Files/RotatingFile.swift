@@ -1,6 +1,6 @@
 import Darwin
 import Dispatch
-import Encoding
+import Errors
 package import Foundation
 import Synchronization
 import System
@@ -12,7 +12,7 @@ package final class RotatingFile: Sendable {
 
     private struct State {
         var writer: (descriptor: FileDescriptor, inode: Inode)?
-        var failure: FileFailure?
+        var failure: FileError?
     }
 
     package let url: URL
@@ -41,34 +41,40 @@ package final class RotatingFile: Sendable {
 
     package var urls: [URL] { stride(from: backups, through: 0, by: -1).map(file) }
 
-    package var failure: FileFailure? { state.withLock { held in held.failure } }
+    package var failure: FileError? { state.withLock { held in held.failure } }
 
-    package func append(_ data: Data, at now: Date = .now) throws(FileFailure) {
+    package func append(_ data: Data, at now: Date = .now) throws(FileError) {
         let expiry: Duration = .seconds(now.timeIntervalSince1970) - age
-        let outcome: Result<Void, FileFailure> = queue.sync {
-            let outcome: Result<Void, FileFailure> = Result { () throws in
+        let outcome: Result<Void, FileError> = queue.sync {
+            let outcome: Result<Void, FileError> = Result { () throws in
                 let found = try url.ifPresent { () throws(Errno) in try path.stat() }
                 let existing = state.withLock { held in held.writer.take() }
-                var current: (descriptor: FileDescriptor, stat: Stat)
-                switch (existing, found) {
-                    case (let writer?, let stat?) where writer.inode == stat.inode: current = (writer.descriptor, stat)
-                    case (let writer?, _):
-                        try writer.descriptor.close()
-                        current = try open()
-                    case (nil, _): current = try rotate(adding: data.count, before: expiry)
-                }
-                if needsRotation(current.stat, adding: data.count, before: expiry) {
-                    try current.descriptor.close()
-                    current = try rotate(adding: data.count, before: expiry)
-                }
+                let opened: (descriptor: FileDescriptor, stat: Stat) =
+                    switch (existing, found) {
+                        case (let writer?, let stat?) where writer.inode == stat.inode:
+                            (writer.descriptor, stat)
+                        case (let writer?, _):
+                            try closeAndRotate(writer.descriptor, adding: data.count, before: expiry)
+                        case (nil, _):
+                            try rotate(adding: data.count, before: expiry)
+                    }
+                let current: (descriptor: FileDescriptor, stat: Stat) =
+                    needsRotation(opened.stat, adding: data.count, before: expiry)
+                    ? try closeAndRotate(opened.descriptor, adding: data.count, before: expiry)
+                    : opened
                 state.withLock { held in held.writer = (current.descriptor, current.stat.inode) }
                 try current.descriptor.writeAll(data)
             }
-            .mapError { error in FileFailure(file: url, error) }
+            .mapError { error in FileError(file: url, error) }
             state.withLock { held in held.failure = if case .failure(let failure) = outcome { failure } else { nil } }
             return outcome
         }
         try outcome.get()
+    }
+
+    private func closeAndRotate(_ descriptor: FileDescriptor, adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
+        try descriptor.close()
+        return try rotate(adding: count, before: expiry)
     }
 
     private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
@@ -111,8 +117,11 @@ package final class RotatingFile: Sendable {
         let kept = try (index < backups || !shifting) && target.ifPresent({ () throws(Errno) in try source.stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
         guard shifting || !kept else { return }
         _ = try target.ifPresent { () throws(Errno) -> Void in
-            guard !kept else { return try source.rename(to: file(index + 1).filePath) }
-            guard unsafe unlink(source.string) == 0 else { throw Errno(rawValue: errno) }
+            if kept {
+                try source.rename(to: file(index + 1).filePath)
+            } else if unsafe unlink(source.string) != 0 {
+                throw Errno(rawValue: errno)
+            }
         }
     }
 }

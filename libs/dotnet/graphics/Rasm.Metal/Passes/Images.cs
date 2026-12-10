@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using BitFaster.Caching;
+using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -116,11 +117,16 @@ internal static class Images {
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice) =>
             IO.lift(() => {
-                using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
-                blit.CopyFromTexture(
-                    source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
-                blit.EndEncoding();
-                return unit;
+                using NSAutoreleasePool pool = new();
+                using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
+                if (root.BlitCommandEncoder is not { } blit)
+                    return Fault.Of(MetalReason.Refused, nameof(Copy));
+                using (blit) {
+                    blit.CopyFromTexture(
+                        source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
+                    blit.EndEncoding();
+                }
+                return Fin.Succ(unit);
             });
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(source, destination, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty);

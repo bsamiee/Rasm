@@ -396,6 +396,24 @@ describe('automation protocol', () => {
         const depthTwoJson = Schema.encodeSync(foreignCodec)(Schema.decodeSync(foreignCodec, STRICT)(fixture.errors.foreign));
         const redecodedChain = Schema.decodeSync(foreignCodec, STRICT)(depthTwoJson);
         assert.isTrue(Error.isError(errorCause(redecodedChain.cause)?.cause));
+
+        const depth3Native = Object.assign(new Error('d3'), { recoverySuggestion: 'drop d3' });
+        const depth2Native = Object.assign(new Error('d2', { cause: depth3Native }), { recoverySuggestion: 'keep d2' });
+        const depth1Native = Object.assign(new Error('d1', { cause: depth2Native }), { recoverySuggestion: 'keep d1' });
+        const deepStated = AutomationError.of({ _tag: 'Absent' }, 'window', { cause: depth1Native });
+        const classEncoded = Schema.encodeSync(AutomationError)(deepStated);
+        assert.isFalse('cause' in classEncoded);
+        const wireEncoded = Schema.encodeSync(statedCodec)(deepStated);
+        assert.deepStrictEqual(wireEncoded.cause, {
+            name: 'Error',
+            message: 'd1',
+            recoverySuggestion: 'keep d1',
+            cause: {
+                name: 'Error',
+                message: 'd2',
+                recoverySuggestion: 'keep d2',
+            },
+        });
     });
 
     it.effect(
@@ -446,5 +464,128 @@ describe('automation protocol', () => {
             Option.getOrElse(() => ''),
         );
         assert.strictEqual(watchLanguage, 'en');
+    });
+
+    it('enforces total cause normalization, strict $error envelopes, depth-3 search limits, and injective reported reasons', () => {
+        const statedCodec = Schema.toCodecJson(AutomationError.Stated);
+        const resultCodec = Schema.toCodecJson(AutomationError.Result(Schema.Unknown));
+
+        const spoofed = { _tag: 'AutomationError', reason: { _tag: 'Absent' }, subject: 's', values: [], message: 'spoofed' };
+        const withSpoofed = AutomationError.of({ _tag: 'Absent' }, 'window', { cause: spoofed });
+        const encodedSpoofed = Schema.encodeSync(statedCodec)(withSpoofed);
+        const redecodedSpoofed = Schema.decodeSync(statedCodec, STRICT)(encodedSpoofed);
+        assert.strictEqual(errorCause(redecodedSpoofed.cause)?.name, 'Defect');
+
+        const mutatedNative = Object.assign(new Error('boom'), { name: 42, message: 99 });
+        const withMutated = AutomationError.of({ _tag: 'Absent' }, 'window', { cause: mutatedNative });
+        const encodedMutated = Schema.encodeSync(statedCodec)(withMutated);
+        assert.deepStrictEqual(encodedMutated.cause, { name: '42', message: '99' });
+
+        assert.throws(() => {
+            Schema.decodeSync(resultCodec, STRICT)({ $error: { message: 3 } });
+        });
+        assert.throws(() => {
+            Schema.encodeSync(resultCodec)(Result.succeed({ $error: Array.headNonEmpty(fixture.errors.actionable) }));
+        });
+
+        const validSearch = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(Array.headNonEmpty(fixture.errors.search));
+        const searchWithDepth3Cause = {
+            _tag: 'AutomationError',
+            subject: 'd0',
+            reason: 'refused',
+            values: [],
+            message: 'd0 refused',
+            cause: {
+                _tag: 'AutomationError',
+                subject: 'd1',
+                reason: 'refused',
+                values: [],
+                message: 'd1 refused',
+                cause: {
+                    ...validSearch,
+                    cause: { name: 'Error', message: 'depth-3' },
+                },
+            },
+        };
+        assert.throws(() => {
+            Schema.decodeSync(statedCodec, STRICT)(searchWithDepth3Cause);
+        });
+
+        assert.throws(() => {
+            AutomationError.of({ _tag: 'Reported', code: 'absent' }, 'window');
+        });
+        assert.throws(() => {
+            AutomationError.of({ _tag: 'Reported', code: 'custom', module: 'AutomationError' }, 'window');
+        });
+        assert.throws(() => {
+            AutomationError.make({ reason: { _tag: 'Reported', code: 'absent' }, subject: 'window', values: [], message: 'window absent' });
+        });
+        assert.throws(() => {
+            AutomationError.make({ reason: { _tag: 'Reported', code: 'custom', module: 'AutomationError' }, subject: 'window', values: [], message: 'window custom' });
+        });
+
+        const thrownCodec = Schema.toCodecJson(AutomationError.Thrown);
+        const malformedSearch: unknown = {
+            _tag: 'SearchError',
+            name: 'SearchError',
+            message: 'No window',
+            cause: { name: 'Error', message: 'd2' },
+        };
+        assert.throws(() => {
+            const decoded = Schema.decodeUnknownSync(thrownCodec, STRICT)(malformedSearch);
+            assert.isString(decoded.message);
+        });
+
+        const singleKeyTransform = Schema.Struct({ $error: Schema.String }).pipe(
+            Schema.decodeTo(
+                Schema.Struct({ error: Schema.String }),
+                SchemaTransformation.transform({
+                    decode: ({ $error }) => ({ error: $error }),
+                    encode: ({ error }) => ({ $error: error }),
+                }),
+            ),
+        );
+        const transformingResult = Schema.toCodecJson(AutomationError.Result(singleKeyTransform));
+        const envelopeCollision: unknown = { $error: 'bad' };
+        assert.throws(() => {
+            Schema.decodeUnknownSync(transformingResult, STRICT)(envelopeCollision);
+        });
+        assert.throws(() => {
+            Schema.encodeSync(transformingResult)(Result.succeed({ error: 'bad' }));
+        });
+        const twoKeyTransform = Schema.Struct({ $error: Schema.String, note: Schema.String }).pipe(
+            Schema.decodeTo(
+                Schema.Struct({ error: Schema.String, note: Schema.String }),
+                SchemaTransformation.transform({
+                    decode: ({ $error, note }) => ({ error: $error, note }),
+                    encode: ({ error, note }) => ({ $error: error, note }),
+                }),
+            ),
+        );
+        assert.deepStrictEqual(Schema.decodeSync(Schema.toCodecJson(AutomationError.Result(twoKeyTransform)), STRICT)({ $error: 'ok', note: 'extra' }), Result.succeed({ error: 'ok', note: 'extra' }));
+
+        const foreignModuleReported = AutomationError.of({ _tag: 'Reported', code: 'absent', module: 'ApplicationsError' }, 'app');
+        const roundTrippedForeign = roundTripStrict(AutomationError.Stated, Schema.encodeSync(statedCodec)(foreignModuleReported)).decoded;
+        assert.deepStrictEqual(roundTrippedForeign.reason, { _tag: 'Reported', code: 'absent', module: 'ApplicationsError' });
+
+        const capitalizedReported = AutomationError.of({ _tag: 'Reported', code: 'Absent' }, 'app');
+        const roundTrippedCapitalized = roundTripStrict(AutomationError.Stated, Schema.encodeSync(statedCodec)(capitalizedReported)).decoded;
+        assert.deepStrictEqual(roundTrippedCapitalized.reason, { _tag: 'Reported', code: 'Absent' });
+
+        assert.isTrue(Error.isError(AutomationError.ForeignError.of({ name: 'TestDomain', message: 'exported' })));
+        const depth1SearchWithCause = {
+            _tag: 'AutomationError',
+            subject: 'd0',
+            reason: 'refused',
+            values: [],
+            message: 'd0 refused',
+            cause: {
+                ...validSearch,
+                cause: { name: 'Error', message: 'depth-2' },
+            },
+        };
+        assert.throws(() => {
+            Schema.decodeSync(AutomationError.Stated)(depth1SearchWithCause);
+        });
     });
 });

@@ -80,7 +80,7 @@ inline auto circle(const rasm_metal_projection_parameters lens) -> float { retur
 
 inline auto distorting(const rasm_metal_projection_parameters lens) -> bool { return lens.kind == rasm_metal_projection_code_rectilinear && lens.has_distortion != 0; }
 
-inline auto lens_window(const rasm_metal_projection_parameters lens, const device rasm_metal_table_texture& edges) -> Optional<Window> {
+inline auto lens_window(const rasm_metal_projection_parameters lens, const rasm_metal_table_texture edges) -> Optional<Window> {
     if (lens.kind != rasm_metal_projection_code_fitted) {
         return {window_of(lens), true};
     }

@@ -71,12 +71,13 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
     private readonly Lock _gate = new();
     private readonly Dictionary<TextureKey, CacheEntry> _entries = [];
     private long _uses;
+    private bool _disposed;
 
     // --- [CACHE]
 
     internal Option<IMTLTexture> Held(TextureKey key) {
         lock (_gate) {
-            if (!_entries.TryGetValue(key, out CacheEntry? entry))
+            if (_disposed || !_entries.TryGetValue(key, out CacheEntry? entry))
                 return None;
             if (entry.Holds is 0 && entry.Texture.SetPurgeableState(MTLPurgeableState.NonVolatile) is MTLPurgeableState.Empty) {
                 Evicted(key, entry);
@@ -90,18 +91,33 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
     internal Unit Released(Seq<TextureKey> held, HashMap<TextureKey, IMTLTexture> made, bool succeeded) {
         lock (_gate) {
             long use = ++_uses;
-            foreach (TextureKey key in held)
-                Idled(key, _entries[key] with { Holds = _entries[key].Holds - 1, Use = use });
-            foreach ((TextureKey key, IMTLTexture texture) in made.AsIterable()) {
-                if (succeeded && !_entries.ContainsKey(key)) {
-                    foreach ((TextureKey stale, CacheEntry entry) in _entries.Where(entry => entry.Value.Holds is 0 && entry.Value.Use < use && key.Replaces(entry.Key)).ToArray())
-                        Evicted(stale, entry);
-                    Idled(key, new CacheEntry(texture, 0, use));
-                } else {
-                    Emptied(texture);
+            foreach (TextureKey key in held) {
+                if (!_entries.TryGetValue(key, out CacheEntry? entry))
+                    continue;
+                CacheEntry updated = entry with { Holds = int.Max(entry.Holds - 1, 0), Use = use };
+                switch ((_disposed, updated.Holds)) {
+                    case (true, 0):
+                        Evicted(key, updated);
+                        break;
+                    case (true, _):
+                        _entries[key] = updated;
+                        break;
+                    default:
+                        Idled(key, updated);
+                        break;
                 }
             }
-            Trimmed(use);
+            foreach ((TextureKey key, IMTLTexture texture) in made.AsIterable()) {
+                if (_disposed || !succeeded || _entries.ContainsKey(key)) {
+                    Emptied(texture);
+                    continue;
+                }
+                foreach ((TextureKey stale, CacheEntry entry) in _entries.Where(entry => entry.Value.Holds is 0 && entry.Value.Use < use && key.Replaces(entry.Key)).ToArray())
+                    Evicted(stale, entry);
+                Idled(key, new CacheEntry(texture, 0, use));
+            }
+            if (!_disposed)
+                Trimmed(use);
         }
         return unit;
     }
@@ -114,11 +130,13 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     private void Trimmed(long use) {
         long excess = (long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize;
+        if (excess <= 0L)
+            return;
         foreach ((TextureKey key, CacheEntry entry) in _entries.Where(entry => entry.Value.Holds is 0 && entry.Value.Use < use).OrderBy(static entry => entry.Value.Use).ToArray()) {
+            Evicted(key, entry);
+            excess -= (long)entry.Texture.AllocatedSize;
             if (excess <= 0L)
                 return;
-            excess -= (long)entry.Texture.AllocatedSize;
-            Evicted(key, entry);
         }
     }
 
@@ -134,9 +152,9 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     public void Dispose() {
         lock (_gate) {
-            foreach (CacheEntry entry in _entries.Values)
-                Emptied(entry.Texture);
-            _entries.Clear();
+            _disposed = true;
+            foreach ((TextureKey key, CacheEntry entry) in _entries.Where(static entry => entry.Value.Holds <= 0).ToArray())
+                Evicted(key, entry);
         }
     }
 
@@ -169,9 +187,14 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     internal Fin<IMTLTexture> Uploaded(PixelFrame frame) => Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Size.Width, frame.Size.Height);
 
-    internal Fin<IMTLTexture> Uploaded(TextureBinding.Texels table) => Written(table.Values.AsSpan(), table.Width, table.Values.Length / table.Width);
+    internal Fin<IMTLTexture> Uploaded(TextureBinding.Texels table) => UploadedTable(table.Values.AsSpan(), table.Width);
 
-    internal Fin<IMTLTexture> Uploaded(PixelTable table) => Written(table.Texels.AsSpan(), table.Width, table.Texels.Length / table.Width);
+    internal Fin<IMTLTexture> Uploaded(PixelTable table) => UploadedTable(table.Texels.AsSpan(), table.Width);
+
+    private Fin<IMTLTexture> UploadedTable(ReadOnlySpan<Vector4> texels, int width) =>
+        width > 0 && texels.Length > 0 && texels.Length % width is 0
+            ? Written(texels, width, texels.Length / width)
+            : Fault.Of(Rasm.Imaging.ImagingReason.Miscounted, (width, texels.Length));
 
     internal Fin<IMTLTexture> Uploaded(TextureBinding.Lattice table) =>
         (table.Values.Size * table.Values.Size * table.Values.Size) switch {

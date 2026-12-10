@@ -1,4 +1,5 @@
 import OrderedCollections
+internal import Search
 public import SwiftUI
 
 // --- [MODELS] ----------------------------------------------------------------------------
@@ -161,16 +162,16 @@ public struct SettingsDirectory<Entry: Identifiable, Rows: View, Detail: View>: 
     @State private var query = ""
     @Environment(\.locale) private var locale
 
-    private var matcher: SearchRanking.Matcher { SearchRanking.Matcher(query, locale: locale) }
+    private var matcher: SearchMatcher { SearchMatcher(query, locale: locale) }
 
-    private func results(matching matcher: SearchRanking.Matcher) -> [Entry] {
+    private func results(matching matcher: SearchMatcher) -> [Entry] {
         if matcher.isEmpty { return entries.values.filter(showsInSidebar) }
         return matcher.ranked(entries.values, limit: nil) { entry in
             (entry[keyPath: title], keywords(entry), nil)
         }
     }
 
-    private func isListed(_ id: Entry.ID, matching matcher: SearchRanking.Matcher) -> Bool {
+    private func isListed(_ id: Entry.ID, matching matcher: SearchMatcher) -> Bool {
         guard let entry = entries[id] else { return false }
         return matcher.isEmpty ? showsInSidebar(entry) : matcher.score(title: entry[keyPath: title], keywords: keywords(entry)) != nil
     }

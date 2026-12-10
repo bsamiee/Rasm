@@ -264,7 +264,7 @@ inline auto field_sample(const device uchar* const instructions, const rasm_meta
     uint depth = 0U;
     const device uchar* record = instructions;
     for (uint step = 0U; step < program.count; ++step, record = next_record(record)) {
-        const device rasm_metal_field_instruction_parameters& instruction = parameters_of<rasm_metal_field_instruction_parameters>(record);
+        const rasm_metal_field_instruction_parameters instruction = parameters_of<rasm_metal_field_instruction_parameters>(record);
         depth = field_step(stack, depth, instruction.code, transform(instruction.frame) * float3(pixel, 1.0F), float4(instruction.first), float4(instruction.second));
     }
     return stack[0];

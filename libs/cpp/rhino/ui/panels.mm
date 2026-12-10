@@ -1,3 +1,8 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
+#include <boost/scope/scope_fail.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -13,6 +18,7 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/lists.hpp"
 #include "rhino/display/state.hpp"
+#include "rhino/runtime/boundary.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
@@ -49,14 +55,21 @@ struct Row {
     std::shared_ptr<CRhinoUserInterfaceGrid> nested;
 };
 
+struct Row_storage {
+    std::vector<Row> rows;
+    Protected_region::Retire_holder<Row_storage> retire_node{};
+
+    auto retire_slot() noexcept -> Protected_region::Retire_holder<Row_storage>& { return retire_node; }
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Panel final : public CRhinoUserInterfaceGrid {
 public:
     // --- [LIFETIME]
 
-    explicit Panel(Overlay& overlay) noexcept
-        : CRhinoUserInterfaceGrid{2}, overlay_{overlay.weak_from_this()} {
+    explicit Panel(Overlay& overlay)
+        : CRhinoUserInterfaceGrid{2}, overlay_{overlay.weak_from_this()}, rows_{std::make_shared<Row_storage>()} {
         SetColumnAutoWidth(0);
         SetColumnFlexibleWidth(1, 1.0);
         SetBackgroundClaimsMouse(true);
@@ -76,8 +89,9 @@ public:
         if (overlay == nullptr) {
             return;
         }
+        std::shared_ptr<Row_storage> replacement = std::make_shared<Row_storage>();
         const std::vector<Panel_cell> prior = std::exchange(cells_, {});
-        Protected_region::end(std::make_shared<std::vector<Row>>(std::exchange(rows_, {})));
+        Protected_region::end(std::exchange(rows_, std::move(replacement)));
         RemoveAllChildren();
         for (const Slot& slot : slots_) {
             const std::shared_ptr<display::List> list = overlay->list_of(slot.list);
@@ -108,13 +122,27 @@ public:
             } else {
                 AddChild(controls.back());
             }
-            rows_.push_back(Row{.list = run.front().list, .shown = run.front().cell.shown, .controls = std::move(controls), .nested = nested});
+            rows_->rows.push_back(Row{.list = run.front().list, .shown = run.front().cell.shown, .controls = std::move(controls), .nested = nested});
         }
     }
 
     // --- [DRAWING]
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override {
+        const display::Clock::time_point now = display::Clock::now();
+        contain([&] { draw_panel(pipeline, now); });
+    }
+
+    auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
+        const CRhinoViewport* const viewport = mouse.Viewport();
+        const auto found = viewport == nullptr ? footprints_.end() : footprints_.find(viewport->RuntimeSerialNumber());
+        return Visible() && found != footprints_.end() && mouse.IsMouseOver(found->second, false);
+    }
+
+    auto retire_slot() noexcept -> Protected_region::Retire_holder<Panel>& { return retire_node_; }
+
+private:
+    auto draw_panel(CRhinoDisplayPipeline& pipeline, display::Clock::time_point now) -> void {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         const std::shared_ptr<display::State> state = overlay == nullptr ? nullptr : overlay->display.lock();
         const std::shared_ptr<display::List> list = state == nullptr || slots_.empty() ? nullptr : overlay->list_of(slots_.front().list);
@@ -122,8 +150,7 @@ public:
         if (list == nullptr || viewport == nullptr) {
             return;
         }
-        const display::Clock::time_point now = display::Clock::now();
-        for (const Row& row : rows_) {
+        for (const Row& row : rows_->rows) {
             const std::shared_ptr<display::List> held = overlay->list_of(row.list);
             const bool shown = held != nullptr && evaluate(display::Reader{*held, display::evaluation_of(*held, pipeline, now), 0U}, row.shown) > 0.0;
             for (const std::shared_ptr<CRhinoUserInterfaceControl>& control : row.controls) {
@@ -167,7 +194,7 @@ public:
         SetPadding(inset.x, inset.y, inset.x, inset.y);
         SetRowSpacing(gap);
         SetColumnSpacing(gap);
-        for (const Row& row : rows_ | std::views::filter([](const Row& held) { return held.nested != nullptr; })) {
+        for (const Row& row : rows_->rows | std::views::filter([](const Row& held) { return held.nested != nullptr; })) {
             row.nested->SetColumnSpacing(gap);
         }
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
@@ -179,18 +206,12 @@ public:
         footprints_.insert_or_assign(viewport->RuntimeSerialNumber(), display::pixels_of(rectangle));
     }
 
-    auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
-        const CRhinoViewport* const viewport = mouse.Viewport();
-        const auto found = viewport == nullptr ? footprints_.end() : footprints_.find(viewport->RuntimeSerialNumber());
-        return Visible() && found != footprints_.end() && mouse.IsMouseOver(found->second, false);
-    }
-
-private:
     std::weak_ptr<Overlay> overlay_;
     std::vector<Slot> slots_;
     std::vector<Panel_cell> cells_;
-    std::vector<Row> rows_;
+    std::shared_ptr<Row_storage> rows_;
     std::flat_map<unsigned int, ON_4iRect> footprints_;
+    Protected_region::Retire_holder<Panel> retire_node_{};
 };
 
 }
@@ -199,51 +220,58 @@ struct Panels final : public CRhinoMouseCallback {
     explicit Panels(std::weak_ptr<Overlay> shown) noexcept
         : overlay{std::move(shown)} {}
 
-    ~Panels() override;
+    ~Panels() noexcept override;
 
     auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override {
-        const std::shared_ptr<Overlay> shown = overlay.lock();
-        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-        if (shown == nullptr || found == nullptr) {
-            return;
-        }
-        shown->pointer = Pointer_position{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
-        if (std::ranges::any_of(
-                grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && magic_enum::enum_flags_test(grid->slots().front().panel.flags, rasm_rhino_panel_flags_at_pointer); })) {
-            found->Redraw();
-        }
+        contain([&] {
+            const std::shared_ptr<Overlay> shown = overlay.lock();
+            CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+            if (shown == nullptr || found == nullptr) {
+                return;
+            }
+            shown->pointer = Pointer_position{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
+            if (std::ranges::any_of(grids, [](const std::shared_ptr<Panel>& grid) {
+                    return grid->Visible() && !grid->slots().empty() && magic_enum::enum_flags_test(grid->slots().front().panel.flags, rasm_rhino_panel_flags_at_pointer);
+                })) {
+                found->Redraw();
+            }
+        });
     }
 
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
-        const Protected_region region;
-        const std::shared_ptr<Overlay> shown = overlay.lock();
-        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-        if (shown == nullptr || found == nullptr) {
-            return;
-        }
-        const CRhinoMouseEventArgs mouse{point.x, point.y, button, &found->ActiveViewport()};
-        if (!claims(*shown, mouse) && dismiss(*shown, mouse, display::Clock::now())) {
-            found->Redraw();
-        }
+        const display::Clock::time_point now = display::Clock::now();
+        contain([&] {
+            const Protected_region region;
+            const std::shared_ptr<Overlay> shown = overlay.lock();
+            CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+            if (shown == nullptr || found == nullptr) {
+                return;
+            }
+            shown->last_at = now;
+            const CRhinoMouseEventArgs mouse{point.x, point.y, button, &found->ActiveViewport()};
+            if (!claims(*shown, mouse) && dismiss(*shown, mouse, now)) {
+                found->Redraw();
+            }
+        });
     }
 
     std::weak_ptr<Overlay> overlay;
     std::vector<std::shared_ptr<Panel>> grids{};
 };
 
-Panels::~Panels() {
-    for (const std::shared_ptr<Panel>& grid : grids) {
-        retire(*grid);
-    }
+Panels::~Panels() noexcept {
+    contain([this] {
+        for (const std::shared_ptr<Panel>& grid : grids) {
+            retire(*grid);
+        }
+    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto layout(Overlay& overlay) -> void {
-    if (overlay.panels == nullptr) {
-        overlay.panels = std::make_shared<Panels>(overlay.weak_from_this());
-    }
-    Panels& panels = *overlay.panels;
+namespace {
+
+auto group_slots(const Overlay& overlay) -> std::vector<std::vector<Slot>> {
     std::vector<std::vector<Slot>> groups;
     for (const rasm_rhino_handle handle : overlay.lists) {
         const std::shared_ptr<display::List> list = overlay.list_of(handle);
@@ -253,23 +281,62 @@ auto layout(Overlay& overlay) -> void {
             (joined != groups.end() ? *joined : groups.emplace_back()).push_back(slot);
         }
     }
-    std::vector<std::shared_ptr<Panel>> prior = std::exchange(panels.grids, {});
-    for (std::vector<Slot>& group : groups) {
-        const auto kept = std::ranges::find_if(prior, [&group](const std::shared_ptr<Panel>& grid) { return grid != nullptr && grid->slots().front().shares(group.front()); });
-        std::shared_ptr<Panel> grid = kept != prior.end() ? std::exchange(*kept, nullptr) : std::make_shared<Panel>(overlay);
-        if (kept != prior.end() || adopt(overlay.binding, grid)) {
-            grid->assign(std::move(group));
-            panels.grids.push_back(std::move(grid));
+    return groups;
+}
+
+auto rebuild_grids(Overlay& overlay, Panels& panels, std::vector<std::vector<Slot>>& groups) -> void {
+    std::vector<std::shared_ptr<Panel>> fresh_adopted;
+    fresh_adopted.reserve(groups.size());
+    const boost::scope::scope_fail rollback{[&fresh_adopted] noexcept {
+        for (std::shared_ptr<Panel>& grid : fresh_adopted) {
+            contain([&grid] {
+                retire(*grid);
+                Protected_region::end(std::move(grid));
+            });
         }
+    }};
+    std::vector<std::shared_ptr<Panel>> next_grids = groups
+                                                     | std::views::transform([&](std::vector<Slot>& group) -> std::shared_ptr<Panel> {
+                                                           const auto kept =
+                                                               std::ranges::find_if(panels.grids, [&group](const std::shared_ptr<Panel>& grid) { return grid->slots().front().shares(group.front()); });
+                                                           if (kept != panels.grids.end()) {
+                                                               (*kept)->assign(std::move(group));
+                                                               return *kept;
+                                                           }
+                                                           std::shared_ptr<Panel> grid = std::make_shared<Panel>(overlay);
+                                                           grid->assign(std::move(group));
+                                                           if (adopt(overlay.binding, grid)) {
+                                                               fresh_adopted.push_back(grid);
+                                                           } else {
+                                                               grid.reset();
+                                                           }
+                                                           return grid;
+                                                       })
+                                                     | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid != nullptr; })
+                                                     | std::ranges::to<std::vector>();
+    std::vector<std::shared_ptr<Panel>> stale_panels =
+        panels.grids | std::views::filter([&next_grids](const std::shared_ptr<Panel>& held) { return !std::ranges::contains(next_grids, held); }) | std::ranges::to<std::vector>();
+    panels.grids = std::move(next_grids);
+    for (std::shared_ptr<Panel>& stale : stale_panels) {
+        retire(*stale);
+        Protected_region::end(std::move(stale));
     }
-    for (std::shared_ptr<Panel>& stale : prior) {
-        if (stale != nullptr) {
-            retire(*stale);
-            Protected_region::end(std::move(stale));
-        }
+}
+
+}
+
+auto layout(Overlay& overlay) -> void {
+    if (overlay.lists.empty() && overlay.panels == nullptr) {
+        return;
     }
-    panels.Enable(std::ranges::any_of(panels.grids | std::views::transform(&Panel::slots) | std::views::join,
-                                      [](const Slot& slot) { return magic_enum::enum_flags_test(slot.panel.flags, rasm_rhino_panel_flags_at_pointer) || slot.panel.dismissed.count != 0U; }));
+    std::vector<std::vector<Slot>> groups = group_slots(overlay);
+    std::shared_ptr<Panels> created = overlay.panels == nullptr ? std::make_shared<Panels>(overlay.weak_from_this()) : overlay.panels;
+    rebuild_grids(overlay, *created, groups);
+    if (overlay.panels == nullptr) {
+        overlay.panels = std::move(created);
+    }
+    overlay.panels->Enable(std::ranges::any_of(overlay.panels->grids | std::views::transform(&Panel::slots) | std::views::join,
+                                               [](const Slot& slot) { return magic_enum::enum_flags_test(slot.panel.flags, rasm_rhino_panel_flags_at_pointer) || slot.panel.dismissed.count != 0U; }));
 }
 
 auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {

@@ -4,14 +4,18 @@ import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
+import Encoding
 import Foundation
 import Processes
 import System
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    package enum QuitMode: String, Decodable, Sendable {
+    // --- [QUIT]
+
+    @TaggedDecodable
+    package enum QuitMode: Sendable {
         case asking
         case saving
         case discarding
@@ -19,16 +23,16 @@ extension ApplicationSession {
 
         var saveOptions: OSType? {
             switch self {
-                case .asking: kAEAsk
-                case .saving: kAEYes
-                case .discarding: kAENo
+                case .saving: OSType(kAEYes)
+                case .discarding: OSType(kAENo)
+                case .asking: OSType(kAEAsk)
                 case .forcing: nil
             }
         }
     }
 
     private nonisolated func quit(_ mode: QuitMode, in dictionary: ScriptingDictionary?) async throws(AutomationError) -> InstanceState {
-        let subject = "quit of \(instance.application.name)"
+        let subject = "quit of \(instance.displayName)"
         let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { command in
                 command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
@@ -54,21 +58,24 @@ extension ApplicationSession {
                 for (keyword, value) in parameters { built.setParam(value, forKeyword: keyword) }
                 return built
             }
-            let closed: Result<Void, AppleEventFailure>? =
+            let closed: Result<Void, AppleEventError>? =
                 if let closing, let every = AppleEventValue.Ordinal.every.specifier(DescType(cDocument)) {
-                    await Result { () async throws(AppleEventFailure) in
-                        let parameters: [AEKeyword: NSAppleEventDescriptor] = [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)]
+                    await Result { () async throws(AppleEventError) in
+                        let parameters: [AEKeyword: NSAppleEventDescriptor] = [
+                            AEKeyword(keyDirectObject): every,
+                            AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing),
+                        ]
                         try await NSAppleEventDescriptor.send(event(AEEventClass(kAECoreSuite), AEEventID(kAEClose), parameters)) { _ in }
                     }
                 } else {
                     nil
                 }
-            let asked: Result<Void, AppleEventFailure>? =
+            let asked: Result<Void, AppleEventError>? =
                 switch (mode, closed) {
                     case (.forcing, _): nil
                     case (_, .failure(let error)) where error.reason[case: \.replied]?.0.code != OSStatus(errAENoSuchObject): .failure(error)
                     case (_, _):
-                        await Result { () async throws(AppleEventFailure) in
+                        await Result { () async throws(AppleEventError) in
                             let parameters: [AEKeyword: NSAppleEventDescriptor] = quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:]
                             try await NSAppleEventDescriptor.send(event(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication), parameters)) { _ in }
                         }
@@ -78,7 +85,7 @@ extension ApplicationSession {
                     case nil: .success(SIGKILL)
                     case .success: .success(nil)
                     case .failure where instance.process.hasExited: .success(nil)
-                    case .failure(let error) where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))): .success(SIGTERM)
+                    case .failure(let error) where error.reason == .undelivered(AppleEventError.Status(OSStatus(procNotFound))): .success(SIGTERM)
                     case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted):
                         instance.application.terminate() ? .success(nil) : .failure(AutomationError(subject: subject, reason: .event(error)))
                     case .failure(let error): .failure(AutomationError(subject: subject, reason: .event(error)))
@@ -87,15 +94,19 @@ extension ApplicationSession {
                 case .failure(let error): return error
                 case .success(nil): return nil
                 case .success(let chosen?):
-                    do throws(ProcessFailure) { try instance.process.signal(chosen) } catch  where error.reason == .system(.noSuchProcess) {} catch {
+                    do throws(ProcessError) {
+                        try instance.process.signal(chosen)
+                    } catch  where error.reason == .system(.noSuchProcess) {
+                        return nil
+                    } catch {
                         return AutomationError(subject: subject, reason: .process(error))
                     }
                     return nil
             }
         }
         let outcome: Result<InstanceState, AutomationError> = await Result { () async throws(AutomationError) -> InstanceState in
-            var sent: Bool = false
-            var prompted: Bool = false
+            var sent = false
+            var prompted = false
             for await element in merge(
                 chain(await messages().map { message -> Result<Message, AutomationError>? in .success(message) }, [Result<Message, AutomationError>?.none].async),
                 refusals.map { refusal -> Result<Message, AutomationError>? in .failure(refusal) },
@@ -109,22 +120,23 @@ extension ApplicationSession {
                         var latest: InstanceState = state
                         for await next in await states() {
                             latest = next
-                            if let ended = next[case: \.exited], ended.report != nil || ended.exit.producesReport == false { break }
+                            guard case .exited(let finalTermination) = next else { break }
+                            if finalTermination.report != nil { return next }
                         }
                         return latest
-                    case (.running(let running), false, _) where prompted || !running.prompting.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
-                    case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
+                    case (.failed(let error), _, _):
+                        throw error
+                    case (.running(let activity), false, true) where !prompted && activity.prompting.isEmpty:
+                        return state
                     case (_, _, false):
                         sent = true
                         ready.yield()
-                        ready.finish()
-                        await mark(quitSent: true)
-                    case (_, _, true): continue
+                    case (_, _, true):
+                        continue
                 }
             }
-            return await current
+            return await update()
         }
-        await mark(quitSent: false)
         return try outcome.get()
     }
 
@@ -132,18 +144,14 @@ extension ApplicationSession {
         _ mode: QuitMode,
         dictionaries: ScriptingDictionaries,
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
-        let installation: Installation?
-        do throws(ApplicationsFailure) {
-            installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationsFailure) in try Installation(at: url) } : nil
-        } catch {
-            throw AutomationError(error)
+        let installation = try Result { () throws(ApplicationError) in
+            try [.saving, .discarding].contains(mode) ? instance.bundleURL.map { url throws(ApplicationError) in try Installation(at: url) } : nil
         }
-        let scriptable: Bool
-        do throws(ApplicationsFailure) {
-            scriptable = try installation?.scriptable ?? false
-        } catch {
-            throw AutomationError(error)
-        }
+        .mapError(AutomationError.init)
+        .get()
+        let scriptable = try Result { () throws(ApplicationError) in try installation?.scriptable ?? false }
+            .mapError(AutomationError.init)
+            .get()
         let dictionary: ScriptingDictionary? = if let installation, scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
         let hold = try await ForegroundGrant.shared.holding(

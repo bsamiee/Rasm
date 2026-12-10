@@ -1,3 +1,9 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
+#include "background.h"
+
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDocumentController.h>
@@ -5,8 +11,9 @@
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
-#include <ApplicationServices/ApplicationServices.h>
-#include <CoreFoundation/CoreFoundation.h>
+#import <AppKit/NSWindowScripting.h>
+#include <CoreFoundation/CFPreferences.h>
+#include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSData.h>
@@ -17,15 +24,24 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
-#import <SPI/app_kit.h>
 #import <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
+
+#import "background_spi.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,11 +52,6 @@ __attribute__((objc_runtime_visible))
 @interface NSBundle (MRAdditions)
 + (NSBundle*)rhinoApplicationBundle;
 @end
-
-extern "C" {
-void rasm_background_install(const char* preferences, const char* alerts) noexcept;
-void rasm_background_license_progress_set(std::int32_t active) noexcept;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,6 +79,11 @@ struct Exchange {
     Class owner;
     SEL original;
     SEL replacement;
+};
+
+struct Resolved_exchange {
+    Method original;
+    Method replacement;
 };
 
 }
@@ -252,6 +268,74 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
 
 @end
 
+namespace {
+
+auto resolve_modal_exchange() -> std::optional<Resolved_exchange> {
+    unsigned int count = 0U;
+    const std::unique_ptr<Method, decltype(&std::free)> methods{class_copyMethodList(NSApplication.class, &count), &std::free};
+#pragma clang unsafe_buffer_usage begin
+    const std::span<Method> list{methods.get(), count};
+#pragma clang unsafe_buffer_usage end
+    const auto found = std::ranges::find_if(list, [](Method method) { return std::string_view{sel_getName(method_getName(method))} == "_orderFrontModalWindow:relativeToWindow:"; });
+    auto* const replacement = class_getInstanceMethod(NSApplication.class, @selector(rasm_orderFrontModalWindow:relativeToWindow:));
+    if (found == list.end() || replacement == nullptr) {
+        return std::nullopt;
+    }
+    return Resolved_exchange{.original = *found, .replacement = replacement};
+}
+
+auto install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
+    NSString* const domain = [[NSString alloc] initWithBytes:preferences.data() length:preferences.size() encoding:NSUTF8StringEncoding];
+    NSString* const alert_path = [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
+    NSUserDefaults* const suite = domain == nil ? nil : [[NSUserDefaults alloc] initWithSuiteName:domain];
+    if (domain == nil || alert_path == nil || suite == nil || application == nil) {
+        return false;
+    }
+
+    const std::array exchanges{
+        Exchange{.owner = object_getClass(NSUserDefaults.class), .original = @selector(standardUserDefaults), .replacement = @selector(rasm_standardUserDefaults)},
+        Exchange{.owner = NSWindow.class, .original = @selector(orderWindow:relativeTo:), .replacement = @selector(rasm_orderWindow:relativeTo:)},
+        Exchange{.owner = NSWindow.class, .original = @selector(orderFrontRegardless), .replacement = @selector(rasm_orderFrontRegardless)},
+        Exchange{.owner = NSWindow.class, .original = @selector(makeKeyAndOrderFront:), .replacement = @selector(rasm_makeKeyAndOrderFront:)},
+        Exchange{.owner = NSWindow.class, .original = @selector(setIsVisible:), .replacement = @selector(rasm_setIsVisible:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(setActivationPolicy:), .replacement = @selector(rasm_setActivationPolicy:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(activateIgnoringOtherApps:), .replacement = @selector(rasm_activateIgnoringOtherApps:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(activate), .replacement = @selector(rasm_activate)},
+        Exchange{.owner = NSApplication.class, .original = @selector(unhide:), .replacement = @selector(rasm_unhide:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(unhideWithoutActivation), .replacement = @selector(rasm_unhideWithoutActivation)},
+        Exchange{.owner = NSApplication.class, .original = @selector(runModalForWindow:), .replacement = @selector(rasm_runModalForWindow:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(runModalSession:), .replacement = @selector(rasm_runModalSession:)},
+        Exchange{.owner = NSRunningApplication.class, .original = @selector(activateWithOptions:), .replacement = @selector(rasm_activateWithOptions:)},
+        Exchange{.owner = NSAlert.class, .original = @selector(runModal), .replacement = @selector(rasm_runModal)},
+        Exchange{.owner = NSDocumentController.class, .original = @selector(documentClassForType:), .replacement = @selector(rasm_documentClassForType:)},
+    };
+    std::array<Resolved_exchange, exchanges.size() + 1U> resolved{};
+    for (std::size_t index = 0U; index < exchanges.size(); ++index) {
+        auto* const original = class_getInstanceMethod(exchanges[index].owner, exchanges[index].original);
+        auto* const replacement = class_getInstanceMethod(exchanges[index].owner, exchanges[index].replacement);
+        if (original == nullptr || replacement == nullptr) {
+            return false;
+        }
+        resolved[index] = {.original = original, .replacement = replacement};
+    }
+    const std::optional<Resolved_exchange> modal = resolve_modal_exchange();
+    if (!modal) {
+        return false;
+    }
+    resolved[exchanges.size()] = *modal;
+
+    objc_setAssociatedObject(NSUserDefaults.class, &domain_key, domain, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(NSUserDefaults.class, &application_key, application, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(NSUserDefaults.class, &suite_key, suite, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(NSApplication.class, &alerts_key, alert_path, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (const Resolved_exchange& entry : resolved) {
+        method_exchangeImplementations(entry.original, entry.replacement);
+    }
+    return true;
+}
+
+}
+
 [[gnu::used, gnu::section("__DATA,__interpose")]] constexpr struct {
     Interposition<decltype(CFPreferencesCopyAppValue)> copy_app_value{redirection<CFPreferencesCopyAppValue, 1>};
     Interposition<decltype(CFPreferencesSetAppValue)> set_app_value{redirection<CFPreferencesSetAppValue, 2>};
@@ -274,40 +358,44 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
     };
 } interposed{};
 
-void rasm_background_install(const char* const preferences, const char* const alerts) noexcept {
-    NSString* const domain = @(preferences);
-    objc_setAssociatedObject(NSUserDefaults.class, &domain_key, domain, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSUserDefaults.class, &application_key, NSProcessInfo.processInfo.processName, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSUserDefaults.class, &suite_key, [[NSUserDefaults alloc] initWithSuiteName:domain], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSApplication.class, &alerts_key, @(alerts), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    const std::array exchanges{
-        Exchange{.owner = object_getClass(NSUserDefaults.class), .original = @selector(standardUserDefaults), .replacement = @selector(rasm_standardUserDefaults)},
-        Exchange{.owner = NSWindow.class, .original = @selector(orderWindow:relativeTo:), .replacement = @selector(rasm_orderWindow:relativeTo:)},
-        Exchange{.owner = NSWindow.class, .original = @selector(orderFrontRegardless), .replacement = @selector(rasm_orderFrontRegardless)},
-        Exchange{.owner = NSWindow.class, .original = @selector(makeKeyAndOrderFront:), .replacement = @selector(rasm_makeKeyAndOrderFront:)},
-        Exchange{.owner = NSWindow.class, .original = @selector(setIsVisible:), .replacement = @selector(rasm_setIsVisible:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(setActivationPolicy:), .replacement = @selector(rasm_setActivationPolicy:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(activateIgnoringOtherApps:), .replacement = @selector(rasm_activateIgnoringOtherApps:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(activate), .replacement = @selector(rasm_activate)},
-        Exchange{.owner = NSApplication.class, .original = @selector(unhide:), .replacement = @selector(rasm_unhide:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(unhideWithoutActivation), .replacement = @selector(rasm_unhideWithoutActivation)},
-        Exchange{.owner = NSApplication.class, .original = @selector(runModalForWindow:), .replacement = @selector(rasm_runModalForWindow:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(_orderFrontModalWindow:relativeToWindow:), .replacement = @selector(rasm_orderFrontModalWindow:relativeToWindow:)},
-        Exchange{.owner = NSApplication.class, .original = @selector(runModalSession:), .replacement = @selector(rasm_runModalSession:)},
-        Exchange{.owner = NSRunningApplication.class, .original = @selector(activateWithOptions:), .replacement = @selector(rasm_activateWithOptions:)},
-        Exchange{.owner = NSAlert.class, .original = @selector(runModal), .replacement = @selector(rasm_runModal)},
-        Exchange{.owner = NSDocumentController.class, .original = @selector(documentClassForType:), .replacement = @selector(rasm_documentClassForType:)},
-    };
-    std::ranges::for_each(exchanges, [](const Exchange& exchange) {
-        auto* const original = class_getInstanceMethod(exchange.owner, exchange.original);
-        auto* const replacement = class_getInstanceMethod(exchange.owner, exchange.replacement);
-        if (original == nullptr || replacement == nullptr) {
-            __builtin_verbose_trap("background", "AppKit lacks a method the background library replaces");
+namespace {
+
+template <std::invocable Operation>
+auto contain(Operation&& operation) noexcept -> void {
+    @autoreleasepool {
+        try {
+            std::invoke(std::forward<Operation>(operation));
+        } catch (...) {
+            return;
         }
-        method_exchangeImplementations(original, replacement);
-    });
+    }
 }
 
-void rasm_background_license_progress_set(const std::int32_t active) noexcept {
-    objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active == 0 ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+template <typename Fallback, std::invocable Operation>
+auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+    @autoreleasepool {
+        try {
+            return std::invoke(std::forward<Operation>(operation));
+        } catch (...) {
+            return std::forward<Fallback>(fallback);
+        }
+    }
+}
+
+}
+
+extern "C" bool rasm_background_install(const char* const preferences, const char* const alerts) noexcept {
+    @autoreleasepool {
+        NSString* const application = NSProcessInfo.processInfo.processName;
+        return contain(false, [preferences, alerts, application] {
+            if (preferences == nullptr || alerts == nullptr) {
+                return false;
+            }
+            return install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
+        });
+    }
+}
+
+extern "C" void rasm_background_license_progress_set(const std::int32_t active) noexcept {
+    contain([active] { objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active == 0 ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); });
 }

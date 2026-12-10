@@ -1,7 +1,11 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SingleValueDecodingContainer {
-    package func decodeIfMatching<Value: Decodable>(_: Value.Type) throws -> Value? {
-        do { return try decode(Value.self) } catch DecodingError.typeMismatch { return nil }
+    public func decodeIfMatching<Value: Decodable>(_: Value.Type) throws -> Value? {
+        switch Result(catching: { try decode(Value.self) }) {
+            case .success(let value): value
+            case .failure(DecodingError.typeMismatch(_, let context)) where context.codingPath.count == codingPath.count: nil
+            case .failure(let error): throw error
+        }
     }
 }

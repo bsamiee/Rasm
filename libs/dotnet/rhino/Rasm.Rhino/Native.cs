@@ -66,15 +66,19 @@ internal static unsafe class Native {
 
     extension(rasm_rhino_status status) {
         public Fin<T> ToFin<T>(object subject, T value) =>
-            status switch {
-                rasm_rhino_status.done => value,
-                rasm_rhino_status.declined => Fault.Of(RhinoReason.Declined, subject),
-                rasm_rhino_status.missing => Fault.Of(RhinoReason.Missing, subject),
-                rasm_rhino_status.invalid => Fault.Of(RhinoReason.Invalid, subject),
-                rasm_rhino_status.out_of_range => Fault.Of(RhinoReason.OutOfRange, subject),
-                rasm_rhino_status.mismatched => Fault.Of(RhinoReason.Mismatched, subject),
-                rasm_rhino_status.unsupported => Fault.Of(RhinoReason.Unsupported, subject),
-            };
+            Enum.IsDefined(status)
+                ? status switch {
+                    rasm_rhino_status.done => value,
+                    rasm_rhino_status.declined => Fault.Of(RhinoReason.Declined, subject),
+                    rasm_rhino_status.missing => Fault.Of(RhinoReason.Missing, subject),
+                    rasm_rhino_status.invalid => Fault.Of(RhinoReason.Invalid, subject),
+                    rasm_rhino_status.out_of_range => Fault.Of(RhinoReason.OutOfRange, subject),
+                    rasm_rhino_status.mismatched => Fault.Of(RhinoReason.Mismatched, subject),
+                    rasm_rhino_status.unsupported => Fault.Of(RhinoReason.Unsupported, subject),
+                    rasm_rhino_status.out_of_memory => Fault.Of(RhinoReason.OutOfMemory, subject),
+                    rasm_rhino_status.failed => Fault.Of(RhinoReason.Failed, subject),
+                }
+                : Fault.Of(RhinoReason.Failed, subject);
     }
 
     // --- [CALLS]

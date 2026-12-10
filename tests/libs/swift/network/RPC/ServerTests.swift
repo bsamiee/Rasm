@@ -2,6 +2,7 @@ import AsyncAlgorithms
 import CasePathsCore
 import CustomDump
 import Encoding
+import Errors
 import Foundation
 import RPC
 import System
@@ -13,6 +14,7 @@ private enum Request: Decodable, Sendable {
     case add(left: Int, right: Int)
     case find(name: String)
     case wrapped(name: String)
+    case deep(name: String)
     case unreadable
     case count(to: Int)
     case buffered(to: Int)
@@ -44,6 +46,7 @@ private struct Session {
                         case .add(let left, let right): return .value(left - right)
                         case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                         case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
+                        case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(subject: name, reason: .atCapacity)))))
                         case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                         case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                         case .buffered(let limit):
@@ -187,6 +190,26 @@ struct ServerTests {
     }
 
     @Test
+    func truncatesCauseChainsAtDepthTwoInSerializedJSON() async throws {
+        var session = Session()
+        let failed = try await session.failure(16, "deep", ["name": .string("Finder")])
+        let reason = try #require(failed.reasons.first)
+        expectNoDifference(reason["_tag"], .string("Fail"))
+        guard case .object(let depth0)? = reason["error"],
+            case .object(let depth1)? = depth0["cause"],
+            case .object(let depth2)? = depth1["cause"]
+        else {
+            Issue.record("Expected depth-2 cause chain in \(reason)")
+            return
+        }
+        expectNoDifference(depth0["name"], .string(String(reflecting: Wrapped.self)))
+        expectNoDifference(depth1["name"], .string(String(reflecting: Wrapped.self)))
+        expectNoDifference(depth2["name"], .string(String(reflecting: Wrapped.self)))
+        expectNoDifference(depth2["cause"], nil)
+        expectNoDifference(failed.rest, [])
+    }
+
+    @Test
     func encodesAnUndecodableRequestAsAFailCauseNamingItsMethodMalformed() async throws {
         var session = Session()
         let failed = try await session.failure(3, "missing", [:])
@@ -194,7 +217,7 @@ struct ServerTests {
             failed.reasons.first.flatMap { (reason: [String: JSONValue]) -> [String: JSONValue]? in if case .object(let fields)? = reason["error"] { fields } else { nil } } ?? [:]
         expectNoDifference(failed.id, .integer(3))
         expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-        expectNoDifference([error["_tag"], error["subject"], error["reason"]], [.string("RPCFailure"), .string("missing"), .string("malformed")])
+        expectNoDifference([error["_tag"], error["subject"], error["reason"]], [.string("RPCError"), .string("missing"), .string("malformed")])
         expectNoDifference(failed.rest, [])
     }
 
@@ -286,7 +309,7 @@ struct ServerTests {
             input.yield(try JSONLines.encode(call, using: JSONEncoder()))
         }
         if closing { input.finish() }
-        let ended = try await #require(throws: RPCFailure.self) {
+        let ended = try await #require(throws: RPCError.self) {
             try await RPCServer.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in RPCServer.Response.value(nil) })
         }
         expectNoDifference(((ended.reason[case: \.transport] as (any Error)?) as? POSIXError)?.code, .EPIPE)

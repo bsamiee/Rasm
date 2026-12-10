@@ -28,8 +28,10 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
     public Fin<BrickPattern> Fitted(Matrix3x2 frame, PixelExtent extent) =>
         new Vector2(extent.Width - 1, extent.Height - 1) switch {
             var last => Fault.Unless(
-                    Fits(new Vector3(frame.M12, frame.M22, frame.M32), last, RowHeight, 0f) && Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth, Offset),
-                    ImagingReason.Range, (RowHeight, BrickWidth, Offset, frame, extent))
+                    Fits(new Vector3(frame.M12, frame.M22, frame.M32), last, RowHeight, 0f)
+                        && Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth, Offset)
+                        && (SquashFrequency <= 0 || Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth * Squash, Offset)),
+                    ImagingReason.Range, (RowHeight, BrickWidth, Squash, Offset, frame, extent))
                 .Map(_ => this),
         };
 

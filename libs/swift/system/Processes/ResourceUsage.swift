@@ -80,7 +80,11 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
     package let usage: rusage_info_current
     package let task: proc_taskinfo
     package let descriptors: Int
-    let at: SuspendingClock.Instant
+    package let at: SuspendingClock.Instant
+
+    package init(instance: ProcessInstance, usage: rusage_info_current, task: proc_taskinfo, descriptors: Int, at: SuspendingClock.Instant) {
+        (self.instance, self.usage, self.task, self.descriptors, self.at) = (instance, usage, task, descriptors, at)
+    }
 
     var started: SuspendingClock.Instant { SuspendingClock().systemEpoch.advanced(by: Duration(machTicks: usage.ri_proc_start_abstime)) }
     package var lifetime: Interval { Interval(start: nil, end: self) }

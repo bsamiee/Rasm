@@ -6,7 +6,7 @@ import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependen
 import { getDaemonClientEnvGeneration, hashFile, hashObject, PluginCache, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
-import { Array, Cause, Config, Effect, FileSystem, Glob, Graph, Match, Option, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Graph, Match, Option, Order, Predicate, Record, Ref, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,7 +46,12 @@ const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'R
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'exportOptions', 'metalConfig'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        ...Struct.Record(['outputPath', 'exportOptions', 'metalConfig', 'swiftlintConfig'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['metalIncludes', 'metalHeaders', 'metalSources'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
+    }),
+) {}
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
@@ -61,6 +66,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
     Schema.Struct({
         described: Schema.Struct({
             name: Schema.String,
+            platforms: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
             dependencies: Schema.Array(
                 Schema.Struct({
                     url: Schema.optionalKey(Schema.String),
@@ -94,6 +100,9 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
                     publicHeadersPath: Schema.optionalKey(Schema.String),
                     settings: Schema.Array(Setting),
                     dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
+                    pluginUsages: Schema.Struct({
+                        plugin: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])),
+                    }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
                 }),
             ),
         }).pipe(Schema.fromJsonString),
@@ -149,12 +158,21 @@ const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
 
 // --- [SWIFT_PACKAGES]
 
+const metalInputs = (options: Options) => [...Array.fromNullishOr(options.metalConfig).map((at) => paths.fileset(at)), ...(options.metalSources ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern)), ...(options.metalHeaders ?? []).map((pattern) => posix.join('{workspaceRoot}', pattern))];
+
+const maxMacosVersion = (platforms: readonly { readonly name: string; readonly version: string }[]) =>
+    Array.match(platforms.filter(({ name }) => name.toLowerCase() === 'macos').map(Struct.get('version')), {
+        onEmpty: Function.constUndefined,
+        onNonEmpty: Array.max((left, right) => Order.Number(left.localeCompare(right, undefined, { numeric: true }), 0)),
+    });
+
 const describePackage = ({
     file,
     decoded: { described, dumped, ...bins },
     files,
     bundled,
     builder,
+    options,
     relativize,
 }: {
     readonly file: string;
@@ -162,6 +180,7 @@ const describePackage = ({
     readonly files: readonly string[];
     readonly bundled: readonly string[];
     readonly builder: { readonly name: string; readonly root: string } | undefined;
+    readonly options: Options;
     readonly relativize: (at: string) => string;
 }) => {
     const folder = dirname(file);
@@ -169,11 +188,16 @@ const describePackage = ({
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
     const targets = described.targets.map(({ resources = [], ...target }) => {
         const at = join(folder, target.path);
-        const { exclude = [], dependencies = [], publicHeadersPath = 'include', settings = [] } = stated.get(target.name) ?? {};
+        const { exclude = [], dependencies = [], publicHeadersPath = 'include', settings = [], pluginUsages = null } = stated.get(target.name) ?? {};
+        const plugins = pluginUsages ?? [];
         const owners = Array.groupBy(
             dependencies.flatMap(({ product }) => Array.fromNullishOr(product)),
             ([used]) => used,
         );
+        const flagsFor = (kind: 'c' | 'cxx') =>
+            settings
+                .filter(({ tool, condition: { config = 'debug', platformNames = [] } = {} }) => tool === kind && config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')))
+                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]);
         return {
             ...target,
             resources: resources.map(({ path }) => relativize(path)),
@@ -183,11 +207,12 @@ const describePackage = ({
             plist: bundled.find((held) => held === join(at, 'Info.plist')),
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
             uses: target.product_dependencies.flatMap((used) => (owners[used] ?? [[used, null]]).map(([, owner]) => ({ used, owner }))),
+            publicHeadersPath,
+            pluginUsages: plugins,
             headers: target.module_type === 'ClangTarget' ? [`-I${join(at, publicHeadersPath)}`] : [],
-            flags: settings
-                .filter(({ tool, condition: { config = 'debug', platformNames = [] } = {} }) => (tool === 'c' || tool === 'cxx') && config === 'debug' && (platformNames.length === 0 || platformNames.includes('macos')))
-                .flatMap(({ kind: { define, headerSearchPath, unsafeFlags } }) => [...Array.fromNullishOr(define).map(({ value }) => `-D${value}`), ...Array.fromNullishOr(headerSearchPath).map(({ value }) => `-I${join(at, value)}`), ...(unsafeFlags?.value ?? [])]),
-            inputs: [paths.fileset(at, '**/*'), ...exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
+            cFlags: flagsFor('c'),
+            cxxFlags: flagsFor('cxx'),
+            inputs: [paths.fileset(at, '**/*'), ...exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`]), ...(plugins.length > 0 && (options.metalSources?.length ?? 0) > 0 ? metalInputs(options) : [])],
         };
     });
     const requirements = described.dependencies
@@ -196,7 +221,7 @@ const describePackage = ({
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
     const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => paths.fileset(folder, entry));
-    return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, products: described.products, published: files, targets, requirements, locals, inputs };
+    return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
 };
 
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
@@ -231,7 +256,8 @@ const base = Plugin({
                       ],
                       { concurrency: 'unbounded' },
                   );
-                  const [developer, swiftBin, toolchains, xcconfig, bundledGlob] = yield* Effect.all(
+                  const metalPatterns = options.metalSources ?? [];
+                  const [developer, swiftBin, toolchains, xcconfig, bundledGlob, metalGlobs] = yield* Effect.all(
                       [
                           Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim())]).pipe(
                               Effect.tap(fs.access),
@@ -241,10 +267,12 @@ const base = Plugin({
                           Config.option(Config.NonEmptyString('TOOLCHAINS')),
                           Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE')),
                           glob(['**/{Info.plist,*.entitlements}']),
+                          metalPatterns.length > 0 ? glob(metalPatterns) : Effect.succeed(Array.empty<readonly string[]>()),
                       ],
                       { concurrency: 'unbounded' },
                   );
                   const bundled = bundledGlob[0] ?? [];
+                  const metalFiles = Array.dedupe(metalGlobs.flat());
                   const toolchain = Option.all([developer, swiftBin]);
                   const swiftInstalled = Option.match(toolchain, { onNone: Array.empty<string>, onSome: ([dev, swift]) => [join(dev, '..', 'version.plist'), swift] });
                   const xcodeOutcome = yield* Array.isReadonlyArrayEmpty(containers)
@@ -398,11 +426,15 @@ const base = Plugin({
                                       ...entry,
                                       bundled,
                                       builder: analyzedContainers.findLast(({ packages }) => packages.includes(resolve(workspaceRoot, dirname(file)))),
+                                      options,
                                       relativize,
                                   }),
                               ),
                       }),
                   );
+                  const clangHeaderGlobs = Array.dedupe(describedPackages.flatMap(({ targets }) => targets.filter(({ module_type }) => module_type === 'ClangTarget').map(({ at, publicHeadersPath }) => join(at, publicHeadersPath, '**/*.h'))));
+                  const clangHeaderResults = yield* clangHeaderGlobs.length > 0 ? glob(clangHeaderGlobs) : Effect.succeed(Array.empty<readonly string[]>());
+                  const clangHeadersByGlob = new Map(Array.zip(clangHeaderGlobs, clangHeaderResults));
                   const warningPairs: readonly (readonly [string, string])[] = [
                       ...(Option.isNone(toolchain) && manifests[0] !== undefined ? [[manifests[0], `no project from ${manifests.join(', ')}: no Swift toolchain`] as const] : []),
                       ...(xcodeOutcome._tag === 'Missing' && containers[0] !== undefined ? [[containers[0], xcodeOutcome.warning] as const] : []),
@@ -444,7 +476,7 @@ const base = Plugin({
                   const buildMembers = (local: DescribedPackage, products?: readonly string[]) => reach([local, ...linkedTargets(local, products).filter(({ type }) => type !== 'test')]);
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
-                          const { file, folder, name, root, title, built, products, published, targets, requirements, ...bins } = local;
+                          const { file, folder, name, root, title, built, platforms, products, published, targets, requirements, ...bins } = local;
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
                           const resolvedLock = paths.fileset(folder, 'Package.resolved');
@@ -456,6 +488,9 @@ const base = Plugin({
                           const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'] as const;
                           const buildCmd = ['swift', 'build', ...pinned] as const;
                           const releaseCmd = [...buildCmd, '--configuration', 'release'] as const;
+                          const hasContainer = analyzedContainers.some((container) => container.root === root);
+                          const macosVersion = maxMacosVersion(platforms);
+                          const macosFlag = macosVersion === undefined ? [] : [`-mmacosx-version-min=${macosVersion}`];
                           const packageTargets: TargetPart[] = [
                               ...(built
                                   ? []
@@ -476,6 +511,24 @@ const base = Plugin({
                                                 },
                                             },
                                         },
+                                        ...(hasContainer
+                                            ? []
+                                            : [
+                                                  {
+                                                      verb: 'check',
+                                                      technology: 'swift' as const,
+                                                      target: {
+                                                          executor: runExecutor,
+                                                          cache: true,
+                                                          inputs: buildInputs,
+                                                          options: { runs: [buildCmd] },
+                                                          metadata: {
+                                                              description: `Checks ${title} by compiling its SwiftPM targets`,
+                                                              help: { command: 'swift build --help', example: { args: ['--product', products[0]?.name ?? title] } },
+                                                          },
+                                                      },
+                                                  },
+                                              ]),
                                         ...(suite === undefined
                                             ? []
                                             : [
@@ -515,10 +568,20 @@ const base = Plugin({
                           };
                           const tidyTargets = (target: DescribedPackage['targets'][number]): readonly TargetPart[] => {
                               const reached = reach([target]);
+                              const reachedHeaders = reached.flatMap((node) => ('headers' in node ? node.headers : []));
+                              const cSources = target.sources.filter((source) => ['.c', '.m'].includes(extname(source).toLowerCase())).map((source) => join(target.at, source));
+                              const cxxSources = target.sources.filter((source) => ['.cc', '.cpp', '.cxx', '.mm'].includes(extname(source).toLowerCase())).map((source) => join(target.at, source));
+                              const headerFiles = clangHeadersByGlob.get(join(target.at, target.publicHeadersPath, '**/*.h')) ?? [];
+                              const headerFilter = `--header-filter=(?:^|/)${RegExp.escape(target.at)}/`;
                               const lint = (...extra: readonly string[]) => ({
-                                  runs: [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...target.sources.map((source) => join(target.at, source)), '--', ...reached.flatMap((node) => ('headers' in node ? node.headers : [])), ...target.flags]],
+                                  sdk: 'macosx',
+                                  runs: [
+                                      ...(cSources.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...cSources, '--', ...reachedHeaders, ...target.cFlags, ...macosFlag] as const] : []),
+                                      ...(cxxSources.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', headerFilter, ...extra, ...cxxSources, '--', ...reachedHeaders, ...target.cxxFlags, ...macosFlag] as const] : []),
+                                      ...(headerFiles.length > 0 ? [['clang-tidy', '--experimental-custom-checks', '--checks=custom-*', '--quiet', ...extra, ...headerFiles, '--', '-x', 'c-header', ...reachedHeaders, ...target.cFlags, ...macosFlag] as const] : []),
+                                  ],
                               });
-                              return target.headers.length === 0
+                              return target.headers.length === 0 || (cSources.length === 0 && cxxSources.length === 0 && headerFiles.length === 0)
                                   ? []
                                   : [
                                         {
@@ -527,7 +590,7 @@ const base = Plugin({
                                             target: {
                                                 executor: runExecutor,
                                                 cache: true,
-                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')), { runtime: 'clang-tidy --version' }],
+                                                inputs: [...bins.inputs, ...reached.flatMap((node) => node.inputs), ...paths.ancestorsOrSelf(target.at).map((at) => paths.fileset(at, '.clang-tidy')), { runtime: 'clang-tidy --version' }, { runtime: 'xcrun --sdk macosx --show-sdk-build-version' }],
                                                 options: lint(),
                                             },
                                         },
@@ -577,7 +640,10 @@ const base = Plugin({
                       }),
                       ...analyzedContainers.map((container): ProjectPart => {
                           const { path, schemes, projects, products, file, root, name, built, located, documents, masters } = container;
-                          const resolvedOutput = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
+                          const resolvedOutput = Option.fromUndefinedOr(options.outputPath).pipe(
+                              Option.map((at) => resolveOutput(at, root, name)),
+                              Option.getOrUndefined,
+                          );
                           const [buildTarget, packTarget, upgradeTarget] = [targetName('build'), targetName('pack'), targetName('upgrade')];
                           const isWorkspace = extname(built) === '.xcworkspace';
                           const released = extname(path) === '.xcodeproj';
@@ -588,15 +654,26 @@ const base = Plugin({
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
                           const invoke = (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
 
-                          const packages = projects.flatMap((at) => packageAt(at).map((local) => ({ ...Struct.pick(local, ['folder', 'name']), buildMembers: buildMembers(local, products[at]), testMembers: members(local, products[at]) })));
+                          const packages = projects.flatMap((at) => packageAt(at).map((local) => ({ ...Struct.pick(local, ['folder', 'name', 'platforms']), buildMembers: buildMembers(local, products[at]), testMembers: members(local, products[at]) })));
                           const seed = packages.map(({ folder }) => join(folder, 'Package.resolved')).at(0);
                           const configured = Record.fromIterableWith(container.configurations, (configuration) => [configuration, ['-configuration', configuration]] as const);
                           const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
                           const launched = Predicate.isTupleOf(launches, 1) ? { defaultConfiguration: launches[0].toLowerCase() } : {};
                           const builds = schemes.map((scheme) => invoke('build', scheme.name, ...destination));
                           const analyzes = schemes.map((scheme) => invoke('analyze', scheme.name, ...destination));
-                          const shaders = Array.dedupe(packages.flatMap(({ buildMembers: held }) => held.filter((member) => 'resources' in member).flatMap(({ resources }) => resources))).filter((at) => extname(at) === '.metal');
-                          const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) => Array.match(shaders, { onEmpty: Array.empty, onNonEmpty: (held): readonly Array.NonEmptyReadonlyArray<string>[] => [['xcrun', '-sdk', 'macosx', 'metal', '--config', config, '--analyze', ...held]] }));
+                          const containerBuildMembers = packages.flatMap(Struct.get('buildMembers'));
+                          const resourceShaders = Array.dedupe(containerBuildMembers.filter((member) => 'resources' in member).flatMap(({ resources }) => resources)).filter((at) => extname(at) === '.metal');
+                          const shaders = Option.liftPredicate(Array.dedupe([...resourceShaders, ...metalFiles]), () =>
+                              [extname(path) === '.xcworkspace', [resourceShaders.length > 0, containerBuildMembers.filter((member) => 'type' in member).some(({ type, pluginUsages }) => [type === 'plugin', pluginUsages.length > 0].some(Boolean))].some(Boolean)].every(Boolean),
+                          ).pipe(Option.getOrElse(Array.empty<string>));
+                          const macosFlag = Array.fromNullishOr(maxMacosVersion(packages.flatMap(Struct.get('platforms')))).map((version) => `-mmacosx-version-min=${version}`);
+                          const shaderIncludes = Array.dedupe([...(options.metalIncludes ?? []).map((dir) => `-I${dir}`), ...containerBuildMembers.flatMap((member) => ('headers' in member ? member.headers : []))]);
+                          const shaderAnalyses = Array.fromNullishOr(options.metalConfig).flatMap((config) =>
+                              Array.match(shaders, {
+                                  onEmpty: Array.empty,
+                                  onNonEmpty: (held): readonly Array.NonEmptyReadonlyArray<string>[] => [['xcrun', '-sdk', 'macosx', 'metal', '--config', config, ...macosFlag, ...shaderIncludes, '-x', 'metal', '--analyze', ...held]],
+                              }),
+                          );
                           const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held })));
                           const archived = Array.cartesianWith(Array.fromNullishOr(resolvedOutput), archives, (at, { scheme, configuration, feed }) => {
                               const archive = join(at, 'archives', scheme, `${scheme}.xcarchive`);
@@ -680,7 +757,7 @@ const base = Plugin({
                                             technology: 'xcode' as const,
                                             target: {
                                                 ...ranBase,
-                                                inputs: buildInputs,
+                                                inputs: Array.match(shaderAnalyses, { onEmpty: () => buildInputs, onNonEmpty: () => [...buildInputs, ...metalInputs(options)] }),
                                                 ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
                                                 options: { runs: [...analyzes, ...shaderAnalyses] },
                                                 configurations: Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: [...analyzes.map((argv) => [...argv, ...added]), ...shaderAnalyses] }]),
@@ -840,7 +917,7 @@ const base = Plugin({
                           ),
                       { concurrency: 'unbounded' },
                   );
-                  const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: listed };
+                  const linked = { sources: Array.dedupe(symlinks.map(({ entry }) => escapeGlob(entry))), listings: Array.dedupe([...listed, ...metalPatterns, ...clangHeaderGlobs]) };
                   const matched = new Map<string, readonly (typeof symlinks)[number][]>();
                   const assembled = validGroups.map(([root, group]) => {
                       const owner = group.find(({ technology }) => technology === 'xcode') ?? group[0];

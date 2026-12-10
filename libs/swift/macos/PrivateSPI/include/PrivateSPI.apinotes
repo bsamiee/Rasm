@@ -1,0 +1,207 @@
+---
+Name: PrivateSPI
+Tags:
+  - Name: rasm_sls_window_query_options
+    SwiftName: SLSWindowQueryOptions
+    EnumKind: CFOptions
+  - Name: rasm_sls_space_attributes
+    SwiftName: SLSSpaceAttributes
+    EnumKind: CFOptions
+  - Name: rasm_sls_window_tags
+    SwiftName: SLSWindowTags
+    EnumKind: CFOptions
+  - Name: rasm_sls_application_responsiveness
+    SwiftName: SLSApplicationResponsiveness
+    EnumKind: CFOptions
+  - Name: rasm_sls_window_capture_options
+    SwiftName: SLSWindowCaptureOptions
+    EnumKind: CFOptions
+  - Name: rasm_sls_window_notification
+    SwiftName: SLSWindowNotification
+    EnumKind: CFClosedEnum
+  - Name: rasm_tcc_status
+    SwiftName: TCCStatus
+    EnumKind: CFClosedEnum
+  - Name: rasm_tcc_notification_status
+    SwiftName: TCCNotificationStatus
+    EnumKind: CFClosedEnum
+  - Name: rasm_mt_contact_state
+    SwiftName: MTContactState
+    EnumKind: CFClosedEnum
+  - Name: rasm_sls_space_notification_payload
+    SwiftName: SLSSpaceNotificationPayload
+  - Name: rasm_sls_process_notification_payload
+    SwiftName: SLSProcessNotificationPayload
+  - Name: rasm_sls_corner_radii
+    SwiftName: SLSCornerRadii
+  - Name: rasm_sls_cursor_image_info
+    SwiftName: SLSCursorImageInfo
+  - Name: rasm_audit_token
+    SwiftName: AuditToken
+  - Name: rasm_mt_contact
+    SwiftName: MTContact
+  - Name: rasm_overlay_corner_radii
+    SwiftName: OverlayCornerRadii
+Enumerators:
+  - Name: rasm_sls_window_query_option_spaces
+    SwiftName: spaces
+  - Name: rasm_sls_window_query_option_managed_displays
+    SwiftName: managedDisplays
+  - Name: rasm_sls_space_attribute_ordered_in
+    SwiftName: orderedIn
+  - Name: rasm_sls_window_tag_document
+    SwiftName: document
+  - Name: rasm_sls_window_tag_floating
+    SwiftName: floating
+  - Name: rasm_sls_window_tag_modal
+    SwiftName: modal
+  - Name: rasm_sls_window_tag_sticky
+    SwiftName: sticky
+  - Name: rasm_sls_window_tag_minimized
+    SwiftName: minimized
+  - Name: rasm_sls_application_responsiveness_unresponsive
+    SwiftName: unresponsive
+  - Name: rasm_sls_window_capture_option_best_resolution
+    SwiftName: bestResolution
+  - Name: rasm_sls_window_capture_option_ignore_global_clip_shape
+    SwiftName: ignoreGlobalClipShape
+  - Name: rasm_sls_window_notification_application_unresponsive
+    SwiftName: applicationUnresponsive
+  - Name: rasm_sls_window_notification_application_responsive
+    SwiftName: applicationResponsive
+  - Name: rasm_sls_window_notification_secure_input_enabled
+    SwiftName: secureInputEnabled
+  - Name: rasm_sls_window_notification_secure_input_disabled
+    SwiftName: secureInputDisabled
+  - Name: rasm_sls_window_notification_window_destroyed
+    SwiftName: windowDestroyed
+  - Name: rasm_sls_window_notification_window_moved
+    SwiftName: windowMoved
+  - Name: rasm_sls_window_notification_window_resized
+    SwiftName: windowResized
+  - Name: rasm_sls_window_notification_window_reordered
+    SwiftName: windowReordered
+  - Name: rasm_sls_window_notification_window_created
+    SwiftName: windowCreated
+  - Name: rasm_sls_window_notification_window_shown
+    SwiftName: windowShown
+  - Name: rasm_sls_window_notification_window_hidden
+    SwiftName: windowHidden
+  - Name: rasm_sls_window_notification_window_title_changed
+    SwiftName: windowTitleChanged
+  - Name: rasm_sls_window_notification_window_added_to_space
+    SwiftName: windowAddedToSpace
+  - Name: rasm_sls_window_notification_window_removed_from_space
+    SwiftName: windowRemovedFromSpace
+  - Name: rasm_sls_window_notification_mission_control_state_changed
+    SwiftName: missionControlStateChanged
+  - Name: rasm_sls_window_notification_active_space_changed
+    SwiftName: activeSpaceChanged
+  - Name: rasm_sls_window_notification_frontmost_application_changed
+    SwiftName: frontmostApplicationChanged
+  - Name: rasm_tcc_notification_status_ok
+    SwiftName: ok
+  - Name: rasm_tcc_notification_status_service_unavailable
+    SwiftName: serviceUnavailable
+  - Name: rasm_tcc_notification_status_truncated
+    SwiftName: truncated
+  - Name: rasm_tcc_notification_status_read_error
+    SwiftName: readError
+  - Name: rasm_mt_contact_state_not_tracking
+    SwiftName: notTracking
+  - Name: rasm_mt_contact_state_start_in_range
+    SwiftName: startInRange
+  - Name: rasm_mt_contact_state_hover_in_range
+    SwiftName: hoverInRange
+  - Name: rasm_mt_contact_state_make_touch
+    SwiftName: makeTouch
+  - Name: rasm_mt_contact_state_touching
+    SwiftName: touching
+  - Name: rasm_mt_contact_state_break_touch
+    SwiftName: breakTouch
+  - Name: rasm_mt_contact_state_linger_in_range
+    SwiftName: lingerInRange
+  - Name: rasm_mt_contact_state_out_of_range
+    SwiftName: outOfRange
+Typedefs:
+  - Name: rasm_sls_window_query_result
+    SwiftName: SLSWindowQueryResult
+  - Name: rasm_sls_managed_display_iterator
+    SwiftName: SLSManagedDisplayIterator
+  - Name: rasm_sls_window_iterator
+    SwiftName: SLSWindowIterator
+  - Name: rasm_sls_space_iterator
+    SwiftName: SLSSpaceIterator
+  - Name: rasm_sls_transaction
+    SwiftName: SLSTransaction
+Functions:
+  - Name: rasm_sls_connection_notify_register
+    Parameters:
+      - Position: 1
+        Type: 'void (* _Nonnull __attribute__((swift_attr("@Sendable"))))(uint32_t, const void * _Nullable, size_t, void * _Nullable, int32_t)'
+  - Name: rasm_sls_connection_notify_remove
+    Parameters:
+      - Position: 1
+        Type: 'void (* _Nonnull __attribute__((swift_attr("@Sendable"))))(uint32_t, const void * _Nullable, size_t, void * _Nullable, int32_t)'
+  - Name: rasm_sls_window_notifications_request
+    Parameters:
+      - Position: 1
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count
+  - Name: rasm_sls_raw_event_record_post
+    Parameters:
+      - Position: 1
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: length
+  - Name: rasm_mt_device_start
+    Parameters:
+      - Position: 1
+        Type: 'void (* _Nonnull __attribute__((swift_attr("@Sendable"))))(uint64_t, const rasm_mt_contact * _Nullable, size_t, double, int32_t, void * _Nullable)'
+  - Name: rasm_mt_device_stop
+    Parameters:
+      - Position: 1
+        Type: 'void (* _Nonnull __attribute__((swift_attr("@Sendable"))))(uint64_t, const rasm_mt_contact * _Nullable, size_t, double, int32_t, void * _Nullable)'
+  - Name: rasm_space_overlay_windows_add_and_remove
+    Parameters:
+      - Position: 1
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count
+  - Name: rasm_space_overlay_windows_move
+    Parameters:
+      - Position: 0
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count
+  - Name: rasm_space_overlay_windows_remove
+    Parameters:
+      - Position: 0
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count
+      - Position: 2
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: space_count
+  - Name: rasm_space_overlay_window_spaces_copy
+    Parameters:
+      - Position: 0
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count
+  - Name: rasm_window_capture_backing_store_copy
+    Parameters:
+      - Position: 1
+        NoEscape: true
+        BoundsSafety:
+          Kind: counted_by
+          BoundedBy: count

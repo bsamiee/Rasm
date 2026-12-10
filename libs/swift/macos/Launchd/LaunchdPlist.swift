@@ -76,11 +76,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
         package init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if let flag = try container.decodeIfMatching(Bool.self) {
-                self = .always(flag)
-            } else {
-                self = .conditions(try container.decode(Conditions.self))
-            }
+            self = try container.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(try container.decode(Conditions.self))
         }
 
         package func encode(to encoder: any Encoder) throws {
@@ -412,25 +408,26 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data, subject: String = "launchd plist") throws(LaunchdFailure) {
-        do {
-            self = try PropertyListDecoder().decode(Self.self, from: data)
-        } catch {
-            throw LaunchdFailure(subject: subject, reason: .foundation(error as NSError))
-        }
+    package init(data: Data, subject: String = "launchd plist") throws(LaunchdError) {
+        self = try Result { try PropertyListDecoder().decode(Self.self, from: data) }
+            .mapError { error in LaunchdError(subject: subject, reason: .foundation(error as NSError)) }
+            .get()
     }
 
-    package init(contentsOf url: URL) throws(LaunchdFailure) {
+    package init(contentsOf url: URL) throws(LaunchdError) {
         let path = url.path(percentEncoded: false)
-        let data: Data
-        do { data = try Data(contentsOf: url) } catch { throw LaunchdFailure(subject: path, reason: .foundation(error as NSError)) }
+        let data = try Result { try Data(contentsOf: url) }
+            .mapError { error in LaunchdError(subject: path, reason: .foundation(error as NSError)) }
+            .get()
         try self.init(data: data, subject: path)
     }
 
-    package func encodePropertyList() throws(LaunchdFailure) -> Data {
+    package func encodePropertyList() throws(LaunchdError) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        do { return try encoder.encode(self) } catch { throw LaunchdFailure(subject: label, reason: .foundation(error as NSError)) }
+        return try Result { try encoder.encode(self) }
+            .mapError { error in LaunchdError(subject: label, reason: .foundation(error as NSError)) }
+            .get()
     }
 
     package func resolveExecutable(in bundle: URL? = nil) -> FilePath? {

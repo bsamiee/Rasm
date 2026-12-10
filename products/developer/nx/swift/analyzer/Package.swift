@@ -14,6 +14,7 @@ let swiftSettings: [SwiftSetting] = [
     .treatAllWarnings(as: .error),
     .treatWarning("ExplicitSendable", as: .error),
     .treatWarning("StrictLanguageFeatures", as: .error),
+    .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
     .unsafeFlags(["-warn-soft-deprecated"]),
 ]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]

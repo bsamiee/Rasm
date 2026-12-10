@@ -1,6 +1,7 @@
 import CasePaths
 import CryptoKit
 import Encoding
+import Errors
 import Files
 import Foundation
 import Subprocess
@@ -20,8 +21,8 @@ nonisolated struct ClaudeOAuthToken: Sendable {
     let document: JSONDocument<Attributes>
     let accessToken: String
 
-    init?(_ document: JSONDocument<Attributes>) throws(AccountFailure) {
-        guard let token = document.known.accessToken else { throw AccountFailure(subject: "Claude access token", reason: .missing) }
+    init?(_ document: JSONDocument<Attributes>) throws(AccountError) {
+        guard let token = document.known.accessToken else { throw AccountError(subject: "Claude access token", reason: .missing) }
         guard !token.isEmpty, document.known.refreshToken?.isEmpty != true else { return nil }
         (self.document, accessToken) = (document, token)
     }
@@ -41,7 +42,7 @@ nonisolated struct ClaudeOAuthAccount: Codable, Sendable {
     let organizationUuid: String?
     let organizationType: String?
 
-    func identity(plan: String?) throws(AccountFailure) -> AccountIdentity {
+    func identity(plan: String?) throws(AccountError) -> AccountIdentity {
         try AccountIdentity(accountID: accountUuid, organizationID: organizationUuid, email: emailAddress, plan: plan ?? organizationType)
     }
 }
@@ -105,10 +106,10 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     // --- [STORE_CONTENT]
 
-    func read() async throws(AccountFailure) -> ClaudeStoreContent {
+    func read() async throws(AccountError) -> ClaudeStoreContent {
         let item = try await readItem()?.known
         guard let oauth = item?.claudeAiOauth else {
-            guard item?.keychainOverflow == nil else { throw AccountFailure(subject: service, reason: .sealed) }
+            guard item?.keychainOverflow == nil else { throw AccountError(subject: service, reason: .sealed) }
             return .signedOut(.missing)
         }
         guard let token = try ClaudeOAuthToken(oauth) else { return .signedOut(.ended) }
@@ -117,30 +118,29 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         return .credential(ClaudeCredential(token: token, account: account, identity: try account.known.identity(plan: token.document.known.subscriptionType)))
     }
 
-    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountFailure) {
+    func write(_ credential: ClaudeCredential, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
         try await writeOAuth(credential.token.document, over: item)
         try await writeAccount(credential.account)
     }
 
     // --- [ACCOUNT_FILE]
 
-    func identity() throws(AccountFailure) -> AccountIdentity? {
+    func identity() throws(AccountError) -> AccountIdentity? {
         try readAccount()?.known.identity(plan: nil)
     }
 
-    func readAccount() throws(AccountFailure) -> JSONDocument<ClaudeOAuthAccount>? {
+    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? {
         try Self.read(existingConfigFile)?.known.oauthAccount
     }
 
-    func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountFailure) {
+    func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
-        try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock"))], within: .seconds(10)) { () async throws(AccountFailure) in
+        try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
             let fields = try Self.read(file)?.fields ?? [:]
-            let mode: FilePermissions?
-            do { mode = try file.ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } } catch {
-                throw AccountFailure(subject: file.lastPathComponent, reason: .filesystem(error))
-            }
+            let mode = try Result { try file.ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } }
+                .mapError { error in AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
+                .get()
             try await JSONEncoder()
                 .encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent)
                 .write(to: file, permissions: mode ?? .ownerReadWrite)
@@ -157,8 +157,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         }
     }
 
-    private static func read(_ file: URL) throws(AccountFailure) -> JSONDocument<ClaudeAccountFile>? {
-        try file.contents().map { data throws(AccountFailure) in try JSONDecoder().decode(JSONDocument<ClaudeAccountFile>.self, from: data, subject: file.lastPathComponent) }
+    private static func read(_ file: URL) throws(AccountError) -> JSONDocument<ClaudeAccountFile>? {
+        try file.contents().map { data throws(AccountError) in try JSONDecoder().decode(JSONDocument<ClaudeAccountFile>.self, from: data, subject: file.lastPathComponent) }
     }
 
     // --- [KEYCHAIN_ITEM]
@@ -167,30 +167,30 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     private func item(_ service: String) -> KeychainItem { KeychainItem(service: service, account: username) }
 
-    func readItem() async throws(AccountFailure) -> JSONDocument<ClaudeCredentialItem>? {
+    func readItem() async throws(AccountError) -> JSONDocument<ClaudeCredentialItem>? {
         let password = if let held = try await item(service).read() { held } else { try credentialFile.contents() }
-        return try password.map { data throws(AccountFailure) in try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data, subject: "Claude credential") }
+        return try password.map { data throws(AccountError) in try JSONDecoder().decode(JSONDocument<ClaudeCredentialItem>.self, from: data, subject: "Claude credential") }
     }
 
-    func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountFailure) {
+    func writeOAuth(_ oauth: JSONDocument<ClaudeOAuthToken.Attributes>, over item: JSONDocument<ClaudeCredentialItem>?) async throws(AccountError) {
         let known = ClaudeCredentialItem(claudeAiOauth: oauth, keychainOverflow: nil)
         try await self.item(service).write(JSONEncoder().encode(JSONDocument(fields: item?.fields ?? [:], known: known), subject: "Claude credential"))
         try credentialFile.remove()
     }
 
-    func deleteItem() async throws(AccountFailure) {
+    func deleteItem() async throws(AccountError) {
         for suffix in Self.itemSuffixes { try await item(service + suffix).delete() }
         try credentialFile.remove()
     }
 
-    func moveItems(to destination: Self) async throws(AccountFailure) -> Bool {
+    func moveItems(to destination: Self) async throws(AccountError) -> Bool {
         var moved = false
         for suffix in Self.itemSuffixes {
             let (source, target) = (item(service + suffix), destination.item(destination.service + suffix))
             guard let held = try await source.read() else { continue }
             if try await target.read() == nil {
                 try await target.write(held)
-                guard try await target.read() == held else { throw AccountFailure(subject: target.service, reason: .missing) }
+                guard try await target.read() == held else { throw AccountError(subject: target.service, reason: .missing) }
                 moved = true
             }
             try await source.delete()
@@ -204,17 +204,35 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         directory.appending(path: ".storage-write.lock")
     }
 
-    static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountFailure) -> Value) async throws(AccountFailure) -> Value {
+    static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }
-            .map { directory throws(AccountFailure) in
+            .map { directory throws(AccountError) in
                 try directory.createDirectory()
-                let canonical: URL
-                do { canonical = try directory.canonical() } catch { throw AccountFailure(subject: directory.lastPathComponent, reason: .filesystem(error)) }
+                let canonical = try Result { try directory.canonical() }
+                    .mapError { error in AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
+                    .get()
                 return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
                     Lockfile(url, stale: .seconds(60), update: .seconds(5))
                 }
                     + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))]
             }
-        return try await Lockfile.withLocks(lockfiles.flatMap(\.self), within: .seconds(10), body)
+        return try await runLocked(lockfiles.flatMap(\.self), body)
+    }
+
+    private static func runLocked<Value: Sendable>(
+        _ lockfiles: [Lockfile],
+        _ body: @escaping @Sendable () async throws(AccountError) -> Value,
+    ) async throws(AccountError) -> Value {
+        let (outcome, released) = try await Result { () async throws(AggregateError<FileError>) in
+            try await Lockfile.withLocks(lockfiles, within: .seconds(10), body)
+        }
+        .mapError(AccountError.init(lockErrors:))
+        .get()
+        return switch (outcome, released) {
+            case (.success(let value), .none): value
+            case (.success, .some(let errors)): throw AccountError(lockErrors: errors)
+            case (.failure(let error), .none): throw error
+            case (.failure(let error), .some(let errors)): throw error.releasing(.failure(AccountError(lockErrors: errors)))
+        }
     }
 }

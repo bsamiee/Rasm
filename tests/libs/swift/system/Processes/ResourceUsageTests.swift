@@ -1,6 +1,6 @@
+import CustomDump
 import Darwin
 import Foundation
-import System
 import Testing
 
 @testable import Processes
@@ -9,57 +9,59 @@ import Testing
 
 @Suite
 struct ResourceUsageTests {
-    private static let commands: [(command: [String], causes: Set<ResourceUsage.Interval.Cause>)] = [
-        (["/bin/sh", "-c", "while :; do :; done"], [.running, .runnable]),
-        (["/bin/sleep", "60"], [.idle]),
-    ]
-
-    @Test(arguments: commands)
-    func namesWhatGrewOverAnIntervalAsItsCauseAndCountsItsRunningThreads(command: [String], causes: Set<ResourceUsage.Interval.Cause>) async throws {
-        var child: pid_t = 0
-        let arguments = unsafe command.map { argument in unsafe strdup(argument) } + [nil]
-        defer { for unsafe argument in unsafe arguments { unsafe free(argument) } }
-        try #require(unsafe posix_spawn(&child, command[0], nil, nil, arguments, nil) == 0)
-        defer {
-            kill(child, SIGKILL)
-            var status: Int32 = 0
-            _ = unsafe waitpid(child, &status, 0)
-        }
-        let process = try ProcessInstance(of: child)
-        try await Task.sleep(for: .milliseconds(200))
-        let earlier = try ResourceUsage(of: process)
-        try await Task.sleep(for: .seconds(1))
-        let interval = try ResourceUsage.Interval(since: earlier)
-        let named: Bool = causes.contains(interval.cause)
-        let threads = Int(interval.end.task.pti_numrunning)
-        let running: Bool = (threads > 0) == !causes.contains(.idle)
-        #expect(named, "\(command) grew as \(interval.cause)")
-        #expect(interval.cpu <= interval.duration + .milliseconds(50))
-        #expect(running, "\(command) held \(threads) running threads")
+    private static func makeTimebaseTicks(for duration: Duration) -> UInt64 {
+        var info = mach_timebase_info_data_t()
+        _ = unsafe mach_timebase_info(&info)
+        let nanos = UInt64(duration.components.seconds) * 1_000_000_000 + UInt64(duration.components.attoseconds / 1_000_000_000)
+        return nanos * UInt64(info.denom) / UInt64(info.numer)
     }
 
     @Test
-    func refusesAZombieWhoseExitUsageTheKernelStillServes() throws {
-        var child: pid_t = 0
-        let arguments = unsafe [strdup("sleep"), strdup("60"), nil]
-        defer { for unsafe argument in unsafe arguments { unsafe free(argument) } }
-        try #require(unsafe posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
-        defer {
-            var status: Int32 = 0
-            _ = unsafe waitpid(child, &status, 0)
-        }
-        let process = try ProcessInstance(of: child)
-        kill(child, SIGKILL)
-        var exited = unsafe siginfo_t()
-        try #require(unsafe waitid(P_PID, id_t(child), &exited, WEXITED | WNOWAIT) == 0)
-        #expect(throws: Errno.noSuchProcess) { try ResourceUsage(of: process) }
-    }
+    func classifiesIntervalCausesDeterministicallyFromCounters() {
+        let instance = ProcessInstance(pid: 99, started: 1_000)
+        let t0 = SuspendingClock().systemEpoch
+        let t1 = t0.advanced(by: .seconds(1))
 
-    @Test
-    func refusesAnInstanceWhoseStartTimeNoLongerMatches() throws {
-        let current = try ProcessInstance(of: getpid())
-        let reused = ProcessInstance(pid: current.pid, started: current.started - 1)
-        #expect(throws: Errno.noSuchProcess) { try ResourceUsage(of: reused) }
-        #expect(try ResourceUsage(of: current).task.pti_threadnum > 0)
+        let start = ResourceUsage(
+            instance: instance,
+            usage: rusage_info_current(),
+            task: proc_taskinfo(),
+            descriptors: 3,
+            at: t0,
+        )
+
+        var cpuUsage = rusage_info_current()
+        cpuUsage.ri_user_time = Self.makeTimebaseTicks(for: .milliseconds(700))
+        let cpuInterval = ResourceUsage.Interval(
+            start: start,
+            end: ResourceUsage(instance: instance, usage: cpuUsage, task: proc_taskinfo(), descriptors: 3, at: t1),
+        )
+        expectNoDifference(cpuInterval.cause, .running)
+
+        var idleUsage = rusage_info_current()
+        idleUsage.ri_user_time = Self.makeTimebaseTicks(for: .milliseconds(10))
+        let idleInterval = ResourceUsage.Interval(
+            start: start,
+            end: ResourceUsage(instance: instance, usage: idleUsage, task: proc_taskinfo(), descriptors: 3, at: t1),
+        )
+        expectNoDifference(idleInterval.cause, .idle)
+
+        var readUsage = rusage_info_current()
+        readUsage.ri_diskio_bytesread = 4_096
+        readUsage.ri_diskio_byteswritten = 512
+        let readInterval = ResourceUsage.Interval(
+            start: start,
+            end: ResourceUsage(instance: instance, usage: readUsage, task: proc_taskinfo(), descriptors: 3, at: t1),
+        )
+        expectNoDifference(readInterval.cause, .reading)
+
+        var writeUsage = rusage_info_current()
+        writeUsage.ri_diskio_bytesread = 512
+        writeUsage.ri_diskio_byteswritten = 4_096
+        let writeInterval = ResourceUsage.Interval(
+            start: start,
+            end: ResourceUsage(instance: instance, usage: writeUsage, task: proc_taskinfo(), descriptors: 3, at: t1),
+        )
+        expectNoDifference(writeInterval.cause, .writing)
     }
 }

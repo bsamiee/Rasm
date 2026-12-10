@@ -1,48 +1,36 @@
-#import <Metal/Metal.h>
-#import <MetalFX/MetalFX.h>
-#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
+#if !__has_feature(objc_arc)
+#error "libs/cpp/metal/interop.mm requires Objective-C ARC (-fobjc-arc)"
+#endif
 
-#include <cstdint>
+#import <MetalFX/MTLFXSpatialScaler.h>
+#import <MetalFX/MTLFXTemporalScaler.h>
+
+#include <expected>
+#include <string>
+#include <string_view>
 
 #include "metal/bridge.h"
+#include "metal/error.hpp"
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto constructed(const auto& create) noexcept -> id _Nullable {
-    try {
-        return create();
-    } catch (...) {
-        return nil;
-    }
+template <typename Descriptor>
+auto create_descriptor(const std::string_view name) -> std::expected<void* _Nullable, rasm::metal::Metal_failure> {
+    const id descriptor = [Descriptor new];
+    return descriptor != nil ? std::expected<void* _Nullable, rasm::metal::Metal_failure>{(__bridge_retained void*)descriptor}
+                             : std::unexpected{rasm::metal::Metal_failure{.status = rasm_metal_status_failed, .message = std::string{name} + " allocation returned nil"}};
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" void* _Nullable rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights) noexcept {
-    if (width % 2U == 0U || height % 2U == 0U) {
-        return nullptr;
-    }
-    @autoreleasepool {
-        const auto metal_device = (__bridge id<MTLDevice>)device;
-        if (!MPSSupportsMTLDevice(metal_device)) {
-            return nullptr;
-        }
-        return (__bridge_retained void*)constructed([&] { return [[MPSImageConvolution alloc] initWithDevice:metal_device kernelWidth:width kernelHeight:height weights:weights]; });
-    }
+extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error) noexcept {
+    return rasm::metal::boundary(rasm::metal::borrowed(error), [] { return create_descriptor<MTLFXSpatialScalerDescriptor>("MTLFXSpatialScalerDescriptor"); });
 }
 
-extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create() noexcept {
-    @autoreleasepool {
-        return (__bridge_retained void*)constructed([] { return [MTLFXSpatialScalerDescriptor new]; });
-    }
-}
-
-extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create() noexcept {
-    @autoreleasepool {
-        return (__bridge_retained void*)constructed([] { return [MTLFXTemporalScalerDescriptor new]; });
-    }
+extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error) noexcept {
+    return rasm::metal::boundary(rasm::metal::borrowed(error), [] { return create_descriptor<MTLFXTemporalScalerDescriptor>("MTLFXTemporalScalerDescriptor"); });
 }

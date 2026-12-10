@@ -21,7 +21,10 @@ private final class GradientStopWell: NSColorWell {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let host = unsafe window else { return }
-        guard host.isVisible, !isHiddenOrHasHiddenAncestor, isEnabled, expected != nil else { return endEditing() }
+        guard host.isVisible, !isHiddenOrHasHiddenAncestor, isEnabled, expected != nil else {
+            endEditing()
+            return
+        }
         activate(true)
         let center = NotificationCenter.default
         let windows: [NSWindow] = [host, NSColorPanel.shared]
@@ -69,7 +72,8 @@ private final class GradientStopWell: NSColorWell {
     func display(_ color: CGColor) {
         guard let native = NSColor(cgColor: color) else {
             expected = nil
-            return endEditing()
+            endEditing()
+            return
         }
         expected = color
         if self.color != native { self.color = native }
@@ -77,7 +81,10 @@ private final class GradientStopWell: NSColorWell {
 
     @objc func acceptStopColor() {
         guard isActive, isEnabled else { return }
-        guard !isHiddenOrHasHiddenAncestor, unsafe window?.isVisible == true, NSColorPanel.shared.isVisible else { return endEditing() }
+        guard !isHiddenOrHasHiddenAncestor, unsafe window?.isVisible == true, NSColorPanel.shared.isVisible else {
+            endEditing()
+            return
+        }
         accept?(self)
     }
 }
@@ -372,8 +379,14 @@ private struct GradientEditor: View {
             guard selection?.well === well else { return }
             let current = gradient
             guard selection?.well === well else { return }
-            guard let current, var stop = current[id: id] else { return deselect() }
-            guard stop.color == well.expected else { return well.display(stop.color) }
+            guard let current, var stop = current[id: id] else {
+                deselect()
+                return
+            }
+            guard stop.color == well.expected else {
+                well.display(stop.color)
+                return
+            }
             let color = well.color.cgColor
             guard color != stop.color else { return }
             stop.color = color
@@ -381,7 +394,10 @@ private struct GradientEditor: View {
             updated[id: id] = stop
             let accepted = source.commit(updated, replacing: current) ?? gradient
             guard selection?.well === well else { return }
-            guard let saved = accepted?[id: id]?.color else { return deselect() }
+            guard let saved = accepted?[id: id]?.color else {
+                deselect()
+                return
+            }
             if saved == color { well.expected = saved } else { well.display(saved) }
         } dismiss: { well in
             guard selection?.well === well else { return }
@@ -393,7 +409,10 @@ private struct GradientEditor: View {
     // --- [EDITS]
 
     private func insert(near stop: EditableGradient.Stop?) {
-        guard let stop, let gradient else { return insert(at: 0.5) }
+        guard let stop, let gradient else {
+            insert(at: 0.5)
+            return
+        }
         let neighbor =
             if stop.location == 1 {
                 gradient.stops.last { candidate in candidate.location < stop.location }?.location ?? 0

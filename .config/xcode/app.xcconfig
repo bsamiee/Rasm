@@ -22,7 +22,7 @@ SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES
 SWIFT_UPCOMING_FEATURE_INTERNAL_IMPORTS_BY_DEFAULT = YES
 SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES
 SWIFT_VERSION = 6.0
-OTHER_SWIFT_FLAGS = -enable-upcoming-feature ImmutableWeakCaptures -Werror ExplicitSendable -Werror StrictLanguageFeatures -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 200
+OTHER_SWIFT_FLAGS = -enable-upcoming-feature ImmutableWeakCaptures -Werror ExplicitSendable -Werror StrictLanguageFeatures -Werror NoUseUnstructuredThrowingTask -warn-soft-deprecated -Xcc -std=c23 -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 200
 
 // --- [LINKING]
 

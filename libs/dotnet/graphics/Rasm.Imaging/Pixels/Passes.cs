@@ -48,8 +48,20 @@ public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
 public sealed record Compositing(BlendingMode Mode, float Opacity, Seq<Mask> Masks, AlphaComposition Alpha);
 
-public sealed record PixelTable(ImmutableArray<Vector4> Texels, int Width) {
+public sealed record PixelTable {
+    private PixelTable(ImmutableArray<Vector4> texels, int width) {
+        Texels = texels;
+        Width = width;
+    }
+
+    public ImmutableArray<Vector4> Texels { get; }
+    public int Width { get; }
+
     public static PixelTable Row(ReadOnlySpan<Vector4> texels) => new([.. texels], texels.Length);
+
+    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width) =>
+        Fault.Unless(width > 0 && texels.Length > 0 && texels.Length % width is 0, ImagingReason.Miscounted, (width, texels.Length))
+            .Map(_ => new PixelTable(texels, width));
 
     public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
 

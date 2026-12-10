@@ -11,12 +11,15 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::ui {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Scroll_phase : std::uint8_t;
 
 class Focusable {
 public:
@@ -28,6 +31,12 @@ public:
     virtual ~Focusable();
 
     virtual auto enter(CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool = 0;
+
+    virtual auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void = 0;
+
+    virtual auto capture_mouse(CRhinoDoc& document) -> void = 0;
+
+    virtual auto release_keyboard_focus(CRhinoDoc& document) -> void = 0;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -121,6 +130,20 @@ using Gesture = std::variant<std::monostate, Waiting, Running, Pressing, Solving
 
 class Overlay;
 
+struct Typed_entry : CRhinoUserInterfaceTextBox {
+    Typed_entry() = default;
+    Typed_entry(const Typed_entry&) = delete("typed entry is a UI object Rhino holds at its address");
+    Typed_entry(Typed_entry&&) = delete("typed entry is a UI object Rhino holds at its address");
+    auto operator=(const Typed_entry&) -> Typed_entry& = delete("typed entry is a UI object Rhino holds at its address");
+    auto operator=(Typed_entry&&) -> Typed_entry& = delete("typed entry is a UI object Rhino holds at its address");
+    ~Typed_entry() override;
+
+    auto retire_slot() noexcept -> Protected_region::Retire_holder<Typed_entry>& { return retire_node; }
+
+    Protected_region::Retire_holder<Typed_entry> retire_node{};
+    Part target{};
+};
+
 template <typename Base>
 class Defined_user_interface_object : public Base, public Focusable {
 public:
@@ -158,6 +181,12 @@ public:
 
     auto enter(CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool override;
 
+    auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void override;
+
+    auto capture_mouse(CRhinoDoc& document) -> void override;
+
+    auto release_keyboard_focus(CRhinoDoc& document) -> void override;
+
     virtual auto targets() const -> std::vector<Target> = 0;
 
     virtual auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> = 0;
@@ -166,13 +195,7 @@ protected:
     auto overlay() const -> std::shared_ptr<Overlay>;
 
 private:
-    auto locate(const CRhinoMouseEventArgs& mouse) const -> std::optional<Part>;
-
-    auto hover(std::optional<Part> hit, display::Clock::time_point now) -> void;
-
-    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, display::Clock::time_point now) -> void;
-
-    auto take(CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, display::Clock::time_point now) -> void;
+    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, Scroll_phase phase, display::Clock::time_point now) -> void;
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Part> hovered_;
@@ -188,16 +211,16 @@ struct Panels;
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<display::State> state, const Binding& bound) noexcept;
+    Overlay(std::weak_ptr<display::State> state, const Binding& bound, display::Clock::time_point now) noexcept;
     Overlay(const Overlay&) = delete("UI objects reach their overlay through a weak pointer");
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(const Overlay&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
-    ~Overlay();
+    ~Overlay() noexcept;
 
     auto attach(rasm_rhino_handle list) -> std::expected<void, Refusal>;
 
-    auto detach(rasm_rhino_handle list, display::Clock::time_point now) -> void;
+    auto detach(rasm_rhino_handle list, std::optional<display::Clock::time_point> now) -> void;
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
@@ -208,18 +231,19 @@ public:
     std::vector<rasm_rhino_handle> lists;
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
     std::shared_ptr<Panels> panels;
-    std::shared_ptr<CRhinoUserInterfaceTextBox> typed;
+    std::shared_ptr<Typed_entry> typed;
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
+    display::Clock::time_point last_at{};
 };
 
 // --- [HOSTS]
 
 class Attachment final : public display::Host {
 public:
-    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, input::Now& clock);
-    ~Attachment() override;
+    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, display::Clock::time_point now, double uptime_seconds);
+    ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
 
@@ -227,7 +251,6 @@ public:
 
 private:
     std::shared_ptr<Overlay> overlay_;
-    input::Now& clock_;
     input::Gestures gestures_;
 };
 
@@ -268,6 +291,6 @@ auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, dis
 
 auto cell_of(const std::shared_ptr<Overlay>& overlay, rasm_rhino_handle list, std::uint32_t cell, rasm_rhino_cell_kind kind) -> Child;
 
-auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<CRhinoUserInterfaceTextBox>;
+auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<Typed_entry>;
 
 }

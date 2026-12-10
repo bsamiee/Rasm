@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+utils:
+    collection-type:
+        any:
+            - has: { kind: type_annotation, has: { field: name, any: [{ kind: array_type }, { kind: dictionary_type }, { kind: user_type, has: { kind: type_identifier, regex: '^(Array|ContiguousArray|Set|Dictionary|OrderedSet|OrderedDictionary|String|Data)$' } }] } }
+            - has: { field: value, any: [{ kind: array_literal }, { kind: dictionary_literal }, { kind: line_string_literal }, { kind: call_expression, has: { nthChild: 1, any: [{ kind: 'array_type, dictionary_type' }, { kind: user_type, has: { kind: type_identifier, regex: '^(Array|ContiguousArray|Set|Dictionary|OrderedSet|OrderedDictionary|String|Data)$' } }] } }] }
+    loop-node:
+        kind: for_statement, while_statement, repeat_while_statement
+    mutation-site:
+        any:
+            - inside:
+                  stopBy: { kind: call_expression }
+                  kind: navigation_expression
+                  all:
+                      - has: { field: target, kind: simple_identifier, pattern: $ACC }
+                      - has: { field: suffix, has: { field: suffix, regex: '^(append|insert)$' } }
+                  inside: { kind: call_expression }
+            - inside:
+                  kind: directly_assignable_expression
+                  inside:
+                      kind: assignment
+                      has: { field: operator, regex: '^\+=$' }
+rule:
+    kind: 'call_expression, assignment'
+    all:
+        - any:
+              - kind: call_expression
+                all:
+                    - has:
+                          nthChild: 1
+                          kind: navigation_expression
+                          all:
+                              - has: { field: target, kind: simple_identifier, pattern: $ACC }
+                              - has: { field: suffix, has: { field: suffix, regex: '^(append|insert)$' } }
+                    - not: { inside: { kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^inserted$' } } } }
+              - kind: assignment
+                all:
+                    - has: { field: operator, regex: '^\+=$' }
+                    - has: { field: target, has: { kind: simple_identifier, pattern: $ACC } }
+        - inside:
+              stopBy: { matches: swift-function-scope }
+              matches: loop-node
+              all:
+                  - not: { has: { regex: '^await$' } }
+                  - not: { has: { field: collection, kind: value_pack_expansion } }
+                  - not: { has: { field: condition, any: [{ kind: simple_identifier, pattern: $ACC }, { kind: call_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: navigation_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: comparison_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: conjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: disjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: prefix_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }] } }
+                  - not: { has: { stopBy: { matches: swift-function-scope }, kind: await_expression } }
+                  - not: { has: { stopBy: { matches: swift-function-scope }, kind: control_transfer_statement, regex: '^return(?-u:\b)' } }
+                  - not: { has: { stopBy: { matches: swift-function-scope }, kind: try_operator } }
+                  - not: { has: { stopBy: end, kind: property_declaration, has: { kind: pattern, has: { field: bound_identifier, pattern: $ACC } } } }
+                  - not: { has: { stopBy: end, kind: simple_identifier, pattern: $ACC, not: { matches: mutation-site } } }
+        - inside:
+              stopBy: { matches: swift-function-scope }
+              matches: swift-function-scope
+              all:
+                  - has:
+                        stopBy: { matches: swift-function-scope }
+                        kind: property_declaration
+                        matches: collection-type
+                        all:
+                            - has: { kind: value_binding_pattern, has: { field: mutability, regex: '^var$' } }
+                            - has: { kind: pattern, has: { field: bound_identifier, pattern: $ACC } }
+                            - not: { has: { kind: computed_property } }
+                  - not: { has: { stopBy: { matches: swift-function-scope }, kind: prefix_expression, all: [{ has: { field: operation, regex: '^&$' } }, { has: { field: target, pattern: $ACC } }] } }
+message: 'Loop accumulates into outer `var $ACC`, build the collection or string directly with `map`, `compactMap`, `flatMap`, `filter`, or `reduce`'

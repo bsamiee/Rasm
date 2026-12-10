@@ -6,13 +6,15 @@ import System
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Environment {
-    package static func loginShell(within timeout: Duration) async throws(ProcessFailure) -> [Key: String] {
+    package static func loginShell(within timeout: Duration) async throws(ProcessError) -> [Key: String] {
         let uid = getuid()
-        let entry: (user: String, home: String, shell: String)?
-        do throws(Errno) { entry = try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1)) } catch {
-            throw ProcessFailure(subject: "User database entry of uid \(uid)", reason: .system(error))
+        let entry: (user: String, home: String, shell: String)? =
+            try Result { () throws(Errno) in try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1)) }
+            .mapError { error in ProcessError(subject: "User database entry of uid \(uid)", reason: .system(error)) }
+            .get()
+        guard case (let user, let home, let login)? = entry else {
+            throw ProcessError(subject: "User database entry of uid \(uid)", reason: .notFound)
         }
-        guard case (let user, let home, let login)? = entry else { throw ProcessFailure(subject: "User database entry of uid \(uid)", reason: .notFound) }
         let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
         let marker = UUID().uuidString
         let printed: String = try await Configuration(
@@ -27,7 +29,9 @@ extension Environment {
         )
         .run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: 1 << 20), within: timeout) { _ in }
         .standardOutput
-        guard let start = printed.firstRange(of: marker)?.upperBound else { throw ProcessFailure(subject: "Environment printed by \(shell.string)", reason: .notFound) }
+        guard let start = printed.firstRange(of: marker)?.upperBound else {
+            throw ProcessError(subject: "Environment printed by \(shell.string)", reason: .notFound)
+        }
         return Dictionary(
             printed[start...].split(separator: "\0").lazy.compactMap { variable in
                 guard let equals = variable.firstIndex(of: "="), let key = Self.Key(rawValue: String(variable[..<equals])) else { return nil }

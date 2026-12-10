@@ -8,7 +8,7 @@ namespace Rasm.Metal;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct PresentTarget(MTLPixelFormat Color0, MTLPixelFormat Color1, MTLPixelFormat DepthStencil, nuint SampleCount, bool Blend);
+public readonly record struct PresentTarget(MTLPixelFormat Color0, MTLPixelFormat Color1, MTLPixelFormat Depth, MTLPixelFormat Stencil, nuint SampleCount, bool Blend);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -52,8 +52,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         using MTLRenderPipelineDescriptor descriptor = new() {
             VertexFunction = ownedVertex,
             FragmentFunction = ownedFragment,
-            DepthAttachmentPixelFormat = target.DepthStencil,
-            StencilAttachmentPixelFormat = target.DepthStencil,
+            DepthAttachmentPixelFormat = target.Depth,
+            StencilAttachmentPixelFormat = target.Stencil,
             RasterSampleCount = target.SampleCount,
         };
         MTLRenderPipelineColorAttachmentDescriptor color0 = descriptor.ColorAttachments[0];

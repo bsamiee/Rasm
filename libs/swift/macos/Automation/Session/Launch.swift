@@ -1,41 +1,24 @@
-package import AppKit
-package import AppleEvents
+import AppKit
+import AppleEvents
 package import Applications
 import AsyncAlgorithms
-import CasePathsCore
-import CodeSigning
+import CasePaths
 import Concurrency
 import Encoding
-import Files
+import Errors
+package import Foundation
 package import Processes
-import System
+import Trust
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum LaunchEvent: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case instance, identifier, created, replacedOnDisk, state, reply, failure
-    }
-
+@CasePathable
+@TaggedEncodable
+package enum LaunchEvent: Sendable {
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
     case failed(failure: AutomationError)
-
-    package func encode(to encoder: any Encoder) throws {
-        switch self {
-            case .launched(let instance, let identifier, let created, let replacedOnDisk):
-                try encoder.encodeTagged("launched", keyedBy: CodingKeys.self) { fields in
-                    try fields.encode(instance, forKey: .instance)
-                    try fields.encode(identifier, forKey: .identifier)
-                    try fields.encode(created, forKey: .created)
-                    try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
-                }
-            case .state(let state): try encoder.encodeTagged("state", key: CodingKeys.state, value: state)
-            case .opened(let reply): try encoder.encodeTagged("opened", key: CodingKeys.reply, value: reply)
-            case .failed(let failure): try encoder.encodeTagged("failed", key: CodingKeys.failure, value: failure)
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,77 +33,49 @@ extension NSWorkspace {
         sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation,
     ) async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) {
-        for document in documents where document.isFileURL {
-            do { _ = try document.checkResourceIsReachable() } catch { throw AutomationError(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+        let running = try Result { () throws(ApplicationError) -> [RunningApplication] in
+            try RunningApplication.all(matching: installation.runs)
         }
-        let executing = { () throws(AutomationError) -> [ProcessInstance] in
-            do throws(Errno) {
-                let canonical: FilePath? = try installation.executable.map { executable throws(Errno) in FilePath(try executable.canonical().path(percentEncoded: false)) }
-                return try canonical.map { canonical throws(Errno) in try ProcessInstance.all { path in path == canonical } } ?? []
-            } catch {
-                throw AutomationError(subject: installation.executable?.path(percentEncoded: false) ?? installation.name, reason: .system(error))
-            }
-        }
-        let listed = try instances(of: installation.runs)
-        let registering: [Instance] = try executing().filter { process in !listed.contains { instance in instance.process == process } }.compactMap { process in
-            NSRunningApplication(processIdentifier: process.pid).flatMap { application in installation.runs(application) ? Instance(application: application, process: process) : nil }
-        }
-        let running: [Instance] = listed + registering
-        if !newInstance, !running.isEmpty, !arguments.isEmpty || !environment.isEmpty { throw AutomationError(subject: installation.name, reason: .alreadyRunning) }
+        .mapError(AutomationError.init)
+        .get()
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
-        let configuration = OpenConfiguration()
-        configuration.activates = false
-        configuration.hides = creates
-        configuration.addsToRecentItems = false
-        configuration.promptsUserIfNeeded = false
-        configuration.allowsRunningApplicationSubstitution = false
-        configuration.createsNewApplicationInstance = newInstance
-        configuration.arguments = arguments
-        configuration.environment = environment
-        if creates, documents.isEmpty {
-            let fresh = NSAppleEventDescriptor(
-                eventClass: AEEventClass(kCoreEventClass),
-                eventID: AEEventID(kAEOpenApplication),
-                targetDescriptor: nil,
-                returnID: AEReturnID(kAutoGenerateReturnID),
-                transactionID: AETransactionID(kAnyTransactionID),
-            )
-            fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
-            configuration.appleEvent = fresh
-        }
         let hold = try await ForegroundGrant.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
             { () async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) in
-                let opened: NSRunningApplication
-                do {
-                    opened =
-                        try await documents.isEmpty
-                        ? openApplication(at: installation.url, configuration: configuration) : open(documents, withApplicationAt: installation.url, configuration: configuration)
-                } catch {
-                    throw AutomationError(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
+                let options = ApplicationLaunch.Options(
+                    activates: false,
+                    hides: creates,
+                    addsToRecentItems: false,
+                    promptsUserIfNeeded: false,
+                    allowsSubstitution: false,
+                    createsNewInstance: newInstance,
+                    restoresState: false,
+                    arguments: arguments,
+                    environment: environment,
+                )
+                let instance: RunningApplication = try await Result { () async throws(ApplicationError) -> RunningApplication in
+                    try await ApplicationLaunch.open(installation, documents: documents, options: options)
                 }
-                let opening: [ProcessInstance] = try opened.processIdentifier == -1 ? executing() : []
-                let freshProcesses: [ProcessInstance] = opening.filter { process in !before.contains(process.pid) }
-                let candidates: [ProcessInstance] = freshProcesses.isEmpty ? opening : freshProcesses
-                let found: Instance? = candidates.max { first, second in first.started < second.started }.flatMap { process in
-                    NSRunningApplication(processIdentifier: process.pid).map { application in Instance(application: application, process: process) }
-                }
-                let instance: Instance =
-                    switch (found, opened.processIdentifier) {
-                        case (.some(let found), _): found
-                        case (.none, -1): throw AutomationError(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
-                        case (.none, _): try Instance(opened)
-                    }
+                .mapError(AutomationError.init)
+                .get()
                 let created: Bool = !before.contains(instance.process.pid)
                 let session = await sessions.session(for: instance)
-                let replacedOnDisk = !created && Result(catching: { () throws(CodeSigningFailure) in try CodeSignature.runsInstalledCode(instance.process) }) == .success(false)
+                let replacedOnDisk: Bool =
+                    !created
+                    && Result { () throws(TrustError) in try instance.runsInstalledCode() } == .success(false)
                 output.yield(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
-                let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                let finishing = instance.application.observe(\.isFinishedLaunching, options: [.initial, .new]) { _, change in if change.newValue == true { launched.yield() } }
-                defer { finishing.invalidate() }
+                let launches = AsyncStream<Void> { continuation in
+                    let task = Task {
+                        if await instance.wait(for: \.isFinishedLaunching, equals: true) {
+                            continuation.yield()
+                        }
+                        continuation.finish()
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
                 let states = chain(
-                    await session.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState, ready: Bool)? in (state, false) },
+                    await session.states().removeDuplicates().map { state -> (state: InstanceState, ready: Bool)? in (state, false) },
                     [(state: InstanceState, ready: Bool)?.none].async,
                 )
                 let ready = launches.map { () async -> (state: InstanceState, ready: Bool)? in (await session.update(), true) }
@@ -129,12 +84,14 @@ extension NSWorkspace {
                     guard case (let state, let finished)? = element else { break }
                     if state != settled { output.yield(.state(state: state)) }
                     settled = state
-                    let reported: Bool = state[case: \.exited].map { (ended: InstanceState.Termination) -> Bool in ended.report != nil || ended.exit.producesReport == false } == true
+                    let reported: Bool = state[case: \.exited].map { ended in ended.report != nil || ended.exit.producesReport == false } == true
                     if finished || reported || state.is(\.failed) || state[case: \.running]?.prompting.isEmpty == false { break }
                 }
                 if creates, let requested = await session.reveal() {
-                    let unhidden: Bool = await RunningApplication(application: instance.application, process: instance.process).wait(for: \.isHidden, equals: false)
-                    if !unhidden { output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
+                    let unhidden: Bool = await instance.wait(for: \.isHidden, equals: false)
+                    if !unhidden {
+                        output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused)))
+                    }
                 }
                 return (session, settled)
             },
@@ -147,7 +104,7 @@ extension NSWorkspace {
         _ installation: Installation,
         in dictionaries: ScriptingDictionaries,
         sessions: SessionRegistry,
-        within deadline: Duration = .seconds(120),
+        within deadline: Duration? = nil,
         opening documents: [URL] = [],
         with parameters: [String: AppleEventValue] = [:],
         arguments: [String] = [],
@@ -176,22 +133,22 @@ extension NSWorkspace {
             let replies: [LaunchEvent] =
                 await opening
                 ? Task.race {
-                    let dictionary: ScriptingDictionary
-                    switch await Result(catching: { () async throws(AutomationError) -> ScriptingDictionary in try await dictionaries.dictionary(of: installation) }) {
-                        case .success(let read): dictionary = read
-                        case .failure(let failure): return [.failed(failure: failure)]
-                    }
-                    let reply = await Result { () async throws(AggregateError<AppleEventFailure>) in
-                        try await dictionary.send(
-                            .code(UInt64(kCoreEventClass) << 32 | UInt64(kAEOpenDocuments)),
-                            arguments: parameters.merging(["direct": files]) { _, documents in documents },
-                            target: NSAppleEventDescriptor(processIdentifier: session.instance.process.pid),
-                            within: deadline,
-                        )
-                    }
-                    return switch reply {
-                        case .success(let value): [.opened(reply: value)]
-                        case .failure(let failures): failures.errors.map { failure -> LaunchEvent in .failed(failure: AutomationError(subject: installation.name, reason: .event(failure))) }
+                    switch await Result(catching: { () async throws(AutomationError) in try await dictionaries.dictionary(of: installation) }) {
+                        case .failure(let failure):
+                            return [.failed(failure: failure)]
+                        case .success(let dictionary):
+                            let reply = await Result { () async throws(AggregateError<AppleEventError>) in
+                                try await dictionary.send(
+                                    .code(UInt64(kCoreEventClass) << 32 | UInt64(kAEOpenDocuments)),
+                                    arguments: parameters.merging(["direct": files]) { _, documents in documents },
+                                    target: NSAppleEventDescriptor(processIdentifier: session.instance.process.pid),
+                                    within: deadline,
+                                )
+                            }
+                            return switch reply {
+                                case .success(let value): [.opened(reply: value)]
+                                case .failure(let failures): failures.errors.map { failure in .failed(failure: AutomationError(subject: installation.name, reason: .event(failure))) }
+                            }
                     }
                 } against: {
                     let interrupting = await session.states().first { state in state.is(\.exited) || state[case: \.running]?.prompting.isEmpty == false }

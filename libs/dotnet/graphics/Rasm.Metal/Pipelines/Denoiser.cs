@@ -26,13 +26,17 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
             return Open().Bind(denoiser => {
                 Settle(denoiser);
                 rasm_metal_denoise_request bound = request;
-                sbyte* message = null;
-                rasm_metal_status status = NativeMethods.rasm_metal_denoiser_execute((rasm_metal_denoiser*)denoiser, &bound, &message);
-                return Denoiser.Status(status, message, request.kind).Map(_ => {
-                    long ticket = ++_issued;
-                    _pending = (ticket, request.kind);
-                    return (Func<Fin<Unit>>)(() => Joined(ticket));
-                });
+                rasm_metal_error* error = null;
+                try {
+                    rasm_metal_status status = NativeMethods.rasm_metal_denoiser_execute((rasm_metal_denoiser*)denoiser, &bound, &error);
+                    return Denoiser.Status(status, error, request.kind).Map(_ => {
+                        long ticket = ++_issued;
+                        _pending = (ticket, request.kind);
+                        return (Func<Fin<Unit>>)(() => Joined(ticket));
+                    });
+                } finally {
+                    NativeMethods.rasm_metal_error_destroy(error);
+                }
             });
         }
     }
@@ -49,9 +53,13 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 
     private void Settle(nint denoiser) {
         _pending.Iter(run => {
-            sbyte* message = null;
-            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, &message);
-            Denoiser.Status(status, message, run.Kind).IfFail(error => { _failed = _failed.Add(run.Ticket, error); });
+            rasm_metal_error* error = null;
+            try {
+                rasm_metal_status status = NativeMethods.rasm_metal_denoiser_sync((rasm_metal_denoiser*)denoiser, &error);
+                Denoiser.Status(status, error, run.Kind).IfFail(failure => { _failed = _failed.Add(run.Ticket, failure); });
+            } finally {
+                NativeMethods.rasm_metal_error_destroy(error);
+            }
         });
         _pending = None;
     }
@@ -69,9 +77,14 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 
     private Fin<nint> Created() {
         rasm_metal_denoiser* denoiser = null;
-        rasm_metal_status status = NativeMethods.rasm_metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser);
-        nint handle = (nint)denoiser;
-        return Denoiser.Status(status, message: null, queue.Device.Name).Map(_ => handle);
+        rasm_metal_error* error = null;
+        try {
+            rasm_metal_status status = NativeMethods.rasm_metal_denoiser_create(NativeMethods.InterfaceDigest, (void*)queue.Handle, &denoiser, &error);
+            nint handle = (nint)denoiser;
+            return Denoiser.Status(status, error, queue.Device.Name).Map(_ => handle);
+        } finally {
+            NativeMethods.rasm_metal_error_destroy(error);
+        }
     }
 
     // --- [RELEASE]
@@ -97,15 +110,17 @@ internal static unsafe class Denoiser {
 
     // --- [STATUS]
 
-    internal static Fin<Unit> Status(rasm_metal_status status, sbyte* message, object subject) =>
+    internal static Fin<Unit> Status(rasm_metal_status status, rasm_metal_error* error, object subject) =>
         status switch {
             rasm_metal_status.done => unit,
-            rasm_metal_status.unsupported => Fault.Of(MetalReason.Missing, subject, inner: Cause(message)),
-            rasm_metal_status.failed => Fault.Of(MetalReason.Failed, subject, inner: Cause(message)),
-            rasm_metal_status.invalid or rasm_metal_status.out_of_memory => Fault.Of(MetalReason.Refused, (status, subject), inner: Cause(message)),
+            rasm_metal_status.unsupported => Fault.Of(MetalReason.Missing, subject, inner: Cause(error)),
+            rasm_metal_status.failed => Fault.Of(MetalReason.DenoiserFailed, subject, inner: Cause(error)),
+            rasm_metal_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: Cause(error)),
+            rasm_metal_status.invalid => Fault.Of(MetalReason.Refused, (status, subject), inner: Cause(error)),
         };
 
-    private static Option<Error> Cause(sbyte* message) => Optional(Marshal.PtrToStringUTF8((nint)message)).Map(static text => Error.New(text));
+    private static Option<Error> Cause(rasm_metal_error* error) =>
+        error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.rasm_metal_error_message_read(error))).Map(static text => Error.New(text));
 
     // --- [EXECUTION]
 

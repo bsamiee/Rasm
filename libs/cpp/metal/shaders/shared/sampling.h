@@ -68,6 +68,12 @@ inline auto texel(const Texture texture, const int2 index, const rasm_metal_wrap
     return column.weight > 0.0F && row.weight > 0.0F ? texture.read(uint2(uint(column.point), uint(row.point))) : float4(0.0F);
 }
 
+template <typename T>
+inline auto clamped(const metal::texture2d<T, metal::access::read> texture, const int2 at) -> metal::vec<T, 4> {
+    const int2 extent = int2(uint2(texture.get_width(), texture.get_height()));
+    return texture.read(uint2(metal::clamp(at, int2(0), extent - 1)));
+}
+
 template <typename Texture>
 inline auto bilinear(const Texture texture, const float2 point, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down, const float2 offset = float2(0.0F)) -> float4 {
     const Folded column = folded(across, point.x, float(texture.get_width()), offset.x);

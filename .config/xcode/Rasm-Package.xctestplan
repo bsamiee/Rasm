@@ -7,9 +7,48 @@
     }
   ],
   "defaultOptions": {
-    "codeCoverage": false
+    "codeCoverage": false,
+    "environmentVariableEntries": [
+      {
+        "key": "MTL_DEBUG_LAYER",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
+        "value": "1"
+      }
+    ]
   },
   "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "AppearanceTests",
+        "name": "AppearanceTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "EffectsTests",
+        "name": "EffectsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "InteractionTests",
+        "name": "InteractionTests"
+      }
+    },
     {
       "target": {
         "containerPath": "container:../..",
@@ -20,8 +59,57 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "MotionTests",
+        "name": "MotionTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "PointerTests",
+        "name": "PointerTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowingTests",
+        "name": "WindowingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ErrorsTests",
+        "name": "ErrorsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "EncodingTests",
         "name": "EncodingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "SearchTests",
+        "name": "SearchTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "ImagingTests",
+        "name": "ImagingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "MetalPipelineTests",
+        "name": "MetalPipelineTests"
       }
     },
     {
@@ -55,13 +143,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "DiagnosticsTests",
-        "name": "DiagnosticsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "HostTests",
         "name": "HostTests"
       }
@@ -69,8 +150,64 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "WindowLayoutTests",
+        "name": "WindowLayoutTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DiagnosticsTests",
+        "name": "DiagnosticsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "TelemetryTests",
         "name": "TelemetryTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "SPITests",
+        "name": "SPITests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "TrustTests",
+        "name": "TrustTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "KeyLayoutTests",
+        "name": "KeyLayoutTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DesktopTests",
+        "name": "DesktopTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowServerTests",
+        "name": "WindowServerTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DesktopInputTests",
+        "name": "DesktopInputTests"
       }
     },
     {
@@ -92,6 +229,13 @@
         "containerPath": "container:../..",
         "identifier": "AutomationTests",
         "name": "AutomationTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DarwinExportsTests",
+        "name": "DarwinExportsTests"
       }
     }
   ],

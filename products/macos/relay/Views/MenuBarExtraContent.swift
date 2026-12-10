@@ -87,7 +87,7 @@ struct AccountMenuItems: View {
 }
 
 struct MenuBarExtraContent: View {
-    let store: Result<AccountStore, ProcessFailure>?
+    let store: Result<AccountStore, ProcessError>?
 
     @State private var accountToRemove: AccountModel?
 

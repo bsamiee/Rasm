@@ -38,6 +38,13 @@ steps {
       effect = "write"
     }
   }
+  local function everyFileCheck(step: String): Step = new Step {
+    depends = step
+    check = new CommandSpec {
+      command = new Command { argv = List("hk", "check", "--all", "--step", step) }
+      effect = "read"
+    }
+  }
   ["clang-format"] = (Builtins.clang_format) {
     glob =
       "**/*.{\((new json.Parser {}.parse(read("c-family.json").text) as Listing<String>).join(","))}"
@@ -156,6 +163,15 @@ steps {
     }
     diagnostic_format = "gcc"
   }
+  ["lib-folders"] {
+    glob = "libs/**/*"
+    check = new CommandSpec {
+      command =
+        "for file in {{files}}; do case \"/$file/\" in */utils/*|*/helpers/*|*/common/*|*/misc/*|*/drivers/*|*/types/*|*/testing/*) printf '%s:1:1: error: banned catch-all folder under libs/, rename for its domain concept\\n' \"$file\"; failed=1 ;; esac; done; [ -z \"${failed:-}\" ]"
+      effect = "read"
+    }
+    diagnostic_format = "gcc"
+  }
   ["gersemi"] {
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     local gersemi =
@@ -228,11 +244,11 @@ steps {
     glob = (super.glob as List<String>) + clangConfigs
     depends = List("ryl", "stylelint")
   }
+  local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
   local typescript =
-    (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins
-      .toList()
-      .find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript")
-      .options
+    nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
+  local swift =
+    nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
   ["oxlint"] = (Builtins.ox_lint) {
     local oxlint = List("oxlint", "--config", typescript.oxlintConfig, "--format", "unix")
     check { command { argv = oxlint + List("{{files}}") } }
@@ -392,12 +408,49 @@ steps {
   // --- [MACOS]
 
   when (platform.current.operatingSystem.name == "macOS") {
-    ["automation-diagnostics"] {
+    ["metal-analyze"] {
+      local deploymentTarget =
+        Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET\s*=\s*(\S+)"#)
+          .findMatchesIn(read("../.config/xcode/xcode.xcconfig").text)[0].groups[1].value
+      glob = swift.metalSources.toList()
+      check = new CommandSpec {
+        command = new Command {
+          argv =
+            List(
+              "xcrun",
+              "-sdk",
+              "macosx",
+              "metal",
+              "--config",
+              swift.metalConfig,
+              "-mmacosx-version-min=\(deploymentTarget)",
+            )
+              + swift.metalIncludes.toList().map((dir) -> "-I\(dir)")
+              + List("-x", "metal", "--analyze", "{{files}}")
+        }
+        effect = "read"
+      }
+      diagnostic_format = "gcc"
+    }
+    ["metal-analyze-config"] = (everyFileCheck("metal-analyze")) {
+      glob = List(swift.metalConfig, ".config/xcode/xcode.xcconfig") + swift.metalHeaders.toList()
+    }
+    ["plutil"] {
+      glob = "**/*.{plist,entitlements}"
+      check = new CommandSpec {
+        command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
+        effect = "read"
+      }
+    }
+    ["swift-diagnostics"] {
       glob =
         List(
-          "libs/swift/macos/**/*.swift",
-          "products/{macos/rasad,apps/adobe}/**/*.swift",
-          "tests/libs/swift/macos/**/*.swift",
+          "libs/swift/**/*.{swift,c,h,m,mm,modulemap,apinotes}",
+          "products/{macos,apps}/**/*.swift",
+          "products/developer/nx/swift/analyzer/**/*.swift",
+          "tests/{libs,support,products}/**/*.swift",
+          "tests/benchmarks/swift/**/*.swift",
+          "Package.swift",
         )
       check = new CommandSpec {
         command =
@@ -413,15 +466,8 @@ steps {
         effect = "write"
       }
     }
-    ["plutil"] {
-      glob = "**/*.{plist,entitlements}"
-      check = new CommandSpec {
-        command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
-        effect = "read"
-      }
-    }
     ["swiftlint"] = (Builtins.swiftlint) {
-      local swiftlint = List("swiftlint", "lint", "--quiet", "--config", ".config/swiftlint.yml")
+      local swiftlint = List("swiftlint", "lint", "--quiet", "--config", swift.swiftlintConfig)
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"

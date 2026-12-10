@@ -1,0 +1,30 @@
+module PrivateSPI {
+    explicit module Accessibility {
+        header "accessibility.h"
+        export *
+    }
+    explicit module SkyLightSession {
+        header "sky_light_session.h"
+        export *
+    }
+    explicit module SkyLightProcesses {
+        header "sky_light_processes.h"
+        export *
+    }
+    explicit module LaunchServices {
+        header "launch_services.h"
+        export *
+    }
+    explicit module TCC {
+        header "tcc.h"
+        export *
+    }
+    explicit module Multitouch {
+        header "multitouch.h"
+        export *
+    }
+    explicit module WindowOverlay {
+        header "window_overlay.h"
+        export *
+    }
+}

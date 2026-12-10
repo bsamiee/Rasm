@@ -119,6 +119,12 @@ struct Margin {
     double reach;
 };
 
+struct View_canvas {
+    ON_Xform prefix;
+    ON_Xform device;
+    std::reference_wrapper<const View> view;
+};
+
 class Reader {
 public:
     // --- [LIFETIME]
@@ -242,6 +248,21 @@ inline auto values_of(const List& list, double Value::* field) -> std::vector<do
 
 inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rasm_rhino_component_flags_locked); }
 
+constexpr auto program_key(rasm_rhino_range program) noexcept -> std::uint64_t { return (std::uint64_t{program.first} << 32U) | std::uint64_t{program.count}; }
+
+template <typename Shape>
+constexpr auto as(const Primitive& primitive) noexcept -> std::optional<const Shape&> {
+    return primitive.shape.visit(Overloaded{
+        [](const Shape& found) noexcept -> std::optional<const Shape&> { return found; },
+        [](const auto&) noexcept -> std::optional<const Shape&> { return std::nullopt; },
+    });
+}
+
+inline auto accepted_labels(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive) {
+    return reader.evaluation().candidates
+           | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::label && held.primitive == primitive && held.verdict == Verdict::accepted; });
+}
+
 inline auto written_by(const List& list [[clang::lifetimebound]]) -> std::span<const std::uint32_t> {
     const std::optional<std::uint32_t> held = list.interaction.held();
     return held ? std::span<const std::uint32_t>{list.rows.facts[*held].writes} : std::span<const std::uint32_t>{};
@@ -316,6 +337,10 @@ auto add_host(State& state, Make make) -> std::expected<rasm_rhino_handle, Refus
 
 // --- [LISTS]
 
+auto validate_list_rows(const Pool<Image>& images, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+
+auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
+
 auto decode(const Pool<Image>& images, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto define(List& list, Rows rows) -> void;
@@ -327,6 +352,42 @@ auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_moti
 auto access_of(const std::weak_ptr<State>& display, rasm_rhino_handle list) -> std::optional<List_access>;
 
 // --- [PARTS]
+
+auto parts_of(const List& list, const Selection& selection) noexcept -> rasm_rhino_range;
+
+auto is_selected(const Reader& reader, const Selection& selection) -> bool;
+
+auto is_flat(const rasm_rhino_part& part) noexcept -> bool;
+
+auto is_animating(const List& list, const Evaluation& evaluation, Clock::time_point now) -> bool;
+
+auto state_of(const List& list, std::uint32_t part, const Interaction& interaction) -> rasm_rhino_style_state;
+
+auto record(List& list, std::uint32_t part, rasm_rhino_style_state from, rasm_rhino_style_state to, Clock::time_point now) -> void;
+
+auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
+
+auto empty_view() -> View;
+
+auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect& cell) -> ON_Viewport;
+
+auto prefix_of(const rasm_rhino_part& part, const ON_4iRect& cell, double dpi) -> ON_Xform;
+
+auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::optional<ON_Xform>;
+
+auto cell_device_of(const Reader& reader, const CRhinoViewport& viewport, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform>;
+
+auto part_frame_of(const Reader& reader, const View& view) -> ON_Xform;
+
+auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
+
+auto evaluation_for(List& list, unsigned int viewport) -> Evaluation&;
+
+auto fit_to_port(List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> void;
+
+auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void;
+
+auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
 auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
@@ -348,7 +409,21 @@ auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Eva
 
 auto look_of(const Reader& reader, Clock::time_point now) -> Look;
 
+auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state state, Clock::time_point now) -> Look;
+
+auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look;
+
+auto fade(Look look, double opacity) -> Look;
+
 auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style, rasm_rhino_style_state state) -> Look;
+
+auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
+
+auto add_candidates(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View_canvas& canvas, const Look& look, double depth, Verdict verdict) -> void;
+
+auto declutter(const State& state, const List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void;
+
+auto draw_labels(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void;
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, Refusal>;
 
@@ -380,6 +455,14 @@ auto redraw(const List& list) -> void;
 
 // --- [PRIMITIVES]
 
+auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&>;
+
+auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& id) -> std::optional<const CRhinoObject&>;
+
+auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom;
+
+auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
+
 auto places_of(const Reader& reader, rasm_rhino_range places) -> ON_3dPointArray;
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
@@ -392,7 +475,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
 
 auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
 
-auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double>;
+auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer, const ON_Xform& placed) -> std::optional<double>;
 
 auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
 
@@ -402,7 +485,8 @@ auto sample(const Reader& reader, const rasm_rhino_rail& rail, std::span<const d
 
 auto ruler_curve_of(const Reader& reader, const rasm_rhino_ruler& ruler) -> std::unique_ptr<ON_Curve>;
 
-auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
+auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, std::span<const std::optional<ON_Interval>> spans)
+    -> const Marks&;
 
 auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<ON_3dPoint>& handle, double radius) -> std::optional<Margin>;
 
@@ -440,7 +524,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_sty
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void;
 
-auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+auto blit(List& list, State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
 // --- [CONDUITS]
 

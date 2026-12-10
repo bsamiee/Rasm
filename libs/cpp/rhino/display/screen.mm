@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -205,7 +209,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
                 }
             }
         },
-        [](const Svg&) { __builtin_verbose_trap("rasm-rhino", "shadow image not a bitmap"); },
+        [](const Svg&) {},
     });
 }
 
@@ -245,12 +249,16 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     write(pipeline, run, anchor.at, anchor.angle, look);
 }
 
-auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
-    const rasm_rhino_image& image = list.rows.primitives[primitive].data.image;
+auto blit(List& list, State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
     const rasm_rhino_viewport_rectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
-    const std::expected<void, Refusal> drawn = image.svg.count != 0U ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg)}).first->second, pipeline, destination)
-                                                                     : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
+    const auto svg_entry = [&list, &image] -> Svg& {
+        const std::uint64_t key = key_of(image.svg);
+        const auto existing = list.images.find(key);
+        return existing != list.images.end() ? existing->second : list.images.emplace(key, Svg{.text = text_of(list.rows, image.svg)}).first->second;
+    };
+    const std::expected<void, Refusal> drawn =
+        image.svg.count != 0U ? draw(svg_entry(), pipeline, destination) : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
     if (!drawn) {
         outline(pipeline, rectangle, look);
     }

@@ -1,5 +1,5 @@
 import AppKit
-import CoreServices
+import CoreServices.AE
 import Files
 package import Foundation
 import Processes
@@ -46,15 +46,15 @@ package enum ApplicationLaunch {
         _ installation: Installation,
         documents: [URL] = [],
         options: Options = Options(),
-    ) async throws(ApplicationsFailure) -> RunningApplication {
+    ) async throws(ApplicationError) -> RunningApplication {
         for document in documents where document.isFileURL {
-            do { _ = try document.checkResourceIsReachable() } catch {
-                throw ApplicationsFailure(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError))
-            }
+            _ = try Result { try document.checkResourceIsReachable() }
+                .mapError { error in ApplicationError(subject: document.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+                .get()
         }
         let running = try RunningApplication.all(matching: installation.runs)
-        if !options.createsNewInstance, !running.isEmpty, !options.arguments.isEmpty || !options.environment.isEmpty {
-            throw ApplicationsFailure(subject: installation.name, reason: .alreadyRunning)
+        guard options.createsNewInstance || running.isEmpty || (options.arguments.isEmpty && options.environment.isEmpty) else {
+            throw ApplicationError(subject: installation.name, reason: .alreadyRunning)
         }
         let creates = options.createsNewInstance || running.isEmpty
         let configuration = NSWorkspace.OpenConfiguration()
@@ -77,32 +77,27 @@ package enum ApplicationLaunch {
             fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
             configuration.appleEvent = fresh
         }
-        let opened: NSRunningApplication
-        do {
-            opened =
-                if documents.isEmpty {
-                    try await NSWorkspace.shared.openApplication(at: installation.url, configuration: configuration)
-                } else {
-                    try await NSWorkspace.shared.open(documents, withApplicationAt: installation.url, configuration: configuration)
-                }
-        } catch {
-            throw ApplicationsFailure(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError))
+        let opened = try await Result {
+            documents.isEmpty
+                ? try await NSWorkspace.shared.openApplication(at: installation.url, configuration: configuration)
+                : try await NSWorkspace.shared.open(documents, withApplicationAt: installation.url, configuration: configuration)
         }
+        .mapError { error in ApplicationError(subject: installation.url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
+        .get()
         guard opened.processIdentifier <= 0 else { return try RunningApplication(opened) }
         guard let executable = installation.executable else {
-            throw ApplicationsFailure(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
+            throw ApplicationError(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
         }
-        let executing: [ProcessInstance]
-        do throws(Errno) {
+        let executing = try Result { () throws(Errno) -> [ProcessInstance] in
             let canonical = try executable.canonical().filePath
-            executing = try ProcessInstance.all { path in path == canonical }
-        } catch {
-            throw ApplicationsFailure(subject: executable.path(percentEncoded: false), reason: .system(error))
+            return try ProcessInstance.all { path in path == canonical }
         }
+        .mapError { error in ApplicationError(subject: executable.path(percentEncoded: false), reason: .system(error)) }
+        .get()
         guard let process = executing.max(by: { first, second in first.started < second.started }),
             let application = NSRunningApplication(processIdentifier: process.pid)
         else {
-            throw ApplicationsFailure(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
+            throw ApplicationError(subject: installation.url.path(percentEncoded: false), reason: .system(.noSuchProcess))
         }
         return RunningApplication(application: application, process: process)
     }

@@ -6,22 +6,22 @@ package struct Bookmark: Equatable, Sendable {
     package let url: URL
     package let isStale: Bool
 
-    package static func create(for url: URL, readOnly: Bool = false) throws(FileFailure) -> Data {
+    package static func create(for url: URL, readOnly: Bool = false) throws(FileError) -> Data {
         let options: URL.BookmarkCreationOptions = readOnly ? [.withSecurityScope, .securityScopeAllowOnlyReadAccess] : [.withSecurityScope]
         do {
             return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
         } catch {
-            throw FileFailure(file: url, error)
+            throw FileError(file: url, error)
         }
     }
 
-    package static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]) throws(FileFailure) -> Self {
+    package static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]) throws(FileError) -> Self {
         var isStale = false
         do {
             let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
             return Self(url: url, isStale: isStale)
         } catch {
-            throw FileFailure(subject: "bookmark", reason: .filesystem(error as NSError))
+            throw FileError(subject: "bookmark", reason: .filesystem(error as NSError))
         }
     }
 

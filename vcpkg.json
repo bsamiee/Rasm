@@ -10,10 +10,28 @@
   },
   "builtin-baseline": "0e54c56a29db185d784a3afeb864b8ca822c1866",
   "features": {
+    "benchmark": {
+      "description": "Microbenchmark runner and statistical counters for C++ targets",
+      "dependencies": [
+        "benchmark"
+      ]
+    },
+    "boost-container": {
+      "description": "Small-buffer spilling vectors and contiguous double-ended vectors",
+      "dependencies": [
+        "boost-container"
+      ]
+    },
     "boost-scope": {
       "description": "Scope guards running a release on every exit of a scope, which no family's standard library holds",
       "dependencies": [
         "boost-scope"
+      ]
+    },
+    "boost-unordered": {
+      "description": "SIMD-probed flat and node hash tables and visitation-based concurrent hash maps",
+      "dependencies": [
+        "boost-unordered"
       ]
     },
     "catch2": {
@@ -22,16 +40,45 @@
         "catch2"
       ]
     },
-    "highway": {
-      "description": "SIMD lanes with run-time dispatch, as no family's standard library holds std::simd",
+    "ctre": {
+      "description": "Compile-time regular expressions evaluated over string views without runtime compilation",
       "dependencies": [
-        "highway"
+        "ctre"
+      ]
+    },
+    "flux": {
+      "description": "Cursor-based bounds-checked sequence pipelines with scan, unfold, chunk, and slide adaptors",
+      "dependencies": [
+        "flux"
+      ]
+    },
+    "glaze": {
+      "description": "Compile-time reflected zero-copy codecs for JSON, BEVE, CBOR, TOML, YAML, and MessagePack",
+      "dependencies": [
+        "glaze"
+      ]
+    },
+    "highway": {
+      "description": "Portable multi-ISA SIMD kernels with runtime dispatch, aligned storage, and vectorized math and sort",
+      "dependencies": [
+        {
+          "name": "highway",
+          "features": [
+            "contrib"
+          ]
+        }
       ]
     },
     "magic-enum": {
       "description": "Enumerators and flag bits of each enumeration, read from its declaration",
       "dependencies": [
         "magic-enum"
+      ]
+    },
+    "mimalloc": {
+      "description": "Per-thread arenas, first-class heaps, and bulk page teardown without global override",
+      "dependencies": [
+        "mimalloc"
       ]
     },
     "oidn": {
@@ -41,9 +88,21 @@
       ]
     },
     "stdexec": {
-      "description": "std::execution senders, which no family's standard library holds",
+      "description": "Sender and receiver structured concurrency runtime with schedulers, scopes, and tasks",
       "dependencies": [
         "stdexec"
+      ]
+    },
+    "unordered-dense": {
+      "description": "Contiguous vector-backed open-addressing hash maps and sets with bulk extraction",
+      "dependencies": [
+        "unordered-dense"
+      ]
+    },
+    "xxhash": {
+      "description": "Canonical 64-bit and 128-bit non-cryptographic hashing matching XxHash128",
+      "dependencies": [
+        "xxhash"
       ]
     }
   }

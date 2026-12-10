@@ -33,14 +33,19 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
-                "metalConfig": ".config/xcode/metal.cfg"
+                "metalConfig": ".config/xcode/metal.cfg",
+                "swiftlintConfig": ".config/swiftlint.yml",
+                "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
+                "metalHeaders": ["libs/cpp/metal/shaders/**/*.h", "libs/swift/graphics/ShaderABI/include/**/*.h"],
+                "metalSources": ["libs/cpp/metal/shaders/**/*.metal", "libs/swift/**/*.metal"]
             }
         },
         "@rasm/nx-rust",
         {
             "plugin": "@rasm/nx-cpp",
             "options": {
-                "outputPath": ".artifacts/cmake/projects/{projectName}"
+                "outputPath": ".artifacts/cmake/projects/{projectName}",
+                "baselinesPath": "tests/benchmarks/baselines/cpp"
             }
         },
         {

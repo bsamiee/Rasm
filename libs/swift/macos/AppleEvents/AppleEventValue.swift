@@ -2,6 +2,7 @@ import Carbon.OpenScripting
 import CasePathsCore
 import CoreServices
 import Encoding
+import Errors
 package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -237,14 +238,14 @@ extension AppleEventValue {
         return .record(type: descriptor.descriptorType, fields: Dictionary(keyed + user) { first, _ in first })
     }
 
-    private static func encodingFailed(_ subject: String) -> AggregateError<AppleEventFailure> {
-        AggregateError(first: AppleEventFailure(subject: subject, reason: .encodingFailed))
+    private static func encodingFailed(_ subject: String) -> AggregateError<AppleEventError> {
+        AggregateError(first: AppleEventError(subject: subject, reason: .encodingFailed))
     }
 
-    private static func fileDescriptor(_ url: URL, asAlias: Bool) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
+    private static func fileDescriptor(_ url: URL, asAlias: Bool) throws(AggregateError<AppleEventError>) -> NSAppleEventDescriptor {
         guard asAlias else { return NSAppleEventDescriptor(fileURL: url) }
         let path = url.path(percentEncoded: false)
-        let bookmark = try AggregateError.lift(Result { try url.bookmarkData() }) { error in AppleEventFailure(subject: path, reason: .foundation(error as NSError)) }.get()
+        let bookmark = try AggregateError.lift(Result { try url.bookmarkData() }) { error in AppleEventError(subject: path, reason: .foundation(error as NSError)) }.get()
         guard let alias = NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: bookmark)?.coerce(toDescriptorType: DescType(typeAlias)) else {
             throw encodingFailed("alias \(path)")
         }
@@ -252,9 +253,7 @@ extension AppleEventValue {
     }
 
     private static func fileURL(from text: String) -> URL? {
-        if let url = URL(string: text), url.isFileURL { return url }
-        if text.hasPrefix("/") { return URL(filePath: text) }
-        return nil
+        URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
     }
 
     init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) {
@@ -303,11 +302,11 @@ extension AppleEventValue {
             }
     }
 
-    private func descriptorResult(in dictionary: ScriptingDictionary, as types: Set<String> = []) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> {
-        Result { () throws(AggregateError<AppleEventFailure>) in try descriptor(as: types, in: dictionary) }
+    private func descriptorResult(in dictionary: ScriptingDictionary, as types: Set<String> = []) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventError>> {
+        Result { () throws(AggregateError<AppleEventError>) in try descriptor(as: types, in: dictionary) }
     }
 
-    func descriptor(as types: Set<String>, in dictionary: ScriptingDictionary) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
+    func descriptor(as types: Set<String>, in dictionary: ScriptingDictionary) throws(AggregateError<AppleEventError>) -> NSAppleEventDescriptor {
         let primitives: Set<ScriptingDictionary.Primitive> = Set(types.compactMap(ScriptingDictionary.Primitive.init(rawValue:)))
         let acceptsText = !primitives.isDisjoint(with: [.text, .any])
         switch self {
@@ -329,12 +328,13 @@ extension AppleEventValue {
                     }
                 }
                 if primitives.contains(.date) {
-                    let parsed = Result { try Date(iso8601: text) }
-                    if case .success(let date) = parsed { return NSAppleEventDescriptor(date: date) }
-                    if !acceptsText {
-                        return try NSAppleEventDescriptor(
-                            date: AggregateError.lift(parsed) { error in AppleEventFailure(subject: text, reason: .foundation(error as NSError)) }.get()
-                        )
+                    switch Result(catching: { try Date(iso8601: text) }) {
+                        case .success(let date):
+                            return NSAppleEventDescriptor(date: date)
+                        case .failure(let error) where !acceptsText:
+                            throw AggregateError(first: AppleEventError(subject: text, reason: .foundation(error as NSError)))
+                        case .failure:
+                            break
                     }
                 }
                 if !primitives.isDisjoint(with: [.file, .alias, .fileSpecification]), let url = Self.fileURL(from: text) {
@@ -372,9 +372,9 @@ extension AppleEventValue {
                 return try Self.fileDescriptor(url, asAlias: primitives.contains(.alias))
             case .specifier(let desiredClass, let form, let keyValue, let containerValue):
                 let containerClass = dictionary.classCode(of: containerValue)
-                let desired: Result<FourCharCode, AggregateError<AppleEventFailure>> =
+                let desired: Result<FourCharCode, AggregateError<AppleEventError>> =
                     form == .property ? .success(FourCharCode(cProperty)) : ScriptingDictionary.resolve(desiredClass, in: dictionary.classes(in: containerClass)).map(\.code)
-                let key: Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> =
+                let key: Result<NSAppleEventDescriptor, AggregateError<AppleEventError>> =
                     switch (form, keyValue) {
                         case (.property, .text(let name)), (.property, .type(let name)):
                             ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) }
@@ -387,7 +387,7 @@ extension AppleEventValue {
                                     candidates: Ordinal.allCases.filter { ordinal in ordinal.form == form }.map(\.rawValue),
                                     named: \.rawValue,
                                 )
-                            ) { miss in AppleEventFailure(subject: text, reason: .unmatched(miss)) }
+                            ) { miss in AppleEventError(subject: text, reason: .unmatched(miss)) }
                             .flatMap { ordinal in ordinal.key.map(Result.success) ?? .failure(Self.encodingFailed("ordinal \(text)")) }
                         case (.index, .number(let value)):
                             Int32(exactly: value).map { offset in .success(NSAppleEventDescriptor(int32: offset)) } ?? .failure(Self.encodingFailed("index \(value)"))

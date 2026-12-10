@@ -18,6 +18,7 @@
 #include "rhino/display/lists.h"
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
@@ -45,8 +46,8 @@ enum class Verdict : std::uint8_t {
 
 struct Pushed {
     std::optional<std::vector<ON_Light>> lights;
-    bool projection;
-    bool depth;
+    bool projection{};
+    bool depth{};
     bool back_buffer{};
     bool color_write{};
 };
@@ -76,6 +77,21 @@ struct Svg {
 };
 
 using Image = std::variant<Bitmap, Svg>;
+
+// --- [PRIMITIVES]
+
+using Primitive_shape =
+    std::variant<rasm_rhino_geometry_primitive, rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid>;
+
+struct Primitive {
+    rasm_rhino_range fill{};
+    Primitive_shape shape;
+};
+
+struct Program_slot {
+    std::uint32_t slot{};
+    bool relative{};
+};
 
 // --- [ROWS]
 
@@ -117,7 +133,7 @@ struct Rows {
     std::vector<rasm_rhino_motion> motions;
     std::vector<rasm_rhino_join> joins;
     std::vector<rasm_rhino_drag> drags;
-    std::vector<rasm_rhino_primitive> primitives;
+    std::vector<Primitive> primitives;
     std::vector<rasm_rhino_part> parts;
     std::vector<rasm_rhino_cell> cells;
     std::vector<rasm_rhino_panel> panels;
@@ -128,7 +144,7 @@ struct Rows {
     std::vector<Geometry> geometries;
     std::flat_map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
-    std::vector<std::uint8_t> relative;
+    std::flat_map<std::uint64_t, Program_slot> programs{};
     std::vector<std::uint32_t> order;
     std::vector<Part_facts> facts;
     std::size_t stack;
@@ -316,8 +332,11 @@ public:
 
     virtual auto redefined() -> void {}
 
+    auto retire_slot() noexcept -> Protected_region::Retire_holder<Host>& { return retire_node_; }
+
 private:
     rasm_rhino_handle list_;
+    Protected_region::Retire_holder<Host> retire_node_{};
 };
 
 struct State;
@@ -336,11 +355,14 @@ struct List {
     Interaction interaction{};
     std::uint64_t revision{};
     std::uint64_t defined{};
+    Protected_region::Retire_holder<List> retire_node{};
 
     auto evaluation(unsigned int viewport) [[clang::lifetimebound]] -> std::optional<Evaluation&> {
         const auto found = std::ranges::find(evaluations, viewport, &Evaluation::viewport);
         return found == evaluations.end() ? std::nullopt : std::optional<Evaluation&>{*found};
     }
+
+    auto retire_slot() noexcept -> Protected_region::Retire_holder<List>& { return retire_node; }
 };
 
 struct State {
@@ -348,6 +370,7 @@ struct State {
     Pool<std::shared_ptr<List>> lists;
     Pool<std::unique_ptr<Host>> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents{};
+    std::flat_map<ON_Arrowhead::arrow_type, double> arrowhead_bases{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

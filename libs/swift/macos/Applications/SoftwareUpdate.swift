@@ -1,8 +1,8 @@
 import AppKit
-import CodeSigning
 package import Logging
 import Processes
 import Sparkle
+import Trust
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -41,7 +41,8 @@ package struct SoftwareUpdate {
             let policy = application.activationPolicy()
             if previousActivationPolicy == nil, policy != .regular {
                 guard application.setActivationPolicy(.regular) else {
-                    return logger.warning("Could not promote the application activation policy for a software update")
+                    logger.warning("Could not promote the application activation policy for a software update")
+                    return
                 }
                 previousActivationPolicy = policy
             }

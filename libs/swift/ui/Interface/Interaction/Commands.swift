@@ -5,6 +5,7 @@ import CoreGraphics
 public import Foundation
 import IOKit.hidsystem
 internal import OrderedCollections
+internal import Search
 public import SwiftUI
 
 // --- [MODELS] ----------------------------------------------------------------------------
@@ -180,11 +181,11 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
         locale: Locale = .current,
         including: (InterfaceCommand<ID>) -> Bool = { _ in true },
     ) -> [InterfaceCommand<ID>] {
-        results(matching: SearchRanking.Matcher(query, locale: locale), recent: recent, recentLimit: recentLimit, limit: limit, including: including)
+        results(matching: SearchMatcher(query, locale: locale), recent: recent, recentLimit: recentLimit, limit: limit, including: including)
     }
 
     func results(
-        matching matcher: @autoclosure () -> SearchRanking.Matcher,
+        matching matcher: @autoclosure () -> SearchMatcher,
         recent: [ID],
         recentLimit: Int?,
         limit: Int?,

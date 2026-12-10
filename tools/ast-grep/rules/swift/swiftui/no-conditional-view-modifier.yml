@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: function_declaration
+    all:
+        - has: { field: name, pattern: $METHOD }
+        - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, has: { kind: type_identifier, regex: '^(ViewBuilder|ContentBuilder)$' } } } }
+        - has: { field: body, has: { kind: if_statement, stopBy: { kind: 'lambda_literal, function_declaration' }, has: { kind: self_expression, stopBy: end } } }
+        - inside:
+              kind: class_body
+              inside:
+                  kind: class_declaration
+                  all:
+                      - has: { field: declaration_kind, regex: '^extension$' }
+                      - has: { field: name, has: { kind: type_identifier, stopBy: end, regex: '^View$' } }
+message: 'Conditional `View` modifier `$METHOD` branches on `if` inside `@ViewBuilder` and swaps view identity, apply conditional styling or modifiers directly on the view instead'

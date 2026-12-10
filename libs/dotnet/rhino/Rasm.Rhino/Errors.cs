@@ -21,6 +21,8 @@ public sealed partial class RhinoReason : IFaultReason {
     public static readonly RhinoReason Unwritable = new("cannot be written");
     public static readonly RhinoReason Unreadable = new("cannot be read");
     public static readonly RhinoReason Unqualified = new("malformed");
+    public static readonly RhinoReason OutOfMemory = new("out of memory");
+    public static readonly RhinoReason Failed = new("failed");
 
     public string Message { get; }
 }

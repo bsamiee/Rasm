@@ -2,7 +2,7 @@ import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx-swift/generators/package-schemes/generator';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Predicate, Stream } from 'effect';
+import { Effect, Formatter, Predicate, Record, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -16,9 +16,12 @@ const SCHEME = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcsch
 const MIXED = 'Fixture.xcworkspace/xcshareddata/xcschemes/Viewer.xcscheme';
 const DEFAULT = 'Fixture.xctestplan';
 const BENCHMARKS = 'Benchmarks.xctestplan';
+const FLAG_KEYS = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
 const FLAGS = { buildForTesting: 'YES', buildForRunning: 'YES', buildForProfiling: 'NO', buildForArchiving: 'YES', buildForAnalyzing: 'YES' } as const;
-const ENTRY = (target: string, container = 'container:') =>
-    `            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="NO" buildForArchiving="YES" buildForAnalyzing="YES">\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
+const TEST_ONLY_FLAGS = { buildForTesting: 'YES', buildForRunning: 'NO', buildForProfiling: 'NO', buildForArchiving: 'NO', buildForAnalyzing: 'NO' } as const;
+const ALL_YES_FLAGS = { buildForTesting: 'YES', buildForRunning: 'YES', buildForProfiling: 'YES', buildForArchiving: 'YES', buildForAnalyzing: 'YES' } as const;
+const ENTRY = (target: string, container = 'container:', flags: Readonly<Record<string, string>> = FLAGS) =>
+    `            <BuildActionEntry ${FLAG_KEYS.map((key) => `${key}="${flags[key] ?? 'YES'}"`).join(' ')}>\n                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="${container}"/>\n            </BuildActionEntry>\n`;
 const PLANNED = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:${DEFAULT}" default="YES"/>\n            <TestPlanReference reference="container:${BENCHMARKS}"/>\n        </TestPlans>\n    </TestAction>\n`;
 const BUILT = (entries: readonly string[], tests = PLANNED) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${entries.join('')}        </BuildActionEntries>\n    </BuildAction>\n${tests}</Scheme>\n`;
@@ -28,6 +31,14 @@ const TARGET = (name: string) => ({ target: { containerPath: 'container:', ident
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (tree: FsTree, file: string) => tree.read(file, 'utf-8') ?? '';
+
+const flagsByTarget = (list: readonly { readonly references: readonly Readonly<Record.ReadonlyRecord<string, string>>[] }[]) =>
+    Record.fromEntries(
+        list.map((entry) => {
+            const row = new Map<string, unknown>(Record.toEntries(entry));
+            return [entry.references[0]?.['BlueprintIdentifier'] ?? '', Record.fromEntries(FLAG_KEYS.map((key) => [key, row.get(key)]))] as const;
+        }),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -109,5 +120,61 @@ describe('package-schemes sync generator', () => {
         await generate(synced);
 
         expect(synced.listChanges()).toStrictEqual([]);
+    });
+
+    test('marks transitive unexported test-only targets buildForTesting-only while keeping exported, zero-dependent, shared, and executable targets buildable, and updates flags on transition', async ({ workspace, tree, entries }) => {
+        const packageWithHelpers = `${Fixture.TOOLS}let package = Package(
+    name: "Fixture",
+    products: [.library(name: "TestSupport", targets: ["TestSupport"])],
+    targets: [
+        .target(name: "Core"),
+        .target(name: "Loose"),
+        .target(name: "TestSupport"),
+        .target(name: "SupportLeaf"),
+        .target(name: "SupportMid", dependencies: [.target(name: "SupportLeaf")]),
+        .target(name: "Shared", dependencies: ["Core"]),
+        .target(name: "App", dependencies: ["Shared"]),
+        .executableTarget(name: "Tool", dependencies: ["App"]),
+        .testTarget(name: "CoreTests", dependencies: ["Core", "TestSupport", "SupportMid", "Shared"]),
+    ]
+)\n`;
+        workspace.write({
+            'Package.swift': packageWithHelpers,
+            [SCHEME]: BUILT([ENTRY('Core'), ENTRY('SupportLeaf'), ENTRY('Shared', 'container:', TEST_ONLY_FLAGS)]),
+            [DEFAULT]: TESTED([TARGET('CoreTests')]),
+        });
+
+        const { outOfSyncDetails } = await generate(tree);
+        const byName = flagsByTarget(await entries(read(tree, SCHEME)));
+
+        expect({
+            outOfSyncDetails,
+            byName,
+        }).toStrictEqual({
+            outOfSyncDetails: [SCHEME],
+            byName: {
+                Core: FLAGS,
+                Loose: FLAGS,
+                TestSupport: FLAGS,
+                SupportLeaf: TEST_ONLY_FLAGS,
+                SupportMid: TEST_ONLY_FLAGS,
+                Shared: FLAGS,
+                App: FLAGS,
+                Tool: FLAGS,
+            },
+        });
+    });
+
+    test('falls back to all-YES flags for non-test-only targets when every existing scheme entry is test-only', async ({ workspace, tree, entries }) => {
+        workspace.write({
+            'Package.swift': `${Fixture.TOOLS}let package = Package(\n    name: "Fixture",\n    targets: [\n        .target(name: "Core"),\n        .target(name: "Helper"),\n        .testTarget(name: "CoreTests", dependencies: ["Helper"]),\n    ]\n)\n`,
+            [SCHEME]: BUILT([ENTRY('Helper', 'container:', TEST_ONLY_FLAGS)]),
+            [DEFAULT]: TESTED([TARGET('CoreTests')]),
+        });
+
+        await generate(tree);
+        const byName = flagsByTarget(await entries(read(tree, SCHEME)));
+
+        expect(byName).toStrictEqual({ Core: ALL_YES_FLAGS, Helper: TEST_ONLY_FLAGS });
     });
 });

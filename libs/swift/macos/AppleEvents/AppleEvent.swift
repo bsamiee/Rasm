@@ -46,18 +46,18 @@ extension NSAppleEventDescriptor {
         return pid.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
     }
 
-    private func classifyFailure(
+    private func classifyError(
         subject: String,
         status: OSStatus,
         thrown: Bool,
         reply: NSAppleEventDescriptor?,
         formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
-    ) -> AppleEventFailure {
-        let reason: AppleEventFailure.Reason =
+    ) -> AppleEventError {
+        let reason: AppleEventError.Reason =
             switch (status, thrown) {
                 case (OSStatus(errAEEventNotPermitted), _), (OSStatus(errAEEventWouldRequireUserConsent), _):
                     .notPermitted(
-                        AppleEventFailure.Status(
+                        AppleEventError.Status(
                             attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
                                 .map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, false) }
                                 .flatMap { decided in decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : nil } ?? status
@@ -65,54 +65,50 @@ extension NSAppleEventDescriptor {
                         settings: Self.automationSettings,
                     )
                 case (OSStatus(procNotFound), _), (OSStatus(errAETargetAddressNotPermitted), _):
-                    .undelivered(AppleEventFailure.Status(status))
+                    .undelivered(AppleEventError.Status(status))
                 case (OSStatus(errAEWaitCanceled), true), (OSStatus(errAETimeout), true), (OSStatus(connectionInvalid), true):
-                    .unanswered(AppleEventFailure.Status(status))
+                    .unanswered(AppleEventError.Status(status))
                 default:
                     .replied(
-                        AppleEventFailure.Status(status),
+                        AppleEventError.Status(status),
                         message: (reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
                         offending: formatOffending.flatMap { format in reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) },
                     )
             }
-        return AppleEventFailure(subject: subject, reason: reason)
+        return AppleEventError(subject: subject, reason: reason)
     }
 
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor,
-        within deadline: Duration? = .seconds(120),
+        within deadline: Duration? = nil,
         options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
         formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
         reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value,
-    ) async throws(AppleEventFailure) -> Value {
+    ) async throws(AppleEventError) -> Value {
         let subject = event.failureSubject()
-        guard !Task.isCancelled else { throw AppleEventFailure(subject: subject, reason: .cancelled) }
-        let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        guard !Task.isCancelled else { throw AppleEventError(subject: subject, reason: .cancelled) }
+        let (replies, answer) = AsyncStream<Result<Value, AppleEventError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let timeout: TimeInterval = deadline.map { duration in max(duration / .seconds(1), 0) } ?? NSAppleEventTimeOutDefault
         let worker = Task(executorPreference: appleEventQueue) { [event] in
             guard !Task.isCancelled else {
                 answer.finish()
                 return
             }
-            let reply: NSAppleEventDescriptor?
-            let thrown: OSStatus?
-            do {
-                reply = try event.sendEvent(options: options, timeout: timeout)
-                thrown = nil
-            } catch {
-                reply = nil
-                thrown = OSStatus(truncatingIfNeeded: (error as NSError).code)
-            }
-            let status = thrown ?? reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
-            if status == noErr {
-                answer.yield(.success(reading(reply?.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())))
-            } else {
-                answer.yield(.failure(event.classifyFailure(subject: subject, status: status, thrown: thrown != nil, reply: reply, formatOffending: formatOffending)))
-            }
+            let outcome: (reply: NSAppleEventDescriptor?, thrown: OSStatus?) =
+                switch Result(catching: { try event.sendEvent(options: options, timeout: timeout) }) {
+                    case .success(let reply): (reply, nil)
+                    case .failure(let error): (nil, OSStatus(truncatingIfNeeded: (error as NSError).code))
+                }
+            let status = outcome.thrown ?? outcome.reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
+            let result: Result<Value, AppleEventError> =
+                status == noErr
+                ? .success(reading(outcome.reply?.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null()))
+                : .failure(event.classifyError(subject: subject, status: status, thrown: outcome.thrown != nil, reply: outcome.reply, formatOffending: formatOffending))
+            answer.yield(result)
             answer.finish()
         }
-        return try await withTaskCancellationHandler { () async throws(AppleEventFailure) -> Value in
-            try (await replies.first { _ in true } ?? .failure(AppleEventFailure(subject: subject, reason: .cancelled))).get()
+        return try await withTaskCancellationHandler { () async throws(AppleEventError) -> Value in
+            try (await replies.first { _ in true } ?? .failure(AppleEventError(subject: subject, reason: .cancelled))).get()
         } onCancel: {
             worker.cancel()
             answer.finish()

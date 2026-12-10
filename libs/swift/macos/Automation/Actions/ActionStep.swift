@@ -1,18 +1,66 @@
 import AppKit
 import CasePaths
 import CasePathsCore
-import CoreGraphics
+package import CoreGraphics
 import Encoding
+import Errors
 import Foundation
+package import KeyLayout
+package import WindowLayout
+package import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+package enum WindowArrangement: Sendable {
+    case place(WindowPlacement)
+    case undo
+    case redo
+    case cycle(id: String, placements: [WindowPlacement], transition: CycleTransition)
+    case stash(WindowPlacement, display: DisplayFrame, edge: LayoutEdge, peek: Double)
+    case peek
+    case reveal
+    case restore(display: DisplayFrame? = nil)
+}
+
 package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
+    // --- [CONSTANTS]
+
     static let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
     static let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
 
-    private enum Tag: String, Decodable, Sendable {
-        case key, pointer, press, hold
+    // --- [DECODING]
+
+    @TaggedDecodable
+    fileprivate enum Decoded {
+        case key(
+            key: Key?,
+            text: String?,
+            at: Int?,
+            modifiers: Set<Modifier>?,
+            hold: ActionStep.Milliseconds?,
+            count: Int?,
+            every: ActionStep.Milliseconds?,
+            jitter: ActionStep.Milliseconds?,
+            edge: Input.Edge?,
+            from: InputRoute.Kind?,
+        )
+        case pointer(
+            pointer: ActionStep.PointerTarget,
+            path: [ActionStep.PointerTarget]?,
+            by: SIMD2<Double>?,
+            button: ActionStep.Button?,
+            unit: ActionStep.ScrollUnit?,
+            modifiers: Set<Modifier>?,
+            windows: [CGWindowID]?,
+            hold: ActionStep.Milliseconds?,
+            count: Int?,
+            every: ActionStep.Milliseconds?,
+            jitter: ActionStep.Milliseconds?,
+            edge: Input.Edge?,
+            from: InputRoute.Kind?,
+        )
+        case press(at: Int, action: String?, to: AttributeValue.Scalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
+        case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
     }
 
     @CasePathable
@@ -67,7 +115,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    private enum Button: String, Decodable {
+    fileprivate enum Button: String, Decodable {
         case left
         case right
         case center = "middle"
@@ -83,7 +131,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    private enum ScrollUnit: String, Decodable {
+    fileprivate enum ScrollUnit: String, Decodable {
         case pixel, line
 
         var unit: CGScrollEventUnit {
@@ -98,13 +146,24 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case immediate, animated
     }
 
+    // --- [PLANNING_TYPES]
+
     enum Action: Sendable {
-        case arrange(ref: Int, change: WindowHistory.Change, motion: WindowMotion)
+        case arrange(ref: Int, arrangement: WindowArrangement, motion: WindowMotion)
         case press(ref: Int, action: NSAccessibility.Action)
         case set(ref: Int, value: AttributeValue.Scalar)
         case select(ref: Int, range: TextRange)
         case replace(ref: Int, range: TextRange, text: String)
-        case input(contact: Input.Contact, path: [PointerTarget], focus: Int?, hold: Duration, modifiers: Set<Modifier>, schedule: Input.Schedule, edges: Set<Input.Edge>, windows: [CGWindowID])
+        case input(
+            contact: Input.Contact,
+            path: [PointerTarget],
+            focus: Int?,
+            hold: Duration,
+            modifiers: Set<Modifier>,
+            schedule: Input.Schedule,
+            edges: Set<Input.Edge>,
+            windows: [CGWindowID],
+        )
 
         var ref: Int? {
             switch self {
@@ -177,9 +236,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     }
 
     enum Scrolling {
-        case writing
-        case reading
-        case reporting
+        case writing, reading, reporting
     }
 
     enum ReadBack {
@@ -215,7 +272,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case at, action, to, range, key, text, modifiers, pointer, path, button, by, unit, hold, count, every, jitter, edge, from, windows
     }
 
-    private struct Milliseconds: RawRepresentable, Decodable {
+    fileprivate struct Milliseconds: RawRepresentable, Decodable {
         let rawValue: Double
 
         init?(rawValue: Double) {
@@ -239,6 +296,8 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?)
     typealias HitTarget = (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)
 
+    // --- [PROPERTIES]
+
     let action: Action
     let from: InputRoute.Kind?
 
@@ -259,7 +318,8 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                         case (.button, .none, true, false, _): ("\(contact) drag", 1)
                         case (.button, .none, false, _, 2): ("\(contact) double click", 1)
                         case (.button, .none, false, _, let count): ("\(contact) click", count)
-                        case (.hover, .none, _, _, _), (.wheel, .none, _, _, _), (.key, .none, _, _, _), (.text, .none, _, _, _), (.modifiers, .none, _, _, _): ("\(contact)", schedule.count)
+                        case (.hover, .none, _, _, _), (.wheel, .none, _, _, _), (.key, .none, _, _, _), (.text, .none, _, _, _), (.modifiers, .none, _, _, _):
+                            ("\(contact)", schedule.count)
                     }
                 let held: String? = modifiers.isEmpty ? nil : "+\(Modifier.allCases.filter(modifiers.contains).map(\.rawValue).joined(separator: "+"))"
                 let start: String? = path.first?[case: \.point].map { sample in "\(path.count > 1 ? "from" : "at") \(sample)" }
@@ -267,24 +327,30 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 return [gesture, held, start, end, times > 1 ? "x\(times)" : nil].compactMap(\.self).joined(separator: " ")
         }
     }
-}
 
-extension ActionStep {
-    package init(arranging change: WindowHistory.Change, at ref: Int, motion: WindowMotion = .immediate) {
-        self.init(action: .arrange(ref: ref, change: change, motion: motion), from: .accessibility)
+    // --- [INITIALIZATION]
+
+    package init(arranging arrangement: WindowArrangement, at ref: Int, motion: WindowMotion = .immediate) {
+        self.init(action: .arrange(ref: ref, arrangement: arrangement, motion: motion), from: .accessibility)
+    }
+
+    init(action: Action, from: InputRoute.Kind?) {
+        self.action = action
+        self.from = from
     }
 
     package init(from decoder: any Decoder) throws {
-        let (tag, fields) = try decoder.decodeTag(Tag.self, keyedBy: CodingKeys.self)
         let longest = Int(Duration.seconds(120) / .milliseconds(1))
-        let pacing = { () throws -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) in
-            let hold: Duration = try fields.decodeIfPresent(Milliseconds.self, forKey: .hold)?.duration ?? .zero
-            let schedule = try Input.Schedule(
-                count: fields.decodeIfPresent(Int.self, forKey: .count) ?? 1,
-                every: fields.decodeIfPresent(Milliseconds.self, forKey: .every)?.duration,
-                jitter: fields.decodeIfPresent(Milliseconds.self, forKey: .jitter)?.duration ?? .zero,
-            )
-            let edges: Set<Input.Edge> = try fields.decodeIfPresent(Input.Edge.self, forKey: .edge).map { edge in [edge] } ?? Self.everyEdge
+        func pacing(
+            hold rawHold: Milliseconds?,
+            count rawCount: Int?,
+            every rawEvery: Milliseconds?,
+            jitter rawJitter: Milliseconds?,
+            edge rawEdge: Input.Edge?,
+        ) -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) {
+            let hold: Duration = rawHold?.duration ?? .zero
+            let schedule = Input.Schedule(count: rawCount ?? 1, every: rawEvery?.duration, jitter: rawJitter?.duration ?? .zero)
+            let edges: Set<Input.Edge> = rawEdge.map { edge in [edge] } ?? Self.everyEdge
             let spacing: Duration = hold + schedule.jitter
             let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count - 1, 0), longest) + hold
             let rows: [Rule] = [
@@ -296,12 +362,10 @@ extension ActionStep {
             return (hold, schedule, edges, rows)
         }
         let rules: [Rule]
-        switch tag {
-            case .key:
-                let paced = try pacing()
-                let modifiers: Set<Modifier> = try fields.decodeIfPresent(Set<Modifier>.self, forKey: .modifiers) ?? []
-                let text: String? = try fields.decodeIfPresent(String.self, forKey: .text)
-                let key: Key? = try fields.decodeIfPresent(Key.self, forKey: .key)
+        switch try Decoded(from: decoder) {
+            case .key(let key, let text, let at, let rawModifiers, let rawHold, let rawCount, let rawEvery, let rawJitter, let rawEdge, let rawFrom):
+                let paced = pacing(hold: rawHold, count: rawCount, every: rawEvery, jitter: rawJitter, edge: rawEdge)
+                let modifiers: Set<Modifier> = rawModifiers ?? []
                 let keyLike: Bool = !modifiers.isDisjoint(with: [.command, .control]) || paced.hold > .zero || paced.edges != Self.everyEdge
                 let contact: Input.Contact =
                     if let text {
@@ -310,20 +374,13 @@ extension ActionStep {
                         } else {
                             .text(text)
                         }
+                    } else if let key {
+                        .key(key)
                     } else {
-                        try .key(key ?? fields.decode(Key.self, forKey: .key))
+                        throw DecodingError.keyNotFound(CodingKeys.key, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "No value associated with key key"))
                     }
-                action = try .input(
-                    contact: contact,
-                    path: [],
-                    focus: fields.decodeIfPresent(Int.self, forKey: .at),
-                    hold: paced.hold,
-                    modifiers: modifiers,
-                    schedule: paced.schedule,
-                    edges: paced.edges,
-                    windows: [],
-                )
-                from = try fields.decodeIfPresent(InputRoute.Kind.self, forKey: .from)
+                action = .input(contact: contact, path: [], focus: at, hold: paced.hold, modifiers: modifiers, schedule: paced.schedule, edges: paced.edges, windows: [])
+                from = rawFrom
                 let textRules: [Rule] =
                     text.map { text in
                         let multi: Bool = text.count > 1
@@ -336,12 +393,9 @@ extension ActionStep {
                         ]
                     } ?? []
                 rules = paced.rules + textRules
-            case .pointer:
-                let paced = try pacing()
-                let path: [PointerTarget] = try [fields.decode(PointerTarget.self, forKey: .pointer)] + (fields.decodeIfPresent([PointerTarget].self, forKey: .path) ?? [])
-                let (by, button, unit): (SIMD2<Double>?, Button?, ScrollUnit?) = try (
-                    fields.decodeIfPresent(SIMD2<Double>.self, forKey: .by), fields.decodeIfPresent(Button.self, forKey: .button), fields.decodeIfPresent(ScrollUnit.self, forKey: .unit),
-                )
+            case .pointer(let head, let tail, let by, let button, let unit, let rawModifiers, let windows, let rawHold, let rawCount, let rawEvery, let rawJitter, let rawEdge, let rawFrom):
+                let paced = pacing(hold: rawHold, count: rawCount, every: rawEvery, jitter: rawJitter, edge: rawEdge)
+                let path: [PointerTarget] = [head] + (tail ?? [])
                 let contact: Input.Contact = by.map { by in .wheel(by: by, unit: unit?.unit ?? .pixel) } ?? button?.contact ?? .button(.left)
                 let plane = Double(Int32.max)
                 let samples: [Input.Sample] = path.compactMap { target in target[case: \.point] }
@@ -351,17 +405,17 @@ extension ActionStep {
                 let unranged: Bool = samples.contains { sample in
                     !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0)
                 }
-                action = try .input(
+                action = .input(
                     contact: contact,
                     path: path,
                     focus: nil,
                     hold: paced.hold,
-                    modifiers: fields.decodeIfPresent(Set<Modifier>.self, forKey: .modifiers) ?? [],
+                    modifiers: rawModifiers ?? [],
                     schedule: paced.schedule,
                     edges: paced.edges,
-                    windows: fields.decodeIfPresent([CGWindowID].self, forKey: .windows) ?? [],
+                    windows: windows ?? [],
                 )
-                from = try fields.decodeIfPresent(InputRoute.Kind.self, forKey: .from)
+                from = rawFrom
                 let placed: [Rule] = [
                     (path.count > 1 && (by != nil || paced.schedule.count > 1), .path, .pointsOnWheelOrRepeat(path.count)),
                     (offPlane, .pointer, .offPlane(Int32.max)),
@@ -371,29 +425,27 @@ extension ActionStep {
                     (unranged, .pointer, .penOutOfRange),
                 ]
                 rules = paced.rules + placed
-            case .press:
-                let ref: Int = try fields.decode(Int.self, forKey: .at)
-                let named: NSAccessibility.Action? = try fields.decodeIfPresent(String.self, forKey: .action).map(NSAccessibility.Action.init(rawValue:))
-                let (value, range): (AttributeValue.Scalar?, TextRange?) = try (
-                    fields.decodeIfPresent(AttributeValue.Scalar.self, forKey: .to), fields.decodeIfPresent(TextRange.self, forKey: .range),
-                )
+            case .press(let ref, let rawAction, let value, let range, let rawFrom):
+                let named: NSAccessibility.Action? = rawAction.map(NSAccessibility.Action.init(rawValue:))
                 action =
                     switch (value, range) {
                         case (.some(.text(let text)), .some(let range)): .replace(ref: ref, range: range, text: text)
-                        case (.some, .some): throw DecodingError.dataCorruptedError(forKey: .to, in: fields, debugDescription: "range replacement requires text")
+                        case (.some, .some):
+                            throw DecodingError.dataCorrupted(
+                                DecodingError.Context(codingPath: decoder.codingPath + [CodingKeys.to], debugDescription: "range replacement requires text")
+                            )
                         case (.none, .some(let range)): .select(ref: ref, range: range)
                         case (.some(let value), .none): .set(ref: ref, value: value)
                         case (.none, .none): .press(ref: ref, action: named ?? .press)
                     }
-                from = try fields.decodeIfPresent(InputRoute.Kind.self, forKey: .from)
+                from = rawFrom
                 rules = [(named == .raise, .action, .takesFocus(NSAccessibility.Action.raise.rawValue))]
-            case .hold:
-                let modifiers: Set<Modifier> = try fields.decode(Set<Modifier>.self, forKey: .modifiers)
-                action = try .input(
+            case .hold(let modifiers, let hold):
+                action = .input(
                     contact: .modifiers,
                     path: [],
                     focus: nil,
-                    hold: fields.decode(Milliseconds.self, forKey: .hold).duration,
+                    hold: hold.duration,
                     modifiers: modifiers,
                     schedule: Self.once,
                     edges: Self.everyEdge,
@@ -404,7 +456,7 @@ extension ActionStep {
         }
         let broken: [Rule] = rules.filter(\.broken)
         guard let refused = AggregateError(broken.map { rule in Refusal(subject: rule.key.stringValue, reason: rule.reason) }), let key = broken.first?.key else { return }
-        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: fields.codingPath + [key], debugDescription: refused.localizedDescription, underlyingError: refused))
+        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [key], debugDescription: refused.localizedDescription, underlyingError: refused))
     }
 }
 
@@ -413,7 +465,8 @@ extension ActionStep {
 extension ActionStep {
     struct Refusal: ModuleError, Equatable {
         @CasePathable
-        enum Reason: Equatable, Sendable {
+        @ErrorReason
+        enum Reason {
             case outsidePressLimit(Int, limit: Int)
             case pastReplyDeadline(Duration)
             case underHoldAndJitter(Duration, Duration)

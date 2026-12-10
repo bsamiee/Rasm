@@ -2,6 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "writing",
     "displayName": "Writing",
+    "version": "0.1.0",
     "description": "Prose and naming standards, word choices, and automatic checks",
     "author": {
         "name": "Bardia Samiee"

@@ -1,5 +1,6 @@
 import CasePaths
 import Encoding
+import Errors
 import Files
 import Foundation
 import Logging
@@ -68,12 +69,12 @@ enum AccountOperation: Sendable {
 }
 
 nonisolated protocol ProviderClient: Actor {
-    func activeIdentity(active: Account?) async throws(AccountFailure) -> AccountIdentity?
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountFailure) -> AccountIdentity
-    func signIn(_ target: SignInTarget) async throws(AccountFailure) -> AccountIdentity
-    func signOut(_ account: Account, isActive: Bool) async throws(AccountFailure)
-    func deletePrivateStore(id: UUID) async throws(AccountFailure)
-    func usage(for account: Account, isActive: Bool) async throws(AccountFailure) -> AccountUsage
+    func activeIdentity(active: Account?) async throws(AccountError) -> AccountIdentity?
+    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity
+    func signIn(_ target: SignInTarget) async throws(AccountError) -> AccountIdentity
+    func signOut(_ account: Account, isActive: Bool) async throws(AccountError)
+    func deletePrivateStore(id: UUID) async throws(AccountError)
+    func usage(for account: Account, isActive: Bool) async throws(AccountError) -> AccountUsage
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,17 +85,17 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     let email: String
     let plan: String?
 
-    init(accountID: String?, organizationID: String?, email: String?, plan: String?) throws(AccountFailure) {
-        func require(_ value: String?, _ field: CodingKeys) -> Result<String, AggregateError<AccountFailure>> {
+    init(accountID: String?, organizationID: String?, email: String?, plan: String?) throws(AccountError) {
+        func require(_ value: String?, _ field: CodingKeys) -> Result<String, AggregateError<AccountError>> {
             value.map { value in value.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { value in value.isEmpty ? nil : value }.map(Result.success)
-                ?? .failure(AggregateError(first: AccountFailure(subject: field.stringValue, reason: .missing)))
+                ?? .failure(AggregateError(first: AccountError(subject: field.stringValue, reason: .missing)))
         }
         (self.accountID, self.email, self.organizationID) = try AggregateError.combine(
             require(accountID, .accountID),
             require(email, .email),
             organizationID.map { value in require(value, .organizationID).map(Optional.some) } ?? .success(nil),
         )
-        .mapError { causes in AccountFailure(subject: "Account identity", reason: .invalid(causes)) }
+        .mapError { causes in AccountError(subject: "Account identity", reason: .invalid(causes)) }
         .get()
         self.plan = plan
     }
@@ -152,7 +153,7 @@ nonisolated enum SignInTarget: Sendable {
 enum AuthenticationRefusal: Sendable {
     case differentAccount(email: String, signedInAs: String? = nil)
     case alreadyConnected(email: String)
-    case failure(AccountFailure)
+    case failure(AccountError)
 }
 
 @CasePathable
@@ -170,18 +171,19 @@ struct AuthenticationPresentation: Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
+nonisolated struct AccountError: ModuleError, Equatable {
     @CasePathable
-    enum Reason: Sendable {
+    @ErrorReason
+    enum Reason: Equatable, Sendable {
         case missing
         case outOfRange
-        indirect case invalid(AggregateError<AccountFailure>)
-        case unreadable(any Error)
-        case filesystem(any Error)
+        indirect case invalid(AggregateError<AccountError>)
+        case unreadable(NSError)
+        case filesystem(NSError)
         case notInstalled
-        case process(ProcessFailure)
-        case rpc(RPCFailure)
-        case lock(FileFailure)
+        case process(ProcessError)
+        case rpc(RPCError)
+        case lock(FileError)
         case timedOut(Duration)
         case cancelled
         case interactionNotAllowed
@@ -191,12 +193,16 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
         case signInRefused(reason: String?)
         case accountOnHold(appeal: URL)
         case activeAccountChanged
-        case antigravitySettings(AntigravitySettingsFailure)
+        case antigravitySettingsDisabled
+        case antigravitySettingsChanged(URL?)
+        case antigravityHelperMissing
+        case antigravityInvalidDocument
+        case antigravityInvalidStatusLine
         case usageUnavailable
         case keyringStorage
         case forcedWorkspace
         case desktopRunning
-        indirect case cleanup(operation: AccountFailure, release: AccountFailure)
+        indirect case cleanup(operation: AccountError, release: AccountError)
     }
 
     let subject: String
@@ -210,7 +216,7 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
         self.init(subject: provider.name, reason: reason)
     }
 
-    init(_ provider: Provider, child failure: ProcessFailure) {
+    init(_ provider: Provider, child failure: ProcessError) {
         let reason: Reason =
             switch failure.reason {
                 case .cancelled: .cancelled
@@ -222,9 +228,21 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
         self.init(subject: provider.tool, reason: reason)
     }
 
-    static func lock(_ failure: FileFailure) -> Self { Self(subject: failure.subject, reason: .lock(failure)) }
-
-    static var cancelled: Self { Self(subject: "Lock", reason: .cancelled) }
+    init(lockErrors causes: AggregateError<FileError>) {
+        if causes.errors.count == 1 {
+            self.init(subject: causes.first.subject, reason: .lock(causes.first))
+        } else {
+            self.init(
+                subject: "Credential locks",
+                reason: .invalid(
+                    AggregateError(
+                        first: Self(subject: causes.first.subject, reason: .lock(causes.first)),
+                        remaining: causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(error)) },
+                    )
+                ),
+            )
+        }
+    }
 
     func releasing(_ release: Result<Void, Self>) -> Self {
         switch release {
@@ -263,25 +281,17 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
             case .signInRefused(let detail): ["\(subject) sign-in failed", detail].compactMap(\.self).joined(separator: ". ")
             case .accountOnHold(let appeal): "\(subject) account on hold. View details or appeal at \(appeal.absoluteString)"
             case .activeAccountChanged: "Active \(subject) account changed"
-            case .antigravitySettings(let error): error.localizedDescription
+            case .antigravitySettingsDisabled: "Antigravity CLI status line is disabled in its settings"
+            case .antigravitySettingsChanged(nil): "Antigravity CLI settings changed during setup, try again"
+            case .antigravitySettingsChanged(let backup?): "Antigravity CLI settings changed during setup, displaced settings saved at \(backup.path(percentEncoded: false))"
+            case .antigravityHelperMissing: "Relay’s Antigravity capture helper is missing"
+            case .antigravityInvalidDocument: "Antigravity CLI settings must be a JSON object"
+            case .antigravityInvalidStatusLine: "Antigravity CLI status line settings are unreadable"
             case .usageUnavailable: "\(subject) could not fetch usage"
             case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
             case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
             case .desktopRunning: "Quit \(subject) to switch accounts"
             case .cleanup(let operation, _): operation.localizedDescription
-        }
-    }
-
-    var errorUserInfo: [String: Any] {
-        switch reason {
-            case .unreadable(let cause), .filesystem(let cause), .process(let cause as any Error), .rpc(let cause as any Error), .lock(let cause as any Error):
-                [NSUnderlyingErrorKey: cause]
-            case .invalid(let causes): [NSMultipleUnderlyingErrorsKey: causes.errors]
-            case .antigravitySettings(let error): [NSUnderlyingErrorKey: error]
-            case .cleanup(let operation, let release): [NSUnderlyingErrorKey: operation, NSMultipleUnderlyingErrorsKey: [release]]
-            case .missing, .outOfRange, .notInstalled, .timedOut, .cancelled, .interactionNotAllowed, .signInRequired, .sealed, .signInPageUnopened, .signInRefused, .accountOnHold,
-                .activeAccountChanged, .usageUnavailable, .keyringStorage, .forcedWorkspace, .desktopRunning:
-                [:]
         }
     }
 }

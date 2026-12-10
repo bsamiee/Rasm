@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -12,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -147,13 +152,20 @@ auto angle_text(ON_DimStyle::angle_format display, int digits, double value, std
 // --- [SPLITS]
 
 auto split_text(const List& list, const rasm_rhino_format& shown, double value) -> ON_wString {
+    if (!std::isfinite(value)) {
+        return text_of(list.rows, shown.unset);
+    }
     const std::span<const rasm_rhino_piece> pieces = slice(list.rows.pieces, shown.pieces);
-    const int places = std::max(shown.digits, 0);
+    const int places = std::clamp(shown.digits, 0, 15);
     const double scale = std::pow(10.0, places);
     const double whole = std::round(std::fabs(value) * scale) / scale;
+    if (!std::isfinite(whole)) {
+        return text_of(list.rows, shown.unset);
+    }
     const auto [leading, parts] = std::ranges::fold_left(pieces | std::views::reverse, std::pair{whole, ON_wString{}}, [&](const std::pair<double, ON_wString>& held, const rasm_rhino_piece& piece) {
         const int decimals = &piece == &pieces.back() ? places : 0;
-        const ON_wString part{std::format(L"{:0{}.{}f}", std::fmod(held.first, piece.radix), piece.padding + (decimals > 0 ? decimals + 1 : 0), decimals).c_str()};
+        const int padding = std::clamp(piece.padding, 0, 64);
+        const ON_wString part{std::format(L"{:0{}.{}f}", std::fmod(held.first, piece.radix), padding + (decimals > 0 ? decimals + 1 : 0), decimals).c_str()};
         return std::pair{std::floor(held.first / piece.radix), text_of(list.rows, piece.separator) + part + held.second};
     });
     return ON_wString{std::format(L"{:.{}f}", std::copysign(leading, whole > 0.0 ? value : 1.0), pieces.empty() ? places : 0).c_str()} + parts;
@@ -161,34 +173,34 @@ auto split_text(const List& list, const rasm_rhino_format& shown, double value) 
 
 auto split_value(const List& list, const rasm_rhino_format& format, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error> {
     const std::span<const rasm_rhino_piece> pieces = slice(list.rows.pieces, format.pieces);
-    const auto separated = [&] -> std::optional<std::vector<ON_wString>> {
-        std::vector<ON_wString> segments;
-        int position = 0;
-        for (const rasm_rhino_piece& piece : pieces) {
-            const ON_wString& separator = text_of(list.rows, piece.separator);
-            const int found = separator.IsEmpty() ? -1 : text.Find(separator.Array(), static_cast<std::size_t>(position));
-            if (found < 0) {
-                return std::nullopt;
-            }
-            segments.push_back(text.SubString(position, found - position));
-            position = found + separator.Length();
-        }
-        segments.push_back(text.SubString(position));
-        return segments;
-    }();
-    if (!separated) {
+    if (pieces.empty()) {
         return number_value(text, settings);
     }
-    return decode_each(*separated, [&settings](const ON_wString& segment) { return number_value(segment, settings); })
-        .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, Parse_error> {
-            const bool negative = text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
-            const double magnitude = std::ranges::fold_left(std::views::zip(pieces, numbers | std::views::drop(1)), std::fabs(numbers.front()), [](double held, const auto& pair) {
-                const auto& [piece, part] = pair;
-                return (held * piece.radix) + part;
-            });
-            return std::ranges::all_of(numbers | std::views::drop(1), [](double part) { return part >= 0.0; }) ? std::expected<double, Parse_error>{negative ? -magnitude : magnitude}
-                                                                                                               : std::unexpected{Parse_error::invalid};
-        });
+    std::wstring_view remaining{text.Array(), static_cast<std::size_t>(std::max(text.Length(), 0))};
+    double magnitude = 0.0;
+    for (std::size_t index = 0U; index <= pieces.size(); ++index) {
+        std::wstring_view chunk = remaining;
+        if (index < pieces.size()) {
+            const ON_wString& separator = text_of(list.rows, pieces[index].separator);
+            const std::wstring_view delimiter{separator.Array(), static_cast<std::size_t>(std::max(separator.Length(), 0))};
+            const std::size_t found = delimiter.empty() ? std::wstring_view::npos : remaining.find(delimiter);
+            if (found == std::wstring_view::npos) {
+                return number_value(text, settings);
+            }
+            chunk = remaining.substr(0U, found);
+            remaining.remove_prefix(found + delimiter.size());
+        }
+        const std::expected<double, Parse_error> parsed = number_value(ON_wString{chunk.data(), static_cast<int>(chunk.size())}, settings);
+        if (!parsed || (index > 0U && *parsed < 0.0)) {
+            return std::unexpected{parsed ? Parse_error::invalid : parsed.error()};
+        }
+        magnitude = index == 0U ? std::fabs(*parsed) : (magnitude * pieces[index - 1U].radix) + *parsed;
+    }
+    if (!std::isfinite(magnitude)) {
+        return std::unexpected{Parse_error::invalid};
+    }
+    const bool negative = text.Length() > 0 && text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
+    return negative ? -magnitude : magnitude;
 }
 
 // --- [READOUTS]
@@ -291,7 +303,10 @@ auto parse(const List& list, const rasm_rhino_format& format, const ON_wString& 
             return ON_ParseAngleExpression(characters, count, settings, ON::AngleUnitSystem::Radians, value, results, nullptr);
         });
     case rasm_rhino_format_kind_number:
-        return number_value(bare, settings).transform([&format](double number) { return number / format.factor; });
+        return number_value(bare, settings).and_then([&format](double number) -> std::expected<double, Parse_error> {
+            const double scaled = number / format.factor;
+            return std::isfinite(scaled) ? std::expected<double, Parse_error>{scaled} : std::unexpected{Parse_error::invalid};
+        });
     case rasm_rhino_format_kind_split:
         return split_value(list, format, bare, settings);
     case rasm_rhino_format_kind_item: {
@@ -324,7 +339,11 @@ auto tick_label_of(const List& list, const rasm_rhino_graduation& graduation, do
     shown.digits = stated.digits >= 0 || !regular ? stated.digits : [&] {
         switch (stated.kind) {
         case rasm_rhino_format_kind_length:
-            return digits_of(graduation.step, 7, stated.dimension <= 1 && units_of(document).DistanceDisplayMode() != ON::OBSOLETE_DistanceDisplayMode::Decimal ? decimal<2.0> : decimal<10.0>);
+            return digits_of(graduation.step,
+                             7,
+                             stated.dimension <= 1 && !ON_DimStyle::LengthDisplayIsDecimal(ON_DimStyle::LengthDisplayFromUnsigned(std::to_underlying(units_of(document).DistanceDisplayMode())))
+                                 ? decimal<2.0>
+                                 : decimal<10.0>);
         case rasm_rhino_format_kind_angle:
             return digits_of(graduation.step * ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(stated)),
                              6,

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    all:
+        - has:
+              nthChild: 1
+              pattern: $TYPE
+              regex: '^(Foundation(\.|::))?(DateFormatter|NumberFormatter|NSRegularExpression)(\.init)?$|^(CoreImage(\.|::))?CIContext(\.init)?$|^(MetalKit(\.|::))?MTKView(\.init)?$|^(AppKit(\.|::))?NSHostingView(\.init)?$'
+        - inside:
+              kind: property_declaration
+              stopBy: { kind: 'function_declaration, init_declaration, class_declaration' }
+              has: { field: name, has: { field: bound_identifier, regex: '^body$' } }
+message: '`$TYPE` allocated inside `View.body` runs on every SwiftUI evaluation pass, hoist formatters and contexts to static constants or `@State`'

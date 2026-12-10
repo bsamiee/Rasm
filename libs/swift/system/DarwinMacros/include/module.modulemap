@@ -1,0 +1,4 @@
+module DarwinMacros {
+    header "darwin_macros.h"
+    export *
+}

@@ -21,12 +21,11 @@ class Pressure extends Schema.Opaque<Pressure>()(
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
-        const [{ functions, symbols, send, checkErrno }, cf, notifications, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, SecureRandom.SecureRandom]);
+        const [{ functions, symbols, checkErrno }, cf, notifications, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, SecureRandom.SecureRandom]);
         const { _dispatch_source_type_memorypressure } = symbols;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const { dispatch_source_memorypressure_flags_t, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
         const call = (method: string, syscall: { readonly name: string }, pathOrDescriptor?: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Host.key, method, syscall: syscall.name, pathOrDescriptor });
-        const processInfo = send['NSProcessInfo.processInfo']();
         const sysctl = (name: string) =>
             Effect.suspend(() => {
                 const value = new Int32Array(1);
@@ -49,7 +48,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 const levels = yield* Schema.decodeUnknownEffect(Advisory)(cf.readValue(detailed).pipe(Option.getOrUndefined)).pipe(Effect.mapError((cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...called, description: cause.message, cause })));
                 return yield* Effect.all(Record.map(levels, (level, factor) => Ffi.decodeEnum(IOSystemLoadAdvisoryLevel, level, call('advisory', functions.IOCopySystemLoadAdvisoryDetailed, factor))));
             }).pipe(Effect.scoped),
-            lowPowerMode: Effect.sync(() => send.isLowPowerModeEnabled(processInfo) !== 0),
+            lowPowerMode: Effect.sync(() => functions.rasm_host_low_power_mode_read() !== 0),
             power: Effect.gen(function* () {
                 const stack = yield* Ffi.scopedStack;
                 const blob = yield* cf.adoptOrFail(stack, functions.IOPSCopyPowerSourcesInfo(), call('power', functions.IOPSCopyPowerSourcesInfo));

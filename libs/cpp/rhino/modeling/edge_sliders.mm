@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -10,6 +14,7 @@
 #include <variant>
 
 #include "rhino/modeling/modeling.h"
+#include "rhino/runtime/boundary.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"
@@ -56,11 +61,17 @@ auto create(const Geometry& source, std::span<const std::int32_t> edges, std::sp
     if (!has_components(*geometry, edges, vertices)) {
         return std::unexpected{Refusal::out_of_range};
     }
-    auto slider = std::make_unique<Slider>(*geometry, simple_array_of(edges), simple_array_of(vertices), minimum_edge_length);
-    if (Geometry unmoved; !slider->Slide(unmoved, true, true, 0.0, 0.0)) {
-        return std::unexpected{Refusal::declined};
-    }
-    return std::make_unique<rasm_rhino_edge_slider>(Edge_slider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
+    return build_from(
+        [&geometry, minimum_edge_length](const ON_SimpleArray<std::int32_t>& edge_ids,
+                                         const ON_SimpleArray<std::int32_t>& vertex_ids) -> std::expected<std::unique_ptr<rasm_rhino_edge_slider>, Refusal> {
+            auto slider = std::make_unique<Slider>(*geometry, edge_ids, vertex_ids, minimum_edge_length);
+            if (Geometry unmoved; !slider->Slide(unmoved, true, true, 0.0, 0.0)) {
+                return std::unexpected{Refusal::declined};
+            }
+            return std::make_unique<rasm_rhino_edge_slider>(Edge_slider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
+        },
+        simple_array_of(edges),
+        simple_array_of(vertices));
 }
 
 auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices, double minimum_edge_length)
@@ -105,19 +116,33 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_create(const void* 
                                                                     size_t vertex_count,
                                                                     double minimum_edge_length,
                                                                     rasm_rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
-    return status_of(build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)), *slider);
+    return boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
+        return build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length));
+    });
 }
 
-extern "C" void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider) noexcept { const std::unique_ptr<rasm_rhino_edge_slider> adopted{slider}; }
+extern "C" void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider) noexcept {
+    void_boundary([slider] { const std::unique_ptr<rasm_rhino_edge_slider> adopted{slider}; });
+}
 
 extern "C" rasm_rhino_status
 rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, bool across, bool absolute, rasm_rhino_edge_slider_pick* pick) noexcept {
-    return status_of(point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across, absolute)), *pick);
+    return boundary(borrowed(pick), [slider, point, across, absolute] -> std::expected<rasm_rhino_edge_slider_pick, Refusal> {
+        if (slider == nullptr) {
+            return std::unexpected{Refusal::invalid};
+        }
+        return point_of(point).and_then(std::bind_front(read_pick, std::cref(*slider), across, absolute));
+    });
 }
 
 extern "C" rasm_rhino_status
 rasm_rhino_modeling_edge_slider_slide(rasm_rhino_edge_slider* slider, bool across, bool absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
-    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across, absolute), valid(amount), valid(smoothness)), *slid);
+    return boundary(borrowed(slid), [slider, across, absolute, amount, smoothness] -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+        if (slider == nullptr) {
+            return std::unexpected{Refusal::invalid};
+        }
+        return build_from(std::bind_front(slide_edges, std::ref(*slider), across, absolute), valid(amount), valid(smoothness));
+    });
 }
 
 }

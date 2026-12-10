@@ -87,27 +87,30 @@ package struct AppIdentity: Sendable {
 
     package func syncPreferences(previous keys: Set<AbsoluteConfigKey>) -> Set<AbsoluteConfigKey> {
         let next = preferences
-        stored.setValues(keys.subtracting(next.keys).reduce(into: next.mapValues(Optional.some)) { values, removed in values[removed] = .some(nil) })
+        let removed: [AbsoluteConfigKey: ConfigValue?] = Dictionary(uniqueKeysWithValues: keys.subtracting(next.keys).map { key in (key, nil) })
+        stored.setValues(next.mapValues(Optional.some).merging(removed) { _, removed in removed })
         return Set(next.keys)
     }
 
     private static func preferences(for identifier: String) -> [AbsoluteConfigKey: ConfigValue] {
-        (UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]).reduce(into: [:]) { values, entry in
-            values[AbsoluteConfigKey(ConfigKey(entry.key))] = Self.configValue(from: entry.value)
-        }
+        let domain = UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]
+        return Dictionary(
+            domain.compactMap { key, value in Self.configValue(from: value).map { config in (AbsoluteConfigKey(ConfigKey(key)), config) } },
+            uniquingKeysWith: { _, latest in latest },
+        )
     }
 
     private static func configValue(from value: Any) -> ConfigValue? {
-        let content: ConfigContent
-        switch value {
-            case let text as String: content = .string(text)
-            case let texts as [String]: content = .stringArray(texts)
-            case let data as Data: content = .bytes(Array(data))
-            case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): content = .bool(number.boolValue)
-            case let number as NSNumber where CFNumberIsFloatType(number): content = .double(number.doubleValue)
-            case let number as NSNumber: content = .int(number.intValue)
-            default: return nil
-        }
-        return ConfigValue(content, isSecret: false)
+        let content: ConfigContent? =
+            switch value {
+                case let text as String: .string(text)
+                case let texts as [String]: .stringArray(texts)
+                case let data as Data: .bytes(Array(data))
+                case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
+                case let number as NSNumber where CFNumberIsFloatType(number): .double(number.doubleValue)
+                case let number as NSNumber: .int(number.intValue)
+                default: nil
+            }
+        return content.map { content in ConfigValue(content, isSecret: false) }
     }
 }

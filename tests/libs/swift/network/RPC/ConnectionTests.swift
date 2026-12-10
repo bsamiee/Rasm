@@ -19,13 +19,13 @@ private struct Peer {
     var outgoing: AsyncStream<JSONValue>.Iterator
 
     static func connect<Value>(
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(RPCError) -> JSONValue = { method, _ in throw RPCError(code: -32_601, message: method) },
-        _ body: (RPCConnection<Method, RPCFailure>, inout Self) async throws -> Value,
+        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in throw JSONRPCError(code: -32_601, message: method) },
+        _ body: (RPCConnection<Method, RPCError>, inout Self) async throws -> Value,
     ) async throws -> Value {
         let (lines, incoming): (AsyncThrowingStream<Data, any Error>, AsyncThrowingStream<Data, any Error>.Continuation) = AsyncThrowingStream.makeStream()
         let (written, outgoing) = AsyncStream<JSONValue>.makeStream()
         var peer = Self(incoming: incoming, outgoing: written.makeAsyncIterator())
-        return try await RPCConnection<Method, RPCFailure>.run(
+        return try await RPCConnection<Method, RPCError>.run(
             reading: lines,
             writing: { line in outgoing.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
             timeout: .seconds(5),
@@ -66,7 +66,7 @@ struct ConnectionTests {
 
     @Test
     func surfacesRefusals() async throws {
-        let failure = try await #require(throws: RPCFailure.self) {
+        let failure = try await #require(throws: RPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
                 let request = try await peer.sent()
@@ -85,7 +85,7 @@ struct ConnectionTests {
         ] as [[String: JSONValue]]
     )
     func refusesAReplyThatIsNoJSONRPC2Response(fields: [String: JSONValue]) async throws {
-        let failure = try await #require(throws: RPCFailure.self) {
+        let failure = try await #require(throws: RPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
                 let request = try await peer.sent()
@@ -120,7 +120,7 @@ struct ConnectionTests {
     @Test
     func endsPendingRequestsWhenInputCloses() async throws {
         let (answer, ending) = try await Peer.connect { connection, peer in
-            async let answer = Result { () async throws(RPCFailure) in try await connection.request(.sum) }
+            async let answer = Result { () async throws(RPCError) in try await connection.request(.sum) }
             _ = try await peer.sent()
             peer.incoming.finish()
             return (await answer, await connection.waitUntilClosed())
@@ -132,8 +132,8 @@ struct ConnectionTests {
     @Test
     func servesPeerRequests() async throws {
         let reply = try await Peer.connect(
-            handler: { (method: String, params: JSONValue?) async throws(RPCError) -> JSONValue in
-                guard method == Method.sum.rawValue, case .array(let terms)? = params else { throw RPCError(code: -32_601, message: method) }
+            handler: { (method: String, params: JSONValue?) async throws(JSONRPCError) -> JSONValue in
+                guard method == Method.sum.rawValue, case .array(let terms)? = params else { throw JSONRPCError(code: -32_601, message: method) }
                 return .integer(terms.reduce(0) { total, term in if case .integer(let value) = term { total + value } else { total } })
             },
             { _, peer in

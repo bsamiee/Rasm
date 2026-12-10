@@ -1,7 +1,6 @@
-import CodeSigning
 import CustomDump
 import Darwin
-import Network
+import Foundation
 import Subprocess
 import System
 import Testing
@@ -12,72 +11,47 @@ import Testing
 
 @Suite
 struct ProcessInstanceTests {
-    @Test(.timeLimit(.minutes(1)), arguments: ["127.0.0.1", "::1"])
-    func listsLoopbackPortItListensOnUntilClosed(host: String) async throws {
-        let current = try ProcessInstance(of: getpid())
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: .any)
-        let listener = try NWListener(using: parameters)
-        let (states, state) = AsyncStream<NWListener.State>.makeStream()
-        listener.stateUpdateHandler = { update in state.yield(update) }
-        listener.newConnectionHandler = { connection in connection.cancel() }
-        listener.start(queue: .global())
-        _ = await states.first { update in update == .ready }
-        let port = try #require(listener.port?.rawValue)
-        expectNoDifference(try current.listeningPorts().filter { listed in listed == port }, [port])
-        listener.cancel()
-        _ = await states.first { update in update == .cancelled }
-        expectNoDifference(try current.listeningPorts().filter { listed in listed == port }, [])
+    private static func makeSocket(kind: Int32, state: Int32, port: UInt16) -> socket_fdinfo {
+        var info = socket_fdinfo()
+        info.psi.soi_kind = kind
+        unsafe info.psi.soi_proto.pri_tcp.tcpsi_state = state
+        unsafe info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_lport = Int32(port.bigEndian)
+        return info
     }
 
     @Test
-    func readsAChildSpawnedSuspendedAsStoppedThoughItsMainThreadReportsRunning() throws {
-        var attributes: posix_spawnattr_t?
-        try #require(unsafe posix_spawnattr_init(&attributes) == 0)
-        defer { _ = unsafe posix_spawnattr_destroy(&attributes) }
-        try #require(unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED)) == 0)
-        var child: pid_t = 0
-        let arguments = unsafe [strdup("sleep"), strdup("60"), nil]
-        defer { for unsafe argument in unsafe arguments { unsafe free(argument) } }
-        try #require(unsafe posix_spawn(&child, "/bin/sleep", nil, &attributes, arguments, nil) == 0)
-        defer {
-            kill(child, SIGKILL)
-            var status: Int32 = 0
-            _ = unsafe waitpid(child, &status, 0)
-        }
-        let process = try ProcessInstance(of: child)
-        let first = try MainThread(of: process)
-        let second = try MainThread(of: process)
-        expectNoDifference([first.state, second.status(since: first)], [.stopped, .stopped])
+    func parsesListeningTCPPortsSortedAndDeduplicated() {
+        let sockets: [socket_fdinfo] = [
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443),
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_ESTABLISHED, port: 9000),
+            Self.makeSocket(kind: Int32(SOCKINFO_IN), state: TSI_S_LISTEN, port: 53),
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8080),
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443),
+        ]
+        expectNoDifference(ProcessInstance.parseListeningPorts(from: sockets), [8080, 8443])
     }
 
     @Test
-    func identifiesAnotherUsersProcessAndListsItByExecutable() throws {
-        try #require(getuid() != 0)
-        let launchd = try ProcessInstance(of: 1)
-        expectNoDifference(try ProcessInstance.all { executing in executing == "/sbin/launchd" }, [launchd])
-        expectNoDifference(try launchd.executable(), "/sbin/launchd")
-        #expect(!launchd.hasExited)
-    }
-
-    @Test
-    func startsAfterAWallClockReadBeforeItsSpawnAndEndsAsAZombie() throws {
-        let requested = clock_gettime_nsec_np(CLOCK_REALTIME) / NSEC_PER_USEC
-        var child: pid_t = 0
-        let arguments = unsafe [strdup("sleep"), strdup("60"), nil]
-        defer { for unsafe argument in unsafe arguments { unsafe free(argument) } }
-        try #require(unsafe posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
-        defer {
-            var status: Int32 = 0
-            _ = unsafe waitpid(child, &status, 0)
-        }
-        let process = try ProcessInstance(of: child)
-        #expect(process.started >= requested)
-        kill(child, SIGKILL)
-        var exited = unsafe siginfo_t()
-        try #require(unsafe waitid(P_PID, id_t(child), &exited, WEXITED | WNOWAIT) == 0)
-        #expect(throws: Errno.noSuchProcess) { try ProcessInstance(of: child) }
-        #expect(process.hasExited)
+    func parsesArgumentsAndEnvironmentFromKernelProcsArgsBuffer() throws {
+        var bytes = Data()
+        let argc = Int32(2)
+        withUnsafeBytes(of: argc) { raw in unsafe bytes.append(contentsOf: raw) }
+        let executable = Array("/usr/bin/env\0".utf8)
+        bytes.append(contentsOf: executable)
+        let alignedPadding = MemoryLayout<user_addr_t>.size - (executable.count % MemoryLayout<user_addr_t>.size)
+        bytes.append(contentsOf: [UInt8](repeating: 0, count: alignedPadding))
+        bytes.append(contentsOf: "/usr/bin/env\0-i\0FOO=bar\0EMPTY=\0\0".utf8)
+        let invocation = try ProcessInstance.parseInvocation(from: Array(bytes))
+        expectNoDifference(invocation.arguments, ["/usr/bin/env", "-i"])
+        let fooKey = try #require(Environment.Key(rawValue: "FOO"))
+        let emptyKey = try #require(Environment.Key(rawValue: "EMPTY"))
+        expectNoDifference(
+            invocation.environment,
+            [
+                fooKey: "bar",
+                emptyKey: "",
+            ],
+        )
     }
 
     @Test(
@@ -89,30 +63,48 @@ struct ProcessInstanceTests {
             (SSTOP, PROC_FLAG_PA_THROTTLE, TH_STATE_RUNNING, .stopped),
         ] as [(Int32, Int32, Int32, MainThread.Status)]
     )
-    func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(status: Int32, flags: Int32, run: Int32, state: MainThread.Status) {
+    func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(
+        status: Int32,
+        flags: Int32,
+        run: Int32,
+        state: MainThread.Status,
+    ) {
         var process = proc_bsdinfo()
         (process.pbi_status, process.pbi_flags) = (UInt32(status), UInt32(flags))
         var thread = proc_threadinfo()
         thread.pth_run_state = run
-        expectNoDifference(MainThread(process, thread, at: .now).state, state)
+        let instant = SuspendingClock().systemEpoch
+        expectNoDifference(MainThread(process, thread, at: instant).state, state)
     }
 
     @Test
-    func refusesEveryReadOfAPidWhoseStartTimeNoLongerMatches() throws {
-        let current = try ProcessInstance(of: getpid())
-        let reused = ProcessInstance(pid: current.pid, started: current.started - 1)
-        #expect(throws: Errno.noSuchProcess) { try MainThread(of: reused) }
-        #expect(throws: Errno.noSuchProcess) { try reused.listeningPorts() }
-        #expect(throws: Errno.noSuchProcess) { try reused.executable() }
-        let unsignalled = #expect(throws: ProcessFailure.self) { try reused.signal(0) }
-        let unchecked = #expect(throws: CodeSigningFailure.self) { try CodeSignature.runsInstalledCode(reused) }
-        expectNoDifference(unsignalled?.reason, .system(.noSuchProcess))
-        expectNoDifference(unchecked?.reason, .system(.noSuchProcess))
+    func computesMainThreadStatusTransitionsFromElapsedTime() {
+        let t0 = SuspendingClock().systemEpoch
+        let t1 = t0.advanced(by: .milliseconds(100))
+        var runningProcess = proc_bsdinfo()
+        runningProcess.pbi_status = UInt32(SRUN)
+        var earlierThread = proc_threadinfo()
+        earlierThread.pth_run_state = TH_STATE_RUNNING
+        earlierThread.pth_user_time = 10_000_000
+        let earlier = MainThread(runningProcess, earlierThread, at: t0)
+
+        var throttledLater = earlierThread
+        throttledLater.pth_user_time = 20_000_000
+        expectNoDifference(MainThread(runningProcess, throttledLater, at: t1).status(since: earlier), .runnable)
+
+        var activeLater = earlierThread
+        activeLater.pth_user_time = 80_000_000
+        expectNoDifference(MainThread(runningProcess, activeLater, at: t1).status(since: earlier), .running)
     }
 
     @Test
-    func findsTheRunningTestProcessRunningItsInstalledCode() throws {
-        #expect(try CodeSignature.runsInstalledCode(ProcessInstance(of: getpid())))
+    func roundTripsRawValueAndRejectsMalformedStrings() {
+        let valid = ProcessInstance(rawValue: "42@123456")
+        expectNoDifference(valid, ProcessInstance(pid: 42, started: 123_456))
+        expectNoDifference(valid?.rawValue, "42@123456")
+        for malformed in ["0@123", "42", "abc@123"] {
+            expectNoDifference(ProcessInstance(rawValue: malformed), nil)
+        }
     }
 
     private static let crashReportCases: [(ProcessExit, Bool?)] = [

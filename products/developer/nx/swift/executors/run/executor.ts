@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Console, Effect, FileSystem, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -14,17 +14,25 @@ const run = executor(
     Schema.Struct({
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
+        sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name resolved via xcrun --sdk <sdk> --show-sdk-path and passed as -isysroot after -- on clang-tidy invocations' }),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
-    function* ({ runs, results = [], dryRun, __unparsed__: words }, { root }) {
+    function* ({ runs, results = [], sdk, dryRun, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const stage = yield* fs.makeTempDirectoryScoped();
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
+        const sdkPath = sdk !== undefined && runs.some(([program]) => basename(program) === 'clang-tidy') ? (yield* runSanitized(['xcrun', '--sdk', sdk, '--show-sdk-path'], { cwd: root })).stdout.trim() : undefined;
+        const invoked = (argv: readonly [string, ...string[]], index: number) => {
+            const bundle = bundles[index];
+            const sdkFlags = sdkPath !== undefined && basename(argv[0]) === 'clang-tidy' ? [...(argv.includes('--') ? [] : ['--']), '-isysroot', sdkPath] : [];
+            const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
+            return [...argv, ...sdkFlags, ...words, ...resultFlags] as const;
+        };
         yield* dryRun
-            ? Effect.forEach(runs, (argv, index) => Console.log(`would run: ${CommandLine.display([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].kept])])}`), { discard: true })
+            ? Effect.forEach(runs, (argv, index) => Console.log(`would run: ${CommandLine.display(invoked(argv, index))}`), { discard: true })
             : Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
-                  Effect.andThen(Effect.forEach(runs, (argv, index) => runSanitized([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].written])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true })),
+                  Effect.andThen(Effect.forEach(runs, (argv, index) => runSanitized(invoked(argv, index), { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true })),
                   Effect.ensuring(
                       Effect.forEach(
                           bundles,

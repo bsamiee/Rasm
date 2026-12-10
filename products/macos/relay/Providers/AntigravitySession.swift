@@ -3,6 +3,7 @@ import CasePathsCore
 import Concurrency
 import Darwin
 import Encoding
+import Errors
 import Files
 import Foundation
 import Processes
@@ -53,7 +54,7 @@ nonisolated struct AntigravityLogin: Sendable {
 
     var password: Data { Data((Self.keyringPrefix + document.base64EncodedString()).utf8) }
 
-    init?(_ document: Data) throws(AccountFailure) {
+    init?(_ document: Data) throws(AccountError) {
         let fields = try JSONDecoder().decode(Fields.self, from: document, subject: Self.filename)
         guard fields.token?.refreshToken?.isEmpty == false else { return nil }
         identity = try AccountIdentity(accountID: fields.email?.lowercased(), organizationID: nil, email: fields.email, plan: nil)
@@ -81,17 +82,17 @@ nonisolated struct AntigravitySession: Sendable {
 
     // --- [READING]
 
-    func reading() async throws(AccountFailure) -> AntigravityReading {
-        try await inTemporaryDirectory { (directory: URL) async throws(AccountFailure) in
-            do throws(AccountFailure) {
+    func reading() async throws(AccountError) -> AntigravityReading {
+        try await inTemporaryDirectory { (directory: URL) async throws(AccountError) in
+            do throws(AccountError) {
                 return try await reading(in: directory)
             } catch {
-                guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
+                guard !Task.isCancelled else { throw AccountError(.antigravity, .cancelled) }
                 switch error.reason {
                     case .timedOut, .usageUnavailable:
                         let requiresSignIn = await requiresSignIn(in: directory)
-                        guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
-                        guard !requiresSignIn else { throw AccountFailure(.antigravity, .signInRequired(.missing)) }
+                        guard !Task.isCancelled else { throw AccountError(.antigravity, .cancelled) }
+                        guard !requiresSignIn else { throw AccountError(.antigravity, .signInRequired(.missing)) }
                     default: break
                 }
                 throw error
@@ -99,20 +100,23 @@ nonisolated struct AntigravitySession: Sendable {
         }
     }
 
-    private func reading(in directory: URL) async throws(AccountFailure) -> AntigravityReading {
+    private func reading(in directory: URL) async throws(AccountError) -> AntigravityReading {
         let settings = directory.appending(path: "settings.json")
         let frame = directory.appending(path: "status")
-        let watched: FileHandle
-        let terminal: (master: FileDescriptor, slave: FileDescriptor)
-        do {
+        let (watched, terminal): (FileDescriptor, (master: FileDescriptor, slave: FileDescriptor)) = try Result {
             try JSONEncoder().encode(AntigravityStatusSettings()).write(to: settings, options: .atomic)
-            let descriptor = try FileDescriptor.open(FilePath(directory.path(percentEncoded: false)), .readOnly, options: [.eventOnly, .closeOnExec])
-            watched = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
-            terminal = try Self.openTerminal()
-        } catch {
-            throw AccountFailure(.antigravity, .filesystem(error))
+            let watched = try FileDescriptor.open(FilePath(directory.path(percentEncoded: false)), .readOnly, options: [.eventOnly, .closeOnExec])
+            do {
+                return (watched, try Self.openTerminal())
+            } catch {
+                try? watched.close()
+                throw error
+            }
         }
+        .mapError { error in AccountError(.antigravity, .filesystem(error as NSError)) }
+        .get()
         defer {
+            try? watched.close()
             try? terminal.slave.close()
             try? terminal.master.close()
         }
@@ -123,14 +127,14 @@ nonisolated struct AntigravitySession: Sendable {
                 "TERM": "xterm-256color", "RELAY_ANTIGRAVITY_STATUS_DIR": directory.path(percentEncoded: false),
             ],
         )
-        return try await Task.withTimeout(Self.readLimit, expired: AccountFailure(.antigravity, .timedOut(Self.readLimit))) { () async throws(AccountFailure) in
-            try await Task.race { () async throws(AccountFailure) in
+        return try await Task.withTimeout(Self.readLimit, expired: AccountError(.antigravity, .timedOut(Self.readLimit))) { () async throws(AccountError) in
+            try await Task.race { () async throws(AccountError) in
                 let first = try await Self.waitForReading(frame, watching: watched, includesPlan: false)
                 guard first.identity.plan == nil else { return first }
-                return try await Task.withTimeout(Self.planGrace) { () async throws(AccountFailure) in
+                return try await Task.withTimeout(Self.planGrace) { () async throws(AccountError) in
                     try await Self.waitForReading(frame, watching: watched, includesPlan: true)
                 } ?? first
-            } against: { () async throws(AccountFailure) in
+            } against: { () async throws(AccountError) in
                 let status: TerminationStatus
                 do {
                     status = try await Subprocess.run(invocation, input: .fileDescriptor(terminal.slave, closeAfterSpawningProcess: false), output: .discarded, error: .discarded).terminationStatus
@@ -139,27 +143,29 @@ nonisolated struct AntigravitySession: Sendable {
                     throw Self.processFailure(error)
                 }
                 guard status.isSuccess else {
-                    throw AccountFailure(.antigravity, child: ProcessFailure(subject: Provider.antigravity.tool, reason: .exit(status, standardError: "")))
+                    throw AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, reason: .exit(status, standardError: "")))
                 }
-                guard let reading = try Self.reading(from: frame) else { throw AccountFailure(.antigravity, .usageUnavailable) }
+                guard let reading = try Self.reading(from: frame) else { throw AccountError(.antigravity, .usageUnavailable) }
                 return reading
             }
         }
     }
 
-    private static func waitForReading(_ frame: URL, watching directory: FileHandle, includesPlan: Bool) async throws(AccountFailure) -> AntigravityReading {
-        for await _ in FileEvent.events(of: directory, eventMask: .write) {
+    private static func waitForReading(_ frame: URL, watching directory: FileDescriptor, includesPlan: Bool) async throws(AccountError) -> AntigravityReading {
+        let stream: AsyncStream<UInt?> = try Result { () throws(Errno) in try FileEvent.events(of: directory, eventMask: .write) }
+            .mapError { error in AccountError(.antigravity, .filesystem(error as NSError)) }
+            .get()
+        for await _ in stream {
             if Task.isCancelled { break }
             if let reading = try reading(from: frame), !includesPlan || reading.identity.plan != nil { return reading }
         }
-        throw AccountFailure(.antigravity, .cancelled)
+        throw AccountError(.antigravity, .cancelled)
     }
 
-    private static func reading(from frame: URL) throws(AccountFailure) -> AntigravityReading? {
-        let data: Data?
-        do throws(FileFailure) { data = try FileFailure.ifPresent(frame) { try Data(contentsOf: frame) } } catch {
-            throw AccountFailure(.antigravity, .filesystem(error))
-        }
+    private static func reading(from frame: URL) throws(AccountError) -> AntigravityReading? {
+        let data = try Result { try frame.ifPresent { try Data(contentsOf: frame) } }
+            .mapError { error in AccountError(.antigravity, .filesystem(error as NSError)) }
+            .get()
         guard let data else { return nil }
         return try AntigravityReading.decode(data, observedAt: Date())
     }
@@ -218,9 +224,9 @@ nonisolated struct AntigravitySession: Sendable {
         let methodId = "oauth-personal"
     }
 
-    private typealias ACPConnection = RPCConnection<ACPMethod, AccountFailure>
+    private typealias ACPConnection = RPCConnection<ACPMethod, AccountError>
 
-    private func acp<Value: Sendable>(in directory: URL, timeout: Duration, isolated: Bool = false, _ body: (ACPConnection) async -> Value) async throws(AccountFailure) -> Value {
+    private func acp<Value: Sendable>(in directory: URL, timeout: Duration, isolated: Bool = false, _ body: (ACPConnection) async -> Value) async throws(AccountError) -> Value {
         let invocation = invocation(
             isolated ? ["acp", "--gemini-dir", directory.path(percentEncoded: false)] : ["acp"],
             in: directory,
@@ -233,8 +239,8 @@ nonisolated struct AntigravitySession: Sendable {
                     reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).map { line in Data(line.utf8) },
                     writing: { line in _ = try await input.write(line) },
                     timeout: timeout,
-                    handler: { _, _ throws(RPCError) in throw RPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
-                    failure: { failure in AccountFailure(subject: Provider.antigravity.tool, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure)) },
+                    handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
+                    failure: { failure in AccountError(subject: Provider.antigravity.tool, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure)) },
                     body,
                 )
                 try await input.finish()
@@ -252,7 +258,7 @@ nonisolated struct AntigravitySession: Sendable {
 
     private func requiresSignIn(in directory: URL) async -> Bool {
         let path = directory.path(percentEncoded: false)
-        let required = try? await Task.withTimeout(Self.authenticationCheckLimit) { () async throws(AccountFailure) in
+        let required = try? await Task.withTimeout(Self.authenticationCheckLimit) { () async throws(AccountError) in
             try await acp(in: directory, timeout: Self.authenticationCheckLimit) { connection in await Self.requiresSignIn(over: connection, matching: path) }
         }
         return required ?? false
@@ -263,7 +269,7 @@ nonisolated struct AntigravitySession: Sendable {
         guard let initialization = try? await connection.request(.initialize, params: params, returning: ACPInitialization.self),
             initialization.protocolVersion == params.protocolVersion, initialization.agentCapabilities.sessionCapabilities?.list != nil, !Task.isCancelled
         else { return false }
-        do throws(AccountFailure) {
+        do throws(AccountError) {
             try await connection.request(.listSessions, params: ["cwd": path])
             return false
         } catch {
@@ -274,40 +280,40 @@ nonisolated struct AntigravitySession: Sendable {
 
     // --- [CREDENTIALS]
 
-    func signIn() async throws(AccountFailure) -> AntigravityLogin {
-        try await inTemporaryDirectory { (directory: URL) async throws(AccountFailure) in
+    func signIn() async throws(AccountError) -> AntigravityLogin {
+        try await inTemporaryDirectory { (directory: URL) async throws(AccountError) in
             try await acp(in: directory, timeout: Self.signInLimit, isolated: true) { connection in
-                await Result { () async throws(AccountFailure) in
+                await Result { () async throws(AccountError) in
                     try await connection.request(.initialize, params: ACPInitializeParams())
                     try await connection.request(.authenticate, params: ACPAuthenticateParams())
                 }
             }
             .get()
             let file = directory.appending(path: "antigravity-cli").appending(path: AntigravityLogin.filename)
-            guard let document = try file.contents(), let login = try AntigravityLogin(document) else { throw AccountFailure(.antigravity, .signInRequired(.missing)) }
+            guard let document = try file.contents(), let login = try AntigravityLogin(document) else { throw AccountError(.antigravity, .signInRequired(.missing)) }
             return login
         }
     }
 
-    func activate(_ account: Account, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+    func activate(_ account: Account, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) {
         let held = try await Self.activeLogin.read()
         if try Self.login(in: held)?.identity.isSameAccount(as: account.identity) == true { return }
         try await activate(savedLogin(for: account), over: held, outgoing: outgoing)
     }
 
-    func activate(_ login: AntigravityLogin, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+    func activate(_ login: AntigravityLogin, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) {
         try await activate(login, over: Self.activeLogin.read(), outgoing: outgoing)
     }
 
-    func save(_ login: AntigravityLogin, for id: UUID) async throws(AccountFailure) {
+    func save(_ login: AntigravityLogin, for id: UUID) async throws(AccountError) {
         try await login.document.write(to: privateLogin(id))
     }
 
-    func activeIdentity() async throws(AccountFailure) -> AccountIdentity? {
+    func activeIdentity() async throws(AccountError) -> AccountIdentity? {
         try await Self.login(in: Self.activeLogin.read())?.identity
     }
 
-    func preserveSelection(_ account: Account) async throws(AccountFailure) -> AccountIdentity? {
+    func preserveSelection(_ account: Account) async throws(AccountError) -> AccountIdentity? {
         if let held = try await Self.activeLogin.read() {
             guard let active = try Self.login(in: held) else { return nil }
             if account.identity.isSameAccount(as: active.identity), try privateLogin(account.id).contents() != active.document {
@@ -316,48 +322,48 @@ nonisolated struct AntigravitySession: Sendable {
             return active.identity
         }
         let saved = try savedLogin(for: account)
-        return try await withTaskCancellationShield { () async throws(AccountFailure) in
-            let inserted = await Result { () async throws(AccountFailure) in try await Self.activeLogin.write(saved.password, updating: false) }
+        return try await withTaskCancellationShield { () async throws(AccountError) in
+            let inserted = await Result { () async throws(AccountError) in try await Self.activeLogin.write(saved.password, updating: false) }
             guard let published = try await Self.activeLogin.read() else {
                 try inserted.get()
-                throw AccountFailure(.antigravity, .activeAccountChanged)
+                throw AccountError(.antigravity, .activeAccountChanged)
             }
             return try Self.login(in: published)?.identity
         }
     }
 
-    private func activate(_ login: AntigravityLogin, over held: Data?, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountFailure) {
+    private func activate(_ login: AntigravityLogin, over held: Data?, outgoing: @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) {
         if let active = try Self.login(in: held), !active.identity.isSameAccount(as: login.identity) {
             try await save(active, for: outgoing(active.identity))
         }
         try await Self.publish(login, over: held)
     }
 
-    private static func publish(_ login: AntigravityLogin, over held: Data?) async throws(AccountFailure) {
-        guard try await Self.activeLogin.read() == held else { throw AccountFailure(.antigravity, .activeAccountChanged) }
-        guard !Task.isCancelled else { throw AccountFailure(.antigravity, .cancelled) }
-        try await withTaskCancellationShield { () async throws(AccountFailure) in
+    private static func publish(_ login: AntigravityLogin, over held: Data?) async throws(AccountError) {
+        guard try await Self.activeLogin.read() == held else { throw AccountError(.antigravity, .activeAccountChanged) }
+        guard !Task.isCancelled else { throw AccountError(.antigravity, .cancelled) }
+        try await withTaskCancellationShield { () async throws(AccountError) in
             let password = login.password
             try await Self.activeLogin.write(password)
-            guard try await Self.activeLogin.read() == password else { throw AccountFailure(.antigravity, .activeAccountChanged) }
+            guard try await Self.activeLogin.read() == password else { throw AccountError(.antigravity, .activeAccountChanged) }
         }
     }
 
-    private static func login(in held: Data?) throws(AccountFailure) -> AntigravityLogin? {
+    private static func login(in held: Data?) throws(AccountError) -> AntigravityLogin? {
         guard let held else { return nil }
         let encoded = String(decoding: held, as: UTF8.self)
         let prefix = AntigravityLogin.keyringPrefix
         guard encoded.hasPrefix(prefix), let document = Data(base64Encoded: String(encoded.dropFirst(prefix.count))) else {
-            throw AccountFailure(subject: AntigravityLogin.filename, reason: .unreadable(CocoaError(.fileReadCorruptFile)))
+            throw AccountError(subject: AntigravityLogin.filename, reason: .unreadable(CocoaError(.fileReadCorruptFile) as NSError))
         }
         return try AntigravityLogin(document)
     }
 
-    private func savedLogin(for account: Account) throws(AccountFailure) -> AntigravityLogin {
+    private func savedLogin(for account: Account) throws(AccountError) -> AntigravityLogin {
         guard let document = try privateLogin(account.id).contents(), let login = try AntigravityLogin(document) else {
-            throw AccountFailure(.antigravity, .signInRequired(.missing))
+            throw AccountError(.antigravity, .signInRequired(.missing))
         }
-        guard account.identity.isSameAccount(as: login.identity) else { throw AccountFailure(.antigravity, .signInRequired(.otherAccount)) }
+        guard account.identity.isSameAccount(as: login.identity) else { throw AccountError(.antigravity, .signInRequired(.otherAccount)) }
         return login
     }
 
@@ -365,15 +371,15 @@ nonisolated struct AntigravitySession: Sendable {
 
     // --- [PROCESSES]
 
-    private func inTemporaryDirectory<Value>(_ work: (URL) async throws(AccountFailure) -> Value) async throws(AccountFailure) -> Value {
+    private func inTemporaryDirectory<Value>(_ work: (URL) async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         do {
             try Task.checkCancellation()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch is CancellationError {
-            throw AccountFailure(.antigravity, .cancelled)
+            throw AccountError(.antigravity, .cancelled)
         } catch {
-            throw AccountFailure(.antigravity, .filesystem(error))
+            throw AccountError(.antigravity, .filesystem(error as NSError))
         }
         defer { try? FileManager.default.removeItem(at: directory) }
         return try await work(directory)
@@ -389,9 +395,9 @@ nonisolated struct AntigravitySession: Sendable {
         )
     }
 
-    private static func processFailure(_ error: any Error) -> AccountFailure {
-        if Task.isCancelled || error is CancellationError { return AccountFailure(.antigravity, .cancelled) }
-        if let failure = error as? AccountFailure { return failure }
-        return AccountFailure(.antigravity, child: ProcessFailure(subject: Provider.antigravity.tool, error))
+    private static func processFailure(_ error: any Error) -> AccountError {
+        if Task.isCancelled || error is CancellationError { return AccountError(.antigravity, .cancelled) }
+        if let failure = error as? AccountError { return failure }
+        return AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, error))
     }
 }

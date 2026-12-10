@@ -1,15 +1,16 @@
-if(NOT TARGET rasm-rhino)
+if(NOT APPLE OR NOT TARGET rasm-rhino)
     return()
 endif()
 
-project(rasm-background LANGUAGES OBJCXX)
+project(rasm-background LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_library(app_kit AppKit NO_CACHE REQUIRED)
+find_library(application_services ApplicationServices NO_CACHE REQUIRED)
+find_library(core_foundation CoreFoundation NO_CACHE REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-background SHARED background.mm "${CMAKE_SOURCE_DIR}/libs/swift/macos/SPI/app_kit.h")
-target_include_directories(rasm-background SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/libs/swift/macos")
-target_link_libraries(rasm-background PRIVATE "${app_kit}")
+add_library(rasm-background SHARED background.mm background.h background_spi.h)
+target_link_libraries(rasm-background PRIVATE "${app_kit}" "${application_services}" "${core_foundation}")

@@ -1,5 +1,5 @@
 package import Darwin
-import Processes
+import Errors
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,11 +19,11 @@ package struct SystemLoad: Encodable, Sendable {
         package var processorIdle: Double? { Self.idle(ticks.reduce(.zero, &+)) }
         package var processorsIdle: [Double?] { ticks.map(Self.idle) }
         package var vmStatistics: [String: Int64] {
-            let later = SystemLoad.vmFields(of: end.vmStatistics)
-            let earlier = SystemLoad.vmFields(of: start.vmStatistics)
-            return later.reduce(into: [:]) { delta, entry in
-                delta[entry.key] = Int64(bitPattern: entry.value &- (earlier[entry.key] ?? 0))
-            }
+            Dictionary(
+                uniqueKeysWithValues: SystemLoad.vmDescriptors.map { key, read in
+                    (key, Int64(bitPattern: read(end.vmStatistics) &- read(start.vmStatistics)))
+                }
+            )
         }
 
         private static func idle(_ ticks: SIMD4<UInt64>) -> Double? {
@@ -35,7 +35,7 @@ package struct SystemLoad: Encodable, Sendable {
             (self.start, self.end) = (start, end)
         }
 
-        package init(since start: SystemLoad) throws(HostFailure) {
+        package init(since start: SystemLoad) throws(HostError) {
             try self.init(start: start, end: SystemLoad())
         }
 
@@ -52,6 +52,42 @@ package struct SystemLoad: Encodable, Sendable {
         case vmStatistics, swapUsage, memoryFreePercentage, loadAverage
     }
 
+    fileprivate static let vmDescriptors: KeyValuePairs<String, @Sendable (vm_statistics64) -> UInt64> = [
+        "free_count": { stats in UInt64(stats.free_count) },
+        "active_count": { stats in UInt64(stats.active_count) },
+        "inactive_count": { stats in UInt64(stats.inactive_count) },
+        "wire_count": { stats in UInt64(stats.wire_count) },
+        "zero_fill_count": \.zero_fill_count,
+        "reactivations": \.reactivations,
+        "pageins": \.pageins,
+        "pageouts": \.pageouts,
+        "faults": \.faults,
+        "cow_faults": \.cow_faults,
+        "lookups": \.lookups,
+        "hits": \.hits,
+        "purges": \.purges,
+        "purgeable_count": { stats in UInt64(stats.purgeable_count) },
+        "speculative_count": { stats in UInt64(stats.speculative_count) },
+        "decompressions": \.decompressions,
+        "compressions": \.compressions,
+        "swapins": \.swapins,
+        "swapouts": \.swapouts,
+        "compressor_page_count": { stats in UInt64(stats.compressor_page_count) },
+        "throttled_count": { stats in UInt64(stats.throttled_count) },
+        "external_page_count": { stats in UInt64(stats.external_page_count) },
+        "internal_page_count": { stats in UInt64(stats.internal_page_count) },
+        "total_uncompressed_pages_in_compressor": \.total_uncompressed_pages_in_compressor,
+        "swapped_count": { stats in UInt64(stats.swapped_count) },
+    ]
+
+    private static let swapDescriptors: KeyValuePairs<String, @Sendable (xsw_usage) -> UInt64> = [
+        "xsu_total": \.xsu_total,
+        "xsu_avail": \.xsu_avail,
+        "xsu_used": \.xsu_used,
+        "xsu_pagesize": { usage in UInt64(usage.xsu_pagesize) },
+        "xsu_encrypted": { usage in usage.xsu_encrypted != 0 ? 1 : 0 },
+    ]
+
     package let processors: [SIMD4<UInt32>]
     package let vmStatistics: vm_statistics64
     package let swapUsage: xsw_usage
@@ -67,50 +103,18 @@ package struct SystemLoad: Encodable, Sendable {
     }
 
     fileprivate static func vmFields(of stats: vm_statistics64) -> [String: UInt64] {
-        [
-            "free_count": UInt64(stats.free_count),
-            "active_count": UInt64(stats.active_count),
-            "inactive_count": UInt64(stats.inactive_count),
-            "wire_count": UInt64(stats.wire_count),
-            "zero_fill_count": stats.zero_fill_count,
-            "reactivations": stats.reactivations,
-            "pageins": stats.pageins,
-            "pageouts": stats.pageouts,
-            "faults": stats.faults,
-            "cow_faults": stats.cow_faults,
-            "lookups": stats.lookups,
-            "hits": stats.hits,
-            "purges": stats.purges,
-            "purgeable_count": UInt64(stats.purgeable_count),
-            "speculative_count": UInt64(stats.speculative_count),
-            "decompressions": stats.decompressions,
-            "compressions": stats.compressions,
-            "swapins": stats.swapins,
-            "swapouts": stats.swapouts,
-            "compressor_page_count": UInt64(stats.compressor_page_count),
-            "throttled_count": UInt64(stats.throttled_count),
-            "external_page_count": UInt64(stats.external_page_count),
-            "internal_page_count": UInt64(stats.internal_page_count),
-            "total_uncompressed_pages_in_compressor": stats.total_uncompressed_pages_in_compressor,
-            "swapped_count": UInt64(stats.swapped_count),
-        ]
+        Dictionary(uniqueKeysWithValues: vmDescriptors.map { key, read in (key, read(stats)) })
     }
 
     private static func swapFields(of swap: xsw_usage) -> [String: UInt64] {
-        [
-            "xsu_total": swap.xsu_total,
-            "xsu_avail": swap.xsu_avail,
-            "xsu_used": swap.xsu_used,
-            "xsu_pagesize": UInt64(swap.xsu_pagesize),
-            "xsu_encrypted": swap.xsu_encrypted != 0 ? 1 : 0,
-        ]
+        Dictionary(uniqueKeysWithValues: swapDescriptors.map { key, read in (key, read(swap)) })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemLoad {
-    package init() throws(HostFailure) {
+    package init() throws(HostError) {
         let host: host_t = mach_host_self()
         defer { _ = unsafe mach_port_deallocate(mach_task_self_, host) }
         let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
@@ -118,10 +122,10 @@ extension SystemLoad {
         var loads: processor_info_array_t?
         var words: mach_msg_type_number_t = 0
         let loaded: kern_return_t = unsafe host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &processorCount, &loads, &words)
-        guard loaded == KERN_SUCCESS else { throw HostFailure(subject: processorSubject, reason: .mach(ProcessFailure.Status(kernel: loaded))) }
+        guard loaded == KERN_SUCCESS else { throw HostError(subject: processorSubject, reason: .mach(MachStatus(loaded))) }
         defer { _ = unsafe vm_deallocate(mach_task_self_, vm_address_t(bitPattern: loads), vm_size_t(words) * vm_size_t(MemoryLayout<integer_t>.stride)) }
         let expected: Int = Int(processorCount) * Int(CPU_STATE_MAX)
-        guard Int(words) == expected else { throw HostFailure(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
+        guard Int(words) == expected else { throw HostError(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
         let processors: [SIMD4<UInt32>] = unsafe UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride).withMemoryRebound(to: processor_cpu_load_info.self) {
             cpus in unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
         }
@@ -134,12 +138,12 @@ extension SystemLoad {
                 unsafe host_statistics64(host, HOST_VM_INFO64, words, &count)
             }
         }
-        guard read == KERN_SUCCESS else { throw HostFailure(subject: statisticsSubject, reason: .mach(ProcessFailure.Status(kernel: read))) }
+        guard read == KERN_SUCCESS else { throw HostError(subject: statisticsSubject, reason: .mach(MachStatus(read))) }
         let filled: Int = Int(count) * MemoryLayout<integer_t>.stride
-        guard filled == MemoryLayout<vm_statistics64>.size else { throw HostFailure(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled)) }
+        guard filled == MemoryLayout<vm_statistics64>.size else { throw HostError(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled)) }
         var averages: [Double] = Array(repeating: 0, count: SIMD3<Double>.scalarCount)
         let sampled: Int32 = unsafe getloadavg(&averages, Int32(averages.count))
-        guard sampled == averages.count else { throw HostFailure(subject: "getloadavg", reason: .size(expected: averages.count, read: Int(sampled))) }
+        guard sampled == averages.count else { throw HostError(subject: "getloadavg", reason: .size(expected: averages.count, read: Int(sampled))) }
         try self.init(
             processors: processors,
             vmStatistics: vmStatistics,

@@ -1,4 +1,4 @@
-#include "metal/shaders/finish/television.h"
+#include "metal/shaders/compute/finish/television.h"
 #include "metal/shaders/render/positional.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -7,18 +7,18 @@ namespace {
 
 // --- [PULL]
 
-auto pulled(const float4 color, const device Pull_parameters& pull, const float coverage) -> float4 {
-    const float amount = pull.alpha * (1.0F - coverage);
+auto pulled(const float4 color, const rasm_metal_table_texture tint_table, const float alpha, const float coverage) -> float4 {
+    const float amount = alpha * (1.0F - coverage);
     if (amount == 0.0F) {
         return color;
     }
-    const float3 tint = color.a == 0.0F ? float3(0.0F) : pull.color.read(uint2(0)).rgb * color.a;
+    const float3 tint = color.a == 0.0F ? float3(0.0F) : tint_table.read(uint2(0)).rgb * color.a;
     return float4(amount == 1.0F ? tint : metal::mix(color.rgb, tint, float3(amount)), color.a);
 }
 
 // --- [NOISE]
 
-auto grain_weight(const device Grain_parameters& parameters, const float luma) -> float {
+auto grain_weight(const Grain_parameters parameters, const float luma) -> float {
     const float scale = parameters.width > 0.0F ? parameters.width : metal::max(parameters.edge, parameters.span);
     const float stops = metal::log2(metal::max(luma, 0.0F)) + parameters.exposure;
     const float dark = parameters.edge == 0.0F ? (luma > 0.0F ? 0.0F : 1.0F) : 1.0F - metal::smoothstep(0.0F, 1.0F, metal::exp2(stops - metal::log2(parameters.edge)));
@@ -62,34 +62,34 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [PULL]
 
 [[stitchable]] auto pull_illumination(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Pull_illumination_parameters& parameters = parameters_of<Pull_illumination_parameters>(step);
-    if (parameters.pull.alpha == 0.0F) {
+    const Pull_illumination_parameters parameters = parameters_of<Pull_illumination_parameters>(step);
+    if (parameters.alpha == 0.0F) {
         return color;
     }
     const Optional<float> lit = illumination(parameters.lens, float2(position) + 0.5F);
-    return lit.has_value ? pulled(color, parameters.pull, lit.value) : color;
+    return lit.has_value ? pulled(color, parameters.color, parameters.alpha, lit.value) : color;
 }
 
 [[stitchable]] auto pull_coverage(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Pull_coverage_parameters& parameters = parameters_of<Pull_coverage_parameters>(step);
-    if (parameters.pull.alpha == 0.0F) {
+    const Pull_coverage_parameters parameters = parameters_of<Pull_coverage_parameters>(step);
+    if (parameters.alpha == 0.0F) {
         return color;
     }
-    const Field_sample field = field_sample(records_after(parameters), parameters.program, float2(position) + 0.5F);
-    return pulled(color, parameters.pull, field_coverage(field.distance, parameters.band));
+    const Field_sample field = field_sample(payload_after<Pull_coverage_parameters>(step), parameters.program, float2(position) + 0.5F);
+    return pulled(color, parameters.color, parameters.alpha, field_coverage(field.distance, parameters.band));
 }
 
 // --- [SAVES]
 
 [[stitchable]] auto matte(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    const device Matte_parameters& parameters = parameters_of<Matte_parameters>(step);
+    const Matte_parameters parameters = parameters_of<Matte_parameters>(step);
     const uint count = table_size(parameters.table);
     const float id = color.r;
     return id >= 0.0F && id <= float(count) && metal::fract(id) == 0.0F && uint(id) < count ? table_entry(parameters.table, uint(id)) : float4(0.0F);
 }
 
 [[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device World_position_parameters& parameters = parameters_of<World_position_parameters>(step);
+    const World_position_parameters parameters = parameters_of<World_position_parameters>(step);
     const float3 point = world_point(parameters.camera, float2(position) + 0.5F, color.r);
     return float4((transform(parameters.axes) * float4(point, 1.0F)).xyz, 1.0F);
 }
@@ -99,7 +99,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [NOISE]
 
 [[stitchable]] auto photon_noise(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Photon_noise_parameters& parameters = parameters_of<Photon_noise_parameters>(step);
+    const Photon_noise_parameters parameters = parameters_of<Photon_noise_parameters>(step);
     const float4 straight = unassociated(color);
     const float4 draws = float4(parameters.mix) * normal_draws(int4(int2(position), 0, 0), seeded(parameters.seed));
     const float shared = draws.w * metal::sqrt(parameters.shot * metal::max(metal::dot(float3(parameters.luminance), straight.rgb), 0.0F) + parameters.read);
@@ -108,7 +108,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 }
 
 [[stitchable]] auto grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Grain_parameters& parameters = parameters_of<Grain_parameters>(step);
+    const Grain_parameters parameters = parameters_of<Grain_parameters>(step);
     const float weight = grain_weight(parameters, metal::dot(float3(parameters.luminance), unassociated(color).rgb));
     if (weight == 0.0F) {
         return color;
@@ -121,7 +121,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [DETAIL]
 
 [[stitchable]] auto sharpen(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Sharpen_parameters& parameters = parameters_of<Sharpen_parameters>(step);
+    const Sharpen_parameters parameters = parameters_of<Sharpen_parameters>(step);
     if (!(color.a > 0.0F) || parameters.amount == 0.0F) {
         return color;
     }
@@ -138,7 +138,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 }
 
 [[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    const device Bright_pass_parameters& parameters = parameters_of<Bright_pass_parameters>(step);
+    const Bright_pass_parameters parameters = parameters_of<Bright_pass_parameters>(step);
     const float3 light = color.rgb;
     const float peak = metal::max3(light.r, light.g, light.b);
     if (!(peak > 0.0F)) {
@@ -158,7 +158,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [TELEVISION]
 
 [[stitchable]] auto raster(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    const device Raster_parameters& parameters = parameters_of<Raster_parameters>(step);
+    const Raster_parameters parameters = parameters_of<Raster_parameters>(step);
     const float middle = float(extent.y) / 2.0F;
     const float field = float(extent.y) * (parameters.interlaced != 0U ? 2.0F : 1.0F);
     const float span = float(parameters.lines) / (field * parameters.beam.y);
@@ -173,7 +173,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 }
 
 [[stitchable]] auto snow(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    const device Snow_parameters& parameters = parameters_of<Snow_parameters>(step);
+    const Snow_parameters parameters = parameters_of<Snow_parameters>(step);
     const float along = (float(position.x) + 0.5F) / parameters.length;
     const float cell = metal::floor(along);
     const float streak =
@@ -184,7 +184,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 }
 
 [[stitchable]] auto cross_color(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    const device Cross_color_parameters& parameters = parameters_of<Cross_color_parameters>(step);
+    const Cross_color_parameters parameters = parameters_of<Cross_color_parameters>(step);
     const uint line = scanline(position.y, parameters.lines, extent.y);
     const float turn = metal::fract(parameters.subcarrier / float(extent.x) * float(position.x)) + metal::fract(parameters.phase + parameters.advance * float(line));
     const float leak = parameters.amount * (color.x - parameters.lowpass.read(position).x);
@@ -195,7 +195,7 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [CHANNELS]
 
 [[stitchable]] auto channels(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device Channels_parameters& parameters = parameters_of<Channels_parameters>(step);
+    const Channels_parameters parameters = parameters_of<Channels_parameters>(step);
     const uint4 indices = uint4(uint(parameters.red), uint(parameters.green), uint(parameters.blue), uint(parameters.alpha));
     const float4 source = metal::any(indices >= uint(channel_source_code_source_red)) ? parameters.source.read(position) : float4(0.0F);
     return float4(channel_of(indices.x, color, source), channel_of(indices.y, color, source), channel_of(indices.z, color, source), channel_of(indices.w, color, source));
@@ -230,7 +230,9 @@ auto channel_of(const uint index, const float4 input, const float4 source) -> fl
 // --- [BOKEH]
 
 [[stitchable]] auto bokeh_depth(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    const device Bokeh_depth_parameters& parameters = parameters_of<Bokeh_depth_parameters>(step);
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const Bokeh_depth_parameters parameters = parameters_of<Bokeh_depth_parameters>(step);
     const float relative_depth = metal::isinf(color.r) ? 1.0F : ((color.r - parameters.focus_distance) - parameters.focus_distance_residual) / color.r;
     return float4(float3(metal::clamp(parameters.radius_scale * relative_depth, -parameters.cap, parameters.cap)), 1.0F);
 }

@@ -12,8 +12,6 @@
 
 namespace rasm::rhino::events {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 class Watcher;
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -34,10 +32,9 @@ public:
     auto release(rasm_rhino_handle handle) -> std::expected<void, Refusal>;
 
 private:
-    static inline constinit std::vector<std::unique_ptr<Watcher>>* watchers = nullptr;
-
     ON_UUID product_;
     Pool<std::size_t> subscriptions_;
+    std::vector<std::shared_ptr<Watcher>> watchers_{};
 };
 
 }

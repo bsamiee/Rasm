@@ -10,6 +10,16 @@ If:
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
+If:
+    PathMatch: [tests/benchmarks/cpp/(rhino|metal)/.*]
+CompileFlags:
+    CompilationDatabase: .artifacts/cmake/xcode-lint
+---
+If:
+    PathMatch: [libs/typescript/macos/darwin/sdk\.cpp]
+CompileFlags:
+    CompilationDatabase: .artifacts/darwin
+---
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 
 Diagnostics:
@@ -22,7 +32,7 @@ Diagnostics:
         FastCheckFilter: None
 ---
 If:
-    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*]
+    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*, tests/support/cpp/.*, tests/benchmarks/cpp/.*, libs/typescript/macos/darwin/sdk\.cpp]
 Diagnostics:
     Suppress: '*'
 ---

@@ -8,7 +8,6 @@
         "name": "Bardia Samiee"
     },
     "license": "MIT",
-    "logo": "../../assets/orchestrate.svg",
     "suggestedPrompts": [
         "/plan Design the library architecture and run a cold plan-critic audit before editing",
         "/swarm Coordinate parallel Neon slices with concise board pointers and a low-tier monitor",

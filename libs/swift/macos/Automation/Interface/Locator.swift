@@ -1,13 +1,15 @@
-import AppKit
+package import AppKit
 import Encoding
-import Foundation
+package import Foundation
 import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct Locator: Codable, Hashable, Sendable {
-    struct Step: Codable, Hashable, Sendable {
-        enum Key: Codable, Hashable, Sendable {
+    // --- [STEP]
+
+    package struct Step: Codable, Hashable, Sendable {
+        package enum Key: Codable, Hashable, Sendable {
             case identifier(value: String)
             case document(type: String, url: URL?)
             case label(value: String)
@@ -15,7 +17,9 @@ package struct Locator: Codable, Hashable, Sendable {
             case members
             indirect case offset(from: Step?, by: Int)
 
-            var isDocument: Bool { if case .document = self { true } else { false } }
+            var isDocument: Bool {
+                if case .document = self { true } else { false }
+            }
 
             fileprivate var level: Int {
                 switch self {
@@ -28,19 +32,24 @@ package struct Locator: Codable, Hashable, Sendable {
                 }
             }
 
-            static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
+            package static func document(at url: URL) -> Self {
+                .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url)
+            }
 
-            static func label(folding text: String) -> Self? {
-                let folded: String = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { character in
-                    !character.isPunctuation && !character.isWhitespace
-                }
+            package static func label(folding text: String) -> Self? {
+                let folded: String =
+                    text
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+                    .filter { character in character.unicodeScalars.allSatisfy { scalar in !scalar.properties.isWhitespace } }
                 return folded.isEmpty ? nil : .label(value: folded)
             }
 
-            static func label(folding text: String, withholding withheld: (String) -> URL?) -> Self? { withheld(text).map(document(at:)) ?? label(folding: text) }
+            static func label(folding text: String, withholding withheld: (String) -> URL?) -> Self? {
+                withheld(text).map(document(at:)) ?? label(folding: text)
+            }
         }
 
-        enum Role: Codable, Hashable, Sendable {
+        package enum Role: Codable, Hashable, Sendable {
             case element(NSAccessibility.Role)
             case pasteboard
 
@@ -53,82 +62,122 @@ package struct Locator: Codable, Hashable, Sendable {
                 }
             }
 
-            init(from decoder: any Decoder) throws {
+            package init(from decoder: any Decoder) throws {
                 let token: String = try decoder.singleValueContainer().decode(String.self)
                 self = token == Self.pasteboardToken ? .pasteboard : .element(NSAccessibility.Role(rawValue: token))
             }
 
-            func encode(to encoder: any Encoder) throws {
+            package func encode(to encoder: any Encoder) throws {
                 var token = encoder.singleValueContainer()
                 try token.encode(self.token)
             }
         }
 
-        let role: Role
-        let key: Key
+        package let role: Role
+        package let key: Key
+
+        package init(role: Role, key: Key) {
+            self.role = role
+            self.key = key
+        }
 
         var stored: Self {
-            switch key {
-                case .document(let type, _): Self(role: role, key: .document(type: type, url: nil))
-                case .offset(let from, let by): Self(role: role, key: .offset(from: from?.stored, by: by))
-                case .identifier, .label, .sole, .members: self
-            }
-        }
-
-        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
-            var keyed: [Int: Self] = [:]
-            keyed.reserveCapacity(siblings.count)
-            for level in 0..<5 {
-                var open: [(index: Int, step: Self)] = []
-                for index in siblings.indices where keyed[index] == nil {
-                    guard let key = siblings[index].keys.first(where: { key in key.level == level }) else { continue }
-                    open.append((index: index, step: Self(role: .element(siblings[index].role), key: key)))
+            let normalizedKey: Key =
+                switch key {
+                    case .document(let type, _): .document(type: type, url: nil)
+                    case .offset(let from, let by): .offset(from: from?.stored, by: by)
+                    case .identifier, .label, .sole, .members: key
                 }
-                if open.isEmpty { continue }
-                let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
-                for entry in open where counts[entry.step] == 1 { keyed[entry.index] = entry.step }
-                if keyed.count == siblings.count { break }
-            }
-            return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
-                let role: NSAccessibility.Role = siblings[index].role
-                switch keyed[index] {
-                    case .some(let step):
-                        walk.steps.append(step)
-                        walk.reference = step
-                        walk.offsets = [:]
-                    case .none:
-                        walk.offsets[role, default: 0] += 1
-                        walk.steps.append(Self(role: .element(role), key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
-                }
-            }.steps
+            return Self(role: role, key: normalizedKey)
         }
     }
+
+    // --- [CONSTANTS]
 
     private static let encoder: JSONEncoder = JSONLines.encoder(sortedKeys: true)
     private static let decoder = JSONDecoder()
 
-    let steps: [Step]
+    // --- [PROPERTIES]
 
-    var positional: Bool { if case .offset = steps.last?.key { true } else { false } }
+    package let steps: [Step]
 
-    var stored: Self { Self(steps: steps.map(\.stored)) }
+    package init(steps: [Step]) {
+        self.steps = steps
+    }
 
-    func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
+    var positional: Bool {
+        if case .offset = steps.last?.key { true } else { false }
+    }
+
+    var stored: Self {
+        Self(steps: steps.map(\.stored))
+    }
+
+    // --- [OPERATIONS]
+
+    func appending(_ step: Step) -> Self {
+        Self(steps: steps + CollectionOfOne(step))
+    }
 
     func text() throws(AutomationError) -> String {
-        do {
-            return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self)
-        } catch {
-            throw AutomationError(subject: "Address of \(steps.map(\.role.token).joined(separator: " > "))", reason: .foundation(error as NSError))
-        }
+        let encoded = try Result { try Self.encoder.encode(steps) }
+            .mapError { error in AutomationError(subject: String(describing: Self.self), cause: error) }
+            .get()
+        return String(decoding: encoded, as: UTF8.self)
     }
 
     package func encode(to encoder: any Encoder) throws {
         var text = encoder.singleValueContainer()
-        try text.encode(self.text())
+        do {
+            try text.encode(self.text())
+        } catch {
+            throw EncodingError.invalidValue(self, EncodingError.Context(codingPath: encoder.codingPath, debugDescription: error.localizedDescription, underlyingError: error))
+        }
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension Locator {
-    package init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8)) }
+    package init(from decoder: any Decoder) throws {
+        steps = try Self.decoder.decode([Step].self, from: Data(decoder.singleValueContainer().decode(String.self).utf8))
+    }
+}
+
+extension Locator.Step {
+    package static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
+        func resolve(remaining: [Int], priority: Int) -> [Int: Self] {
+            guard !remaining.isEmpty, priority <= 4 else { return [:] }
+            let open: [(index: Int, step: Self)] = remaining.compactMap { index in
+                siblings[index].keys
+                    .first { key in key.level == priority }
+                    .map { key in (index, Self(role: .element(siblings[index].role), key: key)) }
+            }
+            let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
+            let resolved = Dictionary(
+                uniqueKeysWithValues: open.compactMap { entry in
+                    counts[entry.step] == 1 ? (entry.index, entry.step) : nil
+                }
+            )
+            let unresolved = remaining.filter { index in resolved[index] == nil }
+            return resolved.merging(resolve(remaining: unresolved, priority: priority + 1)) { first, _ in first }
+        }
+
+        let uniquelyKeyed = resolve(remaining: Array(siblings.indices), priority: 0)
+        return Array(
+            sequence(state: (index: siblings.startIndex, offsets: [NSAccessibility.Role: Int](), reference: Optional<Self>.none)) { state in
+                guard state.index < siblings.endIndex else { return nil }
+                defer { state.index += 1 }
+                if let unique = uniquelyKeyed[state.index] {
+                    state.reference = unique
+                    state.offsets = [:]
+                    return unique
+                }
+                let role = siblings[state.index].role
+                let offset = (state.offsets[role] ?? 0) + 1
+                state.offsets[role] = offset
+                return Self(role: .element(role), key: .offset(from: state.reference, by: offset))
+            }
+        )
+    }
 }

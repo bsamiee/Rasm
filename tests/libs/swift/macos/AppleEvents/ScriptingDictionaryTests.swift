@@ -2,6 +2,7 @@ import CasePathsCore
 import CoreServices
 import CustomDump
 import Encoding
+import Errors
 import Foundation
 import Testing
 
@@ -170,5 +171,46 @@ struct ScriptingDictionaryTests {
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: types, in: dictionary).enumCodeValue, FourCharCode(kAEYes))
         expectNoDifference(try AppleEventValue.text("uxpscript").descriptor(as: types, in: dictionary).enumCodeValue, try #require(FourCharCode(codeString: "USLg")))
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: ["script language"], in: dictionary).descriptorType, DescType(typeUnicodeText))
+    }
+
+    @Test
+    func traversesCyclicAndMultiHopClassLineageWithoutDuplicatesOrInfiniteLoops() throws {
+        let cyclic = Data(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <dictionary title="Cyclic">
+                <suite name="Core" code="core">
+                    <class name="alpha" code="Falp" inherits="beta">
+                        <property name="alphaProp" code="Fapr" type="text"/>
+                        <responds-to command="save"/>
+                    </class>
+                    <class name="beta" code="Fbet" inherits="gamma">
+                        <property name="betaProp" code="Fbpr" type="integer"/>
+                        <responds-to command="save"/>
+                    </class>
+                    <class name="gamma" code="Fgam" inherits="alpha">
+                        <property name="gammaProp" code="Fgpr" type="boolean"/>
+                        <element type="alpha"/>
+                    </class>
+                </suite>
+            </dictionary>
+            """.utf8
+        )
+        let parsed = try ScriptingDictionary(definition: cyclic)
+        let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(parsed))
+        expectNoDifference(listing.class.map(\.name), ["alpha", "beta", "gamma"])
+        let alphaCode = try #require(FourCharCode(codeString: "Falp"))
+        let alphaScope = parsed.scope(alphaCode)
+        expectNoDifference(alphaScope.first?.contains("alphaProp"), true)
+        expectNoDifference(alphaScope.first?.contains("betaProp"), true)
+        expectNoDifference(alphaScope.first?.contains("gammaProp"), true)
+        let alphaTerm = parsed.types.byCode[alphaCode]?.first
+        expectNoDifference(alphaTerm?.respondsTo, ["save"])
+        expectNoDifference(try desiredClass(.specifier(class: "alpha", form: .index, key: .number(1), container: .null), in: parsed), "Falp")
+        expectNoDifference(
+            try AppleEventValue.specifier(class: "gammaProp", form: .property, key: .type("gammaProp"), container: .specifier(class: "alpha", form: .index, key: .number(1), container: .null))
+                .descriptor(as: [], in: parsed).forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue.codeString,
+            "Fgpr",
+        )
     }
 }

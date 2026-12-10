@@ -2,6 +2,7 @@ import CasePaths
 import CasePathsCore
 import CoreGraphics
 import Foundation
+import KeyLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -125,10 +126,18 @@ extension Input {
         let moving: Bool
         switch contact {
             case .button, .hover:
-                walked = zip(path, path.dropFirst()).reduce(into: []) { walked, pair in
-                    let step: SIMD2<Double> = pair.1.at - pair.0.at
-                    walked.append((walked.last ?? 0) + (step * step).sum().squareRoot())
+                let distances: [Double] = zip(path, path.dropFirst()).map { first, second in
+                    let step: SIMD2<Double> = second.at - first.at
+                    return (step * step).sum().squareRoot()
                 }
+                walked = Array(
+                    Swift.sequence(state: (index: 0, total: 0.0)) { state in
+                        guard state.index < distances.count else { return nil }
+                        let next = state.total + distances[state.index]
+                        state = (state.index + 1, next)
+                        return next
+                    }
+                )
                 travel = walked.last ?? 0
                 isDrag = contact.is(\.button) && !walked.isEmpty
                 moving = !walked.isEmpty
@@ -143,15 +152,14 @@ extension Input {
                 isDrag = false
                 moving = false
         }
-        let refresh: Duration
-        if moving {
-            let located: [SIMD2<Double>?] = path.isEmpty ? [nil] : path.map(\.at)
-            var maxFrame = Duration.zero
-            for point in located { maxFrame = max(maxFrame, try frame(point)) }
-            refresh = maxFrame
-        } else {
-            refresh = .zero
-        }
+        let refresh: Duration =
+            if moving {
+                try (path.isEmpty ? [Optional<SIMD2<Double>>.none] : path.map(\.at))
+                    .map(frame)
+                    .max() ?? .zero
+            } else {
+                .zero
+            }
         let dragMinimum: Int = isDrag && hold == .zero && travel > 0 ? min(12, max(3, Int((travel / 24).rounded(.up)))) : 0
         let heldSteps: Int =
             if refresh > .zero {
@@ -177,11 +185,25 @@ extension Input {
             throw AutomationError(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
         }
         let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
-        let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
-            let last = presses[presses.count - 1]
-            let start: Duration = max(last.start + every + schedule.jitter * Double.random(in: -1...1, using: &generator), last.start + pressDuration)
-            presses.append((start, start - last.start < interval ? last.clickState + 1 : 1, edges.union(index < schedule.count - 1 ? [Edge.down, .up] : [Edge.down])))
+        let deltas: [Duration] = (1..<schedule.count).map { _ in
+            max(every + schedule.jitter * Double.random(in: -1...1, using: &generator), pressDuration)
         }
+        let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] =
+            [initial]
+            + Array(
+                Swift.sequence(state: (index: 0, last: initial)) { state in
+                    guard state.index < deltas.count else { return nil }
+                    let delta = deltas[state.index]
+                    let pressIndex = state.index + 1
+                    let next: (start: Duration, clickState: Int64, edges: Set<Edge>) = (
+                        state.last.start + delta,
+                        delta < interval ? state.last.clickState + 1 : 1,
+                        edges.union(pressIndex < schedule.count - 1 ? [Edge.down, .up] : [Edge.down]),
+                    )
+                    state = (pressIndex, next)
+                    return next
+                }
+            )
         return Timing(presses: presses, span: span, dragSettle: dragSettle, step: step, paced: paced, walked: walked, travel: travel, isDrag: isDrag)
     }
 
@@ -212,19 +234,13 @@ extension Input {
                 case .some(.right): (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
                 case .some: (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
             }
-        var moments: [(offset: Duration, type: CGEventType, point: Int, press: Int)] = []
-        for index in timing.presses.indices {
-            let press = timing.presses[index]
+        let moments: [(offset: Duration, type: CGEventType, point: Int, press: Int)] = timing.presses.enumerated().flatMap { index, press in
             let lifted: [(offset: Duration, type: CGEventType, point: Int, press: Int)] =
                 if press.edges.contains(.up), let up = types.up { [(press.start + timing.span + timing.dragSettle, up, points.count - 1, index)] } else { [] }
             let moved: [(offset: Duration, type: CGEventType, point: Int, press: Int)] = points.indices.dropFirst().map { point in (press.start + timing.step * point, types.drag, point, index) }
-            if button != nil, !press.edges.contains(.down), points.count == 1, !lifted.isEmpty {
-                moments.append(contentsOf: lifted)
-            } else {
-                moments.append((press.start, press.edges.contains(.down) ? types.down : types.drag, 0, index))
-                moments.append(contentsOf: moved)
-                moments.append(contentsOf: lifted)
-            }
+            return button != nil && !press.edges.contains(.down) && points.count == 1 && !lifted.isEmpty
+                ? lifted
+                : [(press.start, press.edges.contains(.down) ? types.down : types.drag, 0, index)] + moved + lifted
         }
         return try moments.map { offset, type, point, press throws(AutomationError) -> (offset: Duration, event: CGEvent) in
             let sample: Sample = points[point]
@@ -274,14 +290,15 @@ extension Input {
         layout: (Character, Set<Modifier>) -> [Stroke]?,
         held: CGEventFlags,
     ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
-        let strokes: [Stroke] = try key.strokes(holding: modifiers, on: layout)
+        let strokes = try Result { () throws(KeyLayoutError) in try key.strokes(holding: modifiers, on: layout) }
+            .mapError(AutomationError.init)
+            .get()
         let repeats: [Duration] =
             keyRepeat.map { keyRepeat in
                 Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })
             } ?? []
-        var result: [(offset: Duration, event: CGEvent)] = []
-        for press in presses {
-            for (order, stroke) in strokes.enumerated() {
+        let perPress: [[(offset: Duration, event: CGEvent)]] = try presses.map { press throws(AutomationError) -> [(offset: Duration, event: CGEvent)] in
+            let perStroke: [[(offset: Duration, event: CGEvent)]] = try strokes.enumerated().map { order, stroke throws(AutomationError) -> [(offset: Duration, event: CGEvent)] in
                 let last: Bool = order == strokes.count - 1
                 let posted: Set<Edge> =
                     switch (last, press.edges.contains(.down)) {
@@ -295,10 +312,11 @@ extension Input {
                     (offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: stroke.code, keyDown: down), at: path.first?.at, flags: stroke.flags, text: down ? stroke.text : nil))
                 }
                 let added: [Modifier] = Modifier.allCases.filter { modifier in stroke.flags.contains(modifier.key.flag) && !modifiers.contains(modifier) }
-                result.append(contentsOf: try bracket(added, holding: held, around: typed, edges: posted))
+                return try bracket(added, holding: held, around: typed, edges: posted)
             }
+            return Array(perStroke.joined())
         }
-        return result
+        return Array(perPress.joined())
     }
 
     private func textTimeline(
@@ -308,10 +326,8 @@ extension Input {
     ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let segments: [TextSegment] = text.unicodeInputSegments()
         let gap: Duration = segments.count > 1 ? .milliseconds(1) : .zero
-        var typed: [(offset: Duration, event: CGEvent)] = []
-        typed.reserveCapacity(presses.count * segments.count * 2)
-        for press in presses {
-            for (index, segment) in segments.enumerated() {
+        let perPress: [[(offset: Duration, event: CGEvent)]] = try presses.map { press throws(AutomationError) -> [(offset: Duration, event: CGEvent)] in
+            let perSegment: [[(offset: Duration, event: CGEvent)]] = try segments.enumerated().map { index, segment throws(AutomationError) -> [(offset: Duration, event: CGEvent)] in
                 let isLast = index == segments.count - 1
                 let downOffset: Duration = press.start + gap * index
                 let upOffset: Duration = isLast ? max(downOffset, press.start + hold) : downOffset
@@ -320,15 +336,19 @@ extension Input {
                         case .special(let special): (special.codes.key, nil)
                         case .unicode(let chunk): (Key.unmappedCode, .unicode(chunk))
                     }
-                if press.edges.contains(.down) {
-                    typed.append((downOffset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), at: path.first?.at, flags: held, text: payload)))
-                }
-                if press.edges.contains(.up) {
-                    typed.append((upOffset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), at: path.first?.at, flags: held, text: nil)))
-                }
+                let downEvent: [(offset: Duration, event: CGEvent)] =
+                    press.edges.contains(.down)
+                    ? [(downOffset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), at: path.first?.at, flags: held, text: payload))]
+                    : []
+                let upEvent: [(offset: Duration, event: CGEvent)] =
+                    press.edges.contains(.up)
+                    ? [(upOffset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), at: path.first?.at, flags: held, text: nil))]
+                    : []
+                return downEvent + upEvent
             }
+            return Array(perSegment.joined())
         }
-        return typed
+        return Array(perPress.joined())
     }
 
     private func proximityEvents(
@@ -358,11 +378,17 @@ extension Input {
         edges: Set<Edge>,
     ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
         let all: CGEventFlags = base.union(CGEventFlags(added.map(\.key.flag)))
-        let opening: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] = (edges.contains(.down) ? added : []).reduce(into: []) { built, modifier in
-            built.append((inner.first?.offset ?? .zero, modifier, (built.last?.flags ?? base).union(modifier.key.flag)))
-        }
-        let closing: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] = (edges.contains(.up) ? added : []).reversed().reduce(into: []) { built, modifier in
-            built.append((inner.last?.offset ?? hold, modifier, (built.last?.flags ?? all).subtracting(modifier.key.flag)))
+        let opening: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] =
+            if edges.contains(.down) {
+                added.indices.map { index in
+                    (inner.first?.offset ?? .zero, added[index], base.union(CGEventFlags(added.prefix(index + 1).map(\.key.flag))))
+                }
+            } else {
+                []
+            }
+        let reversed: [Modifier] = edges.contains(.up) ? Array(added.reversed()) : []
+        let closing: [(offset: Duration, modifier: Modifier, flags: CGEventFlags)] = reversed.indices.map { index in
+            (inner.last?.offset ?? hold, reversed[index], all.subtracting(CGEventFlags(reversed.prefix(index + 1).map(\.key.flag))))
         }
         let changed: [(offset: Duration, event: CGEvent)] = try (opening + closing).map { offset, modifier, flags throws(AutomationError) -> (offset: Duration, event: CGEvent) in
             (offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: modifier.key.code, keyDown: flags.contains(modifier.key.flag)), at: path.first?.at, flags: flags))

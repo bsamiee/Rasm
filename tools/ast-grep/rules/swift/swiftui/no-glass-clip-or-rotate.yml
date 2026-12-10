@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+utils:
+    glass-effect-call:
+        kind: call_expression
+        has: { nthChild: 1, kind: navigation_expression, has: { field: suffix, has: { field: suffix, regex: '^glassEffect$' } } }
+rule:
+    kind: call_expression
+    any:
+        - all:
+              - has:
+                    nthChild: 1
+                    kind: navigation_expression
+                    all:
+                        - has: { field: suffix, has: { field: suffix, pattern: $MODIFIER, regex: '^(compositingGroup|drawingGroup)$' } }
+                        - has: { field: target, any: [{ matches: glass-effect-call }, { has: { stopBy: end, matches: glass-effect-call } }] }
+        - all:
+              - has:
+                    nthChild: 1
+                    kind: navigation_expression
+                    all:
+                        - has: { field: suffix, has: { field: suffix, pattern: $MODIFIER, regex: '^opacity$' } }
+                        - has: { field: target, any: [{ matches: glass-effect-call }, { has: { stopBy: end, matches: glass-effect-call } }] }
+              - has:
+                    kind: call_suffix
+                    has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, kind: 'integer_literal, real_literal', regex: '^0(\.[0-9_]+)?$' } } }
+        - has:
+              nthChild: 1
+              kind: navigation_expression
+              all:
+                  - has: { field: suffix, has: { field: suffix, pattern: $MODIFIER, regex: '^(clipShape|rotationEffect)$' } }
+                  - has: { field: target, any: [{ matches: glass-effect-call }, { has: { stopBy: { kind: lambda_literal }, matches: glass-effect-call } }] }
+message: '`.$MODIFIER` over `.glassEffect(...)` breaks Liquid Glass sampling or edge refraction, pass the shape into `.glassEffect(_:in:)` and omit rasterizing or translucent wrappers'

@@ -59,4 +59,30 @@ struct JSONLogHandlerTests {
         expectNoDifference(logged.map(\.level), [.notice])
         expectNoDifference(logged.map { entry in entry.composedMessage.hasPrefix("dropped count=3 tool=view") }, [true])
     }
+
+    @Test
+    func recordsErrorCauseChainsCappedAtDepthTwoViaErrorCauseWalker() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        defer {
+            do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) }
+        }
+        let depth3 = NSError(domain: "Depth", code: 3, userInfo: [NSLocalizedDescriptionKey: "depth-three"])
+        let depth2 = NSError(domain: "Depth", code: 2, userInfo: [NSLocalizedDescriptionKey: "depth-two", NSUnderlyingErrorKey: depth3])
+        let depth1 = NSError(domain: "Depth", code: 1, userInfo: [NSLocalizedDescriptionKey: "depth-one", NSUnderlyingErrorKey: depth2])
+        let root = NSError(domain: "Depth", code: 0, userInfo: [NSLocalizedDescriptionKey: "depth-zero", NSUnderlyingErrorKey: depth1])
+
+        let export = InMemoryLogHandler()
+        let label = String(reflecting: Self.self)
+        let file = RotatingFile(folder.appending(component: "errors.log"))
+        let handler = JSONLogHandler(label: label, to: (file, export, nil), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default)
+        let logger = Logging.Logger(label: label) { _ in handler }
+        logger.warning("step failed", error: root)
+
+        let entry = try #require(export.entries.first)
+        expectNoDifference(entry.metadata["exception.message"]?.description, "depth-zero")
+        let stacktrace = try #require(entry.metadata["exception.stacktrace"]?.description)
+        #expect(stacktrace.contains("Caused by Depth 1: depth-one"))
+        #expect(stacktrace.contains("Caused by Depth 2: depth-two"))
+        #expect(!stacktrace.contains("Caused by Depth 3"))
+    }
 }

@@ -20,8 +20,8 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     let percent: Double
     let resetsAt: Date?
 
-    init(kind: RateLimitKind, percent: Double, resetsAt: Date?) throws(AccountFailure) {
-        guard (0...100).contains(percent) else { throw AccountFailure(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange) }
+    init(kind: RateLimitKind, percent: Double, resetsAt: Date?) throws(AccountError) {
+        guard (0...100).contains(percent) else { throw AccountError(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange) }
         (self.kind, self.percent, self.resetsAt) = (kind, percent, resetsAt)
     }
 

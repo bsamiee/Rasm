@@ -1,3 +1,7 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -13,6 +17,7 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/lists.hpp"
 #include "rhino/display/state.hpp"
+#include "rhino/runtime/boundary.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
@@ -112,21 +117,24 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const auto draw_channel = std::ranges::find(draw_channels, channel, &Draw_channel::channel);
-        if (viewport == nullptr || !shows(*viewport)) {
-            return true;
-        }
-        if (channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
-            m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
-            m_pChannelAttrs->m_Lights = lighting_->lights;
-        }
-        if (const std::shared_ptr<State> state = draw_channel == draw_channels.end() ? nullptr : state_.lock()) {
-            if (const auto found = state->lists.find(list())) {
-                draw(*found->get(), *state, pipeline, Selection{.depth = draw_channel->depth}, Clock::now());
+        const Clock::time_point now = Clock::now();
+        return contain(false, [&] {
+            const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+            const auto draw_channel = std::ranges::find(draw_channels, channel, &Draw_channel::channel);
+            if (viewport == nullptr || !shows(*viewport)) {
+                return true;
             }
-        }
-        return true;
+            if (channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
+                m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
+                m_pChannelAttrs->m_Lights = lighting_->lights;
+            }
+            if (const std::shared_ptr<State> state = draw_channel == draw_channels.end() ? nullptr : state_.lock()) {
+                if (const auto found = state->lists.find(list())) {
+                    draw(*found->get(), *state, pipeline, Selection{.depth = draw_channel->depth}, now);
+                }
+            }
+            return true;
+        });
     }
 };
 
@@ -146,31 +154,36 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const auto bounds_channel = std::ranges::find(bounds_channels, channel, &Bounds_channel::channel);
-        if (viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
-            const Clock::time_point now = Clock::now();
-            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state_.lists.entries() | std::views::filter([&](const auto entry) {
-                                                                            return hosted(state_, entry.handle, *viewport, bounds_channel->shows);
-                                                                        }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
-                                                                        ON_BoundingBox::EmptyBoundingBox,
-                                                                        [viewport, now](ON_BoundingBox joined, List& list) {
-                                                                            joined.Union(bounds_of(list, *viewport, now));
-                                                                            return joined;
-                                                                        }));
-        }
-        return true;
+        const Clock::time_point now = Clock::now();
+        return contain(false, [&] {
+            const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+            const auto bounds_channel = std::ranges::find(bounds_channels, channel, &Bounds_channel::channel);
+            if (viewport == nullptr || m_pChannelAttrs == nullptr || bounds_channel == bounds_channels.end()) {
+                return true;
+            }
+            auto shown_lists = state_.lists.entries()
+                               | std::views::filter([&](const auto entry) { return hosted(state_, entry.handle, *viewport, bounds_channel->shows); })
+                               | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); });
+            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(shown_lists, ON_BoundingBox::EmptyBoundingBox, [viewport, now](ON_BoundingBox joined, List& list) {
+                joined.Union(bounds_of(list, *viewport, now));
+                return joined;
+            }));
+            return true;
+        });
     }
 
     // --- [NOTIFICATIONS]
 
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
-        const CRhinoViewport* const viewport = notification == CN_PIPELINEDELETED ? pipeline.GetRhinoVP() : nullptr;
-        if (viewport != nullptr) {
+        contain([&] {
+            const CRhinoViewport* const viewport = notification == CN_PIPELINEDELETED ? pipeline.GetRhinoVP() : nullptr;
+            if (viewport == nullptr) {
+                return;
+            }
             for (const auto entry : state_.lists.entries()) {
                 std::erase_if(entry.value.get()->evaluations, [serial = viewport->RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; });
             }
-        }
+        });
     }
 };
 
@@ -211,11 +224,17 @@ auto conduit_of(const std::shared_ptr<State>& state, rasm_rhino_handle list, con
         ON_UuidIsNil(viewport)
             ? require(!magic_enum::enum_flags_test(conduit.flags, rasm_rhino_conduit_flags_exclusive), Refusal::invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
             : present(CRhinoViewport::FromViewportId(viewport), Refusal::missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
-        conduit.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
-                                                               : document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
+        conduit.document == CRhinoDoc::NullRuntimeSerialNumber
+            ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
+            : rasm::rhino::document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
         lighting_of(conduit),
         space_of(conduit.space),
         flag_set_of(conduit.flags));
+}
+
+auto add_conduit(const std::shared_ptr<State>& state, rasm_rhino_handle list, const rasm_rhino_conduit& spec) -> std::expected<rasm_rhino_handle, Refusal> {
+    return state->lists.find(list).and_then(
+        [&state, list, &spec](const std::shared_ptr<List>&) { return add_host(*state, [&state, list, &spec](rasm_rhino_handle) { return conduit_of(state, list, spec); }); });
 }
 
 }
@@ -225,10 +244,10 @@ auto extents_of(State& state) -> std::unique_ptr<CRhinoDisplayConduit> { return 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_display_conduit_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_conduit* conduit, rasm_rhino_handle* host) noexcept {
-    const std::shared_ptr<State>& state = session->display;
-    return status_of(state->lists.find(list).and_then(
-                         [&state, list, conduit](const std::shared_ptr<List>&) { return add_host(*state, [&state, list, conduit](rasm_rhino_handle) { return conduit_of(state, list, *conduit); }); }),
-                     *host);
+    return boundary(borrowed(host), [session, list, conduit] {
+        return build_from(
+            [list](rasm_rhino_session& held, const rasm_rhino_conduit& spec) { return add_conduit(held.display, list, spec); }, present(session, Refusal::invalid), present(conduit, Refusal::invalid));
+    });
 }
 
 }

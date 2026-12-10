@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: navigation_expression
+    all:
+        - has: { field: target, regex: '^(SwiftUI(\.|::))?ShaderLibrary$' }
+        - has: { field: suffix, has: { field: suffix, regex: '^default$' } }
+message: '`ShaderLibrary.default` resolves the main app bundle and fails inside library modules, load the target metallib with `ShaderLibrary.bundle(.module)` or `ShaderLibrary(url:)`'

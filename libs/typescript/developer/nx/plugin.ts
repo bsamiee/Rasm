@@ -434,29 +434,30 @@ const createPlugin = <Options, Encoded>(
                     onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
                     onNonEmpty: () => {
                         const fresh = freshOnDisk();
+                        const cachePrefix = join(paths.dataDirectory(workspaceRoot), pluginName.replace(/^@/u, '').replaceAll('/', '-'));
                         const cache = new PluginCache<
-                            | readonly (StampTrackers & {
-                                  readonly code: string;
-                                  readonly stamp: string;
-                                  readonly result: CreateNodesResult;
-                                  readonly warnings: readonly string[];
-                                  readonly edges: readonly RawProjectGraphDependency[];
-                              })[]
-                            | typeof DigestCache.Encoded
-                        >(join(paths.dataDirectory(workspaceRoot), `${pluginName.replace(/^@/u, '').replaceAll('/', '-')}.hash`));
+                            readonly (StampTrackers & {
+                                readonly code: string;
+                                readonly stamp: string;
+                                readonly result: CreateNodesResult;
+                                readonly warnings: readonly string[];
+                                readonly edges: readonly RawProjectGraphDependency[];
+                            })[]
+                        >(`${cachePrefix}.hash`);
                         const envGeneration = getDaemonClientEnvGeneration();
                         const cachedMemory = fresh ? undefined : codeDigests.get(spec.module ?? pluginName);
-                        const digestPromise =
+                        const digestPromise: Promise<{ readonly files: readonly string[]; readonly code: string; readonly writeDigest?: () => void }> =
                             cachedMemory === undefined
                                 ? UndefinedOr.match(spec.module, {
-                                      onUndefined: () => Promise.resolve({ files: Array.empty<string>(), code: hashArray([pluginName, paths.library.version ?? '']), updated: false }),
+                                      onUndefined: () => Promise.resolve({ files: Array.empty<string>(), code: hashArray([pluginName, paths.library.version ?? '']) }),
                                       onDefined: (url) => {
+                                          const digestCache = new PluginCache<typeof DigestCache.Encoded>(`${cachePrefix}-digest.hash`);
                                           const manifest = paths.findManifest(url);
                                           const manifestHash = manifest === undefined ? '' : (hashFileMemo(manifest) ?? '');
-                                          return Schema.decodeUnknownOption(DigestCache)(cache.get(DIGEST_CACHE_KEY)).pipe(
+                                          return Schema.decodeUnknownOption(DigestCache)(digestCache.get(DIGEST_CACHE_KEY)).pipe(
                                               Option.filter((entry) => entry.manifest === manifest && entry.manifestHash === manifestHash && entry.files.every((file, index) => hashFileMemo(file) === entry.hashes[index])),
                                               Option.match({
-                                                  onSome: (entry) => Promise.resolve({ files: entry.files, code: entry.code, updated: false }),
+                                                  onSome: (entry) => Promise.resolve({ files: entry.files, code: entry.code }),
                                                   onNone: () => {
                                                       const owner = UndefinedOr.map(manifest, dirname);
                                                       return Effect.runPromise(
@@ -468,15 +469,21 @@ const createPlugin = <Options, Encoded>(
                                                           const read = Array.dedupe(resolved).filter((at) => !at.endsWith('/**/*'));
                                                           const hashes = read.map(hashFileMemo);
                                                           const code = hashArray([pluginName, paths.library.version ?? '', manifestHash, ...hashes.map((hash) => hash ?? '')]);
-                                                          cache.set(DIGEST_CACHE_KEY, { files: read, hashes, ...(manifest !== undefined && { manifest }), manifestHash, code });
-                                                          return { files: read, code, updated: true };
+                                                          digestCache.set(DIGEST_CACHE_KEY, { files: read, hashes, ...(manifest !== undefined && { manifest }), manifestHash, code });
+                                                          return {
+                                                              files: read,
+                                                              code,
+                                                              writeDigest: () => {
+                                                                  digestCache.writeToDisk();
+                                                              },
+                                                          };
                                                       });
                                                   },
                                               }),
                                           );
                                       },
                                   })
-                                : Promise.resolve({ ...cachedMemory, updated: false });
+                                : Promise.resolve(cachedMemory);
                         const keyFor = (file: string) => hashObject({ file, options: raw ?? {}, workspaceRoot });
                         return digestPromise
                             .then((digest) => {
@@ -488,12 +495,7 @@ const createPlugin = <Options, Encoded>(
                                     },
                                 );
                                 const current = fresh ? digest.files.every((file) => UndefinedOr.map(UndefinedOr.liftThrowable((at: string) => statSync(at))(file), ({ mtimeMs }) => Math.floor(mtimeMs) <= loadTime) ?? false) : true;
-                                const candidates = current
-                                    ? files.flatMap((file) => {
-                                          const row = cache.get(keyFor(file));
-                                          return Array.fromNullishOr((Array.isArray<typeof row>(row) ? row : []).find((entry) => entry.code === digest.code)).map((entry) => ({ file, entry }));
-                                      })
-                                    : [];
+                                const candidates = current ? files.flatMap((file) => Array.fromNullishOr(cache.get(keyFor(file))?.find((entry) => entry.code === digest.code)).map((entry) => ({ file, entry }))) : [];
                                 return computeStamps(workspaceRoot, candidates.map(Struct.get('entry'))).then((stamps) => {
                                     const hits = new Map(candidates.flatMap(({ file, entry }, index) => (entry.stamp === stamps[index] ? [[file, entry] as const] : [])));
                                     hits.forEach((entry, file) => {
@@ -516,12 +518,12 @@ const createPlugin = <Options, Encoded>(
                                     files.filter((file) => !hits.has(file)),
                                     {
                                         onEmpty: () => {
-                                            Option.match(
-                                                Option.liftPredicate(digest, ({ updated }) => updated && getDaemonClientEnvGeneration() === envGeneration),
-                                                {
+                                            Option.fromUndefinedOr(digest.writeDigest).pipe(
+                                                Option.filter(() => getDaemonClientEnvGeneration() === envGeneration),
+                                                Option.match({
                                                     onNone: Function.constVoid,
-                                                    onSome: () => cache.writeToDisk(),
-                                                },
+                                                    onSome: (write) => write(),
+                                                }),
                                             );
                                             return hitResults;
                                         },
@@ -878,8 +880,14 @@ const createPlugin = <Options, Encoded>(
                                                     cache.set(keyFor(file), [{ code: digest.code, stamp: freshStamps[index] ?? '', ...entry }]);
                                                 });
                                                 yield* Effect.when(
+                                                    Effect.sync(() => {
+                                                        digest.writeDigest?.();
+                                                    }),
+                                                    Effect.sync(() => digest.writeDigest !== undefined && getDaemonClientEnvGeneration() === envGeneration),
+                                                );
+                                                yield* Effect.when(
                                                     Effect.sync(() => cache.writeToDisk()),
-                                                    Effect.sync(() => (freshEntries.length > 0 || digest.updated) && getDaemonClientEnvGeneration() === envGeneration),
+                                                    Effect.sync(() => freshEntries.length > 0 && getDaemonClientEnvGeneration() === envGeneration),
                                                 );
                                                 const results: CreateNodesResultArray = [...hitResults, ...evaluated.map(({ file, entry }) => [file, entry.result] as const)];
                                                 return Array.isReadonlyArrayNonEmpty(errors) ? yield* Effect.die(new AggregateCreateNodesError(errors, results)) : results;

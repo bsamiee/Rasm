@@ -26,6 +26,8 @@ public:
     explicit Pool(std::uint32_t serial) noexcept
         : serial_{serial} {}
 
+    auto serial() const noexcept -> std::uint32_t { return serial_; }
+
     // --- [HANDLES]
 
     struct Entry {
@@ -36,16 +38,15 @@ public:
     template <std::invocable<rasm_rhino_handle> Make>
         requires std::convertible_to<std::invoke_result_t<Make, rasm_rhino_handle>, std::expected<Value, Refusal>>
     auto add(Make make) -> std::expected<rasm_rhino_handle, Refusal> {
-        return reserve().and_then([this, &make](rasm_rhino_handle handle) {
-            return std::expected<Value, Refusal>{std::invoke(std::move(make), handle)}
-                .transform([this, handle](Value&& value) noexcept {
-                    slots_[handle.index].value.emplace(std::move(value));
-                    return handle;
-                })
-                .transform_error([this, handle](Refusal refusal) noexcept {
-                    vacate(handle.index);
-                    return refusal;
-                });
+        return reserve().and_then([this, &make](rasm_rhino_handle handle) -> std::expected<rasm_rhino_handle, Refusal> {
+            Reservation guard{*this, handle.index};
+            std::expected<Value, Refusal> made = std::invoke(std::move(make), handle);
+            if (!made) {
+                return std::unexpected{made.error()};
+            }
+            slots_[handle.index].value.emplace(*std::move(made));
+            guard.commit();
+            return handle;
         });
     }
 
@@ -81,6 +82,28 @@ public:
 
 private:
     // --- [SLOTS]
+
+    struct Reservation {
+        Pool& pool;
+        std::uint32_t index;
+        bool committed{false};
+
+        Reservation(Pool& target [[clang::lifetimebound]], std::uint32_t slot) noexcept
+            : pool{target}, index{slot} {}
+
+        Reservation(const Reservation&) = delete;
+        Reservation(Reservation&&) = delete;
+        auto operator=(const Reservation&) -> Reservation& = delete;
+        auto operator=(Reservation&&) -> Reservation& = delete;
+
+        auto commit() noexcept -> void { committed = true; }
+
+        ~Reservation() noexcept {
+            if (!committed) {
+                pool.vacate(index);
+            }
+        }
+    };
 
     struct Slot {
         std::optional<Value> value;

@@ -38,13 +38,6 @@ internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
     internal int[] After => [0, Bottom, Right, 0];
 }
 
-internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Margins, WrapMode Border) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Input, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Padded, 4)];
-
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.Pad(feeds[0], Input, Margins, Border)];
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class GraphCache(IMTLDevice device) : IDisposable {
@@ -66,7 +59,13 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         MPSGraphExecutable compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
         return (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((inputs, outputs) => new Executable(compiled, inputs, outputs)).As()
-            .ToFin(Fault.Of(MetalReason.Refused, pass));
+            .ToFin(Fault.Of(MetalReason.Refused, pass))
+            .Match(
+                Succ: static executable => (Fin<Executable>)executable,
+                Fail: error => {
+                    compiled.Dispose();
+                    return error;
+                });
     }
 
     private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated) =>

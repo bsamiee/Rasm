@@ -397,6 +397,9 @@
         },
         {
             "path": "./libs/typescript/data/quran"
+        },
+        {
+            "path": "./tests/libs/typescript/macos/darwin"
         }
     ]
 }

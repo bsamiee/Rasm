@@ -4,6 +4,7 @@ import Applications
 import AsyncAlgorithms
 import Automation
 import CasePathsCore
+import Desktop
 import Diagnostics
 import Encoding
 import Host
@@ -38,7 +39,7 @@ private struct ClaimedInstallation: Encodable, Sendable {
     let installation: Installation
     let claim: ServerClaim?
 
-    init(_ installation: Installation) throws(ApplicationsFailure) {
+    init(_ installation: Installation) throws(ApplicationError) {
         self.installation = installation
         claim = try installation.infoPlistValue(ServerClaim.self, forKey: ServerClaim.infoKey)
     }
@@ -52,11 +53,11 @@ private struct ClaimedInstallation: Encodable, Sendable {
 
 private struct ClaimedListing: Encodable, Sendable {
     let installations: [ClaimedInstallation]
-    let unreadable: [ApplicationsFailure]
+    let unreadable: [ApplicationError]
 
     init(_ listing: Installation.Listing) {
         let reads = listing.installations.map { installation in
-            Result { () throws(ApplicationsFailure) in try ClaimedInstallation(installation) }
+            Result { () throws(ApplicationError) in try ClaimedInstallation(installation) }
         }
         installations = reads.compactMap { $0[case: \.success] }
         unreadable = listing.unreadable + reads.compactMap { $0[case: \.failure] }
@@ -101,26 +102,13 @@ enum AutomationRequest: Decodable, Sendable {
     case diagnostics(application: Application?, folders: [LogLine.Folder], since: DiagnosticLookback?, limit: UInt, find: String?)
 }
 
-private enum Pushed: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case read
-    }
-
+@TaggedEncodable
+private enum Pushed: Sendable {
     case installations(ClaimedListing)
     case instances(read: EncodedResult<[Instance.Snapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
     case observed(ApplicationSession.SessionSnapshot)
     case session(read: EncodedResult<LoginSession>)
-
-    func encode(to encoder: any Encoder) throws {
-        switch self {
-            case .installations(let listing): try encoder.encodeTagged("installations", listing)
-            case .instances(let read): try encoder.encodeTagged("instances", key: CodingKeys.read, value: read)
-            case .changed(let read): try encoder.encodeTagged("changed", key: CodingKeys.read, value: read)
-            case .observed(let snapshot): try encoder.encodeTagged("observed", snapshot)
-            case .session(let read): try encoder.encodeTagged("session", key: CodingKeys.read, value: read)
-        }
-    }
 }
 
 private struct PortCacheEntry: Sendable {
@@ -178,23 +166,23 @@ extension AutomationRequest {
                             try listed
                             .map { entry -> Result<Instance.Snapshot, AutomationError> in
                                 Result { () throws(AutomationError) in
-                                    let ports: Result<[in_port_t], Errno>
-                                    if case .running(let activity) = entry.value.state {
-                                        let launching: Bool = activity.isLaunching
-                                        let cached: Result<[in_port_t], Errno>? = portCache.withLock { cache in
-                                            guard let stored = cache[entry.key.process], stored.launching == launching, stored.at.duration(to: now) < Self.portCacheTTL else { return nil }
-                                            return stored.ports
+                                    let ports: Result<[in_port_t], Errno> =
+                                        switch entry.value.state {
+                                            case .running(let activity):
+                                                portCache.withLock { cache in
+                                                    guard let stored = cache[entry.key.process], stored.launching == activity.isLaunching, stored.at.duration(to: now) < Self.portCacheTTL else {
+                                                        return nil
+                                                    }
+                                                    return stored.ports
+                                                }
+                                                    ?? {
+                                                        let fresh = Result { () throws(Errno) -> [in_port_t] in try entry.key.process.listeningPorts() }
+                                                        portCache.withLock { cache in cache[entry.key.process] = PortCacheEntry(at: now, launching: activity.isLaunching, ports: fresh) }
+                                                        return fresh
+                                                    }()
+                                            default:
+                                                .success([])
                                         }
-                                        if let cached {
-                                            ports = cached
-                                        } else {
-                                            let fresh = Result { () throws(Errno) -> [in_port_t] in try entry.key.process.listeningPorts() }
-                                            portCache.withLock { cache in cache[entry.key.process] = PortCacheEntry(at: now, launching: launching, ports: fresh) }
-                                            ports = fresh
-                                        }
-                                    } else {
-                                        ports = .success([])
-                                    }
                                     return try Instance.Snapshot(entry.key, state: entry.value.state, language: entry.value.language, listeningPorts: ports)
                                 }
                             }
@@ -220,7 +208,7 @@ extension AutomationRequest {
                 let matched = NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named])
                 let found = await Installation.search(matched, in: []).first(where: { _ in true })
                 try Task.checkCancellation()
-                guard let found else { throw ApplicationsFailure(subject: name, reason: .refused) }
+                guard let found else { throw ApplicationError(subject: name, reason: .refused) }
                 return .value(ClaimedListing(found))
             case .installation(let url):
                 return try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
@@ -230,7 +218,7 @@ extension AutomationRequest {
                 return try await observations.perform(for: process) {
                     let session = try await sessions.resolve(process, matching: matching)
                     let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
-                    let powerAssertions = Result { () throws(HostFailure) in try SystemSleep.assertions(of: process) }
+                    let powerAssertions = Result { () throws(HostError) in try SystemSleep.assertions(of: process) }
                     let snapshot = try await Instance.Snapshot(session.instance, state: session.current, language: session.language, usage: usage, powerAssertions: powerAssertions)
                     try Self.requireLive(process)
                     switch mode {
@@ -287,7 +275,13 @@ extension AutomationRequest {
                 try LoginSession.require("recording")
                 let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
                     (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
-                    do { try await Task.sleep(for: duration) } catch { throw AutomationError(subject: "recording", reason: .cancelled) }
+                    do {
+                        try await Task.sleep(for: duration)
+                    } catch is CancellationError {
+                        throw AutomationError(subject: "recording", reason: .cancelled)
+                    } catch {
+                        throw AutomationError(subject: "recording", cause: error)
+                    }
                 }
                 try recorded.value.get()
                 return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))

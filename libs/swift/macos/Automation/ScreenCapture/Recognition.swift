@@ -1,5 +1,5 @@
 import CoreGraphics
-import DocumentRecognition
+import DarwinExports
 import Foundation
 import Vision
 
@@ -75,12 +75,16 @@ extension Recognition {
             barcodes: barcodes,
         )
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
-        let documents: [DocumentObservation.Container]
-        do { documents = try await request.perform(on: image).map(\.document) } catch VisionError.requestCancelled, is CancellationError {
-            throw AutomationError(subject: subject, reason: .cancelled)
-        } catch {
-            throw AutomationError(subject: subject, reason: .foundation(error as NSError))
+        let documents: [DocumentObservation.Container] = try await Result { () async throws -> [DocumentObservation.Container] in
+            try await request.perform(on: image).map(\.document)
         }
+        .mapError { error throws(AutomationError) in
+            if error is CancellationError || (error as? VisionError) == .requestCancelled {
+                return AutomationError(subject: subject, reason: .cancelled)
+            }
+            return AutomationError(subject: subject, reason: .foundation(error as NSError))
+        }
+        .get()
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let trailing: Set<NormalizedRect> = Set(
             documents.flatMap(\.tables).flatMap(\.rows).flatMap { (cells: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
@@ -94,7 +98,7 @@ extension Recognition {
             trailing: trailing,
             maxCandidates: request.textRecognitionOptions.maximumCandidateCount,
         )
-        let contrasts: [Float] = try image.contrasts(in: rows.map { row in row.box.toImageCoordinates(pixels) })
+        let contrasts: [Float] = try image.regionContrasts(in: rows.map { row in row.box.toImageCoordinates(pixels) })
         let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
         return Self(
             text: zip(rows, contrasts).map { row, contrast in

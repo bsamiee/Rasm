@@ -1,13 +1,14 @@
 package import CasePaths
-package import CoreServices
+package import CoreServices.FSEvents
+import Darwin
 package import Dispatch
 package import Foundation
 package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct FileEvent: Sendable {
-    package struct Flags: OptionSet, Sendable {
+package struct FileEvent: Equatable, Sendable {
+    package struct Flags: OptionSet, Hashable, Sendable {
         package static let mustScanSubDirs = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
         package static let userDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagUserDropped))
         package static let kernelDropped = Self(rawValue: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))
@@ -52,10 +53,10 @@ package struct FileEvent: Sendable {
     }
 
     package struct Watcher: AsyncSequence, Sendable {
-        fileprivate let deliveries: AsyncStream<Result<Delivery, FileFailure>>
+        fileprivate let deliveries: AsyncStream<Result<Delivery, FileError>>
         fileprivate let stream: Stream
 
-        package func makeAsyncIterator() -> AsyncStream<Result<Delivery, FileFailure>>.Iterator {
+        package func makeAsyncIterator() -> AsyncStream<Result<Delivery, FileError>>.Iterator {
             deliveries.makeAsyncIterator()
         }
 
@@ -79,47 +80,73 @@ package struct FileEvent: Sendable {
         ignoringSelf: Bool = false,
         latency: Duration = .zero,
     ) -> Watcher {
-        let (deliveries, continuation) = AsyncStream<Result<Delivery, FileFailure>>.makeStream()
+        let (deliveries, continuation) = AsyncStream<Result<Delivery, FileError>>.makeStream()
         let stream = Stream(continuation: continuation, watching: files, since: history)
         stream.enqueue { stream in stream.start(files, excluding: exclusions, ignoringSelf: ignoringSelf, latency: latency) }
         continuation.onTermination = { _ in stream.enqueue { stream in stream.handle = nil } }
         return Watcher(deliveries: deliveries, stream: stream)
     }
 
-    package static func events(of handle: FileHandle, eventMask: DispatchSource.FileSystemEvent) -> AsyncStream<DispatchSource.FileSystemEvent?> {
-        let (events, continuation) = AsyncStream<DispatchSource.FileSystemEvent?>.makeStream()
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: handle.fileDescriptor, eventMask: eventMask)
+    package static func events(
+        of descriptor: FileDescriptor,
+        eventMask: DispatchSource.FileSystemEvent,
+    ) throws(Errno) -> AsyncStream<UInt?> {
+        let duplicated: Int32 = fcntl(descriptor.rawValue, F_DUPFD_CLOEXEC, 0)
+        guard duplicated != -1 else { throw Errno(rawValue: errno) }
+        let (events, continuation) = AsyncStream<UInt?>.makeStream()
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: duplicated, eventMask: eventMask)
         source.setRegistrationHandler { continuation.yield(nil) }
-        source.setEventHandler { continuation.yield(source.data) }
-        source.setCancelHandler { withExtendedLifetime(handle) {} }
+        source.setEventHandler { continuation.yield(source.data.rawValue) }
+        source.setCancelHandler { _ = Darwin.close(duplicated) }
         continuation.onTermination = { _ in source.cancel() }
         source.activate()
         return events
     }
 
-    package static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileFailure>, Never> & Sendable {
+    package static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileError>, Never> & Sendable {
         events(of: [file]).map { delivery in
-            delivery.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
+            delivery.flatMap { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
         }
     }
 
     package static func written<Value, Failure: Error>(
         _ files: [URL],
         during work: () async throws(Failure) -> Value,
-    ) async throws(Failure) -> (value: Value, written: Result<[URL], FileFailure>) {
-        let before = Result { () throws(FileFailure) in try files.map(modifications(of:)) }
+    ) async throws(Failure) -> (value: Value, written: Result<[URL], FileError>) {
+        let before = Result { () throws(FileError) in try files.map(modifications(of:)) }
         let value = try await work()
         let written = before.flatMap { before in
-            Result { () throws(FileFailure) in try zip(files, before).filter { file, held throws(FileFailure) in try modifications(of: file) != held }.map(\.0) }
+            Result { () throws(FileError) in
+                try diffModifications(before: before, after: files.map(modifications(of:)), files: files)
+            }
         }
         return (value, written)
     }
 
-    private static func modifications(of document: URL) throws(FileFailure) -> [URL: Date?] {
+    static func parseBatch(
+        entries: [[String: Any]],
+        flags: some Sequence<FSEventStreamEventFlags>,
+        ids: some Sequence<FSEventStreamEventId>,
+    ) -> [Self] {
+        zip(entries, zip(flags, ids)).compactMap { fields, meta in
+            guard let path = fields[kFSEventStreamEventExtendedDataPathKey] as? String else { return nil }
+            let inode: Inode? = (fields[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map(Inode.init(_:))
+            let document: Int? = fields[kFSEventStreamEventExtendedDocIDKey] as? Int
+            return Self(url: URL(filePath: path), flags: Flags(rawValue: meta.0), id: meta.1, inode: inode, documentIdentifier: document)
+        }
+    }
+
+    static func diffModifications(before: [[URL: Date?]], after: [[URL: Date?]], files: [URL]) -> [URL] {
+        zip(files, zip(before, after)).compactMap { file, snapshots in
+            snapshots.0 == snapshots.1 ? nil : file
+        }
+    }
+
+    private static func modifications(of document: URL) throws(FileError) -> [URL: Date?] {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey]
         var document = document
         document.removeAllCachedResourceValues()
-        return try FileFailure.ifPresent(document) { () throws -> [URL: Date?] in
+        return try FileError.ifPresent(document) { () throws -> [URL: Date?] in
             let root = try document.resourceValues(forKeys: keys.union([.isPackageKey]))
             var failure: (any Error)?
             let enumerator =
@@ -144,17 +171,17 @@ package struct FileEvent: Sendable {
     @safe fileprivate actor Stream {
         // --- [STATE]
 
-        let continuation: AsyncStream<Result<Delivery, FileFailure>>.Continuation
+        let continuation: AsyncStream<Result<Delivery, FileError>>.Continuation
         let resumed: History?
         let origin: History?
         let queue = DispatchSerialQueue(label: String(reflecting: FileEvent.self))
         var handle: Handle?
 
-        init(continuation: AsyncStream<Result<Delivery, FileFailure>>.Continuation, watching files: [URL], since history: History?) {
-            let read = Result { () throws(FileFailure) -> [UUID?] in
-                try files.map { (file: URL) throws(FileFailure) -> UUID? in
-                    let device: dev_t? = try FileFailure.ifPresent(file) { try file.filePath.stat().deviceID.rawValue }
-                    return device.flatMap(FSEventsCopyUUIDForDevice).map { (database: CFUUID) -> UUID in UUID(database) }
+        init(continuation: AsyncStream<Result<Delivery, FileError>>.Continuation, watching files: [URL], since history: History?) {
+            let read = Result { () throws(FileError) -> [UUID?] in
+                try files.map { (file: URL) throws(FileError) -> UUID? in
+                    let device: dev_t? = try FileError.ifPresent(file) { try file.filePath.stat().deviceID.rawValue }
+                    return device.flatMap(FSEventsCopyUUIDForDevice).map(UUID.init(_:))
                 }
             }
             if case .failure(let failure) = read { continuation.yield(.failure(failure)) }
@@ -203,14 +230,9 @@ package struct FileEvent: Sendable {
                     { stream, info, count, eventPaths, eventFlags, eventIds in
                         let owner: Stream = unsafe Unmanaged<Stream>.fromOpaque(info.unsafelyUnwrapped).takeUnretainedValue()
                         let entries: [[String: Any]] = unsafe Unmanaged<AnyObject>.fromOpaque(eventPaths).takeUnretainedValue() as? [[String: Any]] ?? []
-                        let flags = unsafe UnsafeBufferPointer(start: eventFlags, count: count)
-                        let ids = unsafe UnsafeBufferPointer(start: eventIds, count: count)
-                        let events: [FileEvent] = zip(entries, flags.indices).compactMap { (fields: [String: Any], index: Int) -> FileEvent? in
-                            guard let path = fields[kFSEventStreamEventExtendedDataPathKey] as? String else { return nil }
-                            let inode: Inode? = (fields[kFSEventStreamEventExtendedFileIDKey] as? UInt64).map(Inode.init(_:))
-                            let document: Int? = fields[kFSEventStreamEventExtendedDocIDKey] as? Int
-                            return unsafe FileEvent(url: URL(filePath: path), flags: Flags(rawValue: flags[index]), id: ids[index], inode: inode, documentIdentifier: document)
-                        }
+                        let flags = unsafe Array(UnsafeBufferPointer(start: eventFlags, count: count))
+                        let ids = unsafe Array(UnsafeBufferPointer(start: eventIds, count: count))
+                        let events = FileEvent.parseBatch(entries: entries, flags: flags, ids: ids)
                         let latest: FSEventStreamEventId = unsafe FSEventStreamGetLatestEventId(stream)
                         let history: History? = owner.origin.map { (origin: History) -> History in
                             History(id: latest == FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? origin.id : latest, databases: origin.databases)
@@ -224,15 +246,15 @@ package struct FileEvent: Sendable {
                     FSEventStreamCreateFlags(extended | watched | own | replay),
                 )
                 unsafe created.map { (created: FSEventStreamRef) -> Void in unsafe FSEventStreamSetDispatchQueue(created, owner.queue) }
-                let refusals: [FileFailure] =
-                    if let created = unsafe created,
-                        unsafe !exclusions.isEmpty && !FSEventStreamSetExclusionPaths(created, exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray)
-                    {
-                        exclusions.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .exclusionFailed) }
-                    } else if let created = unsafe created, unsafe FSEventStreamStart(created) {
-                        []
-                    } else {
-                        files.map { (file: URL) -> FileFailure in FileFailure(file: file, reason: .watchFailed) }
+                let exclusionPaths = exclusions.map { (file: URL) -> String in file.path(percentEncoded: false) } as CFArray
+                let refusals: [FileError] =
+                    switch unsafe created {
+                        case let created? where !exclusions.isEmpty && !(unsafe FSEventStreamSetExclusionPaths(created, exclusionPaths)):
+                            exclusions.map { (file: URL) -> FileError in FileError(file: file, reason: .exclusionFailed) }
+                        case let created? where unsafe FSEventStreamStart(created):
+                            []
+                        case .some, .none:
+                            files.map { (file: URL) -> FileError in FileError(file: file, reason: .watchFailed) }
                     }
                 guard let created = unsafe created, refusals.isEmpty else {
                     for refusal in refusals { owner.continuation.yield(.failure(refusal)) }
@@ -251,5 +273,19 @@ package struct FileEvent: Sendable {
                 unsafe FSEventStreamRelease(stream)
             }
         }
+    }
+}
+
+extension UUID {
+    package init(_ identifier: CFUUID) {
+        let bytes = CFUUIDGetUUIDBytes(identifier)
+        self.init(
+            uuid: (
+                bytes.byte0, bytes.byte1, bytes.byte2, bytes.byte3,
+                bytes.byte4, bytes.byte5, bytes.byte6, bytes.byte7,
+                bytes.byte8, bytes.byte9, bytes.byte10, bytes.byte11,
+                bytes.byte12, bytes.byte13, bytes.byte14, bytes.byte15,
+            )
+        )
     }
 }

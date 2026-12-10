@@ -25,15 +25,15 @@ nonisolated struct AntigravityObservation: Sendable {
 
     // --- [TRACKING]
 
-    @concurrent func track(_ identity: AccountIdentity) async throws(AccountFailure) {
-        try withTrackingLock { () throws(AccountFailure) in
+    @concurrent func track(_ identity: AccountIdentity) async throws(AccountError) {
+        try withTrackingLock { () throws(AccountError) in
             try createPrivateDirectory(registration(for: identity))
             try statusLine.install(helper: helper, directory: directory)
         }
     }
 
-    @concurrent func forget(_ identity: AccountIdentity) async throws(AccountFailure) {
-        try withTrackingLock { () throws(AccountFailure) in
+    @concurrent func forget(_ identity: AccountIdentity) async throws(AccountError) {
+        try withTrackingLock { () throws(AccountError) in
             let folder = registration(for: identity)
             if try registrations().allSatisfy({ entry in entry.lastPathComponent == folder.lastPathComponent }) { try statusLine.restore() }
             try folder.remove()
@@ -50,37 +50,37 @@ nonisolated struct AntigravityObservation: Sendable {
         return directory.appending(path: key, directoryHint: .isDirectory)
     }
 
-    private func registrations() throws(AccountFailure) -> [URL] {
+    private func registrations() throws(AccountError) -> [URL] {
         do {
             let entries = try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) }
             return entries?.filter { entry in
                 let name = entry.lastPathComponent.utf8
                 return name.count == SHA256.byteCount * 2 && name.allSatisfy { byte in (48...57).contains(byte) || (97...102).contains(byte) }
             } ?? []
-        } catch { throw AccountFailure(subject: directory.lastPathComponent, reason: .filesystem(error)) }
+        } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
-    private func withTrackingLock(_ operation: () throws(AccountFailure) -> Void) throws(AccountFailure) {
+    private func withTrackingLock(_ operation: () throws(AccountError) -> Void) throws(AccountError) {
         try createPrivateDirectory(directory)
         let path = FilePath(directory.appending(path: ".tracking.lock").path(percentEncoded: false))
         do {
             try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation)
-        } catch let failure as AccountFailure {
+        } catch let failure as AccountError {
             throw failure
         } catch {
-            throw AccountFailure(subject: directory.lastPathComponent, reason: .filesystem(error))
+            throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError))
         }
     }
 
     // --- [READINGS]
 
-    func snapshotFiles() throws(AccountFailure) -> [URL] { try registrations().map { account in account.appending(path: "status.json") } }
+    func snapshotFiles() throws(AccountError) -> [URL] { try registrations().map { account in account.appending(path: "status.json") } }
 
-    func reading(for identity: AccountIdentity) throws(AccountFailure) -> AntigravityReading? {
+    func reading(for identity: AccountIdentity) throws(AccountError) -> AntigravityReading? {
         try reading(at: registration(for: identity).appending(path: "status.json"))
     }
 
-    func reading(at url: URL) throws(AccountFailure) -> AntigravityReading? {
+    func reading(at url: URL) throws(AccountError) -> AntigravityReading? {
         let folder = url.deletingLastPathComponent()
         guard url.lastPathComponent == "status.json", folder.deletingLastPathComponent().resolvingSymlinksInPath().path() == directory.resolvingSymlinksInPath().path() else { return nil }
         guard let data = try url.contents() else { return nil }
@@ -108,23 +108,23 @@ private nonisolated struct StatusLineSettings {
 
     // --- [INSTALLATION]
 
-    func install(helper: URL, directory: URL) throws(AccountFailure) {
+    func install(helper: URL, directory: URL) throws(AccountError) {
         let before = try file.contents()
         var settings = try fields(in: before)
         let raw = settings["statusLine"]
         let object = raw as? [String: Any]
         let flag = (raw as? NSNumber).flatMap { number in CFGetTypeID(number) == CFBooleanGetTypeID() ? number.boolValue : nil }
-        guard raw == nil || object != nil || flag != nil || raw is NSNull else { throw refused(.invalidStatusLine) }
+        guard raw == nil || object != nil || flag != nil || raw is NSNull else { throw refused(.antigravityInvalidStatusLine) }
         var line = object ?? [:]
-        guard line["command"] == nil || line["command"] is String || line["command"] is NSNull else { throw refused(.invalidStatusLine) }
+        guard line["command"] == nil || line["command"] is String || line["command"] is NSNull else { throw refused(.antigravityInvalidStatusLine) }
         let enabled = line["enabled"] as? Bool ?? flag
-        guard enabled != false else { throw refused(.disabled) }
-        guard FileManager.default.isExecutableFile(atPath: helper.path(percentEncoded: false)) else { throw refused(.helperMissing) }
+        guard enabled != false else { throw refused(.antigravitySettingsDisabled) }
+        guard FileManager.default.isExecutableFile(atPath: helper.path(percentEncoded: false)) else { throw refused(.antigravityHelperMissing) }
         let current = line["command"] as? String
         let prior = try savedReceipt().flatMap { saved in saved.owns(current) ? saved : nil }
         let original: Any? =
             if let prior {
-                try prior.original.map { bytes throws(AccountFailure) in try decode(bytes) }
+                try prior.original.map { bytes throws(AccountError) in try decode(bytes) }
             } else if let object {
                 object.filter { name, _ in name == "command" || name == "stack_with_default" }
             } else {
@@ -145,18 +145,18 @@ private nonisolated struct StatusLineSettings {
         line["command"] = command
         settings["statusLine"] = line
         let next = try encode(settings)
-        let originalData = try original.map { value throws(AccountFailure) in try encode(value) }
+        let originalData = try original.map { value throws(AccountError) in try encode(value) }
         let saved = try JSONEncoder().encode(Receipt(command: command, previousCommand: prior == nil ? nil : current, original: originalData), subject: receipt.lastPathComponent)
         try saved.writeAtomically(to: receipt, permissions: .ownerReadWrite)
         try replace(before, with: next)
     }
 
-    func restore() throws(AccountFailure) {
+    func restore() throws(AccountError) {
         guard let old = try savedReceipt() else { return }
         let before = try file.contents()
         var settings = try fields(in: before)
         if var line = settings["statusLine"] as? [String: Any], old.owns(line["command"] as? String) {
-            let original = try old.original.map { bytes throws(AccountFailure) in try decode(bytes) }
+            let original = try old.original.map { bytes throws(AccountError) in try decode(bytes) }
             let options = original as? [String: Any] ?? [:]
             line["command"] = options["command"]
             if (options["command"] as? String)?.isEmpty != false, line["stack_with_default"] as? Bool == true {
@@ -168,15 +168,15 @@ private nonisolated struct StatusLineSettings {
         try receipt.remove()
     }
 
-    private func savedReceipt() throws(AccountFailure) -> Receipt? {
-        try receipt.contents().map { data throws(AccountFailure) in try JSONDecoder().decode(Receipt.self, from: data, subject: receipt.lastPathComponent) }
+    private func savedReceipt() throws(AccountError) -> Receipt? {
+        try receipt.contents().map { data throws(AccountError) in try JSONDecoder().decode(Receipt.self, from: data, subject: receipt.lastPathComponent) }
     }
 
     // --- [TRANSFER]
 
-    private func replace(_ expected: Data?, with replacement: Data) throws(AccountFailure) {
+    private func replace(_ expected: Data?, with replacement: Data) throws(AccountError) {
         try createPrivateDirectory(file.deletingLastPathComponent())
-        guard try file.contents() == expected else { throw refused(.changed(nil)) }
+        guard try file.contents() == expected else { throw refused(.antigravitySettingsChanged(nil)) }
         let target = FilePath(file.path(percentEncoded: false))
         let temporary = file.deletingLastPathComponent().appending(path: ".relay-settings-\(UUID().uuidString).json")
         let staged = FilePath(temporary.path(percentEncoded: false))
@@ -188,8 +188,8 @@ private nonisolated struct StatusLineSettings {
         do throws(Errno) {
             try staged.rename(to: target, options: expected == nil ? .exclusive : .swap)
         } catch {
-            if error == .fileExists || error == .noSuchFileOrDirectory { throw refused(.changed(nil)) }
-            throw AccountFailure(subject: file.lastPathComponent, reason: .filesystem(error))
+            if error == .fileExists || error == .noSuchFileOrDirectory { throw refused(.antigravitySettingsChanged(nil)) }
+            throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
         }
         guard expected != nil else { return }
         preserve = true
@@ -200,65 +200,44 @@ private nonisolated struct StatusLineSettings {
         if (try? file.contents()) == replacement, (try? staged.rename(to: target, options: .swap)) != nil, (try? temporary.contents()) == replacement {
             preserve = false
         }
-        throw refused(.changed(preserve ? temporary : nil))
+        throw refused(.antigravitySettingsChanged(preserve ? temporary : nil))
     }
 
-    private func permissions(of path: FilePath, present: Bool) throws(AccountFailure) -> FilePermissions {
+    private func permissions(of path: FilePath, present: Bool) throws(AccountError) -> FilePermissions {
         guard present else { return .ownerReadWrite }
-        do { return try path.stat().permissions } catch { throw AccountFailure(subject: file.lastPathComponent, reason: .filesystem(error)) }
+        do { return try path.stat().permissions } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
     // --- [SETTINGS_FIELDS]
 
-    private func fields(in data: Data?) throws(AccountFailure) -> [String: Any] {
+    private func fields(in data: Data?) throws(AccountError) -> [String: Any] {
         guard let data else { return [:] }
-        guard let object = try decode(data) as? [String: Any] else { throw refused(.invalidDocument) }
+        guard let object = try decode(data) as? [String: Any] else { throw refused(.antigravityInvalidDocument) }
         return object
     }
 
-    private func decode(_ data: Data) throws(AccountFailure) -> Any {
+    private func decode(_ data: Data) throws(AccountError) -> Any {
         do { return try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) } catch {
-            throw AccountFailure(subject: file.lastPathComponent, reason: .unreadable(error))
+            throw AccountError(subject: file.lastPathComponent, reason: .unreadable(error as NSError))
         }
     }
 
-    private func encode(_ value: Any) throws(AccountFailure) -> Data {
+    private func encode(_ value: Any) throws(AccountError) -> Data {
         do { return try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) } catch {
-            throw AccountFailure(subject: file.lastPathComponent, reason: .unreadable(error))
+            throw AccountError(subject: file.lastPathComponent, reason: .unreadable(error as NSError))
         }
     }
 
-    private func refused(_ reason: AntigravitySettingsFailure) -> AccountFailure {
-        AccountFailure(subject: file.lastPathComponent, reason: .antigravitySettings(reason))
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-nonisolated enum AntigravitySettingsFailure: LocalizedError {
-    case disabled
-    case changed(URL?)
-    case helperMissing
-    case invalidDocument
-    case invalidStatusLine
-
-    var errorDescription: String? {
-        switch self {
-            case .disabled: "Antigravity CLI status line is disabled in its settings"
-            case .changed(nil): "Antigravity CLI settings changed during setup, try again"
-            case .changed(let backup?): "Antigravity CLI settings changed during setup, displaced settings saved at \(backup.path(percentEncoded: false))"
-            case .helperMissing: "Relay’s Antigravity capture helper is missing"
-            case .invalidDocument: "Antigravity CLI settings must be a JSON object"
-            case .invalidStatusLine: "Antigravity CLI status line settings are unreadable"
-        }
+    private func refused(_ reason: AccountError.Reason) -> AccountError {
+        AccountError(subject: file.lastPathComponent, reason: reason)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private nonisolated func createPrivateDirectory(_ url: URL) throws(AccountFailure) {
+private nonisolated func createPrivateDirectory(_ url: URL) throws(AccountError) {
     do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: Int(FilePermissions.ownerReadWriteExecute.rawValue)]) } catch {
-        throw AccountFailure(subject: url.lastPathComponent, reason: .filesystem(error))
+        throw AccountError(subject: url.lastPathComponent, reason: .filesystem(error as NSError))
     }
 }
 

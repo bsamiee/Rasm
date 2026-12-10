@@ -1,20 +1,30 @@
 package import AppleEvents
-package import ApplicationServices
+import ApplicationServices
 import Applications
 package import CasePaths
-package import CoreGraphics
-package import Encoding
+import CoreGraphics
+package import Desktop
+package import Errors
 package import Foundation
+import Imaging
+import KeyLayout
 package import Privacy
 package import Processes
 package import System
+package import WindowServer
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+let messagingTimeout: Duration = .seconds(1)
+let numberFormat: FloatingPointFormatStyle<Double> = FloatingPointFormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct AutomationError: ModuleError, Equatable {
     @CasePathable
-    package enum Reason: Equatable, Sendable {
-        case privacy(PrivacyFailure)
+    @ErrorReason
+    package enum Reason {
+        case privacy(PrivacyError)
         case alreadyRunning
         case outsideClaim
         case unanswered
@@ -43,10 +53,10 @@ package struct AutomationError: ModuleError, Equatable {
         case notOnConsole
         case screenLocked
         case displayAsleep
-        case accessibility(AXError)
-        case windowServer(CGError)
-        case event(AppleEventFailure)
-        case process(ProcessFailure)
+        case accessibility(AccessibilityStatus)
+        case windowServer(GraphicsStatus)
+        case event(AppleEventError)
+        case process(ProcessError)
         case attempts([AutomationError])
         case system(Errno)
         case foundation(NSError)
@@ -67,27 +77,22 @@ package struct AutomationError: ModuleError, Equatable {
         self.reason = reason
     }
 
-    package var errorUserInfo: [String: Any] {
+    package var recoverySuggestion: String? {
         switch reason {
-            case .event(let failure): [NSUnderlyingErrorKey: failure]
-            case .process(let failure): [NSUnderlyingErrorKey: failure]
-            case .attempts(let failures): [NSMultipleUnderlyingErrorsKey: failures]
-            case .system(let error): [NSUnderlyingErrorKey: error]
-            case .foundation(let error): [NSUnderlyingErrorKey: error]
-            case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
-            case .privacy(let failure): [NSUnderlyingErrorKey: failure]
-            case .windowServer(let status): [NSUnderlyingErrorKey: status.error]
-            case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused,
-                .undelivered, .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .closedToCapture, .invalidValue, .pastReplyDeadline, .frontListHeld,
-                .outsideWindow, .absent, .noBackingStore, .spansDisplays, .outsideDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility,
-                .cancelled:
-                [:]
+            case .privacy(let error): error.recoverySuggestion
+            case .event(let error): error.recoverySuggestion
+            case .notOnConsole: "Switch the macOS session back to the active console."
+            case .screenLocked: "Unlock the macOS screen before running desktop automation."
+            case .displayAsleep: "Wake the display before running desktop automation."
+            default: nil
         }
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AutomationError {
-    init(_ error: ApplicationsFailure) {
+    init(_ error: ApplicationError) {
         let reason: Reason =
             switch error.reason {
                 case .absent: .absent
@@ -98,68 +103,95 @@ extension AutomationError {
                 case .unmatched(let miss): .unmatched(miss)
                 case .system(let code): .system(code)
                 case .foundation(let cause): .foundation(cause)
-                case .codeSigning(let failure): .foundation(failure as NSError)
+                case .trust(let failure): .foundation(failure as NSError)
                 case .file(let failure): .foundation(failure as NSError)
             }
         self.init(subject: error.subject, reason: reason)
     }
 
+    init(_ error: WindowServerError) {
+        let reason: Reason =
+            switch error.reason {
+                case .privacy(let cause): Permission.accessibility.missing.map(Reason.privacy) ?? .foundation(cause)
+                case .accessibility(let status): .accessibility(status)
+                case .windowServer(let status): .windowServer(status)
+                case .system(let code): .system(code)
+                case .foundation(let cause): .foundation(cause)
+                case .absent: .absent
+                case .closedToCapture: .closedToCapture
+                case .outsideWindow: .outsideWindow
+                case .invalidValue(let value): .invalidValue(value)
+                case .unanswered, .unresponsive: .unanswered
+                case .unansweredMayHaveRun: .unansweredMayHaveRun
+                case .notOpen: .notOpen(nearest: [])
+                case .refused: .refused
+                case .readBack(let value): .readBack(value)
+                case .attempts(let errors): .attempts(errors.map(Self.init))
+                case .noSuchProcess: .system(.noSuchProcess)
+                case .noBackingStore: .noBackingStore
+                case .cancelled: .cancelled
+            }
+        self.init(subject: error.subject, reason: reason)
+    }
+
+    init(_ error: ImagingError) {
+        let reason: Reason =
+            switch error.reason {
+                case .cancelled: .cancelled
+                case .exportFailed(nil): .noEncoder(extensions: [])
+                case .exportFailed(let cause?): .foundation(cause)
+                case .renderFailed(let cause?): .foundation(cause)
+                case .unreadableImage, .invalidDimension, .renderFailed(nil): .absent
+                case .metalPipeline, .colorSpaceUnavailable, .invalidByteStride, .invalidTilePayload, .textureAllocationFailed, .stagingBufferAllocationFailed, .processorValidationFailed:
+                    .foundation(error as NSError)
+            }
+        self.init(subject: error.subject, reason: reason)
+    }
+
     init(subject: String, cause: any Error) {
-        self.init(subject: subject, reason: (cause as? Errno).map(Reason.system) ?? .foundation(cause as NSError))
+        self =
+            switch cause {
+                case let error as Self: error
+                case let error as WindowServerError: Self(error)
+                case let error as ImagingError: Self(error)
+                case let error as ApplicationError: Self(error)
+                case let error as KeyLayoutError: Self(error)
+                case let error as Errno: Self(subject: subject, reason: .system(error))
+                default: Self(subject: subject, reason: .foundation(cause as NSError))
+            }
+    }
+
+    init(_ error: KeyLayoutError) {
+        let reason: Reason =
+            switch error.reason {
+                case .absent: .absent
+                case .corrupt(let cause): .foundation(cause)
+                case .carbon: .foundation(error as NSError)
+            }
+        self.init(subject: error.subject, reason: reason)
     }
 
     init(_ status: CGError, subject: String) {
-        self.init(subject: subject, reason: .windowServer(status))
+        self.init(subject: subject, reason: .windowServer(GraphicsStatus(status)))
     }
 
     init(_ error: AXError, subject: String, process: pid_t?, instance: ProcessInstance? = nil, call: Call = .read, otherwise: (() -> Self)? = nil) {
         let classified: Bool = error == .cannotComplete || error == .invalidUIElement
-        let exited: Bool
-        if classified {
-            if let instance {
-                exited = instance.hasExited
-            } else if let process {
-                let probed: Result<ProcessInstance, Errno> = Result { () throws(Errno) in try ProcessInstance(of: process) }
-                exited = probed == .failure(.noSuchProcess)
-            } else {
-                exited = false
+        let exited: Bool =
+            switch (classified, instance, process) {
+                case (true, let held?, _): held.hasExited
+                case (true, nil, let pid?): Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess)
+                default: false
             }
-        } else {
-            exited = false
-        }
-        let refused: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(error)) }
+        let refused: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(AccessibilityStatus(error))) }
         self =
             switch (error, exited, call) {
-                case (.apiDisabled, _, _): Permission.accessibility.missing.map { (missing: PrivacyFailure) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
+                case (.apiDisabled, _, _): Permission.accessibility.missing.map { (missing: PrivacyError) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
                 case (.cannotComplete, true, _), (.invalidUIElement, true, _): Self(subject: subject, reason: .system(.noSuchProcess))
                 case (.cannotComplete, false, .action): Self(subject: subject, reason: .unansweredMayHaveRun)
                 case (.cannotComplete, false, .read): Self(subject: subject, reason: .unanswered)
                 case (.invalidUIElement, false, _): Self(subject: subject, reason: .notOpen(nearest: []))
                 case (_, _, _): refused()
             }
-    }
-}
-
-extension AXError: StatusCode {
-    package var name: String {
-        switch self {
-            case .success: "kAXErrorSuccess"
-            case .failure: "kAXErrorFailure"
-            case .illegalArgument: "kAXErrorIllegalArgument"
-            case .invalidUIElement: "kAXErrorInvalidUIElement"
-            case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
-            case .cannotComplete: "kAXErrorCannotComplete"
-            case .attributeUnsupported: "kAXErrorAttributeUnsupported"
-            case .actionUnsupported: "kAXErrorActionUnsupported"
-            case .notificationUnsupported: "kAXErrorNotificationUnsupported"
-            case .notImplemented: "kAXErrorNotImplemented"
-            case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
-            case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
-            case .apiDisabled: "kAXErrorAPIDisabled"
-            case .noValue: "kAXErrorNoValue"
-            case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
-            case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
-            @unknown default: String(rawValue)
-        }
     }
 }

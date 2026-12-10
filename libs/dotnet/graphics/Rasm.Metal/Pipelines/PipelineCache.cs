@@ -89,6 +89,7 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal long WorkUnits { get; init; } = 1L;
     internal Option<int> Wavefront { get; init; }
+    internal bool Vertical { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -98,8 +99,12 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";
     private const int PipelineCapacity = 256;
+    private const int LibraryCapacity = 32;
 
-    private readonly AtomHashMap<Assembly, Fin<IMTLLibrary>> _libraries = AtomHashMap<Assembly, Fin<IMTLLibrary>>();
+    private static readonly Lock s_stitchGraphGate = new();
+
+    private readonly IScopedCache<Assembly, IMTLLibrary> _libraries =
+        new ConcurrentLruBuilder<Assembly, IMTLLibrary>().WithCapacity(LibraryCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly IScopedCache<Seq<string>, IMTLComputePipelineState> _runs =
         new ConcurrentLruBuilder<Seq<string>, IMTLComputePipelineState>().WithCapacity(PipelineCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
     private readonly IScopedCache<(Assembly Library, string Entry), IMTLComputePipelineState> _kernels =
@@ -107,40 +112,64 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions) => use(IO.lift(() => Cached(_runs, functions, () => Stitched(functions))));
+    internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions) =>
+        use(IO.lift(() => Cached(_runs, functions, () => Library(typeof(PipelineCache).Assembly).Bind(library => StitchedFrom(library, functions)))));
 
     internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) =>
-        use(IO.lift(() => Cached(_kernels, (library, entry), () =>
-            from function in Function(library, entry)
-            from pipeline in Refused(device.CreateComputePipelineState(function, out NSError error), error, entry)
-            select pipeline)));
+        use(IO.lift(() => Cached(_kernels, (library, entry), () => KernelPipeline(library, entry))));
 
-    internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable {
-        if (cache.ScopedTryGet(key, out Lifetime<T>? held) && held is not null)
-            return held;
-        held?.Dispose();
-        return create().Map(made => {
-            bool adopted = false;
-            Lifetime<T> lifetime = cache.ScopedGetOrAdd(key, _ => {
-                adopted = true;
-                return new Scoped<T>(made);
+    private Fin<IMTLComputePipelineState> KernelPipeline(Assembly library, string entry) =>
+        Function(library, entry).Bind(function => {
+            using IMTLFunction owned = function;
+            return Refused(device.CreateComputePipelineState(owned, out NSError error), error, entry);
+        });
+
+    internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable =>
+        cache.ScopedTryGet(key, out Lifetime<T>? held)
+            ? held
+            : create().Map(made => {
+                bool adopted = false;
+                Lifetime<T> lifetime = cache.ScopedGetOrAdd(key, _ => {
+                    adopted = true;
+                    return new Scoped<T>(made);
+                });
+                if (!adopted)
+                    made.Dispose();
+                return lifetime;
             });
-            if (!adopted)
-                made.Dispose();
-            return lifetime;
+
+    private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
+        using Lifetime<IMTLLibrary> ownedLibrary = library;
+        return functions.Distinct().Add(StepFunction).Traverse(name => Function(ownedLibrary.Value, name)).As().Bind(linked => {
+            try {
+                using MTLFunctionStitchingGraph graph = Graph(functions, out Seq<MTLFunctionStitchingFunctionNode> graphNodes);
+                try {
+                    using MTLStitchedLibraryDescriptor stitchedDescriptor = new() { FunctionGraphs = [graph], Functions = [.. linked] };
+                    return Refused(device.CreateLibrary(stitchedDescriptor, out NSError? error), error, functions).Bind(stitched => {
+                        using IMTLLibrary ownedStitched = stitched;
+                        return CompileStitched(ownedLibrary.Value, ownedStitched, functions);
+                    });
+                } finally {
+                    graphNodes.Iter(static node => node.Dispose());
+                }
+            } finally {
+                linked.Iter(static function => function.Dispose());
+            }
         });
     }
 
-    private Fin<IMTLComputePipelineState> Stitched(Seq<string> functions) =>
-        from library in Library(typeof(PipelineCache).Assembly)
-        from linked in functions.Distinct().Add(StepFunction).Traverse(name => Function(library, name)).As()
-        from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = [Graph(functions)], Functions = [.. linked] }, out NSError? error), error, functions)
-        from run in Function(stitched, RunFunction)
-        from program in Function(library, ProgramKernel)
-        from pipeline in Refused(
-            device.CreateComputePipelineState(new MTLComputePipelineDescriptor { ComputeFunction = program, LinkedFunctions = Linked(run) }, MTLPipelineOption.None, out MTLComputePipelineReflection _, out NSError pipelineError),
-            pipelineError, functions)
-        select pipeline;
+    private Fin<IMTLComputePipelineState> CompileStitched(IMTLLibrary library, IMTLLibrary stitched, Seq<string> functions) =>
+        Function(stitched, RunFunction).Bind(run => {
+            using IMTLFunction ownedRun = run;
+            return Function(library, ProgramKernel).Bind(program => {
+                using IMTLFunction ownedProgram = program;
+                using MTLLinkedFunctions linkedFunctions = Linked(ownedRun);
+                using MTLComputePipelineDescriptor descriptor = new() { ComputeFunction = ownedProgram, LinkedFunctions = linkedFunctions };
+                return Refused(
+                    device.CreateComputePipelineState(descriptor, MTLPipelineOption.None, out MTLComputePipelineReflection _, out NSError pipelineError),
+                    pipelineError, functions);
+            });
+        });
 
     private static MTLLinkedFunctions Linked(IMTLFunction run) {
         MTLLinkedFunctions linked = MTLLinkedFunctions.Create();
@@ -148,25 +177,27 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return linked;
     }
 
-    private static MTLFunctionStitchingGraph Graph(Seq<string> functions) {
-        using MTLFunctionStitchingInputNode color = new(0);
-        using MTLFunctionStitchingInputNode position = new(1);
-        using MTLFunctionStitchingInputNode extent = new(2);
-        using MTLFunctionStitchingInputNode first = new(3);
-        Seq<MTLFunctionStitchingFunctionNode> nodes = functions.Fold(
-            (Nodes: Seq<MTLFunctionStitchingFunctionNode>(), Color: (IMTLFunctionStitchingNode)color, Step: (IMTLFunctionStitchingNode)first),
-            (state, name) => (state.Nodes.IsEmpty ? state.Step : new MTLFunctionStitchingFunctionNode(StepFunction, [state.Step], [])) switch {
-                var step => new MTLFunctionStitchingFunctionNode(name, [state.Color, position, extent, step], []) switch {
-                    var applied => (step is MTLFunctionStitchingFunctionNode advanced ? state.Nodes.Add(advanced).Add(applied) : state.Nodes.Add(applied), applied, step),
-                },
-            }).Nodes;
-        return new MTLFunctionStitchingGraph(RunFunction, [.. nodes], nodes.LastOrDefault(), []);
+    private static MTLFunctionStitchingGraph Graph(Seq<string> functions, out Seq<MTLFunctionStitchingFunctionNode> nodes) {
+        lock (s_stitchGraphGate) {
+            using MTLFunctionStitchingInputNode color = new(0);
+            using MTLFunctionStitchingInputNode position = new(1);
+            using MTLFunctionStitchingInputNode extent = new(2);
+            using MTLFunctionStitchingInputNode first = new(3);
+            nodes = functions.Fold(
+                (Nodes: Seq<MTLFunctionStitchingFunctionNode>(), Color: (IMTLFunctionStitchingNode)color, Step: (IMTLFunctionStitchingNode)first),
+                (state, name) => (state.Nodes.IsEmpty ? state.Step : new MTLFunctionStitchingFunctionNode(StepFunction, [state.Step], [])) switch {
+                    var step => new MTLFunctionStitchingFunctionNode(name, [state.Color, position, extent, step], []) switch {
+                        var applied => (step is MTLFunctionStitchingFunctionNode advanced ? state.Nodes.Add(advanced).Add(applied) : state.Nodes.Add(applied), applied, step),
+                    },
+                }).Nodes;
+            return new MTLFunctionStitchingGraph(RunFunction, [.. nodes], nodes.LastOrDefault(), []);
+        }
     }
 
     // --- [LIBRARIES]
 
-    private Fin<IMTLLibrary> Library(Assembly assembly) =>
-        _libraries.FindOrAdd(assembly, () =>
+    private Fin<Lifetime<IMTLLibrary>> Library(Assembly assembly) =>
+        Cached(_libraries, assembly, () =>
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
@@ -178,7 +209,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
-    internal Fin<IMTLFunction> Function(Assembly library, string name) => Library(library).Bind(loaded => Function(loaded, name));
+    internal Fin<IMTLFunction> Function(Assembly library, string name) =>
+        Library(library).Bind(loaded => {
+            using Lifetime<IMTLLibrary> held = loaded;
+            return Function(held.Value, name);
+        });
 
     private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) =>
         Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));
@@ -191,8 +226,6 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     public void Dispose() {
         _runs.Clear();
         _kernels.Clear();
-        foreach (Fin<IMTLLibrary> library in _libraries.Values)
-            library.IfSucc(static loaded => loaded.Dispose());
         _libraries.Clear();
     }
 }
@@ -216,9 +249,11 @@ internal static class ShaderCalls {
                 lattice = bind(new TextureBinding.Lattice(cube.Lattice)),
             }).Called(Named(cube))],
             channelCurve: static (_, curve) => [Parameters.Of(bind => new Channel_curve_parameters {
-                domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum, length = (uint)curve.Table.Length, half_domain = curve.Table.HalfDomain.Flag,
-                hue_adjust = curve.HueAdjust.Flag, inverted = curve.Inversion.IsSome.Flag,
-                red = Spanned(curve.Inversion, 0), green = Spanned(curve.Inversion, 1), blue = Spanned(curve.Inversion, 2), table = bind(new TextureBinding.Curve(curve.Table)),
+                table = bind(new TextureBinding.Curve(curve.Table)), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
+                red = Spanned(curve.Inversion, 0), green = Spanned(curve.Inversion, 1), blue = Spanned(curve.Inversion, 2), length = (uint)curve.Table.Length,
+                flags = (curve.Table.HalfDomain ? Channel_curve_flags.channel_curve_flag_half_domain : Channel_curve_flags.channel_curve_flag_none)
+                    | (curve.Inversion.IsSome ? Channel_curve_flags.channel_curve_flag_inverted : Channel_curve_flags.channel_curve_flag_none),
+                hue_adjust = curve.HueAdjust.Flag,
             }).Called(Named(curve))],
             affine: static (_, affine) => [Parameters.Of(ParameterMaps.Map(affine)).Called(Named(affine))],
             range: static (_, range) => [Parameters.Of(new Range_parameters {
@@ -238,7 +273,7 @@ internal static class ShaderCalls {
                 threshold = compression.Compression.Threshold, limit = compression.Compression.Limit, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             }).Called(Named(compression))],
             primary: static (_, primary) => [Parameters.Of(ParameterMaps.Map(primary.Correction) with { luminance = primary.Working.Luminance }).Called(Named(primary))],
-            tone: static (_, tone) => [Parameters.Of(bind => new Tone_parameters { style = tone.Style.Parameters, zones = bind(Zones(tone.Zones)) }).Called(Named(tone))],
+            tone: static (_, tone) => [Parameters.Of(bind => new Tone_parameters { zones = bind(Zones(tone.Zones)), style = tone.Style.Parameters, zone_count = (uint)tone.Zones.Count }).Called(Named(tone))],
             rgbCurve: static (_, curve) => [Parameters.Of(bind => new Rgb_curve_parameters {
                 style = curve.Style.Parameters, preserve_hue = curve.PreserveHue, curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
             }).Called(Named(curve))],
@@ -258,12 +293,11 @@ internal static class ShaderCalls {
                 opacity = bind(new TextureBinding.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
             }).Called(Named(ramp))],
             toneCurve: static (input, curve) => [Shaped(curve, input).Called(Named(curve, curve.Shape))],
-            aces: static (_, aces) => [Parameters.Of(bind => new Aces_tables {
-                reach_to_cone = AcesRendering.ReachToCone, reach_from_cone = AcesRendering.ReachFromCone, limit_to_cone = aces.Rendering.LimitToCone, limit_from_cone = aces.Rendering.LimitFromCone,
-                peak = (float)aces.Rendering.Peak.Nits.ToDouble(),
-            } switch {
+            aces: static (_, aces) => [Parameters.Of(bind => AcesTables(aces.Rendering) switch {
                 var rendering => new Aces_parameters {
-                    inverted = aces.Inverted.Flag, rendering = rendering, tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<Aces_tables>(rendering), [], s_acesColumns))),
+                    tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<Aces_rendering>(rendering), [], s_acesColumns))),
+                    rendering = rendering,
+                    inverted = aces.Inverted.Flag,
                 },
             }).Called(Named(aces))],
             eetf: static (_, eetf) => [Parameters.Of(new Eetf_parameters {
@@ -299,9 +333,13 @@ internal static class ShaderCalls {
     internal static KernelDispatch Positional(PositionalOperation operation) =>
         operation.Switch(
             pull: static pull => pull.Field.Switch(pull,
-                illumination: static (owner, illumination) => Parameters.Of(bind => new Pull_illumination_parameters { pull = Pulled(owner, bind), lens = illumination.Lens.Parameters }),
+                illumination: static (owner, illumination) => Parameters.Of(bind => new Pull_illumination_parameters {
+                    color = bind(new TextureBinding.Pass(Lit(owner.Color))), lens = illumination.Lens.Parameters, alpha = owner.Color.Linear.W,
+                }),
                 coverage: static (owner, coverage) => Fielded(Postfix(coverage.Field, Matrix3x2.Identity),
-                    program => Parameters.Of(bind => new Pull_coverage_parameters { pull = Pulled(owner, bind), program = program, band = coverage.Band }))).Called(Named(pull, pull.Field)),
+                    program => Parameters.Of(bind => new Pull_coverage_parameters {
+                        color = bind(new TextureBinding.Pass(Lit(owner.Color))), program = program, alpha = owner.Color.Linear.W, band = coverage.Band,
+                    }))).Called(Named(pull, pull.Field)),
             matte: static matte => Parameters.Of(bind => new Matte_parameters { table = bind(new TextureBinding.Pass(matte.Table)) }).Called(Named(matte)),
             worldPosition: static world => Parameters.Of(new World_position_parameters { camera = world.Camera.Parameters, axes = world.Axes }).Called(Named(world)),
             photonNoise: static noise => Parameters.Of(new Photon_noise_parameters {
@@ -647,6 +685,7 @@ internal static class ShaderCalls {
             turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
             incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
             band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
+            colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
         };
         return Kernel(
             new PixelKernel<Particle_layer>(new Particle_layer { particles = parameters }) {
@@ -779,12 +818,177 @@ internal static class ShaderCalls {
 
     // --- [PARAMETERS]
 
+    private static Aces_rendering AcesTables(AcesRendering rendering) {
+        const int Hues = 360;
+        const float ReferenceLuminance = 100f;
+        const float Background = 20f;
+        const float SurroundC = 0.59f;
+        const float SurroundNc = 0.9f;
+        const float ConeExponent = 0.42f;
+        const float ConeOffset = 0.2713f * ReferenceLuminance;
+        const float ConeScale = 4f * ReferenceLuminance;
+        const float SceneGray = 0.18f;
+        const float TonescaleContrast = 1.15f;
+        const float TonescaleFlare = 0.04f;
+        const float GrayLuminance = 10.013f;
+        const float GrayShift = 0.14f;
+        const float RoofLow = 128f;
+        const float RoofHigh = 896f;
+        const float St2084Peak = 10000f;
+        const float ChromaCompress = 2.4f;
+        const float ChromaCompressFactor = 3.3f;
+        const float ChromaExpand = 1.3f;
+        const float ChromaExpandFactor = 0.69f;
+        const float ChromaExpandThreshold = 0.5f;
+        const float FocusDistance = 1.35f;
+        const float FocusScaling = 1.75f;
+        const float Field = 5f * ReferenceLuminance;
+        const float C = ConeScale * 43f * SurroundNc;
+
+        static Vector3 CompressedVec(Vector3 value) =>
+            new(Compressed(value.X), Compressed(value.Y), Compressed(value.Z));
+
+        static float Compressed(float value) {
+            float response = float.Pow(float.Abs(value), ConeExponent);
+            return float.CopySign(response / (ConeOffset + response), value);
+        }
+
+        float k4 = float.Pow(1f / (Field + 1f), 4f);
+        float adaptation = (0.2f * k4 * Field) + (0.1f * (1f - k4) * (1f - k4) * float.Pow(Field, 1f / 3f));
+        float white = Compressed(adaptation);
+        float gamma = SurroundC * (1.48f + float.Sqrt(Background / ReferenceLuminance));
+
+        float Lightness(float luminance) =>
+            float.CopySign(ReferenceLuminance * float.Pow(Compressed(float.Abs(luminance) * adaptation / ReferenceLuminance) / white, gamma), luminance);
+
+        float a = 1f / ((2f + 1f + (1f / 20f)) * white);
+        Vector3 col0 = new(2f * a, C, C / 9f);
+        Vector3 col1 = new(a, -12f / 11f * C, C / 9f);
+        Vector3 col2 = new(a / 20f, C / 11f, -2f / 9f * C);
+        Matrix4x4 aabMatrix = new(
+            col0.X, col0.Y, col0.Z, 0f,
+            col1.X, col1.Y, col1.Z, 0f,
+            col2.X, col2.Y, col2.Z, 0f,
+            0f, 0f, 0f, 1f);
+        _ = Matrix4x4.Invert(aabMatrix, out Matrix4x4 invAab);
+        Vector3 invCol0 = new(invAab.M11, invAab.M12, invAab.M13);
+        Vector3 invCol1 = new(invAab.M21, invAab.M22, invAab.M23);
+        Vector3 invCol2 = new(invAab.M31, invAab.M32, invAab.M33);
+
+        float peak = (float)rendering.Peak.Nits.ToDouble();
+        float ceiling = peak / ReferenceLuminance;
+        float hit = float.Lerp(RoofLow, RoofHigh, float.Log(ceiling) / float.Log(St2084Peak / ReferenceLuminance));
+        float m1 = 0.5f * (ceiling + float.Sqrt(ceiling * (ceiling + (4f * TonescaleFlare))));
+        float gray = GrayLuminance / ReferenceLuminance * (1f + (float.Log2(ceiling) * GrayShift));
+        float lifted = float.Pow(0.5f * (gray + float.Sqrt(gray * (gray + (4f * TonescaleFlare)))) / (m1 / float.Pow(hit / m1 / ((hit / m1) + 1f), TonescaleContrast)), 1f / TonescaleContrast);
+        float weight = SceneGray / (-(m1 * lifted) / (lifted - 1f));
+        float u2 = float.Pow(hit / m1 / ((hit / m1) + weight), TonescaleContrast);
+        float logPeak = float.Log10(ceiling);
+        float limitJ = Lightness(peak);
+        float forwardLimit = 8f * hit;
+
+        static rasm_metal_packed_float3x3 Matrix3(Vector3 c0, Vector3 c1, Vector3 c2) => new() { c0 = c0, c1 = c1, c2 = c2 };
+
+        static Matrix4x4 ScaledRows(Matrix4x4 m, float scale) => new(
+            m.M11 * scale, m.M12 * scale, m.M13 * scale, 0f,
+            m.M21 * scale, m.M22 * scale, m.M23 * scale, 0f,
+            m.M31 * scale, m.M32 * scale, m.M33 * scale, 0f,
+            0f, 0f, 0f, 1f);
+
+        static rasm_metal_packed_float3x3 PackedRows(Matrix4x4 m) =>
+            Matrix3(new Vector3(m.M11, m.M12, m.M13), new Vector3(m.M21, m.M22, m.M23), new Vector3(m.M31, m.M32, m.M33));
+
+        Matrix4x4 reachToCone = ScaledRows(AcesRendering.ReachToCone, adaptation);
+        Matrix4x4 limitToCone = ScaledRows(rendering.LimitToCone, adaptation);
+
+        static Vector3 TransformVec(Matrix4x4 m, Vector3 v) =>
+            new((m.M11 * v.X) + (m.M21 * v.Y) + (m.M31 * v.Z), (m.M12 * v.X) + (m.M22 * v.Y) + (m.M32 * v.Z), (m.M13 * v.X) + (m.M23 * v.Y) + (m.M33 * v.Z));
+
+        float HueOf(Matrix4x4 toCone, Vector3 rgb) {
+            Vector3 aab = TransformVec(aabMatrix, CompressedVec(TransformVec(toCone, rgb)));
+            if (aab.X <= 0f)
+                return 0f;
+            float hue = float.Atan2(aab.Z, aab.Y) * (180f / MathF.PI);
+            return hue < 0f ? hue + Hues : hue;
+        }
+
+        float achromatic = float.Pow(limitJ / ReferenceLuminance, 1f / gamma);
+        Vector3[] corners = [
+            new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f), new(0f, 1f, 1f), new(0f, 0f, 1f), new(1f, 0f, 1f),
+        ];
+        float[] found = new float[12];
+        for (int corner = 0; corner < 6; ++corner) {
+            float lo = 0f;
+            float hi = forwardLimit;
+            for (int iter = 0; iter < 40 && hi - lo > 1e-3f; ++iter) {
+                float mid = 0.5f * (lo + hi);
+                float aabX = TransformVec(aabMatrix, CompressedVec(TransformVec(reachToCone, corners[corner] * mid))).X;
+                if (aabX < achromatic)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            float s = 0.5f * (lo + hi);
+            found[2 * corner] = HueOf(reachToCone, corners[corner] * s);
+            found[(2 * corner) + 1] = HueOf(limitToCone, corners[corner] * ceiling);
+        }
+
+        float[] sorted = [.. found.Distinct().Order()];
+        int[] counts = new int[sorted.Length];
+        int last = -1;
+        int floor = sorted[0] is 0f ? 0 : 1;
+        for (int at = 0; at < sorted.Length; ++at) {
+            int nearest = int.Min(int.Max((int)float.Round(sorted[at], MidpointRounding.AwayFromZero), floor), Hues - 1);
+            if (nearest != last) {
+                counts[at] = nearest;
+                last = nearest;
+            } else if (at >= 2 && counts[at - 2] != counts[at - 1] - 1) {
+                counts[at - 1]--;
+                counts[at] = nearest;
+                last = nearest;
+            } else {
+                counts[at] = int.Min(nearest + 1, Hues - 1);
+                last = nearest + 1;
+            }
+            floor = last;
+        }
+
+        Aces_rendering result = new() {
+            aab_from_cone = Matrix3(col0, col1, col2),
+            cone_from_aab = Matrix3(invCol0, invCol1, invCol2),
+            reach_to_cone = PackedRows(reachToCone),
+            reach_from_cone = PackedRows(ScaledRows(AcesRendering.ReachFromCone, 1f / adaptation)),
+            limit_to_cone = PackedRows(limitToCone),
+            limit_from_cone = PackedRows(ScaledRows(rendering.LimitFromCone, 1f / adaptation)),
+            adaptation = adaptation,
+            white = white,
+            gamma = gamma,
+            ceiling = ceiling,
+            forward_limit = forwardLimit,
+            inverse_limit = ceiling / u2,
+            s2 = weight * m1,
+            m2 = m1 / u2,
+            limit_j = limitJ,
+            mid_j = Lightness(gray * ReferenceLuminance),
+            saturation = float.Max(0.2f, ChromaExpand - (ChromaExpand * ChromaExpandFactor * logPeak)),
+            saturation_threshold = ChromaExpandThreshold / peak,
+            compression = ChromaCompress + (ChromaCompress * ChromaCompressFactor * logPeak),
+            chroma_scale = float.Pow(0.03379f * peak, 0.30596f) - 0.45135f,
+            focus_distance = FocusDistance + (FocusDistance * FocusScaling * logPeak),
+            lower_hull_gamma_inverse = 1f / (1.14f + (0.07f * logPeak)),
+            nominal_length = (uint)sorted.Length,
+        };
+        for (int at = 0; at < sorted.Length; ++at) {
+            result.nominal_hues[at] = sorted[at];
+            result.nominal_counts[at] = counts[at];
+        }
+        return result;
+    }
+
     private static Monotonic_span_parameters Spanned(Option<CurveInversion> inversion, int channel) =>
         inversion.Map(held => held.Channels[channel]).Map(static span => new Monotonic_span_parameters { rising = span.Rising.Flag, start = span.Start, end = span.End }).IfNone(new Monotonic_span_parameters());
 
     private static Vector4 Wheel(GradingRgbm wheel) => new(wheel.Red, wheel.Green, wheel.Blue, wheel.Master);
-
-    private static Pull_parameters Pulled(PositionalOperation.Pull pull, Func<TextureBinding, rasm_metal_table_texture> bind) => new() { color = bind(new TextureBinding.Pass(Lit(pull.Color))), alpha = pull.Color.Linear.W };
 
     private static Dither_parameters Thresholded(ThresholdMap thresholds, Func<TextureBinding, rasm_metal_table_texture> bind) =>
         new() {
@@ -806,19 +1010,23 @@ internal static class ShaderCalls {
                 tone_curve = state.ToneCurve, white = sigmoid.White, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, middle_gray = Metering.MiddleGray,
             }),
             segmented: static (state, segmented) => Parameters.Of(ParameterMaps.Map(segmented) with { tone_curve = state.ToneCurve }),
-            drago: static (state, drago) => Parameters.Of(bind => new Tone_curve_drago_parameters {
-                tone_curve = state.ToneCurve, bias = drago.Bias, white = Leveled(drago.White, state.Input, bind), scale = drago.Scale,
+            drago: static (state, drago) => Parameters.Of(bind => Leveled(drago.White, state.Input, bind) switch {
+                var white => new Tone_curve_drago_parameters { statistic = white.Statistic, tone_curve = state.ToneCurve, white = white.Value, bias = drago.Bias, scale = drago.Scale },
             }),
             reinhard: static (state, _) => Parameters.Of(state.ToneCurve),
-            reinhardExtended: static (state, extended) => Parameters.Of(bind => new Tone_curve_reinhard_extended_parameters { tone_curve = state.ToneCurve, white = Leveled(extended.White, state.Input, bind) }),
-            hable: static (state, hable) => Parameters.Of(bind => new Tone_curve_hable_parameters {
-                tone_curve = state.ToneCurve, a = hable.A, b = hable.B, c = hable.C, d = hable.D, e = hable.E, f = hable.F, white = Leveled(hable.White, state.Input, bind),
+            reinhardExtended: static (state, extended) => Parameters.Of(bind => Leveled(extended.White, state.Input, bind) switch {
+                var white => new Tone_curve_reinhard_extended_parameters { statistic = white.Statistic, tone_curve = state.ToneCurve, white = white.Value },
+            }),
+            hable: static (state, hable) => Parameters.Of(bind => Leveled(hable.White, state.Input, bind) switch {
+                var white => new Tone_curve_hable_parameters {
+                    statistic = white.Statistic, tone_curve = state.ToneCurve, white = white.Value, a = hable.A, b = hable.B, c = hable.C, d = hable.D, e = hable.E, f = hable.F,
+                },
             }));
 
-    private static White_level_parameters Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, rasm_metal_table_texture> bind) =>
+    private static (rasm_metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, rasm_metal_table_texture> bind) =>
         level.Switch((Input: input, Bind: bind),
-            @fixed: static (_, held) => new White_level_parameters { value = held.Value },
-            measured: static (state, measured) => new White_level_parameters { statistic = state.Bind(Statistic(state.Input, measured.Statistic, measured.Working)) });
+            @fixed: static (_, held) => (default(rasm_metal_table_texture), held.Value),
+            measured: static (state, measured) => (state.Bind(Statistic(state.Input, measured.Statistic, measured.Working)), 0f));
 
     private static TextureBinding.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
 

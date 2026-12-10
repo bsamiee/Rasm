@@ -29,6 +29,18 @@ func encoded(_ value: some Encodable) throws -> Data {
     return try encoder.encode(value)
 }
 
+func readAll(_ descriptor: FileDescriptor) throws -> Data {
+    var result = Data()
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+        let count = try buffer.withUnsafeMutableBytes { raw in
+            try unsafe descriptor.read(into: raw)
+        }
+        guard count > 0 else { return result }
+        result.append(contentsOf: buffer[..<count])
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct Analyzer: ParsableCommand {
@@ -46,7 +58,7 @@ struct Analyze: ParsableCommand {
     var containers: [FilePath]
 
     func run() throws {
-        try FileHandle.standardOutput.write(contentsOf: encoded(report(containers)))
+        try FileDescriptor.standardOutput.writeAll(encoded(report(containers)))
     }
 }
 
@@ -57,10 +69,11 @@ struct Version: ParsableCommand {
     var marketingVersion: String?
 
     func run() throws {
-        guard let data = try FileHandle.standardInput.readToEnd() else { throw AnalyzerError(subject: "standard input", reason: .empty) }
+        let data = try readAll(FileDescriptor.standardInput)
+        guard !data.isEmpty else { throw AnalyzerError(subject: "standard input", reason: .empty) }
         let next = try versioned(data, to: marketingVersion)
         guard let project = String(validating: try next.jsonRepresentation(), as: UTF8.self) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
-        try FileHandle.standardOutput.write(contentsOf: encoded(Versioned(version: next.buildSettings[marketingSetting]?.text, project: project)))
+        try FileDescriptor.standardOutput.writeAll(encoded(Versioned(version: next.buildSettings[marketingSetting]?.text, project: project)))
     }
 }
 

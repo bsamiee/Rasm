@@ -300,6 +300,8 @@ inline auto sphere_radius(const int rank, const float4 point, const float random
 // --- [PERIODS]
 
 inline auto period_product(const float left, const float right) -> float {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
     const float product = left * right;
     if (metal::isinf(product)) {
         return 0.0F;
