@@ -84,6 +84,12 @@
         "resolved": "10.0.15",
         "contentHash": "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
       },
+      "Microsoft.Net.Compilers.Toolset": {
+        "type": "Direct",
+        "requested": "[5.15.0-1.26577.1, )",
+        "resolved": "5.15.0-1.26577.1",
+        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
+      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.12.1, )",

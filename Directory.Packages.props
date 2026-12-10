@@ -8,6 +8,10 @@
 
     <!-- [PACKAGES] ────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset"                 Version="5.15.0-1.26577.1" />                    <!-- Roslyn compiler the C# extension ships, in place of the SDK's, so builds and the editor report alike -->
+    </ItemGroup>
+
     <ItemGroup Label="Analyzers">
         <GlobalPackageReference Include="ErrorProne.NET.CoreAnalyzers"                    Version="0.9.0-beta.4" />                        <!-- Roslyn analyzers for correctness and performance defects -->
         <GlobalPackageReference Include="Meziantou.Analyzer"                              Version="3.0.346" />                             <!-- Roslyn analyzers enforcing C# design, usage, security, and performance rules -->

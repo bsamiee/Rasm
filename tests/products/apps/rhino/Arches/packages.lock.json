@@ -26,6 +26,12 @@
         "resolved": "26.0.11017",
         "contentHash": "LpFdOvwwe+dvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
+      "Microsoft.Net.Compilers.Toolset": {
+        "type": "Direct",
+        "requested": "[5.15.0-1.26577.1, )",
+        "resolved": "5.15.0-1.26577.1",
+        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
+      },
       "Microsoft.Testing.Extensions.CrashDump": {
         "type": "Direct",
         "requested": "[2.5.3, )",
