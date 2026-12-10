@@ -15,7 +15,7 @@ use validated::Validated;
 
 use crate::layers::{self, Group};
 use crate::navigation::{self, Navigation};
-use crate::{Document, PdfError, Subject, entry, resolved};
+use crate::{Document, PdfError, Subject, entry, nested, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let linked = |assembly: &mut Assembly, page: ObjectId, dests: &BTreeMap<Vec<u8>, Vec<Object>>| -> Result<(), lopdf::Error> {
         let link = |annotation: &Dictionary| -> Result<Link, lopdf::Error> {
             let structure = &assembly.structure;
-            let action = entry(structure, annotation, A)?.map(Object::as_dict).transpose()?;
+            let action = nested(structure, annotation, &[A])?;
             let destination = match (entry(structure, annotation, DEST)?, action) {
                 (Some(destination), _) => Some(destination),
                 (None, Some(action)) if matches!(entry(structure, action, S)?, Some(Object::Name(b"GoTo"))) => entry(structure, action, D)?,
@@ -210,9 +210,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let directory = |catalog: &Dictionary| -> Result<Directory, lopdf::Error> {
         let structure = &assembly.structure;
         let name = |key: &Object| key.as_str().map(<[u8]>::to_vec);
-        let mut trees = entry(structure, catalog, NAMES)?
-            .map(Object::as_dict)
-            .transpose()?
+        let mut trees = nested(structure, catalog, &[NAMES])?
             .into_iter()
             .flat_map(Dictionary::iter)
             .map(|(kind, root)| {
@@ -220,7 +218,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             })
             .try_collect::<Directory>()?;
         let dests = trees.entry(DESTS.to_vec()).or_default();
-        entry(structure, catalog, DESTS)?.map(Object::as_dict).transpose()?.into_iter().flat_map(Dictionary::iter).for_each(|(key, value)| {
+        nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).for_each(|(key, value)| {
             dests.entry(key.clone()).or_insert_with(|| value.clone());
         });
         Ok(trees)
@@ -247,7 +245,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         .try_collect::<Vec<_>>()?;
     iter::zip(&kept, &destinations).try_for_each(|(sheets, dests)| sheets.iter().filter(|(original, page)| original == page).try_for_each(|&(_, page)| linked(&mut assembly, page, dests)))?;
     let widgets = pages.iter().map(|&page| annotations(&assembly, page)).try_collect::<Vec<_>>()?.into_iter().flatten().collect::<HashSet<_>>();
-    let forms = catalogs.iter().map(|catalog| entry(&assembly.structure, catalog, ACRO_FORM)?.map(Object::as_dict).transpose().map(Option::<&Dictionary>::cloned)).try_collect::<Vec<_>>()?;
+    let forms = catalogs.iter().map(|catalog| nested(&assembly.structure, catalog, &[ACRO_FORM]).map(Option::<&Dictionary>::cloned)).try_collect::<Vec<_>>()?;
     let fields = forms
         .iter()
         .flatten()
@@ -262,9 +260,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         .iter()
         .flatten()
         .map(|form| {
-            entry(&assembly.structure, form, DR)?
-                .map(Object::as_dict)
-                .transpose()?
+            nested(&assembly.structure, form, &[DR])?
                 .into_iter()
                 .flat_map(Dictionary::iter)
                 .map(|(category, value)| resolved(&assembly.structure, value).and_then(Object::as_dict).map(|entries| (category.clone(), entries.clone())))
@@ -315,7 +311,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let tree = NEVec::try_from_vec(tagged)
         .map(|tagged| {
             let unioned = |key: &[u8]| {
-                let found = tagged.iter().map(|tagging| entry(&assembly.structure, &tagging.tree, key)?.map(Object::as_dict).transpose()).try_collect::<Vec<_>>()?;
+                let found = tagged.iter().map(|tagging| nested(&assembly.structure, &tagging.tree, &[key])).try_collect::<Vec<_>>()?;
                 Ok::<_, lopdf::Error>(found.into_iter().flatten().flat_map(Dictionary::iter).rev().map(|(name, value)| (name.clone(), value.clone())).collect::<Dictionary>())
             };
             let numbers =
@@ -541,12 +537,10 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
         active.remove(&root);
         Ok(keep)
     }
-    let Some(tree) = entry(&assembly.structure, catalog, STRUCT_TREE_ROOT)?.map(Object::as_dict).transpose()?.cloned() else {
+    let Some(tree) = nested(&assembly.structure, catalog, &[STRUCT_TREE_ROOT])?.cloned() else {
         return Ok(None);
     };
-    let numbers = entry(&assembly.structure, &tree, PARENT_TREE)?
-        .map(Object::as_dict)
-        .transpose()?
+    let numbers = nested(&assembly.structure, &tree, &[PARENT_TREE])?
         .map(|numbers| crate::leaves(&assembly.structure, numbers, NUMS, &Object::as_i64))
         .transpose()?
         .unwrap_or_default()
@@ -557,11 +551,7 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
     let originals = sheets.iter().filter(|(original, page)| original == page).map(|&(page, _)| page).collect::<Vec<_>>();
     let annotated = originals.iter().map(|&page| annotations(assembly, page)).try_collect::<Vec<_>>()?.concat();
     let forms = originals.iter().try_fold(BTreeSet::new(), |found, &page| {
-        entry(&assembly.structure, assembly.structure.get_dictionary(page)?, RESOURCES)?
-            .map(Object::as_dict)
-            .transpose()?
-            .into_iter()
-            .try_fold(found, |known, resources| super::forms(&assembly.structure, resources, known))
+        nested(&assembly.structure, assembly.structure.get_dictionary(page)?, &[RESOURCES])?.into_iter().try_fold(found, |known, resources| super::forms(&assembly.structure, resources, known))
     })?;
     let numbered = originals
         .iter()

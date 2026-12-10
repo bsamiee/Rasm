@@ -314,7 +314,7 @@ impl PartialEq for Composed {
                 .map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref)))
                 .filter(move |&pair @ (child, _)| !child.children.is_empty() || !matched(pair))
         };
-        matched((self, Some(other))) && reached(next((self, Some(other))), |(left, right)| (ptr::from_ref(left), right.map_or(ptr::null(), ptr::from_ref)), next).all(matched)
+        matched((self, Some(other))) && reached(next((self, Some(other))), |(left, right)| (ptr::from_ref(left), right.map(ptr::NonNull::from)), next).all(matched)
     }
 }
 
@@ -369,8 +369,7 @@ impl Model {
             let mut names = Vec::new();
             let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
             while let Some((node, root, depth, step)) = pending.pop() {
-                names.truncate(depth);
-                names.extend(step);
+                names.splice(depth.., step);
                 pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
                 yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
             }

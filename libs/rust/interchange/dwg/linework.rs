@@ -136,12 +136,12 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let runs = lengths
             .into_iter()
             .map(|length| (length >= 0.0, length.abs() * scale))
-            .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) })
+            .coalesce(|(left_on, left), (right_on, right)| (left_on == right_on).then_some((left_on, left + right)).ok_or(((left_on, left), (right_on, right))))
             .collect::<Vec<_>>();
         let rotated = |(wrapped, lead): (&[(bool, f64)], &[(bool, f64)])| {
             let pattern = iter::chain(lead, wrapped)
                 .copied()
-                .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) })
+                .coalesce(|(left_on, left), (right_on, right)| (left_on == right_on).then_some((left_on, left + right)).ok_or(((left_on, left), (right_on, right))))
                 .map(|(_, length)| length)
                 .collect();
             NEVec::try_from_vec(pattern).map(|pattern| Dashes::try_new(pattern).map(|dashes| (dashes, lead.iter().fold(0.0, |offset, (_, length)| offset + length)))).transpose()
@@ -187,7 +187,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 layers
             })
         });
-        name.map(|name| chain.remove(&name));
+        if let Some(name) = &name {
+            chain.remove(name);
+        }
         layers
     }
     let attributed = |attribute: &AttributeEntity| Text {

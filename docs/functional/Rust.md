@@ -29,8 +29,7 @@ impl<S> Order<S> {
 
 - Declared shapes hold an invariant a constructor or decoder enforces, name cases consumers match, or own operations, and types read once are inferred
 - Mirrors of an owner go: checked fields validate in its own `Deserialize`, struct update replaces a `Patch`, and `default_field_values` an `Options`
-- One richer type replaces many thin ones: a state parameter a struct per state, and a payload enum a closed trait-object hierarchy
-- Variants a consumer collapses into one `Option` are one variant holding it, as their split states nothing an `Option` lacks
+- One richer type replaces thin ones: a payload enum a closed trait-object hierarchy, and an `Option` field the variants a consumer collapses into it
 - `Id<T>(NonZero<u64>, PhantomData<fn() -> T>)` replaces per-entity ids, `derive_where` adds no `T` bound, and the niche keeps `Option<Id<T>>` 8 bytes
 
 ## [02]-[FUNCTIONS]
@@ -45,6 +44,7 @@ pub fn totals(rule: impl Rule, window: Range<usize>, orders: &[Order]) -> impl I
 }
 ```
 
+- `type Pricing = impl Fn(&Order) -> Decimal` (`type_alias_impl_trait`) names a `#[define_opaque]` factory's closure, so a field holds it unboxed
 - Arguments a caller could swap unnoticed or leave at a default take names through a `#[bon::builder]` fn, never a record
 - Named `let` steps hold a read pass before its write, a state-advancing call (`next()`), and a lookup a fallback mutates, never a chain or scrutinee
 - Closures a body reuses bind once by `let`, `Copy` when each capture is, and name the fn's lifetime on parameters whose borrow they return
@@ -73,9 +73,8 @@ impl Order {
 - Refusal arms list each refused pair and bind `command @` for the error, so a new variant or a failed `if let` guard reaches one of them
 - Pulling one variant of a foreign enum is its arm beside one arm listing the rest, its `Result` accessor (`as_dict()?`) serving `?` alone
 - Tests on a binding move into its arm (`X(v) => test(v).then_some(v)`) when failure yields `None`, and a flag adjusting a value is a guard arm
-- Flags a caller names become an enum, and a computed boolean or `is_*` method gives way to the fact it reads (`a.cmp(&b)`, `0..18`, `Some(_)`)
-- Derived `Ord` ranks variants (`stage >= Stage::Placed`), and values no rank derives sit in one `EnumMap` keyed by the kind
-- Predicates fold leaves, `Not(Box<Self>)`, `All(Vec<Self>)` in one `holds`, and `deref_patterns` match through any `Box` or buffer, not `as_slice`
+- Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`, `Some(_)`), and a threshold a derived `Ord` rank
+- `deref_patterns` match through a `Box` or buffer, never `as_slice`, so one predicate `holds` folds leaves, `Not(Box<Self>)`, and `All(Vec<Self>)`
 
 ## [04]-[ITERATION]
 
@@ -99,8 +98,8 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 - `try_expand_and_collapse` serves a walk returning one value, keeping pending children of its GAT `MappableFrame` on a heap stack
 - Recursive walks own their cycle guard, adding their node on entry and removing it on exit, so callers pass an empty set
 - Owned `Box` and `Vec` trees drop recursively and overflow at depths the heap stack serves, so deep trees keep nodes in an arena
-- Cursors no adapter names are a `gen` block (`gen_blocks`) owning its state, yielding an item before expanding it, rewinding by `truncate`, `extend`
-- Equality over a shared graph is one pairwise walk across every index, the root pair tested before any cursor and an absent side keyed `ptr::null()`
+- Cursors no adapter names are a `gen` block (`gen_blocks`) owning its state in place of an `Iterator` struct, yielding each item before expanding it
+- `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
 
 Adapter families replace each loop shape:
 
@@ -174,9 +173,10 @@ macro_rules! Columns {
 ```
 
 - `#[derive(Columns)]` (`macro_derive`) writes names and a row constructor sized by `${count}` (`macro_metavar_expr`), `${concat}` replacing `paste`
+- Generics over `const N: usize` or a `ConstParamTy` enum (`min_adt_const_params`) replace one type or function per arity or kind
 - Derives replace hand impls: strum `EnumString`, `VariantArray`, `EnumTryAs`, derive_more `From`, `TryInto`, `Add`, `Sum`, serde `into`, `try_from`
 - Repeated field attributes are one `serde_with::apply` rule, and `skip_serializing_none` and `rename_all_fields` replace per-field ones
-- `Option` fields decode a missing key as `None` with no `default`, and a hand `Deserializer` passes compound values to `serde::de::value`
+- `Option` fields decode a missing key as `None`, so `#[serde(default)]` on one restates the derive
 
 ## [08]-[SMELLS]
 
@@ -193,7 +193,7 @@ Each smell rebuilds into the form its section states, and adapters swapped insid
 |  [07]   | `if let .. { Some(x) } else { None }`, `let else` returning `None` | `?` on the `Option`, `find_map(Entity::try_as_line)`               |
 |  [08]   | `if a == b { x } else { y }`, `else if` chain over one value       | `a.cmp(&b)`, ranges, `max`, `clamp`, `abs_diff`, `saturating_sub`  |
 |  [09]   | `loop` popping a hand-kept `parents` stack                         | `#[stacksafe::stacksafe]` fold or `try_expand_and_collapse`        |
-|  [10]   | `while` threading an accumulator, `fold` into `last_mut()`         | `try_fold`, `coalesce`, `into_grouping_map_by`                     |
+|  [10]   | `while` threading an accumulator, `fold` into `last_mut()`         | `become` tail call, `try_fold`, `coalesce`, `into_grouping_map_by` |
 |  [11]   | Out-parameter, `RefCell` scratch, `let mut` declared for one arm   | Returned record, `[T; N]`, `map_init`, the arm's `&mut Vec::new()` |
 |  [12]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
 |  [13]   | `either(f, convert::identity)`, `right().map_or(..)`               | `map_left(f).into_inner()`, `map_right_or(default, f)`             |
