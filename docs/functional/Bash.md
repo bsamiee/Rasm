@@ -8,7 +8,7 @@ Scripts open with one prelude fixing errexit, expansion, and loadable semantics,
 ```bash
 set -Eeuo pipefail
 shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
-enable dsv fltexpr kv mktemp stat strptime
+enable dsv fltexpr kv ln mktemp rm stat strptime
 ```
 - Under `inherit_errexit`, a failure inside `${ ...;}` or `${|...;}` exits the shell even beneath `!`, `||`, `case`, `local`, or a tested caller
 - `$(...)` forks a subshell that inherits errexit only outside a tested context, `$(<f)` reads a file without the fork, and `${ <f;}` reads nothing
