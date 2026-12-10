@@ -13,7 +13,7 @@ on:
                 default: false
 
 concurrency:
-    group: ${{ format('{0}-{1}', github.workflow, case(github.event_name == 'pull_request' && github.run_attempt == 1, github.event.pull_request.number, github.event_name == 'pull_request', github.sha, github.event_name == 'merge_group', github.event.merge_group.head_sha, github.run_id)) }}
+    group: ${{ github.workflow }}-${{ case(github.event_name != 'pull_request', github.run_id, github.run_attempt == 1, github.event.pull_request.number, github.sha) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -30,7 +30,7 @@ jobs:
         permissions:
             contents: read
         outputs:
-            base: ${{ steps.base.outputs.sha }}
+            base: ${{ steps.plan.outputs.base }}
             matrix: ${{ steps.plan.outputs.matrix }}
         steps:
             - &checkout
@@ -39,14 +39,13 @@ jobs:
                   persist-credentials: false
                   fetch-depth: 0
                   filter: blob:none
-            - id: base
-              run: printf 'sha=%s\n' "${BASE:-$(git rev-parse HEAD^1)}" >> "${GITHUB_OUTPUT}"
-              env:
-                  BASE: ${{ case(github.event_name == 'merge_group', github.event.merge_group.base_sha, github.event_name == 'push', github.event.before, '') }}
             - id: plan
-              run: printf 'matrix=%s\n' "$(<plan> "${BASE}" | jq --compact-output .)" >> "${GITHUB_OUTPUT}"
+              run: |-
+                  base=$(git rev-parse "${BASE}")
+                  matrix=$(<plan> "${base}" | jq --compact-output .)
+                  printf '%s\n' "base=${base}" "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
               env:
-                  BASE: ${{ steps.base.outputs.sha }}
+                  BASE: ${{ case(github.event_name == 'merge_group', github.event.merge_group.base_sha, github.event_name == 'push', github.event.before, 'HEAD^1') }}
 
     check:
         name: ${{ matrix.name }}
@@ -84,6 +83,6 @@ jobs:
         timeout-minutes: 5
         permissions: {}
         steps:
-            - run: jq --exit-status 'all(.[]; .result == "success" or .result == "skipped")' <<< "${NEEDS}"
+            - run: jq --exit-status 'all(.[].result; IN("success", "skipped"))' <<< "${NEEDS}"
               env:
                   NEEDS: ${{ toJSON(needs) }}
