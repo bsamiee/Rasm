@@ -8,6 +8,7 @@ disable = ["ast-grep", "blender", "playwright", "uv"]
 [settings]
 enable_tools = [
     "aqua:rclone/rclone",
+    "carapace",
     "cargo:svg_to_ico",
     "claude",
     "cmake",

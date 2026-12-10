@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Array, ByteSize, Effect, FileSystem, Function, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { ShellError } from '#/errors';
 import { Carapace } from '#/programs/carapace';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,7 +18,7 @@ const divider = (label: string) => `// --- [${label}] `.padEnd(90, '-');
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
-    const [fs, path, { version, groups, completers }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.flatMap(Carapace.release, Effect.fromOption)]);
+    const [fs, path, { version, groups, completers }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.flatMap(Carapace.release, (installed) => Effect.fromOption(installed, () => ShellError.of({ _tag: 'Host' }, 'carapace')))]);
     const names = Record.keys(Record.filter(completers, (entries) => entries.some(({ group }) => group !== 'bridge')));
     const rows = yield* Effect.filterMapEffect(
         names,
