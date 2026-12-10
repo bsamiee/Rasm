@@ -155,6 +155,7 @@ Appends count a SIMD-group's kept items once, so contention falls by the SIMD wi
 ```
 
 - Collectives run ahead of a branch, as one inside it reduces active threads alone
+- `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
 - `setThreadgroupMemoryLength:atIndex:` takes lengths in multiples of `16` bytes
 - `[[max_total_threads_per_threadgroup(<n>)]]` makes a pipeline hold `<n>` threads on every GPU, at the cost of spilled registers
 - Grids leave partial threadgroups at their edges, so threads filling shared threadgroup memory stride by `threads_per_threadgroup`
@@ -240,6 +241,7 @@ Defects without validation produce these silent symptoms:
 |  [13]   | Tile loaded by thread position in a partial threadgroup       | Unloaded threadgroup memory        | None                      |
 |  [14]   | `execution_simdgroups<N>` run with wrong SIMD-group count     | Wrong products                     | None                      |
 |  [15]   | Spin lock contended by lanes of one SIMD-group                | Holder stalls while lanes spin     | None                      |
+|  [16]   | NaN or infinity a kernel writes                               | Spreads through later reads        | None                      |
 
 ## [06]-[CAPTURES_AND_LOGGING]
 

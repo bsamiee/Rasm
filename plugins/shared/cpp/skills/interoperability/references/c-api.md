@@ -110,6 +110,7 @@ extern "C" auto image_unobserve(image* handle, std::uint64_t token) noexcept -> 
 ```
 
 - Notifications copy `observers` under the lock and call back outside it, so a callback can call `image_unobserve`
+- Copied observers still run after `image_unobserve` returns, so callers free `context` in `released` alone
 - Notifications read every member of `handle` before the first callback, which can release the last reference
 - Library worker threads detach when a worker completion drops the last reference, as self-`join` throws `resource_deadlock_would_occur`
 - Enumerations of a fixed underlying type hold any caller integer, so each lookup over one returns a status for an unlisted value

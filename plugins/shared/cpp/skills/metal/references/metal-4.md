@@ -75,6 +75,10 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 - `[queue signalEvent:finished value:ticket]` follows each commit
 - One `MTL4CommandBuffer` begins again right after its commit, as its allocator holds the encoded commands
 - `MTL4CommandAllocator` serves one command buffer between `beginCommandBufferWithAllocator:` and `endCommandBuffer`
+- Dispatches, encoders, and command buffers of one queue overlap until a barrier taking `MTL4VisibilityOptionDevice` orders their reads and writes
+- `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands inside one encoder
+- `barrierAfterQueueStages:beforeStages:visibilityOptions:` makes one encoder wait for earlier encoders of its queue
+- `barrierAfterStages:beforeQueueStages:visibilityOptions:` makes later encoders of the queue wait for this one
 - `CAMetalDisplayLink` paces frames, its `metalDisplayLink:needsUpdate:` update holding the drawable and `targetPresentationTimestamp`
 - `addFeedbackHandler:` of `MTL4CommitOptions` receives the `error`, `GPUStartTime`, and `GPUEndTime` of a commit
 - Encoders copy argument table bindings at each dispatch, so one `MTL4ArgumentTable` rebinds between dispatches

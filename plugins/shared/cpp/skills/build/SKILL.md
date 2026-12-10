@@ -187,7 +187,8 @@ endforeach()
 - `vcpkg.cmake` runs chained toolchains under older policies unless the file opens with `cmake_policy(VERSION 4.5)`
 - `-ftrap-function=abort` turns `__builtin_verbose_trap`, libc++ hardening, and UBSan traps from `SIGTRAP` (`133`) into `SIGABRT` (`134`)
 - Objective-C++ reads `CMAKE_OBJCXX_*_INIT` alone, so loops name `OBJCXX` beside `CXX`
-- Propagate `SDKROOT` into `CMAKE_OSX_SYSROOT` and `MACOSX_DEPLOYMENT_TARGET` in `CMAKE_SYSTEM_ENVIRONMENT_ID` so SDK upgrades refresh caches
+- `SDKROOT` seeds `CMAKE_OSX_SYSROOT` and `MACOSX_DEPLOYMENT_TARGET` seeds `CMAKE_OSX_DEPLOYMENT_TARGET` at a tree's first configure alone
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` holding both values refreshes the tree after either changes, with `CMAKE_SYSTEM_ENVIRONMENT_ACTION` set to `REFRESH`
 - `-ffile-prefix-map=<source>=.` strips absolute workspace paths from `__FILE__` and debug info for reproducible build outputs
 
 ### [03.1]-[STANDARD_LIBRARY]

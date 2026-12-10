@@ -27,7 +27,8 @@ extern "C" auto document_create(const char* path, document** out, CFErrorRef* er
 
 - `__bridge_retained` gives the caller a reference to release, as an `NSError*` written out drains with the pool
 - Objects autoreleased on a .NET thread or `std::jthread` without an enclosing `@autoreleasepool` live until thread exit
-- `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools; `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains .NET threads
+- `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools
+- `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool after each .NET thread pool work item
 
 ## [02]-[BLOCKS]
 

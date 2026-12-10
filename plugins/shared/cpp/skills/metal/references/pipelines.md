@@ -80,7 +80,7 @@ Archives come from a recording run and rebuild offline in CI without a GPU:
 ## [04]-[REFLECTION]
 
 Shader reflection verifies host struct layouts across Swift, C#, and `metal-cpp` binaries:
-- `reflection` remains nil unless `shaderReflection` requests `MTL4ShaderReflectionBindingInfo` and `MTL4ShaderReflectionBufferTypeInfo`
+- `reflection` stays nil until `shaderReflection` is set, and `MTL4ShaderReflectionBindingInfo` alone fills bindings and their structure members
 - `MTLBufferBinding.bufferDataSize` gives the exact `sizeof`, while `bufferStructType.members` reports each `name`, `offset`, and `dataType`
 - `packed_float3` reports `MTLDataTypeFloat3` identically to `float3`; member `offset` values distinguish packed from aligned vectors
 

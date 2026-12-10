@@ -77,7 +77,7 @@ extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* byte
 1. List what each function passes (value, borrowed memory, owned handle, callback), setting each callback's thread, locks, and last call
 2. Compile the freestanding header as C23 and C++26, and fix each warning and padding defect in the header
 3. Inspect client projections (`swift-synthesize-interface`, ClangSharp output) and tune `.apinotes` or C23 types until signatures align
-4. Compile `.cpp` and `.mm` with hidden visibility, `-ftrap-function=abort`, and `-fobjc-arc`, defining C entries `noexcept` behind `boundary()`
+4. Compile `.cpp` and `.mm` at default visibility with `-ftrap-function=abort` and `-fobjc-arc`, defining C entries `noexcept` behind `boundary()`
 5. Link dynamic libraries against an `-extract-api` export list until `nm -gjU` prints exact public symbols alone
 6. Run the allocation-failure harness under `leaks --atExit`, proving every allocation failure returns `OutOfMemory` with zero leaks
 7. Run AddressSanitizer and ThreadSanitizer suites across self-removing callbacks and concurrent callers
@@ -87,7 +87,7 @@ extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* byte
 echo '#include "<header>"' | xcrun -sdk macosx clang -x c -std=c23 -Weverything -Werror -Wno-nullability-extension -I <include> -fsyntax-only -
 echo '#include "<header>"' | xcrun -sdk macosx clang++ -x c++ -std=c++26 -Weverything -Werror -Wno-nullability-extension -I <include> -fsyntax-only -
 xcrun swift-synthesize-interface -module-name <Module> -I <include> -Xcc -std=c23 -module-cache-path <dir>/modules -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)"
-xcrun -sdk macosx clang++ -std=c++26 -fvisibility=hidden -ftrap-function=abort -c <source> -o <object>
+xcrun -sdk macosx clang++ -std=c++26 -ftrap-function=abort -c <source> -o <object>
 xcrun clang -extract-api -x c-header "$PWD/<header>" --product-name=<Module> -isysroot "$(xcrun --show-sdk-path)" -o <dir>/api.json
 jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' <dir>/api.json > <dir>/exports.txt
 xcrun -sdk macosx clang++ -dynamiclib <objects> -framework <Framework> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
@@ -95,6 +95,7 @@ nm -gjU lib<name>.dylib && leaks --atExit -- <test-program>
 ```
 
 - Export lists of exact names fail the link on a missing definition, and wildcards (`_prefix_*`) link an empty dylib
+- Listed names compiled with `-fvisibility=hidden` stay unexported, and the link reports nothing
 
 ## [05]-[COST]
 
