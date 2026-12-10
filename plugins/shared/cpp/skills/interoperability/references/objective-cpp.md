@@ -4,37 +4,28 @@ Covers Objective-C++26 sources under ARC, Swift concurrency audit headers, `@obj
 
 ## [01]-[FUNCTIONS]
 
-Objective-C++ boundaries open `@autoreleasepool` outside `boundary()`'s `try` block, hold Foundation objects inside strong C++ fields, and bridge errors outward as `+1` `CFErrorRef`:
+Objective-C++ entries open `@autoreleasepool` around `boundary`, so unwinding drains the pool, and pass errors out as `+1` `CFErrorRef`:
 
 ```objcpp
 template <typename Work>
-auto autorelease_boundary(Work work) noexcept -> document_status {
+auto pooled(Work work) noexcept -> document_status {
     @autoreleasepool {
-        try { return std::move(work)().error_or(document_status_ok); }
-        catch (...) { return document_status_failed; }
+        return boundary(std::move(work));
     }
 }
-```
 
-```objcpp
 extern "C" auto document_create(const char* path, document** out, CFErrorRef* error) noexcept -> document_status {
-    return (out == nullptr || path == nullptr) ? document_status_failed : autorelease_boundary([&]() -> std::expected<void, document_status> {
-        *out = nullptr;
+    return pooled([&] {
         NSError* failure = nil;
         NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
         NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
-        if (data == nil) {
-            if (error != nullptr) *error = (__bridge_retained CFErrorRef)failure;
-            return std::unexpected{document_status_unreadable};
-        }
-        *out = std::make_unique<document>(data).release();
-        return {};
+        *error = (__bridge_retained CFErrorRef)(data == nil ? failure : nil);
+        return require(data != nil, document_status_unreadable).transform([&] { *out = std::make_unique<document>(data).release(); });
     });
 }
 ```
 
-- Sources compiled without `-fobjc-arc` emit no warning while strong fields leak or dangle, keeping the `#if !__has_feature(objc_arc)` guard mandatory
-- `__bridge_retained` grants `*error` a `+1` reference released by the caller, because an `NSError*` out parameter drains with the pool
+- `__bridge_retained` gives the caller a reference to release, as an `NSError*` written out drains with the pool
 - Objects autoreleased on a .NET thread or `std::jthread` without an enclosing `@autoreleasepool` live until thread exit
 - `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools; `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains .NET threads
 
@@ -43,18 +34,15 @@ extern "C" auto document_create(const char* path, document** out, CFErrorRef* er
 Blocks capture C++ references and raw `this` pointers without moving ownership, so async dispatches holding move-only state route through `dispatch_async_f`:
 
 ```cpp
-template <std::move_constructible Work>
-    requires std::invocable<Work&>
+template <std::invocable Work>
 auto run_on(dispatch_queue_t queue, Work work) -> void {
-    auto owned = std::make_unique<Work>(std::move(work));
-    dispatch_async_f(queue, owned.release(), [](void* context) {
-        const std::unique_ptr<Work> held{static_cast<Work*>(context)};
-        (*held)();
+    dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) {
+        std::invoke(std::move(*std::unique_ptr<Work>{static_cast<Work*>(context)}));
     });
 }
 ```
 
-- `run_on` compiles in pure `.cpp` units and accepts move-only lambdas rejected by block capture copies
+- `run_on` compiles in `.cpp` units and takes move-only lambdas, which blocks refuse to copy
 - `__block` and `std::shared_ptr` captures keep the posting thread as an owner, risking destruction on the posting thread instead of the worker
 
 ## [03]-[EXCEPTIONS]
@@ -74,18 +62,18 @@ __attribute__((objc_runtime_visible))
 - (float)scaleForWidth:(float)width;
 @end
 
-extern "C" bool remote_symbol_probe(void) __asm__("_RemotePrivateProbe") __attribute__((weak_import));
+extern "C" bool remote_symbol_probe() __asm__("_RemotePrivateProbe") __attribute__((weak_import));
 
 auto renderer_scale(float width) noexcept -> float {
-    const bool ready = (&remote_symbol_probe != nullptr && remote_symbol_probe())
-        && [RemoteRenderer class] != Nil && [RemoteRenderer instancesRespondToSelector:@selector(scaleForWidth:)];
-    return ready ? [[RemoteRenderer shared] scaleForWidth:width] : 1.0f;
+    return [RemoteRenderer instancesRespondToSelector:@selector(scaleForWidth:)] ? [[RemoteRenderer shared] scaleForWidth:width] : 1.0F;
 }
+
+auto probe() noexcept -> bool { return remote_symbol_probe != nullptr && remote_symbol_probe(); }
 ```
 
-- `objc_runtime_visible` resolves class names dynamically as `Nil` when absent without triggering `dyld` missing-symbol aborts
-- `__asm__("_SymbolName") __attribute__((weak_import))` wraps private C functions behind lowercase declarations checked via `&sym != nullptr`
-- Typed `@interface` or `@protocol` selectors keep ABI register passing intact, whereas variadic `objc_msgSend` casts corrupt float arguments silently
+- `objc_runtime_visible` looks the class up at run time, and messages to an absent class return `NO`, `0`, or `nil`
+- `weak_import` functions link with `-Wl,-U,_<symbol>` when no linked library defines them, and read as `nullptr` when absent
+- Declared `@interface` or `@protocol` selectors pass floats in the registers the method reads, and a variadic `objc_msgSend` cast passes garbage
 
 ## [05]-[SWIFT_CONCURRENCY_AUDIT]
 
@@ -103,8 +91,8 @@ NS_SWIFT_SENDABLE
 NS_SWIFT_MAIN_ACTOR
 @interface GFXPanelController : NSObject
 - (void)refreshSnapshot:(GFXRenderSnapshot*)snapshot
-      completionHandler:(void (^ NS_SWIFT_SENDABLE)(BOOL updated, NSError* _Nullable error))completion
-    NS_SWIFT_ASYNC(2) NS_SWIFT_ASYNC_THROWS_ON_FALSE(1);
+      completionHandler:(void (^NS_SWIFT_SENDABLE)(BOOL updated, NSError* _Nullable error))completion NS_SWIFT_ASYNC(2)
+                            NS_SWIFT_ASYNC_THROWS_ON_FALSE(1);
 @end
 
 NS_HEADER_AUDIT_END(nullability, sendability)
@@ -125,9 +113,9 @@ NS_HEADER_AUDIT_END(nullability, sendability)
 
 ## [06]-[OBJC_IMPLEMENTATION_AND_TEARDOWN]
 
-Objective-C++ files implementing Swift-declared Objective-C interfaces and holding C++ ivars obey strict runtime initialization and teardown ordering:
-- `@objc @implementation` inside `.mm` implements a Swift-declared `@objc` interface or category, emitting runtime metadata directly
+Swift can implement a class an Objective-C header declares, and classes holding C++ ivars follow the runtime's teardown order:
+- `@objc @implementation extension <Class>` in Swift implements a header's `@interface` or category, so Objective-C++ callers keep the header
 - Objective-C++ runs `-dealloc` body code first and invokes `.cxx_destruct` afterward to destroy C++ ivars and release strong ObjC ivars
-- C++ ivar destructors must never message `self`, read sibling ObjC ivars, or notify observers that retain `self`
+- C++ ivar destructors read their own members alone, as `self` and its Objective-C ivars are already released
 - Destroy C++ observers explicitly in `-dealloc` before `.cxx_destruct` when background threads hold unretained pointers
 - Multi-plug-in Objective-C++ dylibs sharing one host register runtime-unique responder classes via `objc_allocateClassPair` + UUID suffix

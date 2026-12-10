@@ -1,6 +1,6 @@
 # [UNREAL_INSIGHTS]
 
-Covers trace recording and reading with no window. Traces answer when and how long, never why a value is wrong, and replace breakpoints where a stop changes timing.
+Covers trace recording and reading with no window. Traces answer when and how long, and replace breakpoints where a stop changes timing.
 
 ## [01]-[RECORDING]
 

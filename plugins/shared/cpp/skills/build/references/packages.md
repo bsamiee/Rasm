@@ -23,7 +23,7 @@ Features hold the optional dependencies, and each preset selects its features:
 
 ## [02]-[TRIPLETS]
 
-Overlay triplets chain the workspace's toolchain, so packages build with the compilers and flags of the members:
+Overlay triplets chain the members' toolchain, so packages build with the same compilers and flags:
 
 ```cmake
 set(VCPKG_TARGET_ARCHITECTURE arm64)

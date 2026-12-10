@@ -1,6 +1,6 @@
 # [PIPELINES]
 
-Covers function constants, `.unspecialized` specialization, asynchronous `MTL4Compiler` compilation, dynamic linking, binary archives, shader reflection, and forward progress.
+Covers pipeline states from function constants to archives.
 
 ## [01]-[FUNCTION_CONSTANTS]
 
@@ -14,15 +14,20 @@ Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at progr
 |  [04]   | Function of a namespace looked up by its short name | Nil function, as its name is `<scope>::<name>` |
 
 - `functionConstantsDictionary` on an unspecialized `MTLFunction` lists each `index`, `type`, and `required` flag for validation before specialization
+- `select` reading a constant loses its inactive arm at pipeline creation, so one kernel body covers each variant
 - `is_function_constant_defined(<name>)` tests optional constants inside functions, avoiding `-Wglobal-constructors` warnings at program scope
 
 ## [02]-[COMPILATION_AND_SPECIALIZATION]
 
-`MTL4Compiler` builds pipeline states synchronously or asynchronously (`MTL4CompilerTask`) from descriptors, checking an `MTL4Archive` first and supporting late `.unspecialized` render state specialization:
+`MTL4Compiler` builds pipeline states from descriptors, reading `lookupArchives` first and compiling what they lack:
 
 ```objcpp
-auto build_compute_async(id<MTL4Compiler> compiler, id<MTL4Archive> archive, id<MTLLibrary> library, NSString* name,
-                         MTLFunctionConstantValues* constants, MTLNewComputePipelineStateCompletionHandler on_complete) -> id<MTL4CompilerTask> {
+auto build_compute_async(id<MTL4Compiler> compiler,
+                         NSArray<id<MTL4Archive>>* archives,
+                         id<MTLLibrary> library,
+                         NSString* name,
+                         MTLFunctionConstantValues* constants,
+                         MTLNewComputePipelineStateCompletionHandler on_complete) -> id<MTL4CompilerTask> {
     MTL4LibraryFunctionDescriptor* const function = [MTL4LibraryFunctionDescriptor new];
     function.library = library;
     function.name = name;
@@ -35,14 +40,17 @@ auto build_compute_async(id<MTL4Compiler> compiler, id<MTL4Archive> archive, id<
     descriptor.options = [MTL4PipelineOptions new];
     descriptor.options.shaderReflection = MTL4ShaderReflectionBindingInfo | MTL4ShaderReflectionBufferTypeInfo;
     MTL4CompilerTaskOptions* const task_options = [MTL4CompilerTaskOptions new];
-    task_options.lookupArchives = archive != nil ? @[archive] : @[];
+    task_options.lookupArchives = archives;
     return [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:task_options completionHandler:on_complete];
 }
 ```
 
 ```objcpp
-auto specialize_blend_state(id<MTL4Compiler> compiler, id<MTLRenderPipelineState> unspecialized_pso,
-                            MTLPixelFormat target_format, MTL4BlendState blend_state, NSError** error) -> id<MTLRenderPipelineState> {
+auto specialize_blend_state(id<MTL4Compiler> compiler,
+                            id<MTLRenderPipelineState> unspecialized_pso,
+                            MTLPixelFormat target_format,
+                            MTL4BlendState blend_state,
+                            NSError** error) -> id<MTLRenderPipelineState> {
     auto* const render = static_cast<MTL4RenderPipelineDescriptor*>([unspecialized_pso newRenderPipelineDescriptorForSpecialization]);
     render.colorAttachments[0].pixelFormat = target_format;
     render.colorAttachments[0].blendingState = blend_state;
@@ -50,11 +58,10 @@ auto specialize_blend_state(id<MTL4Compiler> compiler, id<MTLRenderPipelineState
 }
 ```
 
-- Build flexible base render pipelines once with `MTL4BlendStateUnspecialized` (`MTL4BlendState.unspecialized`) and specialize variants lazily
-- Only properties left unspecialized in the base PSO update during specialization; already-specialized properties stay fixed
-- Pass `MTL4CompilerTaskOptions.lookupArchives` on async `MTL4Compiler` calls so archive misses fall back to compilation cleanly
-- Attach `MTL4PipelineStageDynamicLinkingDescriptor` or `MTL4RenderPipelineDynamicLinkingDescriptor` for dynamic visible-function linking
-- Functions without function constants skip `MTL4SpecializedFunctionDescriptor` and pass `MTL4LibraryFunctionDescriptor` directly
+- Base render pipelines compile once with `MTL4BlendStateUnspecialized` and formats left unspecialized, and variants specialize on demand
+- Specialization changes properties the base pipeline left unspecialized alone
+- `MTL4PipelineStageDynamicLinkingDescriptor` and `MTL4RenderPipelineDynamicLinkingDescriptor` link `[[visible]]` functions
+- Functions without constants pass `MTL4LibraryFunctionDescriptor` as `computeFunctionDescriptor`
 - Archive lookup keys ignore `label` and hash function names plus specialized constant values
 
 ## [03]-[ARCHIVES]
@@ -67,7 +74,7 @@ Archives come from a recording run and rebuild offline in CI without a GPU:
 5. Compile: `xcrun metal-tt -gpu-family metal4 -macos-version-min=27.0 -L <dir> <name>.mtl4-json -o <archive>.metallib`
 6. Load via `newArchiveWithURL:error:` using an absolute file URL
 
-- Joining `CaptureDescriptors` with `CaptureBinaries` causes step 3 to return `NO` with a nil error; always inspect the returned `BOOL`
+- `CaptureDescriptors` beside `CaptureBinaries` makes step 3 return `NO` with a nil error, so its `BOOL` decides success
 - `metal-tt` resolves relative library paths from its working directory or `-L` directories and ignores libraries passed as positional arguments
 
 ## [04]-[REFLECTION]

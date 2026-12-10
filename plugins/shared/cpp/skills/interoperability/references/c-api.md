@@ -8,17 +8,29 @@ Headers state types, nullability, and ownership in C23, leaving single-client at
 
 ```c
 #pragma clang assume_nonnull begin
+
 typedef enum image_status : uint32_t {
-    image_status_success, image_status_invalid_argument, image_status_out_of_memory, image_status_failed
+    image_status_success,
+    image_status_invalid_argument,
+    image_status_out_of_memory,
+    image_status_failed,
 } image_status;
 typedef struct image image;
-typedef struct image_options { uint32_t size; uint32_t width; uint32_t height; } image_options;
-typedef void (*image_changed)(void *_Nullable context, uint64_t generation);
-typedef void (*image_context_released)(void *_Nullable context);
-[[gnu::nothrow]] image_status image_create(const image_options *options, const uint8_t *_Nullable bytes, size_t count, image *_Nullable *_Nonnull out_image);
-[[gnu::nothrow]] void image_retain(image *handle);
-[[gnu::nothrow]] void image_release(image *handle);
-[[gnu::nothrow]] image_status image_observe(image *handle, image_changed changed, image_context_released released, void *_Nullable context, uint64_t *token);
+
+typedef struct image_options {
+    uint32_t size;
+    uint32_t width;
+    uint32_t height;
+} image_options;
+
+typedef void (*image_changed)(void* _Nullable context, uint64_t generation);
+typedef void (*image_context_released)(void* _Nullable context);
+[[gnu::nothrow]] image_status
+image_create(const image_options* options, const uint8_t* _Nullable bytes, size_t count, image* _Nullable* _Nonnull out_image);
+[[gnu::nothrow]] void image_retain(image* handle);
+[[gnu::nothrow]] void image_release(image* handle);
+[[gnu::nothrow]] image_status
+image_observe(image* handle, image_changed changed, image_context_released released, void* _Nullable context, uint64_t* token);
 #pragma clang assume_nonnull end
 ```
 
@@ -46,50 +58,61 @@ Header forms map to these client projections:
 
 ## [02]-[IMPLEMENTATION]
 
-Versioned option structs copy only the prefix stated by `given.size` into defaults, and intrusive reference counts release on an `acq_rel` transition to `1`:
+Versioned option structs copy the prefix `given.size` states over defaults, and `boost::intrusive_ref_counter` supplies the counted base of a handle:
 
 ```cpp
 auto options_of(const image_options& given) noexcept -> image_options {
-    image_options held{.size = sizeof(image_options), .width = 0, .height = 1};
-    std::ranges::copy(std::as_bytes(std::span{&given, 1}).first(std::min<std::size_t>(given.size, sizeof(held))),
-                      std::as_writable_bytes(std::span{&held, 1}).data());
+    image_options held{.height = 1U};
+    std::ranges::copy(std::as_bytes(std::span{&given, 1U}).first(std::min<std::size_t>(given.size, sizeof(held))),
+                      std::as_writable_bytes(std::span{&held, 1U}).begin());
     return held;
 }
 
-extern "C" auto image_retain(image* handle) noexcept -> void { handle->references.fetch_add(1, std::memory_order::relaxed); }
+struct Observer {
+    image_changed changed;
+    std::unique_ptr<void, image_context_released> context;
+};
 
-extern "C" auto image_release(image* handle) noexcept -> void {
-    if (handle->references.fetch_sub(1, std::memory_order::acq_rel) == 1) delete handle;
-}
+struct image : boost::intrusive_ref_counter<image> {
+    std::mutex guard;
+    std::map<std::uint64_t, std::shared_ptr<Observer>> observers;
+    std::uint64_t last_token{};
+};
+
+extern "C" auto image_retain(image* handle) noexcept -> void { intrusive_ptr_add_ref(handle); }
+
+extern "C" auto image_release(image* handle) noexcept -> void { intrusive_ptr_release(handle); }
 ```
 
-Observer registration adopts caller context only after the final throwing allocation succeeds, while removal extracts the node before the lock unlocks so `released` runs outside the mutex:
+Counters start at 0, so `image_create` returns `boost::intrusive_ptr<image>{new image}.detach()`.
+
+Registration adopts the caller's context after its last throwing allocation, and removal takes the node out under the lock and destroys it after:
 
 ```cpp
-extern "C" auto image_observe(image* handle, image_changed changed, image_context_released released, void* context, std::uint64_t* token) noexcept -> image_status {
-    return boundary([&]() -> std::expected<void, image_status> {
-        auto observer = std::make_shared<Observer>(changed, released);
+extern "C" auto image_observe(image* handle, image_changed changed, image_context_released released, void* context, std::uint64_t* token) noexcept
+    -> image_status {
+    return boundary([&] -> std::expected<void, image_status> {
+        auto observer = std::make_shared<Observer>(changed, std::unique_ptr<void, image_context_released>{nullptr, released});
         const std::scoped_lock lock{handle->guard};
-        const auto [slot, inserted] = handle->observers.try_emplace(handle->next_token, std::move(observer));
-        if (!inserted) return std::unexpected{image_status_failed};
-        slot->second->adopt(context);
-        *token = handle->next_token++;
+        const auto slot = handle->observers.try_emplace(handle->last_token + 1U, std::move(observer)).first;
+        slot->second->context.reset(context);
+        *token = ++handle->last_token;
         return {};
     });
 }
 
 extern "C" auto image_unobserve(image* handle, std::uint64_t token) noexcept -> void {
-    const auto extracted = [&] {
+    const auto removed = [&] {
         const std::scoped_lock lock{handle->guard};
         return handle->observers.extract(token);
     }();
 }
 ```
 
-- Notifications copy `Observers` under `std::scoped_lock` and invoke callbacks outside it so a callback calling `image_unobserve` never deadlocks
-- Read no member of `handle` after the first callback fires, as a callback may release the final reference on `handle`
+- Notifications copy `observers` under the lock and call back outside it, so a callback can call `image_unobserve`
+- Notifications read every member of `handle` before the first callback, which can release the last reference
 - Library worker threads detach when a worker completion drops the last reference, as self-`join` throws `resource_deadlock_would_occur`
-- Return an explicit status after enum switches over caller integers, as fixed underlying types permit unenumerated values without sanitizer traps
+- Enumerations of a fixed underlying type hold any caller integer, so each lookup over one returns a status for an unlisted value
 
 ## [03]-[VERSIONS]
 

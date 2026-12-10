@@ -68,18 +68,14 @@ Compile-time checks that run with `-fsyntax-only`:
 
 - `-Wlifetime-safety` is outside `-Wall` and finds a container invalidated under a live reference or range-`for`, which `-Wdangling` misses
 - References a member function returns into its object's container stay unreported when a later call invalidates them, so `address` runs decide
-- Views a call returns of its argument stay unreported until the parameter takes `[[clang::lifetimebound]]`, which `-Wlifetime-safety-all` suggests
 - Views of a moved-from string stay unreported, so `address` runs decide
 - `-Wfunction-effects` reports every call to a function without `nonblocking`, so the annotation spreads to callees until the rest are real
 - Apple clang accepts `-Wlifetime-safety` and reports nothing
 
-`[[clang::lifetimebound]]` ties a result to a parameter, and a caller keeping the result past the argument is reported:
+Views a call returns of its argument stay unreported until the parameter takes `[[clang::lifetimebound]]`, which `-Wlifetime-safety-all` suggests:
 
 ```cpp
-#include <string>
-#include <string_view>
-
-[[nodiscard]] constexpr auto longer(std::string_view first [[clang::lifetimebound]], std::string_view second [[clang::lifetimebound]]) -> std::string_view {
+constexpr auto longer(std::string_view first [[clang::lifetimebound]], std::string_view second [[clang::lifetimebound]]) -> std::string_view {
     return first.size() >= second.size() ? first : second;
 }
 ```

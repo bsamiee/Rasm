@@ -4,37 +4,21 @@ Virtual memory mapping, page-size discipline, OS decommit advice, NUMA placement
 
 ## [01]-[MMAP_AND_PAGES]
 
-Wrap POSIX `mmap` in one RAII owner exposing `std::span<const std::byte>` and returning `std::expected` on failure, querying `sysconf(_SC_PAGESIZE)` at runtime in place of hardcoding 4096 bytes (Apple Silicon uses 16 KiB base pages):
+One owner holds a mapping and its length, refuses through `std::expected`, and reads its length from the file. `require` is the predicate gate of `cpp:coding`:
 
 ```cpp
-struct Mapped_region {
-    std::byte* base = nullptr;
-    std::size_t size = 0u;
+inline constexpr auto unmap = [](std::span<std::byte> region) static noexcept { ::munmap(region.data(), region.size()); };
+using Mapping = boost::scope::unique_resource<std::span<std::byte>, decltype(unmap)>;
 
-    auto bytes() const noexcept [[clang::lifetimebound]] -> std::span<const std::byte> {
-        return {base, size};
-    }
-};
-
-struct Unmap_region {
-    static auto operator()(Mapped_region region) noexcept -> void { ::munmap(region.base, region.size); }
-};
-
-using Unique_mapping = boost::scope::unique_resource<Mapped_region, Unmap_region>;
-
-auto map_readonly_file(int fd, std::size_t byte_length) noexcept -> std::expected<Unique_mapping, std::error_code> {
-    const auto open_map = [&]() noexcept -> std::expected<Unique_mapping, std::error_code> {
-        void* const addr = ::mmap(nullptr, byte_length, PROT_READ, MAP_PRIVATE, fd, 0);
-        return addr == MAP_FAILED
-                   ? std::expected<Unique_mapping, std::error_code>{std::unexpected{std::error_code{errno, std::system_category()}}}
-                   : Unique_mapping{Mapped_region{.base = static_cast<std::byte*>(addr), .size = byte_length}, Unmap_region{}};
-    };
-    return require(byte_length > 0u, std::make_error_code(std::errc::invalid_argument))
-        .and_then(open_map)
-        .transform([](Unique_mapping mapping) noexcept {
-            ::madvise(mapping.get().base, mapping.get().size, MADV_SEQUENTIAL);
-            return mapping;
-        });
+auto map_file(int file) -> std::expected<Mapping, std::error_code> {
+    const auto proven = [](bool holds) static { return require(holds, std::error_code{errno, std::system_category()}); };
+    struct ::stat status{};
+    return proven(::fstat(file, &status) == 0)
+        .transform([&] {
+            return std::span{static_cast<std::byte*>(::mmap(nullptr, status.st_size, PROT_READ, MAP_PRIVATE, file, 0)),
+                             static_cast<std::size_t>(status.st_size)};
+        })
+        .and_then([&](std::span<std::byte> region) { return proven(region.data() != MAP_FAILED).transform([&] { return Mapping{region, unmap}; }); });
 }
 ```
 
@@ -47,10 +31,11 @@ Match `madvise` flags and huge-page behavior to each host kernel:
 |  [03]   | Release physical RSS, keep VA     | `MADV_DONTNEED` (immediate zero-on-refault) | `MADV_FREE_REUSABLE`, then `MADV_FREE_REUSE` on reuse |
 |  [04]   | Large TLB coverage (random table) | `MADV_HUGEPAGE` (2 MiB) or `MAP_HUGETLB`    | 16 KiB base pages (no 2 MiB superpages on arm64)      |
 
-- `MADV_DONTNEED` leaves physical RSS unchanged on macOS; pair `MADV_FREE_REUSABLE` on release with `MADV_FREE_REUSE` before reading or writing again
+- Round ranges to `sysconf(_SC_PAGESIZE)`, 16 KiB on Apple silicon
+- Pages stay resident on macOS after `MADV_DONTNEED`
 - Reserve `MAP_HUGETLB` (`hugetlbfs`) for static pools that never call `mremap`, as `mremap` fails on `hugetlbfs` mappings
-- Pair `Mapped_region::bytes()` with `std::start_lifetime_as_array<const Record>` after alignment and length validation for zero-copy read-only tables
-- Validate file lengths before mapping and guard against `SIGBUS` when external processes can truncate mapped files
+- Pair a mapping's bytes with `std::start_lifetime_as_array<const Record>` after alignment and length validation for zero-copy read-only tables
+- Read files another process can truncate through `read`, as a mapped page past the new end raises `SIGBUS`
 
 ## [02]-[NUMA_PLACEMENT]
 

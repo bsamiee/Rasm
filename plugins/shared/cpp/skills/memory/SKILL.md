@@ -25,7 +25,7 @@ Memory layout follows access dimensionality and cache-line utilization:
 |  [03]   | AoSoA    | SIMD physics or geometry passes needing grouped fields | Vertical SIMD loads with single-tile spatial locality |
 
 - Order struct fields by descending alignment and lock footprint with `static_assert(sizeof(Record) == Expected)` to eliminate hidden padding
-- Encapsulate parallel SoA vectors in one owner enforcing equal column lengths across push and `erase_swap`, exposing a struct of `std::span` views
+- Derive SoA columns and their `std::span` view from the record type, so one owner keeps every column the same length
 - Offset parallel SoA column bases by an odd number of cache lines or tile as AoSoA when column byte strides are large powers of 2
 - Split cold metadata into a parallel dense array indexed by the same slot index only when hot passes skip the cold table completely
 - Replace pointer graphs and `std::shared_ptr` entity lists with 4-byte packed generational handles indexing dense contiguous storage
@@ -33,57 +33,58 @@ Memory layout follows access dimensionality and cache-line utilization:
 
 ```cpp
 struct Slot_handle {
-    static constexpr std::uint32_t index_bits = 20u;
-    static constexpr std::uint32_t index_mask = (1u << index_bits) - 1u;
-    static constexpr std::uint32_t generation_mask = (1u << (32u - index_bits)) - 1u;
-    static constexpr std::uint32_t null_raw = 0xFFFF'FFFFu;
+    static constexpr int index_bits = 20;
 
-    std::uint32_t raw = null_raw;
+    std::uint32_t index : index_bits{};
+    std::uint32_t generation : 32 - index_bits{};
 
-    constexpr auto index() const noexcept -> std::uint32_t { return raw & index_mask; }
-    constexpr auto generation() const noexcept -> std::uint32_t { return (raw >> index_bits) & generation_mask; }
-    constexpr auto valid() const noexcept -> bool { return raw != null_raw; }
+    auto operator==(const Slot_handle&) const -> bool = default;
 
-    static constexpr auto make(std::uint32_t slot, std::uint32_t gen) noexcept -> Slot_handle {
-        return {.raw = ((gen & generation_mask) << index_bits) | (slot & index_mask)};
-    }
-
-    static constexpr auto next_generation(std::uint32_t gen) noexcept -> std::uint32_t {
-        const auto candidate = (gen + 1u) & generation_mask;
-        return (candidate == 0u || candidate == generation_mask) ? 1u : candidate;
+    constexpr auto successor(this Slot_handle self) noexcept -> Slot_handle {
+        self.generation = self.generation % (~0U >> index_bits) + 1U;
+        return self;
     }
 };
 
-static_assert(sizeof(Slot_handle) == 4);
+static_assert(sizeof(Slot_handle) == sizeof(std::uint32_t));
 
-struct Particle_columns {
-    std::span<float> pos_x;
-    std::span<float> pos_y;
-    std::span<float> inv_mass;
+template <typename Record, template <typename> typename Column>
+struct Columns {
+    struct type;
+    consteval {
+        const auto column = [](std::meta::info field) static {
+            const std::array element{type_of(field)};
+            return data_member_spec(substitute(^^Column, element), {.name = identifier_of(field)});
+        };
+        define_aggregate(^^type, nonstatic_data_members_of(^^Record, std::meta::access_context::current()) | std::views::transform(column));
+    }
 };
 
-class Particle_table {
+template <typename Record>
+class Table {
 public:
-    auto view() noexcept [[clang::lifetimebound]] -> Particle_columns {
-        return {.pos_x = pos_x_, .pos_y = pos_y_, .inv_mass = inv_mass_};
+    auto view() noexcept -> Columns<Record, std::span>::type {
+        auto& [... columns] = columns_;
+        return {columns...};
     }
 
-    auto erase_swap(std::size_t idx) noexcept -> void {
-        const auto last = pos_x_.size() - 1u;
-        pos_x_[idx] = pos_x_[last];
-        pos_y_[idx] = pos_y_[last];
-        inv_mass_[idx] = inv_mass_[last];
-        pos_x_.pop_back();
-        pos_y_.pop_back();
-        inv_mass_.pop_back();
+    auto push(const Record& record) -> void {
+        auto& [... columns] = columns_;
+        const auto& [... fields] = record;
+        (columns.push_back(fields), ...);
+    }
+
+    auto erase_swap(std::size_t index) noexcept -> void {
+        auto& [... columns] = columns_;
+        ((columns[index] = std::move(columns.back()), columns.pop_back()), ...);
     }
 
 private:
-    std::vector<float> pos_x_{};
-    std::vector<float> pos_y_{};
-    std::vector<float> inv_mass_{};
+    Columns<Record, std::vector>::type columns_;
 };
 ```
+
+`Slot_handle{}` is null, as generation 0 names no live slot and `successor` wraps past it. `Table<Record>` derives one column per field, so a field added to the record reaches storage, view, and both mutations.
 
 ## [02]-[CONTAINERS]
 
@@ -103,32 +104,20 @@ Select contiguous and open-addressing containers by capacity bound, lookup order
 
 - Build `std::flat_map` in one pass with `std::sorted_unique` keys and values, using `extract()` and `replace()` for bulk rebuilds
 - Call `std::inplace_vector::try_push_back` (returning `std::optional<T&>`) for checked insertion and `unchecked_push_back` when proven in bounds
-- Declare `using is_avalanching = void;` and `using is_transparent = void;` on `unordered_dense` hashers for zero-allocation `std::string_view` lookup
+- Add `is_transparent` to a hasher deriving `ankerl::unordered_dense::hash<std::string_view>`, so `std::string` keys look up without allocating
 - Scan `unordered_dense::map` entries linearly via `.values()` and transfer storage in O(1) through `std::move(map).extract()` and `.replace(...)`
 - Access `boost::concurrent_flat_map` through `cvisit`, `visit`, `try_emplace_or_visit`, and `erase_if` so shard locks guard every reference
-- Reserve destination capacity once before batch fills or collect through `std::ranges::to<std::vector>()`
 
 ```cpp
-struct Transparent_text_hash {
+struct Text_hash : ankerl::unordered_dense::hash<std::string_view> {
     using is_transparent = void;
-    using is_avalanching = void;
-
-    static auto operator()(std::string_view key) noexcept -> std::uint64_t {
-        return XXH3_64bits(key.data(), key.size());
-    }
 };
 
-using Symbol_table = ankerl::unordered_dense::map<std::string, std::uint32_t, Transparent_text_hash, std::equal_to<>>;
-using Shared_cache = boost::concurrent_flat_map<std::uint64_t, std::uint32_t>;
+using Symbol_table = ankerl::unordered_dense::map<std::string, std::uint32_t, Text_hash, std::equal_to<>>;
 
-auto build_sorted_index(std::vector<std::uint32_t> keys, std::vector<float> weights) -> std::flat_map<std::uint32_t, float> {
-    return {std::sorted_unique, std::move(keys), std::move(weights)};
-}
-
-auto cached_slot(Shared_cache& cache, std::uint64_t key, std::uint32_t fallback) -> std::uint32_t {
-    std::uint32_t value = fallback;
-    cache.try_emplace_or_cvisit(key, fallback, [&](const auto& entry) noexcept { value = entry.second; });
-    return value;
+auto cached_slot(boost::concurrent_flat_map<std::uint64_t, std::uint32_t>& cache, std::uint64_t key, std::uint32_t slot) -> std::uint32_t {
+    cache.try_emplace_or_cvisit(key, slot, [&](const auto& entry) { slot = entry.second; });
+    return slot;
 }
 ```
 
@@ -150,111 +139,78 @@ Match allocator lifetime to data lease length in place of fragmenting one global
 - Keep `std::pmr` moves inside one resource, as `polymorphic_allocator` copies across resources (`propagate_on_container_move_assignment` is `false`)
 - Poison arena tails on rewind under ASan (`__asan_poison_memory_region` / `__asan_unpoison_memory_region`) so use-after-rewind trips at once
 - Call `mi_heap_destroy(heap)` for O(pages) bulk release after destructors; `mi_heap_delete(heap)` adopts live blocks into the thread's main heap
-- Bind containers to a scoped `mi_heap_t` via an 8-byte non-owning allocator using `allocate_at_least` (`mi_good_size`) and `mi_free_size_aligned`
 - Exclude global `mimalloc` malloc override from sanitizer builds (`asan`, `tsan`) so allocator hooks never conflict with sanitizer runtimes
 - Hoist scratch buffers outside loops (`clear()` keeps capacity) and shrink `thread_local` scratch above a high-water threshold
 - Overwrite buffers in place only when each output depends strictly on its own index; hold one scratch copy or dependency-radius ring otherwise
 
 ```cpp
-struct Mi_heap_deleter {
-    static auto operator()(mi_heap_t* heap) noexcept -> void { mi_heap_destroy(heap); }
-};
-
-using Unique_mi_heap = std::unique_ptr<mi_heap_t, Mi_heap_deleter>;
+using Unique_heap = std::unique_ptr<mi_heap_t, std::constant_wrapper<mi_heap_destroy>>;
 
 template <typename Element>
-struct Mi_heap_allocator {
+    requires(alignof(Element) <= alignof(std::max_align_t))
+struct Heap_allocator {
     using value_type = Element;
-    using is_always_equal = std::false_type;
 
     mi_heap_t* heap;
 
-    explicit constexpr Mi_heap_allocator(mi_heap_t& owner) noexcept
-        : heap{&owner} {}
+    explicit constexpr Heap_allocator(mi_heap_t* owner) noexcept
+        : heap{owner} {}
 
     template <typename Other>
-    constexpr Mi_heap_allocator(const Mi_heap_allocator<Other>& other) noexcept
+    constexpr Heap_allocator(const Heap_allocator<Other>& other) noexcept
         : heap{other.heap} {}
 
-    [[gnu::cold]] [[noreturn]] static auto fail_alloc() noexcept -> std::allocation_result<Element*> { std::terminate(); }
-
     auto allocate_at_least(std::size_t count) const -> std::allocation_result<Element*> {
-        const auto bytes = count <= std::numeric_limits<std::size_t>::max() / sizeof(Element)
-                               ? std::optional{mi_good_size(count * sizeof(Element))}
-                               : std::nullopt;
-        void* const block = bytes ? mi_heap_malloc_aligned(heap, *bytes, alignof(Element)) : nullptr;
-        return block != nullptr ? std::allocation_result<Element*>{static_cast<Element*>(block), *bytes / sizeof(Element)} : fail_alloc();
+        auto* const block = static_cast<Element*>(mi_heap_alloc_new_n(heap, count, sizeof(Element)));
+        return {block, mi_usable_size(block) / sizeof(Element)};
     }
 
     auto allocate(std::size_t count) const -> Element* { return allocate_at_least(count).ptr; }
 
-    static auto deallocate(Element* ptr, std::size_t count) noexcept -> void {
-        mi_free_size_aligned(ptr, count * sizeof(Element), alignof(Element));
-    }
+    static auto deallocate(Element* block, std::size_t) noexcept -> void { mi_free(block); }
 
-    template <typename Other>
-    constexpr auto operator==(const Mi_heap_allocator<Other>& other) const noexcept -> bool {
-        return heap == other.heap;
-    }
+    auto operator==(const Heap_allocator&) const -> bool = default;
 };
 
-class [[clang::trivial_abi]] Linear_arena {
+class Linear_arena {
 public:
     explicit constexpr Linear_arena(std::span<std::byte> storage) noexcept
-        : cursor_{storage.data()}, remaining_{storage.size()} {}
+        : free_{storage} {}
 
     auto take(std::size_t bytes, std::size_t alignment) noexcept -> std::optional<std::span<std::byte>> {
-        void* slot = cursor_;
-        std::size_t space = remaining_;
-        const auto aligned = std::has_single_bit(alignment) && std::align(alignment, bytes, slot, space) != nullptr
-                                 ? std::optional{static_cast<std::byte*>(slot)}
-                                 : std::nullopt;
-        return aligned.transform([&](std::byte* base) noexcept {
-            cursor_ = base + bytes;
-            remaining_ = space - bytes;
-            return std::span<std::byte>{base, bytes};
-        });
+        const auto padding = -std::bit_cast<std::uintptr_t>(free_.data()) & (alignment - 1U);
+        const auto used = std::saturating_add(padding, bytes);
+        return used <= free_.size() ? std::optional{std::exchange(free_, free_.subspan(used)).subspan(padding, bytes)} : std::nullopt;
     }
 
 private:
-    std::byte* cursor_;
-    std::size_t remaining_;
+    std::span<std::byte> free_;
 };
-
-auto parse_frame_scratch(std::span<const std::byte> frame) -> std::size_t {
-    alignas(std::max_align_t) std::array<std::byte, 4096> stack_buf{};
-    std::pmr::monotonic_buffer_resource pool{stack_buf.data(), stack_buf.size(), std::pmr::null_memory_resource()};
-    std::pmr::vector<std::uint32_t> offsets{&pool};
-    offsets.reserve(frame.size() / 4u);
-    return offsets.capacity();
-}
 ```
 
-Exception-enabled allocator boundaries throw `std::bad_alloc` in place of `std::terminate()`, never returning `nullptr` for `count > 0`.
+`mi_heap_alloc_new_n` refuses a count that overflows and runs the new handler before it fails, throwing `std::bad_alloc` from a library built as C++ and aborting from one built as C.
 
 ## [04]-[VIEWS]
 
 Views reshape, slice, and stride buffers in place without copying data:
 - Pass contiguous 1D slices as `std::span<const T>` or `std::span<T>`, using static extent (`std::span<float, 16>`) when width is fixed
 - Trace pointer-and-length pairs back to their owning container in place of wrapping pointer arithmetic in ad-hoc `std::span(ptr, count)` calls
-- Shape N-D views with `std::mdspan` over `std::dims<N>`: `layout_right`, `layout_left`, `layout_right_padded<P>` aligned pitch, `layout_stride` pitch
+- Shape N-D views with `std::mdspan` over `std::dims<N>`, where `layout_right_padded<P>` pads rows to a multiple of `P` elements
 - Slice tiles, rows, columns, and channels via `std::submdspan(view, std::full_extent, std::strided_slice{.offset = 0, .extent = n, .stride = 2})`
-- Attach `std::aligned_accessor<T, N>` after checking `std::is_sufficiently_aligned<N>(base)` at entry to propagate `std::assume_aligned<N>` on access
+- Prove alignment once through `std::is_sufficiently_aligned<N>(base)`, then `std::aligned_accessor<T, N>` states it on each access
 - Carry `__restrict` non-aliasing guarantees through a custom accessor policy, as `__restrict` drops across helper boundaries
 - Pad hot SIMD buffers by one vector width and zero padding lanes on recycled buffers so garbage `Inf` or `NaN` values never poison reductions
 
 ```cpp
-constexpr std::size_t simd_align = 64u;
-constexpr std::size_t pad_floats = simd_align / sizeof(float);
+template <typename Element, std::size_t Alignment>
+using Pitched_plane =
+    std::mdspan<Element, std::dims<2>, std::layout_right_padded<Alignment / sizeof(Element)>, std::aligned_accessor<Element, Alignment>>;
 
-using Pitched_plane = std::mdspan<float, std::dims<2>, std::layout_right_padded<pad_floats>, std::aligned_accessor<float, simd_align>>;
-
-auto view_aligned_plane(std::span<float> storage, std::size_t rows, std::size_t cols, std::size_t row_stride) noexcept -> std::optional<Pitched_plane> {
-    using Mapping = std::layout_right_padded<pad_floats>::mapping<std::dims<2>>;
-    const bool aligned = std::is_sufficiently_aligned<simd_align>(storage.data()) && (row_stride % pad_floats == 0u);
-    const bool valid_shape = rows == 0u || (row_stride >= cols && rows <= storage.size() / std::max<std::size_t>(row_stride, 1u));
-    return (aligned && valid_shape)
-               ? std::optional{Pitched_plane{storage.data(), Mapping{std::dims<2>{rows, cols}, row_stride}}}
+template <std::size_t Alignment, typename Element>
+auto plane_over(std::span<Element> storage, std::dims<2> shape) noexcept -> std::optional<Pitched_plane<Element, Alignment>> {
+    const typename Pitched_plane<Element, Alignment>::mapping_type mapping{shape};
+    return std::is_sufficiently_aligned<Alignment>(storage.data()) && mapping.required_span_size() <= storage.size()
+               ? std::optional{Pitched_plane<Element, Alignment>{storage.data(), mapping}}
                : std::nullopt;
 }
 
@@ -266,7 +222,8 @@ struct Restrict_accessor {
     using data_handle_type = Element* __restrict;
 
     constexpr auto access(data_handle_type base, std::size_t idx) const noexcept -> reference { return base[idx]; }
-    constexpr auto offset(data_handle_type base, std::size_t idx) const noexcept -> data_handle_type { return base + idx; }
+
+    constexpr auto offset(data_handle_type base, std::size_t idx) const noexcept -> Element* { return base + idx; }
 };
 ```
 
@@ -274,85 +231,51 @@ struct Restrict_accessor {
 
 Reinterpret bytes, manage placement storage, encode binary buffers, and compute canonical digests without strict-aliasing undefined behavior:
 - Reinterpret equal-sized trivially copyable values with `std::bit_cast<Target>(source)` in place of `reinterpret_cast` or inactive `union` members
-- Decode unaligned scalar wire fields via `std::ranges::copy` into `std::array<std::byte, sizeof(T)>`, conditional reverse, and `std::bit_cast<T>`
+- Decode unaligned scalar wire fields by `std::bit_cast` over a byte array in host order
 - Start lifetime on aligned implicit-lifetime storage (`std::is_implicit_lifetime_v<T>`) via `std::start_lifetime_as<T>` or `_array` (nonzero count)
 - Manage `alignas(T) std::byte[]` storage via `std::construct_at` and `std::destroy_at`, calling `std::launder` on reused `const` or ref slots
 - Reuse caller `std::span<char>` buffers for `glaze` binary BEVE codecs, enforcing nesting depth limits and checking wire lengths before allocating
 - Validate and transcode bulk UTF-8, UTF-16, UTF-32, and Base64 streams through `simdutf` in place of scalar byte loops
 - Compute canonical non-cryptographic digests with `xxHash` (`XXH3_64bits`, `XXH3_128bits`, `XXH128_canonicalFromHash`) and crypto ones with `blake3`
-- Define `XXH_STATIC_LINKING_ONLY` before `<xxhash.h>` for stack `alignas(64) XXH3_state_t` with LE integers, length-prefixed slices, and fixed NaN
+- Define `XXH_STATIC_LINKING_ONLY` before `<xxhash.h>` for a stack `XXH3_state_t`, and hash LE integers, length-prefixed slices, one NaN, and one zero
 
 ```cpp
 template <typename Scalar>
-    requires(std::integral<Scalar> || std::floating_point<Scalar>)
 constexpr auto read_le(std::span<const std::byte, sizeof(Scalar)> bytes) noexcept -> Scalar {
-    static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
-    std::array<std::byte, sizeof(Scalar)> raw{};
-    std::ranges::copy(bytes, raw.begin());
-    if constexpr (std::endian::native == std::endian::big) {
-        std::ranges::reverse(raw);
-    }
-    return std::bit_cast<Scalar>(raw);
+    constexpr auto [... index] = std::make_index_sequence<sizeof(Scalar)>{};
+    return std::bit_cast<Scalar>(std::array{bytes[std::endian::native == std::endian::little ? index : sizeof(Scalar) - 1U - index]...});
 }
 
-class Canonical_digest {
-public:
-    Canonical_digest() noexcept {
-        XXH3_INITSTATE(&state_);
-        const auto reset_ok = XXH3_128bits_reset(&state_);
-        contract_assert(reset_ok == XXH_OK);
-    }
-
-    template <std::integral Number>
-        requires(!std::same_as<Number, bool>)
-    auto integer(Number value) noexcept -> Canonical_digest& {
-        Number le = value;
-        if constexpr (std::endian::native == std::endian::big) {
-            le = std::byteswap(value);
-        }
-        const auto raw = std::bit_cast<std::array<std::byte, sizeof(Number)>>(le);
-        const auto ok = XXH3_128bits_update(&state_, raw.data(), raw.size());
-        contract_assert(ok == XXH_OK);
-        return *this;
-    }
-
-    auto bytes(std::span<const std::byte> slice) noexcept -> Canonical_digest& {
-        integer(static_cast<std::uint64_t>(slice.size()));
-        const auto ok = slice.empty() ? XXH_OK : XXH3_128bits_update(&state_, slice.data(), slice.size());
-        contract_assert(ok == XXH_OK);
-        return *this;
-    }
-
-    auto number(double value) noexcept -> Canonical_digest& {
-        constexpr std::uint64_t canonical_nan = 0x7FF8'0000'0000'0000ULL;
-        const auto bits = std::isnan(value) ? canonical_nan : std::bit_cast<std::uint64_t>(value == 0.0 ? 0.0 : value);
-        return integer(bits);
-    }
-
-    auto finish() const noexcept -> XXH128_canonical_t {
-        XXH128_canonical_t out{};
-        XXH128_canonicalFromHash(&out, XXH3_128bits_digest(&state_));
-        return out;
-    }
-
-private:
-    alignas(64) XXH3_state_t state_{};
+inline constexpr Overloaded absorb{
+    [](XXH3_state_t& state, std::integral auto value) static {
+        const auto wire = std::endian::native == std::endian::little ? value : std::byteswap(value);
+        XXH3_128bits_update(&state, &wire, sizeof(wire));
+    },
+    [](this const auto& self, XXH3_state_t& state, double value) {
+        self(state, std::bit_cast<std::uint64_t>(std::isnan(value) ? std::numeric_limits<double>::quiet_NaN() : value + 0.0));
+    },
+    [](this const auto& self, XXH3_state_t& state, std::span<const std::byte> slice) {
+        self(state, std::uint64_t{slice.size()});
+        XXH3_128bits_update(&state, slice.data(), slice.size());
+    },
 };
+
+auto canonical_digest(const auto&... parts) noexcept -> XXH128_canonical_t {
+    XXH3_state_t state;
+    XXH3_INITSTATE(&state);
+    XXH3_128bits_reset(&state);
+    (absorb(state, parts), ...);
+    XXH128_canonical_t digest;
+    XXH128_canonicalFromHash(&digest, XXH3_128bits_digest(&state));
+    return digest;
+}
 ```
 
 ## [06]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                | [CORRECT_FORM]                                                     |
-| :-----: | :---------------------------------------------------------- | :----------------------------------------------------------------- |
-|  [01]   | `std::vector<std::shared_ptr<Entity>>` in hot loops         | Contiguous SoA or AoSoA storage with 4-byte `Slot_handle`          |
-|  [02]   | Virtual dispatch or `std::function` called per element      | Homogeneous concrete buckets or batch dispatch outside loops       |
-|  [03]   | `reserve(size() + 1)` inside a loop                         | Exact `reserve(n)` once or `std::ranges::to<std::vector>()`        |
-|  [04]   | `std::pmr::vector<std::string>` on a monotonic arena        | `std::pmr::vector<std::pmr::string>` propagating `&pool`           |
-|  [05]   | Move-assigning `std::pmr` containers across resources       | Keep moves inside one resource or rebuild in destination           |
-|  [06]   | `mi_heap_stl_allocator` stored per short-lived container    | 8-byte non-owning `Mi_heap_allocator` over scoped `mi_heap_t`      |
-|  [07]   | `reinterpret_cast<Header*>(bytes.data())` or union punning  | `std::ranges::copy` + `std::bit_cast` or `start_lifetime_as`       |
-|  [08]   | Unzeroed arena tail lanes multiplied by `0.0` masks         | Zero padding lanes on advance or use masked FMA (`MaskedMulAddOr`) |
-|  [09]   | `alignas(64)` hardcoded for cross-thread mutable counters   | `alignas(std::hardware_destructive_interference_size)` or `128`    |
-|  [10]   | `std::atomic::fetch_add` on one shared counter per element  | Cache-line-aligned per-band rows merged once after the pass        |
-|  [11]   | `MADV_DONTNEED` expecting RSS release on macOS              | `MADV_FREE_REUSABLE` on release and `MADV_FREE_REUSE` before use   |
-|  [12]   | Single-thread array zero-init before multi-socket NUMA work | `make_unique_for_overwrite` + parallel banded first-touch          |
+| [INDEX] | [WRONG_FORM]                                             | [CORRECT_FORM]                                                     |
+| :-----: | :------------------------------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | `reserve(size() + 1)` inside a loop                      | Exact `reserve(n)` once or `std::ranges::to<std::vector>()`        |
+|  [02]   | `std::pmr::vector<std::string>` on a monotonic arena     | `std::pmr::vector<std::pmr::string>` propagating `&pool`           |
+|  [03]   | `mi_heap_stl_allocator` stored per short-lived container | 8-byte non-owning `Heap_allocator` over scoped `mi_heap_t`         |
+|  [04]   | Unzeroed arena tail lanes multiplied by `0.0` masks      | Zero padding lanes on advance or use masked FMA (`MaskedMulAddOr`) |

@@ -77,7 +77,6 @@ extension Image {
 }
 ```
 
-- Keep C and SPI imports `internal import` on exported Swift `.library` products so C23 headers never leak into `.swiftinterface` files
 - `extension ImageStatus: @retroactive Error {}` warns in each file importing Foundation, which bridges the conformance to `NSError`
 
 ## [04]-[EXPORTS]
@@ -112,4 +111,3 @@ public func clampLevel(_ value: Int32, _ limit: Int32) -> Int32 { min(max(value,
 
 - `@c(symbol_name)` overrides the C symbol name and emits declarations to `-emit-clang-header-path` when no header exists
 - `@c` rejects Core Foundation/Core Graphics class types (`CFStringRef`, `CGImageRef`); pass opaque `UnsafeRawPointer` via `Unmanaged`
-- Zero-parameter C23 prototypes use `()` matching `() -> Void`, with `-std=c23` and `-Xcc -std=c23` aligning ClangImporter across builds

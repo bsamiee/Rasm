@@ -1,6 +1,6 @@
 # [FRAMEWORKS]
 
-Covers MPS identity semantics, `MPSGraph` padding limits, all four `MTL4FX*` MetalFX protocols, SwiftUI vs Core Image shader isolation, and dual-queue Core Image synchronization with `MTLSharedEvent`.
+Covers Apple frameworks running Metal work.
 
 ## [01]-[MPS]
 
@@ -27,7 +27,7 @@ Covers MPS identity semantics, `MPSGraph` padding limits, all four `MTL4FX*` Met
 
 ## [03]-[METALFX]
 
-MetalFX provides four `MTL4FX*` protocols compiling via `MTL4Compiler` and encoding directly into `MTL4CommandBuffer`:
+`MTL4FX*` protocols compile through `MTL4Compiler` and encode into `MTL4CommandBuffer`:
 
 | [INDEX] | [PROTOCOL]                     | [FACTORY_METHOD_WITH_COMPILER]                  | [ROLE]                                    |
 | :-----: | :----------------------------- | :---------------------------------------------- | :---------------------------------------- |
@@ -42,43 +42,35 @@ Temporal and denoised scaler defaults and conventions:
 | :-----: | :----------------------------------------- | :-------------------------------------- | :--------------------------------------------- |
 |  [01]   | `motionVectorScaleX`, `motionVectorScaleY` | Negative `inputWidth` and `inputHeight` | `1` for pixel vectors toward an earlier sample |
 |  [02]   | `depthReversed`                            | `YES`                                   | `NO` when `0` represents the near plane        |
-|  [03]   | `jitterOffsetX`, `jitterOffsetY`           | `0.0`                                   | Subpixel Halton sequence in `[-0.5, +0.5)`     |
+|  [03]   | `jitterOffsetX`, `jitterOffsetY`           | `0.0`                                   | Halton(2, 3) sequence in `[-0.5, +0.5)`        |
 
-- Gate Metal 4 MetalFX usage with `+[Descriptor supportsMetal4FX:device]` before calling `new*WithDevice:compiler:`
+- `+[<descriptor> supportsMetal4FX:]` answers whether `new*WithDevice:compiler:` can build a scaler
 - `newTemporalScalerWithDevice:` returns `nil` with no error past `supportedInputContentMaxScaleForDevice:`
-- Drive `jitterOffsetX` / `jitterOffsetY` from a Halton(2, 3) sequence in `[-0.5, +0.5)` matching projection matrix jitter
+- Projection matrices take the same jitter as `jitterOffsetX` and `jitterOffsetY`
 
 ## [04]-[CORE_IMAGE_AND_SWIFTUI]
 
 Core Image `[[stitchable]]` kernels and SwiftUI `[[stitchable]]` shaders live in separate `.metallib` targets because `-fcikernel` breaks SwiftUI and Core Image `[[stitchable]]` linkage fails without `-framework CoreImage`:
 
 ```bash
-xcrun -sdk macosx metal --config .config/xcode/metal.cfg -mmacosx-version-min=27.0 -framework CoreImage <ci_kernels>.metal -o <ci>.metallib
-xcrun -sdk macosx metal --config .config/xcode/metal.cfg -mmacosx-version-min=27.0 <ui_effects>.metal -o <ui>.metallib
+xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 -framework CoreImage <ci_kernels>.metal -o <ci>.metallib
+xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 <ui_effects>.metal -o <ui>.metallib
 ```
 
 - Core Image `[[stitchable]]` functions sit inside `extern "C"` and `namespace coreimage`, linking `-framework CoreImage` for `sampler` members
 - `-fcikernel` builds legacy Core Image kernels that `kernelWithFunctionName:fromMetalLibraryData:error:` rejects for `[[stitchable]]` functions
-- Coordinate `CIContext` (`MTLCommandQueue` only) and `MTL4CommandQueue` passes strictly through one shared `MTLSharedEvent`:
+- `CIContext` takes an `MTLCommandQueue`, and one `MTLSharedEvent` orders its work against Metal 4 passes:
 
 ```objcpp
-auto make_shared_ci_context(id<MTLCommandQueue> metal3_queue, CVMetalTextureCacheRef texture_cache) -> CIContext* {
-    return [CIContext contextWithMTLCommandQueue:metal3_queue
-                                         options:@{kCIContextCacheIntermediates: @NO, kCIContextCVMetalTextureCache: (__bridge id)texture_cache}];
-}
-
-auto run_ci_after_metal4(id<MTL4CommandQueue> metal4_queue, id<MTLCommandQueue> metal3_queue, id<MTLSharedEvent> fence,
-                         uint64_t step_ticket, CIContext* ci_context, CIImage* image, CIRenderDestination* destination) -> void {
-    [metal4_queue signalEvent:fence value:step_ticket];
-    id<MTLCommandBuffer> const ci_cb = [metal3_queue commandBuffer];
-    [ci_cb encodeWaitForEvent:fence value:step_ticket];
-    [ci_context startTaskToRender:image toDestination:destination error:nil];
-    [ci_cb encodeSignalEvent:fence value:step_ticket + 1];
-    [ci_cb commit];
-    [metal4_queue waitForEvent:fence value:step_ticket + 1];
+auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCommandBuffer> commands, NSError** error) -> CIRenderTask* {
+    CIRenderDestination* const destination = [[CIRenderDestination alloc] initWithMTLTexture:target commandBuffer:commands];
+    destination.flipped = YES;
+    return [context startTaskToRender:image toDestination:destination error:error];
 }
 ```
 
-- Set `kCIContextCacheIntermediates: @NO` when custom Metal pipelines own tile caches, passing `kCIContextCVMetalTextureCache` for zero-copy imports
-- Always set `CIRenderDestination.flipped = YES` when writing into Metal-origin top-left textures
-- Never invoke `waitUntilCompleted` on `MTLCommandBuffer`; chain both queues strictly through `MTLSharedEvent` tickets
+- `flipped` writes rows top first, the origin Metal textures read
+- Hosts signal `<ticket>` on the Metal 4 queue, encode `encodeWaitForEvent:value:`, `render`, and `encodeSignalEvent:value:`, then commit
+- Metal 4 passes reading the result follow `waitForEvent:value:` of the signaled value
+- Destinations made with a nil `commandBuffer` render from buffers Core Image commits itself, ahead of a wait encoded in an uncommitted buffer
+- `kCIContextCacheIntermediates: @NO` frees intermediates after each render, and `kCIContextCVMetalTextureCache` shares a host's texture cache

@@ -1,25 +1,22 @@
 # [TENSORS]
 
-Covers `MetalPerformancePrimitives` tensor operations, `MTLTensorExtents` ordering, `metal-package-builder`, and `MTL4MachineLearningCommandEncoder` passes.
+Covers tensor kernels and machine learning passes.
 
 ## [01]-[TENSOR_OPERATIONS]
 
-`MetalPerformancePrimitives` tensor operations run inside compute kernels on GPUs with or without dedicated neural accelerators. Extents, strides, and slice origins list the innermost dimension first, columns before rows for a row-major matrix:
+`MetalPerformancePrimitives` operations run inside compute kernels, on neural accelerators where a GPU has them. Extents, strides, and slice origins list the innermost dimension first, columns before rows for a row-major matrix:
 
 ```metal
 using Matrix = tensor<device float, dextents<int, 2>>;
 
-[[kernel]] void multiply(Matrix left [[buffer(0)]], Matrix right [[buffer(1)]],
-                         Matrix product [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]]) {
-    constexpr int rows = 16;
-    constexpr int columns = 32;
-    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(rows, columns),
-                              execution_simdgroups<4>> operation;
-    const int2 origin = int2(tile) * int2(columns, rows);
+[[kernel]] void
+multiply(Matrix left [[buffer(0)]], Matrix right [[buffer(1)]], Matrix product [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]]) {
+    constexpr auto shape = mpp::tensor_ops::matmul2d_descriptor(16, 32);
+    const int2 origin = int2(tile) * int2(shape.n, shape.m);
     auto band = left.slice(0, origin.y);
     auto strip = right.slice(origin.x, 0);
     auto block = product.slice(origin.x, origin.y);
-    operation.run(band, strip, block);
+    mpp::tensor_ops::matmul2d<shape, execution_simdgroups<4>>{}.run(band, strip, block);
 }
 ```
 
@@ -27,25 +24,23 @@ Hosts view a row-major buffer as an `MTLTensor` in the same innermost-first dime
 
 ```objcpp
 auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger columns, NSError** error) -> id<MTLTensor> {
-    NSInteger const extents[] = {columns, rows};
-    NSInteger const strides[] = {1, columns};
+    const NSInteger extents[] = {columns, rows};
+    const NSInteger strides[] = {1, columns};
     MTLTensorDescriptor* const descriptor = [MTLTensorDescriptor new];
     descriptor.dataType = MTLTensorDataTypeFloat32;
+    descriptor.dimensions = [[MTLTensorExtents alloc] initWithRank:2 values:extents];
     descriptor.strides = [[MTLTensorExtents alloc] initWithRank:2 values:strides];
-    if (MTLTensorExtents* const dimensions = [[MTLTensorExtents alloc] initWithRank:2 values:extents]) {
-        descriptor.dimensions = dimensions;
-    }
     return [buffer newTensorWithDescriptor:descriptor offset:0 error:error];
 }
 ```
 
-- Listing rows before columns compiles and runs to silent wrong products, with zero validation diagnostics
-- Default `matmul2d_descriptor` mode overwrites the destination; pass `multiply_accumulate` to accumulate into existing values
-- `operation.run(...)` requires slice objects bound to local variables (`auto band = ...`), rejecting temporary expressions
-- Launch one threadgroup per output block (`x` over columns, `y` over rows, rounded up) so slices match tensor extents cleanly
+- Rows listed before columns give wrong products with no validation message
+- `matmul2d_descriptor::mode::multiply_accumulate` adds into the destination, which the default mode overwrites
+- `run` takes slices by reference, so each slice is a local
+- Hosts launch one threadgroup per output block, `x` over columns and `y` over rows, rounded up
 - `execution_simdgroups<N>` requires `N * threadExecutionWidth` threads per threadgroup, and cooperative tensors need `requiredThreadsPerThreadgroup`
 - Kernels address elements as `t[column, row]` and query column count via `t.get_extent(0)`
-- Argument tables bind tensors via `setResource:atBufferIndex:` using `tensor.gpuResourceID` (and require residency via `MTLResidencySet`)
+- Argument tables bind `tensor.gpuResourceID` through `setResource:atBufferIndex:`
 
 ## [02]-[MACHINE_LEARNING_PASSES]
 

@@ -4,7 +4,7 @@ Boundary layers decode external text formats once into validated domain types, s
 
 ## [01]-[TEXT_CODECS]
 
-Use `glaze` for compile-time reflected JSON, TOML, YAML, and CSV serialization with strict schema validation and zero exceptions:
+Use `glaze` for compile-time reflected JSON, TOML, YAML, and CSV serialization without exceptions:
 
 ```cpp
 struct Shader_manifest {
@@ -13,30 +13,17 @@ struct Shader_manifest {
     std::vector<std::string> defines{};
 };
 
-struct Codec_error {
-    glz::error_code code{};
-    std::size_t location{};
-};
-
-auto decode_manifest(std::string_view json_text) -> std::expected<Shader_manifest, Codec_error> {
-    Shader_manifest manifest{};
-    constexpr auto strict = glz::opts{.error_on_unknown_keys = true};
-    const auto err = glz::read<strict>(manifest, json_text);
-    return err ? std::expected<Shader_manifest, Codec_error>{std::unexpected{Codec_error{.code = err.ec, .location = err.location}}}
-               : std::expected<Shader_manifest, Codec_error>{std::move(manifest)};
-}
-
-auto encode_manifest(const Shader_manifest& manifest) -> std::expected<std::string, Codec_error> {
-    return glz::write_json(manifest).transform_error([](const glz::error_ctx& err) static noexcept {
-        return Codec_error{.code = err.ec, .location = err.location};
-    });
+auto decode_manifest(std::string_view text) -> std::expected<Shader_manifest, glz::error_ctx> {
+    Shader_manifest manifest;
+    const auto refusal = glz::read<glz::opts{.null_terminated = false, .error_on_missing_keys = true}>(manifest, text);
+    return require(!refusal, refusal).transform([&] { return std::move(manifest); });
 }
 ```
 
+- `null_terminated = false` matches a `std::string_view` cut from a larger buffer, and `error_on_missing_keys = true` refuses partial documents
+- `glz::write_json(value)` returns `std::expected<std::string, glz::error_ctx>`, and `glz::format_error(refusal, text)` its line and column
 - Aggregate structs reflect automatically; specialize `glz::meta<T>` only when remapping wire keys or excluding members
 - Validate domain invariants immediately after `glz::read` into refined domain types so raw wire structs stay at the boundary
-- Enable `glz::opts{.error_on_unknown_keys = true}` on strict configuration schemas to reject misspelled keys at load time
-- Translate `glz::error_ctx` into the owning module's typed refusal record once at the boundary
 
 ## [02]-[TEXT_PARSING]
 
@@ -57,67 +44,57 @@ struct Semver_tag {
 };
 
 template <std::integral Number>
-constexpr auto parse_decimal(std::string_view text) noexcept -> std::expected<Number, std::errc> {
+constexpr auto parse_decimal(std::string_view text) -> std::expected<Number, std::errc> {
     Number value{};
-    const auto end = std::to_address(text.end());
-    const auto [ptr, ec] = std::from_chars(std::to_address(text.begin()), end, value);
-    return (ec == std::errc{} && ptr == end)
-               ? std::expected<Number, std::errc>{value}
-               : std::unexpected{ec == std::errc{} ? std::errc::invalid_argument : ec};
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    return require(static_cast<bool>(parsed), parsed.ec)
+        .and_then([&] { return require(parsed.ptr == text.data() + text.size(), std::errc::invalid_argument); })
+        .transform([&] { return value; });
 }
 
-constexpr auto parse_semver(std::string_view input) noexcept -> std::expected<Semver_tag, std::errc> {
-    const auto [whole, major_s, minor_s, patch_s] = ctre::match<R"((\d+)\.(\d+)\.(\d+))">(input);
-    return require(static_cast<bool>(whole), std::errc::invalid_argument).and_then([&] {
-        return parse_decimal<std::uint32_t>(major_s).and_then([&](std::uint32_t major) {
-            return parse_decimal<std::uint32_t>(minor_s).and_then([&](std::uint32_t minor) {
-                return parse_decimal<std::uint32_t>(patch_s).transform([&](std::uint32_t patch) {
-                    return Semver_tag{.major = major, .minor = minor, .patch = patch};
-                });
-            });
-        });
-    });
+auto parse_semver(std::string_view input) {
+    const auto [_, major, minor, patch] = ctre::match<R"((\d+)\.(\d+)\.(\d+))">(input);
+    return validate([](auto... numbers) static { return Semver_tag{numbers...}; },
+                    parse_decimal<std::uint32_t>(major),
+                    parse_decimal<std::uint32_t>(minor),
+                    parse_decimal<std::uint32_t>(patch));
 }
 ```
+
+Unmatched `ctre` captures are empty, so `parse_decimal` refuses each one and `validate` joins the refusals with no match test.
 
 For structured grammars with nested delimiters, operator precedence, or syntax diagnostics, declare a `lexy` grammar producing values directly:
 
 ```cpp
-struct Key_value_rule {
-    static constexpr auto rule = [] static {
-        namespace dsl = lexy::dsl;
-        return dsl::capture(dsl::identifier(dsl::ascii::alpha)) + dsl::lit_c<'='> + dsl::integer<std::uint32_t>(dsl::digits<>);
-    }();
-    static constexpr auto value = lexy::construct<Setting_entry>;
+struct Setting_rule {
+    static constexpr auto rule =
+        lexy::dsl::identifier(lexy::dsl::ascii::alpha) + lexy::dsl::lit_c<'='> + lexy::dsl::integer<std::uint32_t> + lexy::dsl::eof;
+    static constexpr auto value = lexy::callback<Setting_entry>(
+        [](auto key, std::uint32_t number) static { return Setting_entry{std::string{key.begin(), key.end()}, number}; });
 };
 
-auto parse_setting(std::string_view line) -> std::optional<Setting_entry> {
-    const auto result = lexy::parse<Key_value_rule>(lexy::string_input(line), lexy::noop);
-    return result.has_value() ? std::optional{result.value()} : std::nullopt;
+auto parse_setting(std::string_view line) -> std::expected<Setting_entry, std::errc> {
+    const auto parsed = lexy::parse<Setting_rule>(lexy::string_input{line}, lexy::noop);
+    return require(parsed.is_success(), std::errc::invalid_argument).transform([&] { return parsed.value(); });
 }
 ```
 
-- `std::from_chars` parses locale-independently with zero allocation and rejects trailing garbage when `ptr != end`
-- `ctre` compiles patterns into deterministic state machines at compile time with structured-binding captures over `std::string_view`
+`lexy` recovers from errors and still produces a value, so `is_success()` decides the outcome, and `dsl::eof` refuses trailing input.
 
 ## [03]-[FORMATTING_AND_OUTPUT]
 
-Keep library code free of standard output calls; libraries return values or typed refusals and entry points render text via `std::format`, `std::format_to`, `std::to_chars`, and `std::print`:
+Libraries return values or typed refusals, and entry points render text via `std::format`, `std::format_to`, `std::to_chars`, and `std::print`:
 
 ```cpp
 template <>
-struct std::formatter<Semver_tag> {
-    static constexpr auto parse(std::format_parse_context& ctx) -> std::format_parse_context::iterator {
-        return ctx.begin();
-    }
-
-    static auto format(const Semver_tag& tag, std::format_context& ctx) -> std::format_context::iterator {
-        return std::format_to(ctx.out(), "{}.{}.{}", tag.major, tag.minor, tag.patch);
+struct std::formatter<Semver_tag> : std::formatter<std::string> {
+    auto format(const Semver_tag& tag, std::format_context& context) const {
+        return std::formatter<std::string>::format(std::format("{}.{}.{}", tag.major, tag.minor, tag.patch), context);
     }
 };
 ```
 
-- Format domain types through `std::formatter<T>` specializations so `std::format`, `std::format_to`, and `std::print` compose without streams
+- Derive `std::formatter<T>` from the formatter of its rendered text, which supplies `parse` and applies width, fill, and alignment
 - Format numbers into pre-sized character spans via `std::to_chars` on zero-allocation telemetry paths
 - Write program diagnostics through `std::println(stderr, ...)` inside executable entry points alone
 - Call `std::observable_checkpoint()` after boundary diagnostic flushes before foreign or trapping calls so UB cannot reorder past output

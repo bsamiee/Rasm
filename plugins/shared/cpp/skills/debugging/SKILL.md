@@ -58,8 +58,9 @@ Launches with no breakpoint stop at a crash, and its stop reason names the cause
 |  [05]   | `EXC_BREAKPOINT` in `libsystem_malloc`, `libdispatch`, `libplatform`  | `process status -v` prints `BUG IN CLIENT OF <LIBRARY>: ...` |
 |  [06]   | `EXC_BREAKPOINT` in `___forwarding___`                                | Message to a zombie, class and selector on standard error    |
 |  [07]   | `signal SIGABRT`, `std::__terminate` among frames                     | Uncaught exception, `[04]`                                   |
-|  [08]   | `signal SIGABRT`, no `std::__terminate`                               | `assert` or libc++ `DEBUG` mode, message on standard error   |
-|  [09]   | `EXC_BAD_ACCESS` in `___chkstk_darwin`                                | Stack overflow, frame 1 the recursion                        |
+|  [08]   | `signal SIGABRT`, `__clang_trap_msg$...` among frames                 | `-ftrap-function=abort` build, rows [01], [02], and [04]     |
+|  [09]   | `signal SIGABRT`, neither frame                                       | `assert` or libc++ `DEBUG` mode, message on standard error   |
+|  [10]   | `EXC_BAD_ACCESS` in `___chkstk_darwin`                                | Stack overflow, frame 1 the recursion                        |
 
 ## [04]-[EXCEPTIONS]
 
@@ -119,7 +120,7 @@ Wrong values a program computes take an `address` and `undefined` build under th
 |  [06]   | `Can't evaluate ... without a running target`           | Core                             | `frame variable` path                   |
 |  [07]   | Member differs between a frame and `up` for one address | Definitions differ between units | `[08]`                                  |
 
-- `echo _LIBCPP_VERSION | <compiler> <flags> -include version -E -x c++ - | tail -1` prints a translation unit's libc++ release (`220106` is 22.1.6)
+- `echo _LIBCPP_VERSION | <compiler> <flags> -include version -E -x c++ - | tail -1` prints a translation unit's libc++ release (`230107` is 23.1.7)
 - `lldb-dap --version` prints a session's LLDB release, as sessions run the `lldb-dap` on `PATH` before Xcode's
 - Newer LLDB reads an older libc++, and Xcode's LLDB reads Xcode's libc++ alone
 - `frame variable` paths index and dereference without running code (`orders[0].name`, `*unique`), in a core and for uninstantiated members

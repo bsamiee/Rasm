@@ -4,7 +4,7 @@ Numeric code selects explicit overflow, mixed-sign, bit-manipulation, and floati
 
 ## [01]-[INTEGER_SAFETY]
 
-Signed integer overflow is undefined behavior and mixed signed/unsigned comparisons silently promote negative values to large positives. Use standard library checked and saturating primitives directly:
+Values that can leave their type's range take standard checked and saturating primitives:
 
 | [INDEX] | [NEED]                                | [OPERATION]                                                                 |
 | :-----: | :------------------------------------ | :-------------------------------------------------------------------------- |
@@ -28,72 +28,64 @@ constexpr auto checked_mul(Target lhs, Target rhs) noexcept -> std::optional<Tar
 ```
 
 - Reject narrowing conversions at boundaries through `checked_narrow` before indexing or allocation
-- Use `std::size_t` for counts and byte sizes, `std::ptrdiff_t` for signed strides, and fixed-width integers for storage and wire formats
 
 ## [02]-[BIT_OPERATIONS]
 
-Express power-of-2 checks, alignment rounding, bit counting, and rotations through `<bit>` functions on unsigned integers in place of shift masks:
-
-| [INDEX] | [OPERATION]                     | [FUNCTION]                              |
-| :-----: | :------------------------------ | :-------------------------------------- |
-|  [01]   | Test power of 2                 | `std::has_single_bit(x)`                |
-|  [02]   | Round up or down to power of 2  | `std::bit_ceil(x)`, `std::bit_floor(x)` |
-|  [03]   | Minimum bits to represent value | `std::bit_width(x)`                     |
-|  [04]   | Population count                | `std::popcount(x)`                      |
-|  [05]   | Leading or trailing zero bits   | `std::countl_zero(x)`, `countr_zero(x)` |
-|  [06]   | Bitwise rotate left or right    | `std::rotl(x, n)`, `std::rotr(x, n)`    |
+Power-of-2 checks, alignment rounding, bit counting, and rotations call `<bit>` functions on unsigned integers in place of shift masks:
 
 ```cpp
 template <std::unsigned_integral Target>
 constexpr auto checked_bit_ceil(Target value) noexcept -> std::optional<Target> {
-    constexpr auto limit = Target{1} << (std::numeric_limits<Target>::digits - 1);
-    return value <= limit ? std::optional{std::bit_ceil(value)} : std::nullopt;
+    return value <= std::bit_floor(std::numeric_limits<Target>::max()) ? std::optional{std::bit_ceil(value)} : std::nullopt;
 }
 ```
 
-- Guard `std::bit_ceil(x)` through `checked_bit_ceil` so values above `Target{1} << (digits - 1)` return `std::nullopt` instead of overflowing
-- Iterate sparse bitmasks with `std::countr_zero(mask)` and `mask &= mask - 1u` in place of scanning every bit position
+- `std::bit_ceil` is undefined above the largest power of 2 a type holds, which `checked_bit_ceil` returns as `std::nullopt`
+- Visit set bits with `flux::unfold([](auto rest) static { return rest & (rest - 1U); }, mask).take_while(std::identity{})` and `std::countr_zero`
 
 ## [03]-[FLOATING_POINT]
 
-Compile numeric code with `-fno-fast-math -ffp-contract=fast` so FMA contraction activates while `std::isnan`, `std::isfinite`, signed zero, and compensated summation stay intact:
+Compile numeric code with `-ffp-contract=fast`, which fuses multiply-adds across statements and keeps `std::isnan`, `std::isfinite`, signed zero, and compensated summation intact:
 - Global `-ffast-math` implies `-ffinite-math-only` (collapsing `std::isnan` to `false`) and `-fassociative-math` (erasing compensated sum terms)
 - Use `std::fma(a, b, c)` when single rounding is required (polynomial evaluation, exact product residuals)
 - Reject non-finite inputs (`!std::isfinite(value)`) at domain boundaries through a `Refined` type so internal math reads proven finite values
 - Compare floating-point keys totally through `std::strong_order` and fold `-0.0` to `+0.0` before sorting or key comparison
 
 ```cpp
-struct Compensated_sum {
-    double total{};
-    double compensation{};
-};
-
-inline constexpr auto neumaier_sum = [](std::ranges::input_range auto&& samples) static -> double {
-    const auto state = std::ranges::fold_left(samples, Compensated_sum{}, [](Compensated_sum acc, double value) static noexcept {
-        const double next = acc.total + value;
-        const double error = std::abs(acc.total) >= std::abs(value) ? (acc.total - next) + value : (value - next) + acc.total;
-        return Compensated_sum{.total = next, .compensation = acc.compensation + error};
+inline constexpr auto compensated_sum = [](std::ranges::input_range auto&& samples) static -> double {
+    const auto [total, error] = std::ranges::fold_left(samples, std::pair{0.0, 0.0}, [](auto held, double value) static {
+        const double next = held.first + value;
+        const double added = next - held.first;
+        return std::pair{next, held.second + (held.first - (next - added)) + (value - added)};
     });
-    return state.total + state.compensation;
+    return total + error;
 };
 ```
 
 ## [04]-[DIMENSIONAL_TYPES]
 
-Distinguish incompatible physical quantities with dedicated value types or `std::chrono::duration` so units never swap silently:
+Units and roles are parameters of one type, where positions weigh 1 and displacements 0, so `+` and `-` exist only where the resulting weight is 0 or 1:
 
 ```cpp
-struct Displacement {
-    double meters{};
-    friend constexpr auto operator+(Displacement a, Displacement b) noexcept -> Displacement { return {a.meters + b.meters}; }
+template <typename Unit, int Weight>
+    requires(Weight == 0 || Weight == 1)
+struct Affine {
+    double value{};
+    auto operator<=>(const Affine&) const = default;
 };
 
-struct Position {
-    double meters{};
-    friend constexpr auto operator-(Position a, Position b) noexcept -> Displacement { return {a.meters - b.meters}; }
-    friend constexpr auto operator+(Position p, Displacement d) noexcept -> Position { return {p.meters + d.meters}; }
-};
+template <typename Unit, int Left, int Right>
+constexpr auto operator+(Affine<Unit, Left> a, Affine<Unit, Right> b) -> Affine<Unit, Left + Right> {
+    return {a.value + b.value};
+}
+
+template <typename Unit, int Left, int Right>
+constexpr auto operator-(Affine<Unit, Left> a, Affine<Unit, Right> b) -> Affine<Unit, Left - Right> {
+    return {a.value - b.value};
+}
+
+using Position = Affine<struct Meters, 1>;
+using Displacement = Affine<struct Meters, 0>;
 ```
 
-- Use `std::chrono::duration` and `std::chrono::time_point` for elapsed intervals and timestamps in place of raw `double` seconds
-- Restrict arithmetic operators to dimensionally valid combinations (point minus point yields displacement, rejecting point plus point)
+- Use `std::chrono::duration` and `std::chrono::time_point` for elapsed intervals and timestamps, the same affine pair over time

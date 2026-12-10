@@ -31,13 +31,13 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/member.cmake")
 enable_testing()
 file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "packages/*/*/CMakeLists.txt" "tests/*/*/CMakeLists.txt")
-list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
 foreach(member IN LISTS members)
-    add_subdirectory("${member}")
+    cmake_path(GET member PARENT_PATH folder)
+    add_subdirectory("${folder}")
 endforeach()
 ```
 
-Each setting owns one layer, and restating it in another layer splits configuration once either changes:
+Each setting has one owning layer:
 
 | [INDEX] | [LAYER]                 | [OWNS]                                                                      |
 | :-----: | :---------------------- | :-------------------------------------------------------------------------- |
@@ -51,9 +51,9 @@ Each setting owns one layer, and restating it in another layer splits configurat
 - `CMAKE_PROJECT_INCLUDE` runs after each `project()`, and `cmake_language(DEFER CALL <fn>)` runs after the member declares its targets
 - Members gate on a vcpkg feature before `project()`, as `CMAKE_DISABLE_FIND_PACKAGE_<Package>` skips non-`REQUIRED` packages alone
 - Members holding a header-only target every tree reads declare it after `project()`, then gate remaining targets and languages
-- `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` rejects bare frameworks; link Apple frameworks via `"SHELL:-framework AppKit"` or `find_library` targets
+- `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` takes Apple frameworks as `"SHELL:-framework AppKit"` link options or `find_library` targets
 - CMake drops repeated options, so `-Xclang <a> -Xclang <b>` becomes `-Xclang <a> <b>`; wrap pairs with `"SHELL:-Xclang <a>"`
-- C++20/26 targets scan sources per flag set, so workspaces without C++ modules set `CMAKE_CXX_SCAN_FOR_MODULES` to `OFF`
+- C++20 and later targets scan sources per flag set, which `CMAKE_CXX_SCAN_FOR_MODULES` set to `OFF` ends in workspaces without modules
 
 ### [01.1]-[FILE_SETS]
 
@@ -65,8 +65,11 @@ if(NOT <feature> IN_LIST VCPKG_MANIFEST_FEATURES)
 endif()
 project(<member> VERSION <version> LANGUAGES C CXX)
 add_library(<member> SHARED src/<member>.cpp)
-target_sources(<member> PUBLIC FILE_SET HEADERS BASE_DIRS include FILES include/<member>/<member>.h)
-target_sources(<member> PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS src FILES src/<member>.hpp)
+target_sources(
+    <member>
+    PUBLIC FILE_SET HEADERS BASE_DIRS include FILES include/<member>/<member>.h
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS src FILES src/<member>.hpp
+)
 install(TARGETS <member> EXPORT <member> FILE_SET HEADERS)
 ```
 
@@ -78,7 +81,7 @@ install(TARGETS <member> EXPORT <member> FILE_SET HEADERS)
 
 ### [01.2]-[SWIFT_AND_MIXED_TARGETS]
 
-CMake 4.5 builds mixed Swift and C++26 targets cleanly when Swift modules enable C++ interoperability via target compile options:
+Swift targets import C++ targets they link once compile options enable C++ interoperability, in a tree of Apple's toolchain, as `swiftc` links them and refuses `--ld-path`:
 
 ```cmake
 project(<mixed_pkg> LANGUAGES CXX Swift)
@@ -87,60 +90,55 @@ target_sources(core_cxx PUBLIC FILE_SET HEADERS BASE_DIRS include FILES include/
 target_compile_features(core_cxx PUBLIC cxx_std_26)
 
 add_library(swift_bridge STATIC bridge.swift)
-set_target_properties(swift_bridge PROPERTIES Swift_COMPILATION_MODE wholemodule)
 target_compile_options(swift_bridge PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-cxx-interoperability-mode=default>")
 target_link_libraries(swift_bridge PRIVATE core_cxx)
 ```
 
-SwiftPM packages configure C23, Objective-C++26, and Metal `BuildToolPlugin` targets explicitly in `Package.swift`:
+SwiftPM packages take C23 from the manifest and C++26 from compiler flags:
 
 ```swift
-.target(
-    name: "PlatformBridge",
-    path: "Sources/PlatformBridge",
-    cSettings: [.unsafeFlags(["-std=c23"])],
-    cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])],
-    linkerSettings: [.linkedFramework("AppKit")]
-),
-.target(
-    name: "RenderShaders",
-    dependencies: ["ShaderLayout"],
-    path: "Sources/RenderShaders",
-    exclude: ["shaders.json"],
-    plugins: [.plugin(name: "ShaderPlugin")]
+let package = Package(
+    name: "Platform",
+    targets: [
+        .target(name: "PlatformBridge", cxxSettings: [.unsafeFlags(["-std=c++26"])], linkerSettings: [.linkedFramework("AppKit")]),
+        .target(name: "Platform", dependencies: ["PlatformBridge"], swiftSettings: [.unsafeFlags(["-Xcc", "-std=c23"])]),
+    ],
+    cLanguageStandard: .c2x
 )
 ```
 
-- Swift `CXXLanguageStandard` caps at `.cxx2b`, so C++26/ObjC++26 SwiftPM targets pass `cxxSettings: [.unsafeFlags(["-std=c++26", "-fobjc-arc"])]`
-- Pair C target `cSettings` (`-std=c23`) with `.unsafeFlags(["-Xcc", "-std=c23"])` in Swift `swiftSettings` so `ClangImporter` matches C23
-- Use `internal import` for C23/C++ targets in exported Swift `.library` products so `.unsafeFlags` never leak into `.swiftinterface` files
-- Gate `-warn-soft-deprecated` on `resources == nil && (plugins?.isEmpty ?? true)` because SwiftPM generates `URL(fileURLWithPath:)` accessors
-- Build `.metal` shaders in a `BuildToolPlugin` reading `shaders.json` and `metal.cfg`, listing headers under `-I` roots in `inputFiles`
+- `cLanguageStandard: .c2x` compiles C targets as C23, and Swift targets take `-Xcc -std=c23` to import headers holding C23 keywords
+- `CXXLanguageStandard` ends at `.cxx2b`, so C++26 and Objective-C++26 targets pass `-std=c++26` through `.unsafeFlags`
+- SwiftPM compiles Objective-C++ under ARC, and CMake targets take `"$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"`
+- `internal import` of C and C++ targets keeps them out of `.swiftinterface` files of `.library` products
+- `-warn-soft-deprecated` goes on targets without resources or plugins, as generated accessors call `URL(fileURLWithPath:)`
+- `.metal` sources of a target compile into its bundle's `default.metallib`, and a `BuildToolPlugin` serves shaders with their own flags
+- Plugins list each `.metal` file and each header under its `-I` roots in `inputFiles`
 
 ### [01.3]-[FILE_API]
 
-External tools inspect configured CMake trees through File API replies rather than parsing `CMakeCache.txt` or `build.ninja`:
-- Empty query files `codemodel-v2`, `cache-v2`, `toolchains-v1`, or `cmakeFiles-v1` under `<tree>/.cmake/api/v1/query/client-<id>/` request replies
+External tools read configured trees through File API replies:
+- Empty files `codemodel-v2`, `cache-v2`, `toolchains-v1`, or `cmakeFiles-v1` in `<tree>/.cmake/api/v1/query/client-<id>/` request replies
 - Queries inside `CMAKE_CONFIG_DIR` (`~/Library/Application Support/CMake`) apply to all trees; replies appear in `<tree>/.cmake/api/v1/reply/`
 
 ## [02]-[PRESETS]
 
-Hidden bases own shared families (`tree`, `llvm`, `xcode`, `tidy`, `tidy-fix`), while visible presets select build type, vcpkg manifest features, and sanitizer sets:
+Hidden bases hold what presets share, and visible presets select build type, manifest features, and sanitizers:
 
 ```json
 {
     "version": 13,
     "configurePresets": [
-        { "name": "tree", "hidden": true, "generator": "Ninja", "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
+        { "name": "tree", "hidden": true, "generator": "Ninja", "binaryDir": "${sourceDir}/build/${presetName}",
           "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
           "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true },
           "cacheVariables": { "CMAKE_C_STANDARD": "23", "CMAKE_CXX_STANDARD": "26", "CMAKE_CXX_SCAN_FOR_MODULES": false, "CMAKE_EXPORT_COMPILE_COMMANDS": true } },
         { "name": "llvm", "hidden": true, "inherits": "tree",
-          "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" } },
+          "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/llvm.cmake" } },
         { "name": "tidy", "hidden": true,
           "environment": { "CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*" },
           "cacheVariables": { "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY}", "CMAKE_DISABLE_PRECOMPILE_HEADERS": true } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "APP_SANITIZERS": "address;undefined;integer", "VCPKG_TARGET_TRIPLET": "llvm-asan" } },
+        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "VCPKG_TARGET_TRIPLET": "llvm-asan", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/asan.cmake" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ]
 }
@@ -154,14 +152,14 @@ Hidden bases own shared families (`tree`, `llvm`, `xcode`, `tidy`, `tidy-fix`), 
 ```
 
 - `inherits` resolves left-to-right; first base defining a field wins
-- `cmake --build` reconfigures after `CMakeLists.txt` or toolchain edits, whereas `CMakePresets.json` edits require `cmake --preset <name>`
+- `cmake --build` reconfigures after `CMakeLists.txt` edits, `CMakePresets.json` edits take `cmake --preset <name>`
 - `$env{VAR}` reads preset environment variables before configure, while `$penv{VAR}` reads caller environment variables (`$penv{ASAN_OPTIONS}`)
-- `errors.author` plus `nonTargetDirective` rejects folder-wide commands (`add_compile_options`), keeping settings per-target
-- Benchmark presets (`xcode-bench` / `release`) share the base feature set (`benchmark` included) so CI avoids building duplicate vcpkg trees
+- `errors.nonTargetDirective` refuses folder-wide commands (`add_compile_options`), which keeps each option on a target
+- Presets of one triplet share one feature set, benchmark packages included, so each triplet builds one package tree
 
 ## [03]-[TOOLCHAINS]
 
-Toolchain files run at each `project()`, `enable_language()`, and try-compile, seeding `_INIT` cache variables:
+Toolchain files run at each `project()`, `enable_language()`, and try-compile, and `_INIT` variables seed the cache:
 
 ```cmake
 include_guard(GLOBAL)
@@ -169,31 +167,32 @@ cmake_policy(VERSION 4.5)
 find_program(CMAKE_CXX_COMPILER clang++ REQUIRED)
 execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang OUTPUT_VARIABLE clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
 find_program(CMAKE_C_COMPILER "${clang}" REQUIRED)
-foreach(language IN ITEMS C CXX)
+set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
+foreach(language IN ITEMS C CXX OBJCXX)
     string(APPEND CMAKE_${language}_FLAGS_INIT " -fstack-protector-strong -fstrict-flex-arrays=3 -ffp-contract=off -ftrap-function=abort -ffile-prefix-map=${CMAKE_SOURCE_DIR}=.")
     string(APPEND CMAKE_${language}_FLAGS_DEBUG_INIT " -ftrivial-auto-var-init=pattern")
-    string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -ftrivial-auto-var-init=zero")
+    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
+        string(APPEND CMAKE_${language}_FLAGS_${configuration}_INIT " -ftrivial-auto-var-init=zero")
+    endforeach()
 endforeach()
-string(APPEND CMAKE_CXX_FLAGS_DEBUG_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG")
-string(APPEND CMAKE_CXX_FLAGS_RELEASE_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE")
-set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
-foreach(var IN ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO STANDARD_LIBRARIES)
-    if(DEFINED CMAKE_CXX_${var}_INIT)
-        set(CMAKE_OBJCXX_${var}_INIT "${CMAKE_CXX_${var}_INIT}")
-    endif()
+foreach(language IN ITEMS CXX OBJCXX)
+    string(APPEND CMAKE_${language}_FLAGS_DEBUG_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG")
+    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
+        string(APPEND CMAKE_${language}_FLAGS_${configuration}_INIT " -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE")
+    endforeach()
 endforeach()
 ```
 
 - `_INIT` variables seed first configure alone; toolchain changes reach an existing tree through `cmake --fresh --preset <name>`
 - `vcpkg.cmake` runs chained toolchains under older policies unless the file opens with `cmake_policy(VERSION 4.5)`
-- `-ftrap-function=abort` ensures `__builtin_verbose_trap`, libc++ hardening traps, and UBSan traps emit `SIGABRT` (`134`) instead of spinning
-- Objective-C++ reads `CMAKE_OBJCXX_*_INIT` instead of `CMAKE_CXX_*_INIT`, so copy C++ compiler and `_INIT` variables to `OBJCXX`
+- `-ftrap-function=abort` turns `__builtin_verbose_trap`, libc++ hardening, and UBSan traps from `SIGTRAP` (`133`) into `SIGABRT` (`134`)
+- Objective-C++ reads `CMAKE_OBJCXX_*_INIT` alone, so loops name `OBJCXX` beside `CXX`
 - Propagate `SDKROOT` into `CMAKE_OSX_SYSROOT` and `MACOSX_DEPLOYMENT_TARGET` in `CMAKE_SYSTEM_ENVIRONMENT_ID` so SDK upgrades refresh caches
 - `-ffile-prefix-map=<source>=.` strips absolute workspace paths from `__FILE__` and debug info for reproducible build outputs
 
 ### [03.1]-[STANDARD_LIBRARY]
 
-Non-Apple LLVM toolchains on macOS swap out LLVM `ld64` and dynamic `@rpath/libc++.1.dylib` so binaries run without an LLVM install:
+LLVM toolchains on macOS link through Apple's `ld` and a static `libc++.a`, so binaries run without an LLVM install:
 
 ```cmake
 execute_process(COMMAND xcrun --find ld OUTPUT_VARIABLE linker OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -206,62 +205,43 @@ foreach(language IN ITEMS CXX OBJCXX)
 endforeach()
 ```
 
-- `-Wl,-load_hidden,${libcxx}` embeds `libc++.a` hidden so dylibs loaded inside host processes keep private C++26 symbols without clashes
+- `-load_hidden` keeps archive symbols private, so a dylib's `libc++` never resolves against its host's
 
 ### [03.2]-[HARDENING_AND_SANITIZERS]
 
-Hardening and sanitizer flags live in `_INIT` variables so chained vcpkg triplets instrument all dependencies identically:
+One toolchain file per sanitizer set extends the base, and preset and triplet both chain it, so members and packages compile under the same instrumentation:
 
 ```cmake
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
-set(APP_SANITIZERS "" CACHE STRING "Sanitizers enabled across workspace and vcpkg")
-if(APP_SANITIZERS)
-    list(JOIN APP_SANITIZERS "," sanitizers)
-    foreach(language IN ITEMS C CXX OBJCXX)
-        string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=${sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls")
-        set(CMAKE_${language}_FLAGS_RELEASE_INIT "${CMAKE_${language}_FLAGS_DEBUG_INIT}")
+foreach(language IN ITEMS C CXX OBJCXX)
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=address,undefined,integer -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls")
+    foreach(configuration IN ITEMS RELEASE RELWITHDEBINFO)
+        set(CMAKE_${language}_FLAGS_${configuration}_INIT "${CMAKE_${language}_FLAGS_DEBUG_INIT}")
     endforeach()
-endif()
+endforeach()
 ```
 
-- `_LIBCPP_HARDENING_MODE` checks compiled units alone, so vcpkg ports skip bounds checks unless compiled under the same toolchain
-- Copying `_DEBUG_INIT` into `_RELEASE_INIT` in sanitizer builds aligns `RelWithDebInfo` and `Release` dependencies with debug assertions
+- `_LIBCPP_HARDENING_MODE` checks the units it compiles, so ports take it from the chained toolchain
+- Optimized sanitizer builds take `_DEBUG_INIT`, which gives release-only packages debug hardening
 - Compile fuzzing targets with `-fsanitize=fuzzer-no-link` and link `-fsanitize=fuzzer` on harnesses; compile harnesses as object libraries for lint
 
 ## [04]-[STEPS]
 
-Read build artifacts (`compile_commands.json`, File API replies, `CMakeConfigureLog.yaml`, binaries) rather than inferring behavior from preset text:
+Build artifacts state what a tree does:
 1. Inspect actual flags applied to a file: `jq -r '.[] | select(.file | endswith("<source>")).command' <tree>/compile_commands.json`
 2. Add a vcpkg port to `"features"` in `vcpkg.json`, enable it in `VCPKG_MANIFEST_FEATURES`, and read `<port>/usage` for `find_package` targets
-3. Verify custom `.clang-tidy` rules with `cmake --build --preset lint` and `xcode-lint` for Apple SDK targets
+3. Run custom `.clang-tidy` rules by building the lint preset of each toolchain
 4. Diagnose configure failures in `<tree>/CMakeFiles/CMakeConfigureLog.yaml`, or trace with `--trace-expand --trace-source=<file>`
 5. Inspect link failures via `cmake --build --preset <name> --verbose`, `dyld_info -imports`, `nm -gjU`, `vtool -show-build`, and `ninja -d explain`
-6. Run `swift build` on mixed SwiftPM targets and see `references/checks.md` for `clang-tidy`, `-fbounds-safety`, and `clangd` integration
+6. Read flags SwiftPM passes each target in `swift build -v`
 
 ## [05]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                 | [CORRECT_FORM]                                                       |
-| :-----: | :----------------------------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | Calling `add_compile_options` in root `CMakeLists.txt`       | Configure target options inside `CMAKE_PROJECT_INCLUDE` deferred     |
-|  [02]   | Copying `CMAKE_CXX_FLAGS_INIT` without `CMAKE_OBJCXX_*_INIT` | Mirror compiler and `_INIT` flags to `OBJCXX` explicitly             |
-|  [03]   | Enabling `CMAKE_CXX_SCAN_FOR_MODULES` in header-only trees   | Set `CMAKE_CXX_SCAN_FOR_MODULES` to `OFF` without C++26 modules      |
-|  [04]   | Passing bare `-framework AppKit` under `ONLY_TARGETS ON`     | Pass `"SHELL:-framework AppKit"` or `find_library` target path       |
-|  [05]   | Leaving precompiled headers on in `clang-tidy` presets       | Set `CMAKE_DISABLE_PRECOMPILE_HEADERS` to `true` in `tidy` base      |
-|  [06]   | Listing MSL-only `.h` files inside C23 `FILE_SET HEADERS`    | Separate `FILE_SET msl_headers` from C23 header lint targets         |
-|  [07]   | Creating duplicate CMake `.metallib` targets beside SwiftPM  | Own `.metallib` builds in MSBuild or SwiftPM `BuildToolPlugin`       |
-|  [08]   | Omitting `-Xcc -std=c23` on Swift targets importing C23      | Pass `-Xcc -std=c23` in `swiftSettings` alongside C `-std=c23`       |
-|  [09]   | Exposing `.unsafeFlags` C/C++ targets via `public import`    | Keep C/C++ imports `internal import` in exported Swift libraries     |
-|  [10]   | Enabling `-warn-soft-deprecated` on plugin/resource targets  | Gate `-warn-soft-deprecated` to exclude resource/plugin targets      |
-|  [11]   | Omitting `-ftrap-function=abort` in toolchain hardening      | Pass `-ftrap-function=abort` so traps exit `134` cleanly             |
-|  [12]   | Mixing sanitizer build with un-instrumented vcpkg triplets   | Pair each sanitizer preset with its dedicated triplet and cache      |
-|  [13]   | Editing `CMakePresets.json` and running `cmake --build`      | Re-run `cmake --preset <name>` after preset changes                  |
-|  [14]   | Editing toolchain files without refreshing existing trees    | Run `cmake --fresh --preset <name>` after toolchain edits            |
-|  [15]   | Hardcoding Xcode paths inside Nx / CMake preset JSON         | Resolve SDK paths dynamically via `xcrun --show-sdk-path`            |
-|  [16]   | Linking `llvm-ar` or LLVM `ld64` on macOS Apple targets      | Use Apple `xcrun --find ld`, `ar`, and `strip`                       |
-|  [17]   | Leaving `-fobjc-arc` off `cxxSettings` in `.mm` targets      | Pass `-fobjc-arc` in `OBJCXX` compile options and `cxxSettings`      |
-|  [18]   | Writing `link framework` inside `module.modulemap`           | Declare `.linkedFramework` and `-weak_framework` in manifest         |
-|  [19]   | Using `publicHeadersPath` for non-standard `src/` wrappers   | Keep standard `include/` public headers and flat root sources        |
-|  [20]   | Building separate vcpkg trees per benchmark preset           | Share `benchmark` feature in base `llvm` and `xcode` presets         |
-|  [21]   | Relying on `VERIFY_INTERFACE_HEADER_SETS` for `clang-tidy`   | Add headers to `SOURCES` file set with `-xc-header` / `-xc++-header` |
-|  [22]   | Forgetting `MTL_DEBUG_LAYER` in sanitizer `testPresets`      | Enable Metal validation env vars in `asan` / `xcode-asan` tests      |
+| [INDEX] | [WRONG_FORM]                                        | [CORRECT_FORM]                                                    |
+| :-----: | :-------------------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | `add_compile_options` in the root `CMakeLists.txt`  | Target options set by the function `CMAKE_PROJECT_INCLUDE` defers |
+|  [02]   | Sanitizer preset over packages of the plain triplet | Triplet chaining the same sanitizer toolchain                     |
+|  [03]   | Xcode path in preset JSON                           | `xcrun --show-sdk-path`                                           |
+|  [04]   | `ld64.lld` or `llvm-ar` on Apple targets            | `ld`, `ar`, and `strip` from `xcrun --find`                       |
+|  [05]   | `link framework` in `module.modulemap`              | `.linkedFramework` and `-weak_framework` in the manifest          |

@@ -1,10 +1,10 @@
 # [SWIFT_CXX]
 
-Covers direct Swift C++26 interoperability, all `<swift/bridging>` annotations, `<ptrcheck.h>` and `<lifetimebound.h>` bounds contracts, C++ `.apinotes`, `-Swift.h` reverse exports, and the exclusion matrix.
+Covers Swift calling C++26 and C++ calling Swift with no C layer between.
 
 ## [01]-[OWNERSHIP_BRIDGING_MACROS]
 
-Value-type bridging macros in `<swift/bridging>` declare ownership, copyability, and escapability so Swift enforces move-only and lifetime rules directly:
+Value-type macros of `<swift/bridging>` declare ownership, copyability, and escapability:
 
 | [INDEX] | [MACRO]                              | [SWIFT_ATTR]              | [CONTRACT]                                                            |
 | :-----: | :----------------------------------- | :------------------------ | :-------------------------------------------------------------------- |
@@ -18,14 +18,11 @@ Value-type bridging macros in `<swift/bridging>` declare ownership, copyability,
 |  [08]   | `SWIFT_ESCAPABLE_IF(T...)`           | `escapable_if:T...`       | Template imports as `Escapable` when listed type args are escapable   |
 
 ```cpp
-struct SWIFT_NONCOPYABLE SWIFT_SELF_CONTAINED Native_buffer {
-    Native_buffer(const Native_buffer&) = delete;
-    auto operator=(const Native_buffer&) -> Native_buffer& = delete;
-    Native_buffer(Native_buffer&&) = default;
-    auto operator=(Native_buffer&&) -> Native_buffer& = default;
-    ~Native_buffer() = default;
-    SWIFT_COMPUTED_PROPERTY auto getSize() const noexcept -> std::uint32_t;
-    SWIFT_RETURNS_INDEPENDENT_VALUE auto bytes() const noexcept -> std::span<const std::uint8_t>;
+struct SWIFT_SELF_CONTAINED Native_buffer {
+    std::unique_ptr<std::uint8_t[]> storage;
+    std::uint32_t size;
+
+    SWIFT_RETURNS_INDEPENDENT_VALUE auto bytes() const noexcept -> std::span<const std::uint8_t> { return {storage.get(), size}; }
 };
 
 typedef struct SWIFT_NONCOPYABLE_WITH_DESTROY(tile_scratch_release) Tile_scratch {
@@ -34,17 +31,20 @@ typedef struct SWIFT_NONCOPYABLE_WITH_DESTROY(tile_scratch_release) Tile_scratch
 } Tile_scratch;
 
 template <typename Element>
-struct SWIFT_COPYABLE_IF(Element) SWIFT_ESCAPABLE_IF(Element) Box_pair { Element first; Element second; };
+struct SWIFT_COPYABLE_IF(Element) SWIFT_ESCAPABLE_IF(Element) Box_pair {
+    Element first;
+    Element second;
+};
 ```
 
-- Deleting copy operations suppresses implicit move operations, so Swift requires defaulted move members and a destructor beside `SWIFT_NONCOPYABLE`
+- Types holding a move-only member import as `~Copyable` with no macro, and `SWIFT_NONCOPYABLE` states it for a copyable type
 - `SWIFT_NONCOPYABLE_WITH_DESTROY` passes the struct by value to its destroy function when Swift consumes the variable
-- `SWIFT_COPYABLE_IF` and `SWIFT_ESCAPABLE_IF` preserve conditional `Copyable` and `Escapable` conformances for generic containers
+- C functions fill such structs through a pointer parameter, as Swift 6.4 crashes on one returned by value
 - Methods returning `std::span` or raw pointers over member storage without `SWIFT_RETURNS_INDEPENDENT_VALUE` need `__lifetimebound`
 
 ## [02]-[REFERENCE_AND_SMART_POINTER_MACROS]
 
-Intrusively reference-counted C++ classes and smart pointers bridge into Swift ARC references using seven annotations:
+Intrusively counted C++ classes and smart pointers become Swift ARC references:
 
 | [INDEX] | [MACRO]                                   | [SWIFT_ATTR]                         | [CONTRACT]                                     |
 | :-----: | :---------------------------------------- | :----------------------------------- | :--------------------------------------------- |
@@ -57,38 +57,42 @@ Intrusively reference-counted C++ classes and smart pointers bridge into Swift A
 |  [07]   | `SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT` | `returned_as_unretained_by_default`  | Default `+0` convention unless marked retained |
 
 ```cpp
-class SWIFT_SHARED_REFERENCE(node_retain, node_release) SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT Document_node {
+class SWIFT_SHARED_REFERENCE(node_retain, node_release) SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT Document_node
+    : public boost::intrusive_ref_counter<Document_node> {
 public:
-    SWIFT_RETURNS_RETAINED static auto create(std::uint32_t id) noexcept -> Document_node*;
-    SWIFT_COMPUTED_PROPERTY auto getIdentifier() const noexcept -> std::uint32_t { return id_; }
-    friend auto node_retain(Document_node* node) noexcept -> void { if (node != nullptr) node->refs_.fetch_add(1, std::memory_order::relaxed); }
-    friend auto node_release(Document_node* node) noexcept -> void { if (node != nullptr && node->refs_.fetch_sub(1, std::memory_order::acq_rel) == 1) delete node; }
-private:
-    std::atomic<std::uint32_t> refs_{1};
-    std::uint32_t id_{0};
-};
-```
+    SWIFT_RETURNS_RETAINED static auto create(std::uint32_t id) -> Document_node* { return boost::intrusive_ptr{new Document_node{id}}.detach(); }
 
-```cpp
+    SWIFT_COMPUTED_PROPERTY auto getIdentifier() const noexcept -> std::uint32_t { return id_; }
+
+private:
+    explicit Document_node(std::uint32_t id) noexcept
+        : id_{id} {}
+
+    std::uint32_t id_;
+};
+
+inline auto node_retain(Document_node* node) noexcept -> void { intrusive_ptr_add_ref(node); }
+
+inline auto node_release(Document_node* node) noexcept -> void { intrusive_ptr_release(node); }
+
 template <typename Target>
 struct SWIFT_REFCOUNTED_PTR(.get) Ref_ptr {
-    Ref_ptr(Target* raw) noexcept : ptr_{raw} { node_retain(ptr_); }
-    Ref_ptr(const Ref_ptr& other) noexcept : ptr_{other.ptr_} { node_retain(ptr_); }
-    ~Ref_ptr() noexcept { node_release(ptr_); }
-    auto get() const noexcept -> Target* { return ptr_; }
-private:
-    Target* ptr_;
+    boost::intrusive_ptr<Target> held;
+
+    Ref_ptr(Target* raw) noexcept
+        : held{raw} {}
+
+    auto get() const noexcept -> Target* { return held.get(); }
 };
 ```
 
-- `SWIFT_SHARED_REFERENCE` hooks handle null defensively because Swift ARC teardown calls can pass valid or cleared pointers
-- `SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT` keeps `+0` accessors clean while requiring `SWIFT_RETURNS_RETAINED` on `create()` factories
-- `SWIFT_REFCOUNTED_PTR(.get)` requires a `+0` retaining constructor and non-retaining `.get()`, bridging smart pointers directly
-- Swift cannot invoke C++ constructors on `SWIFT_SHARED_REFERENCE` classes; expose static `SWIFT_RETURNS_RETAINED` factories
+- Swift skips both hooks for `nil`, so they take the pointer as given
+- `SWIFT_REFCOUNTED_PTR(.get)` reads a retaining constructor and a `.get()` the type itself declares, as inherited ones do not import
+- Swift builds `SWIFT_SHARED_REFERENCE` classes through static factories marked `SWIFT_RETURNS_RETAINED`, as their constructors do not import
 
 ## [03]-[API_PROJECTION_AND_SAFETY_MACROS]
 
-Nine remaining `<swift/bridging>` macros customize naming, protocols, computed properties, mutability, concurrency, private access, and safety:
+Macros of names, protocols, properties, concurrency, access, and safety:
 
 | [INDEX] | [MACRO]                                  | [SWIFT_ATTR_OR_EFFECT]     | [CONTRACT]                                                    |
 | :-----: | :--------------------------------------- | :------------------------- | :------------------------------------------------------------ |
@@ -125,7 +129,7 @@ Under `.strictMemorySafety()`, Swift's Clang importer turns pointers annotated w
 #define __noescape
 #endif
 
-[[gnu::nothrow]] uint32_t checksum_bytes(const uint8_t* _Nonnull __counted_by(count) __noescape bytes, size_t count);
+[[gnu::nothrow]] uint32_t checksum_bytes(const uint8_t* _Nonnull __counted_by(count) bytes __noescape, size_t count);
 ```
 
 - `#if __has_include(<ptrcheck.h>)` and `<lifetimebound.h>` keep headers portable across Apple Clang, LLVM `clang-tidy`, and ClangSharp
@@ -148,7 +152,7 @@ When headers cannot carry `<swift/bridging>` directly, add C++-specific safety, 
 ```yaml
 ---
 Name: PacketEngine
-Classes:
+Tags:
 - Name: Packet_scratch
   SwiftCopyable: false
   SwiftDestroyOp: packet_scratch_release
@@ -180,9 +184,7 @@ public struct WindowMetrics {
 ```cpp
 #include "LayoutEngine-Swift.h"
 
-auto window_ratio(double width, double height) noexcept -> double {
-    return LayoutEngine::WindowMetrics::init(width, height).aspect();
-}
+auto window_ratio(double width, double height) noexcept -> double { return LayoutEngine::WindowMetrics::init(width, height).aspect(); }
 ```
 
 - Non-throwing Swift functions, value structs, payload-free enums, and `final class` types bridge into `<Module>-Swift.h`

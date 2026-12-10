@@ -43,43 +43,39 @@ Includes, ARC requirements, and client language readers decide each file's kind:
 - Public C23 headers use `()`, `snake_case` types, `[[gnu::nothrow]]`, `#ifdef __cplusplus extern "C"`, and `<stdint.h>` / `<stddef.h>`
 - Swift's Clang importer and CMake C targets compile `.h` files with `-std=c23`, preserving `_Nullable` while rejecting templates
 - Include direct defining subheaders (`<CoreFoundation/CFBase.h>`, `<dispatch/queue.h>`) in `.h` and `.cpp` files in place of umbrella headers
-- Every `.mm` source enforces `#if !__has_feature(objc_arc) #error ... #endif` so non-ARC builds fail instead of leaking Objective-C ivars
-- C++20/26 named modules (`import std;`) stay out of `.mm` sources and Apple Clang targets lacking `clang-scan-deps` support
+- `.mm` sources open with `#if !__has_feature(objc_arc) #error ... #endif`, as a build without ARC leaks strong fields with no warning
+- Named modules (`import std;`) serve `.cpp` sources under LLVM, as Apple's toolchain holds no `clang-scan-deps`
 
 ## [03]-[BOUNDARY_FIREWALL]
 
-Every `extern "C"` entry point decodes raw inputs once, folds algebraic states via `std::variant::visit`, chains fallible steps via `std::expected`, and traps C++/Objective-C exceptions inside one `boundary()` combinator:
+Every `extern "C"` entry checks raw inputs once, chains fallible steps through `std::expected`, and returns through one `boundary`, which maps each exception to a status. `require` and `Overloaded` are the forms of `cpp:coding`:
 
 ```cpp
-template <typename... Arms> struct Overloaded : Arms... { using Arms::operator()...; };
-
-template <typename Work> auto boundary(Work work) noexcept -> packet_status {
-    try { return std::move(work)().error_or(packet_status_ok); }
-    catch (const std::bad_alloc&) { return packet_status_out_of_memory; }
-    catch (...) { return packet_status_failed; }
+template <typename Work>
+auto boundary(Work work) noexcept -> packet_status try {
+    return std::invoke(std::move(work)).error_or(packet_status_ok);
+} catch (const std::bad_alloc&) {
+    return packet_status_out_of_memory;
+} catch (...) {
+    return packet_status_failed;
 }
 
 extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* bytes, std::size_t count, std::uint64_t* out) noexcept -> packet_status {
-    if (out != nullptr) *out = 0;
-    return boundary([&]() -> std::expected<void, packet_status> {
-        std::size_t expected = 0;
-        return (raw == nullptr || out == nullptr || ckd_mul(&expected, std::size_t{raw->width}, std::size_t{raw->height}) || expected != count)
-            ? std::unexpected{packet_status_invalid_argument}
-            : parse_frame(*raw, {bytes, count}).transform([&](const Frame& frame) {
-                  *out = frame.visit(Overloaded{[](const Header_frame& h) { return h.tag; }, [](const Data_frame& d) { return d.crc; }}); });
+    return boundary([&] {
+        return require(raw != nullptr && out != nullptr && std::size_t{raw->width} * raw->height == count, packet_status_invalid_argument)
+            .and_then([&] { return parse_frame(*raw, {bytes, count}); })
+            .transform([&](const Frame& frame) {
+                *out = frame.visit<std::uint64_t>(
+                    Overloaded{[](const Header_frame& header) static { return header.tag; }, [](const Data_frame& data) static { return data.crc; }});
+            });
     });
 }
 ```
 
-- `boundary` isolates `try`/`catch` once so internal functions return `std::expected` or `std::optional` without scattered `try` blocks
-- For Objective-C++ `.mm` units, `@autoreleasepool` encloses `try` (`@autoreleasepool { try { ... } catch (...) }`) so unwind drains the pool
-- `std::ranges::copy` over `std::as_bytes` and `std::bit_cast` replace raw `::memcpy` banned by `bugprone-unsafe-functions`
-- `frame.visit(Overloaded{...})` folds `std::variant` exhaustively, banning `std::get`, `std::get_if`, `.value()`, and `.at()`
-
 ## [04]-[STEPS]
 
 1. List what each function passes (value, borrowed memory, owned handle, callback), setting each callback's thread, locks, and last call
-2. Compile the freestanding header as C23 and C++26, fixing every warning and padding defect in the header first
+2. Compile the freestanding header as C23 and C++26, and fix each warning and padding defect in the header
 3. Inspect client projections (`swift-synthesize-interface`, ClangSharp output) and tune `.apinotes` or C23 types until signatures align
 4. Compile `.cpp` and `.mm` with hidden visibility, `-ftrap-function=abort`, and `-fobjc-arc`, defining C entries `noexcept` behind `boundary()`
 5. Link dynamic libraries against an `-extract-api` export list until `nm -gjU` prints exact public symbols alone
@@ -98,8 +94,7 @@ xcrun -sdk macosx clang++ -dynamiclib <objects> -framework <Framework> -install_
 nm -gjU lib<name>.dylib && leaks --atExit -- <test-program>
 ```
 
-- `-Wnullability-extension` reports `_Nullable` and `_Nonnull` in C headers, so suppress it when targeting Swift and ClangSharp
-- Export lists using exact symbol names fail the link on missing definitions, whereas wildcard patterns (`_prefix_*`) silently emit empty dylibs
+- Export lists of exact names fail the link on a missing definition, and wildcards (`_prefix_*`) link an empty dylib
 
 ## [05]-[COST]
 
@@ -127,33 +122,15 @@ Native boundary calls relative to an indirect C function pointer call:
 |  [07]   | Function marshalling a 21-character `string` to UTF-8    | 6.7          |
 |  [08]   | Call per element of 1024, against one call over all 1024 | 55 to 60     |
 
-- Bulk operations cross the ABI once with a span/pointer and count, reserving per-call wrappers for frame-level or event-level operations
+- Bulk operations cross the ABI once with a pointer and count, and calls per frame or event cross alone
 - `SuppressGCTransition` stalls garbage collection for its call duration and aborts if native code calls back into managed code
 - Enclose loops inside one `@autoreleasepool`, adding a per-iteration pool only when each step allocates autoreleased objects
 
 ## [06]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                 | [CORRECT_FORM]                                                    |
-| :-----: | :----------------------------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | Enabling `.interoperabilityMode(.Cxx)` on shared Swift SDKs  | Expose freestanding C23 headers; keep C++ interop off in SDKs     |
-|  [02]   | Exporting C++ `std::expected` or `std::variant` across ABI   | Translate `expected`/`variant` behind C23 status APIs             |
-|  [03]   | Leaving `try`/`catch` inside `@autoreleasepool` inner block  | Place `@autoreleasepool` outside `try` inside `boundary()`        |
-|  [04]   | Scattering `try`/`catch` across C API entry functions        | Route all `extern "C"` bodies through one `boundary` helper       |
-|  [05]   | Writing `(void)` or `_t` typedefs in C23 headers             | Use `()` and `snake_case` names without POSIX `_t` suffixes       |
-|  [06]   | Omitting `[[gnu::nothrow]]` on `extern "C"` C declarations   | Declare `[[gnu::nothrow]]` in headers and `noexcept` on C++       |
-|  [07]   | Including umbrella `<Foundation/Foundation.h>` in `.cpp`     | Include direct defining subheaders; reserve Cocoa for `.mm`       |
-|  [08]   | Passing raw `long` or `char` scalars in C ABI signatures     | Use fixed-width `int32_t`, `uint64_t`, and explicit `uint8_t`     |
-|  [09]   | Passing parameter structs by value across dynamic boundaries | Pass `const T*` opening with `uint32_t struct_size`               |
-|  [10]   | Raw `::memcpy` / `::memset` / `::strlen` in C++26 bodies     | Use `std::ranges::copy`, `std::bit_cast`, `std::string_view`      |
-|  [11]   | Unchecked integer multiplication for buffer byte sizes       | Compute byte counts with `ckd_mul` from `<stdckdint.h>`           |
-|  [12]   | Unwrapping `std::variant` with `std::get` or `std::get_if`   | Fold variants exhaustively via `.visit(Overloaded{...})`          |
-|  [13]   | Using `.value()` or `.at()` inside `noexcept` C entry points | Chain `.transform`, `.and_then`, `.or_else`, `.value_or`          |
-|  [14]   | Defining `.mm` without `-fobjc-arc` feature guard            | Enforce `#if !__has_feature(objc_arc) #error` in every `.mm`      |
-|  [15]   | Placing `swift_name` or `visibility` inside shared C headers | Keep Swift customizations in `.apinotes`; link via export list    |
-|  [16]   | Calling `dlopen` / `NSClassFromString` for known symbols     | Link weak frameworks or use `objc_runtime_visible` declarations   |
-|  [17]   | Writing per-call FFI loops over 1000+ elements               | Cross boundary once with pointer + count (`Span`)                 |
-|  [18]   | Returning autoreleased `(__bridge void*)` from C functions   | Return `+1` retained (`CF_RETURNS_RETAINED`/`__bridge_retained`)  |
-|  [19]   | Allocating inside `*_destroy` or `*_release` C destructors   | Pre-allocate control blocks at creation; keep teardown `noexcept` |
-|  [20]   | Calling `objc_msgSend` cast to variadic function pointer     | Declare typed `@interface` or `@protocol` and send directly       |
-|  [21]   | Mutating caller context before last throwing C++ allocation  | Construct and insert owners first; `adopt(context)` last          |
-|  [22]   | Calling `SuppressGCTransition` on callbacks back into .NET   | Reserve `SuppressGCTransition` for pure leaf native functions     |
+| [INDEX] | [WRONG_FORM]                                               | [CORRECT_FORM]                                                    |
+| :-----: | :--------------------------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Passing raw `long` or `char` scalars in C ABI signatures   | Use fixed-width `int32_t`, `uint64_t`, and explicit `uint8_t`     |
+|  [02]   | Calling `dlopen` / `NSClassFromString` for known symbols   | Link weak frameworks or use `objc_runtime_visible` declarations   |
+|  [03]   | Returning autoreleased `(__bridge void*)` from C functions | Return `+1` retained (`CF_RETURNS_RETAINED`/`__bridge_retained`)  |
+|  [04]   | Allocating inside `*_destroy` or `*_release` C destructors | Pre-allocate control blocks at creation; keep teardown `noexcept` |
