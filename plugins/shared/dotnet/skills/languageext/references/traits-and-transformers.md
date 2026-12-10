@@ -1,77 +1,70 @@
 # [TRAITS_AND_TRANSFORMERS]
 
-Trait encoding, transformer stacks, and the wrappers over them, from higher kinds to derivation.
+Covers trait encoding, transformer stacks, and the wrappers over them, from higher kinds to derivation.
 
 ## [01]-[HIGHER_KINDS]
 
-Static abstract interface members let a constraint describe operations that belong to a type in place of an instance. The recursive constraint `where A : Monoid<A>` makes the implementing type pass its own concrete type to the trait, and generic code calls `A.Empty` and `+` through the type parameter and receives the concrete value, never a boxed interface. `Semigroup<A>` declares the associative `Combine` and derives `+` from it, and `Monoid<A>` adds the identity `Empty`. Types outside the codebase (`string`, an integer) cannot implement them retroactively, a small owned wrapper implements the trait and converts where monoidal behavior is required:
+Static abstract members let a constraint describe operations that belong to a type, and generic code calls them through the type parameter without boxing. `Semigroup<A>` declares an associative `Combine` with its `+`, and `Monoid<A>` adds the identity `Empty`. Types another library owns enter through a small owned wrapper:
 
 ```csharp
-internal sealed record Total(decimal Value) : Monoid<Total> {
-    public static Total Empty => new(0m);
-    public Total Combine(Total other) => new(Value + other.Value);
+internal sealed record Total<A>(A Value) : Monoid<Total<A>> where A : INumber<A> {
+    public static Total<A> Empty => new(A.Zero);
+    public Total<A> Combine(Total<A> other) => new(Value + other.Value);
 }
 
 internal static class Monoids {
-    public static B FoldMap<A, B>(Seq<A> items, Func<A, B> project) where B : Monoid<B> =>
-        items.Fold(B.Empty, (state, item) => state + project(item));
+    public static A Summed<A>(Seq<A> items) where A : INumber<A> => items.FoldMap(static item => new Total<A>(item)).Value;
 }
 ```
 
-Self-typed traits work while every operation stays within one concrete type, and mapping breaks them. `Map` must change the element type and keep the surrounding shape, a trait over `SELF` alone cannot connect the stored element to the mapping function's input, and putting the element type on the trait fixes the whole result to `SELF`. C# can parameterize the `A` in `Option<A>` and cannot receive `Option` itself as a parameter `F` to form `F<A>`. `Select`, `SelectMany`, `Where`, `GetEnumerator`, and `GetAwaiter` bind to compiler-recognized members and not to one trait. `K<F, A>` encodes `F<A>` as an empty interface, `F` is the type constructor and `A` the element, and `Map` is `K<F, B> Map<A, B>(Func<A, B> f, K<F, A> ma)` and replaces `A` with `B` without touching `F`.
+Traits over `SELF` alone cannot change an element type, as C# cannot pass `Option` itself as a parameter `F`. `K<F, A>` encodes `F<A>`, and `Map` becomes `K<F, B> Map<A, B>(Func<A, B> f, K<F, A> ma)`, replacing `A` and keeping `F`.
 
 ## [02]-[WITNESSES]
 
-Generic data types are the shape, and a non-generic sibling type, the witness, implements the capability as a type-class instance does. Behavior stays out of the data representation, and the structure crosses serialization and parallel-processing boundaries as data:
+Generic data types hold the shape, and a non-generic type of one name, the witness, implements the traits:
 
 ```csharp
 internal sealed record Outcome<A>(Seq<string> Notes, A Value) : K<Outcome, A>;
 
 internal sealed class Outcome : Functor<Outcome> {
-    public static K<Outcome, B> Map<A, B>(Func<A, B> f, K<Outcome, A> ma) =>
-        new Outcome<B>(ma.As().Notes, f(ma.As().Value));
+    public static K<Outcome, B> Map<A, B>(Func<A, B> f, K<Outcome, A> ma) => ma.As() switch { (var notes, var value) => new Outcome<B>(notes, f(value)) };
 }
 
-internal static class OutcomeExtensions {
-    public static Outcome<A> As<A>(this K<Outcome, A> ma) => (Outcome<A>)ma;
+internal static class Outcomes {
+    extension<A>(K<Outcome, A> outcome) {
+        public Outcome<A> As() => (Outcome<A>)outcome;
+    }
 }
 ```
 
-`As` keeps the downcast in one place. The cast requires exactly one concrete type deriving from `K<Outcome, A>`, a second representation for the same `F` and `A` makes the downcast fail on use. Every type that implements `K<F, A>` with a witness `F : Functor<F>` gains the same generic `Map` extension, the result stays `K<F, B>` and composes in that form, and one `.As()` recovers the concrete type where needed. Abstraction over type constructors removes the duplication that ordinary generics remove over value types. Operations over nested constructors (`T<F<A>>` with `T` traversable and `F` applicative) have no general form in C#, the encoding `K<T, K<F, A>>` gives them one, and a user-defined traversable or applicative composes with the library types instead of needing a cross-product of specialized functions.
+- `As` holds the one downcast, valid while one concrete type derives from `K<Outcome, A>`
+- Types with a witness gain `Map` and every other extension on the constraint, and results stay `K<F, B>` until one `.As()`
+- `K<T, K<F, A>>` gives operations over nested constructors one general form, and an owned type composes with every library type
 
 ## [03]-[FOLDABLES]
 
-`Foldable<T>` abstracts aggregation over a structure: the structure decides which values participate and in what order, and the caller supplies a seed and a step `Func<S, A, S>`. `Fold` visits values first to last and `FoldBack` visits the same values last to first, and the seed returns unchanged when the structure contributes no value. Direction matters whenever the step is not commutative, `Fold("", (s, x) => $"{s}{x}")` over `a, b, c` yields `"abc"` and `FoldBack` yields `"cba"`. Each shape keeps its meaning: a sequence contributes every element in order, `Some` its value once and `None` none, `Right` its value and `Left` none, and both directions agree for a zero-element or one-element shape.
-
-Witnesses implement the step primitives `FoldStep` and `FoldStepBack` and receive every other member as a `static virtual` default:
-- Steps return `Fold<A, S>.Loop` with current state, next value, and a continuation over new state, or `Fold<A, S>.Done` with final state
-- Defaults drive steps one value at a time, `Exists`, `ForAll`, `At`, and `IsEmpty` stop at the value that decides them
-- Empty structures give `Count` 0, `ForAll` `true`, and `Exists` `false`, `Sum` folds from `AdditiveIdentity`
-- Seedless `Fold` over a `Monoid<A>` element seeds with `Empty` and steps with `+`
-- Witnesses override a default where the representation does better, `Arr` reads `Count` and `IsEmpty` from its stored length and `At` by index
-- `Arr` runs `FoldWhile` as a `foreach` loop and `FoldBackWhile` as a descending index loop, neither reverses the array
-
-Generic functions target `Foldable<T>` and reach the optimized witness members, an `IEnumerable<A>` view loses the representation facts (a stored length, direct indexing). Specializations preserve results, traversal direction, empty behavior, and predicate evaluation order.
+`Foldable<T>` witnesses implement `FoldStep` and `FoldStepBack` and receive every other member as a `static virtual` default:
+- Steps return `Fold<A, S>.Loop` with state, next value, and a continuation, or `Fold<A, S>.Done` with the final state
+- `Exists`, `ForAll`, `At`, and `IsEmpty` stop at the value that decides them
+- Witnesses override a default their representation answers faster, with equal results, order, and empty behavior
+- Generic functions constrain `Foldable<T>` and keep those overrides, which an `IEnumerable<A>` view loses
 
 ## [04]-[APPLICATIVES]
 
-`Map` lifts a unary function over a contextual value, and a multi-argument function enters through currying. `Map` supplies the first argument and leaves a unary function inside the context, and when that function returns another contextual value, `Map` wraps it in the outer context and nests (`K<Option, K<Option, int>>` after one step). `Apply` combines a contextual function with a contextual argument and keeps one layer. `Apply` differs from `Map` in the function alone, `Map` receives `Func<A, B>` and `Apply` receives it inside the same `K<F, ...>` as its argument. Function-first `Map` and `Apply` extensions give the left-to-right form, and the library's multi-argument overloads curry the delegate for the caller:
+`Map` supplies the first argument of a multi-argument function inside the context, and each `Apply` supplies the next from an independent value:
 
 ```csharp
 internal static class Independent {
-    private static readonly Func<int, int, int> Add = static (left, right) => left + right;
-
-    public static Option<int> Summed(Option<int> left, Option<int> right) => Add.Map(left).Apply(right);
-    public static IO<string> Joined(IO<string> first, IO<string> second, IO<string> third) =>
-        fun(static (string a, string b, string c) => a + b + c).Map(first).Apply(second).Apply(third);
+    public static K<F, A> Summed<F, A>(K<F, A> left, K<F, A> right) where F : Applicative<F> where A : INumber<A> =>
+        (left, right).Apply(static (first, second) => first + second);
 }
 ```
 
-Equivalent queries (`from a in first from b in second select a + b`) need no currying and differ in evaluation structure. Monadic expressions are sequential, each operand arrives in order and a failure stops the rest. Applicative expressions state that their operands do not depend on one another, and an instance can evaluate the branches concurrently. `IO` `Apply` starts both operands with `RunAsync` before awaiting either, and chained `Apply` calls start every argument computation before the function runs, asynchronous operands overlap and synchronous ones complete in order. `IO` represents itself as a DSL, unpacks the underlying tasks, and coordinates them with `Task.WhenAll`. Use applicatives where independence gives a capability (parallel effects, accumulated validation) or where the fluent form is clearer, and the monadic form otherwise.
+Queries over the same values run in order and stop at the first failure, and an applicative states that its operands are independent: `IO` overlaps asynchronous operands, and `Fin` joins every error.
 
 ## [05]-[TRAVERSABLES]
 
-`Map` with an effect-returning function preserves the nesting (`Seq<Option<int>>`), and `Traverse` transforms every value and swaps the structures (`(A -> F<B>) -> T<A> -> F<T<B>>`). `T` is the traversed structure and `F` the effect per value, and the behavior that combines results comes from `F` alone, a traversal exposes no accumulator. `Traversable<T>` extends `Functor<T>` and `Foldable<T>` with one `Traverse<F, A, B>(Func<A, K<F, B>> f, K<T, A> ta) where F : Applicative<F>`, and one implementation composes with every applicative:
+`Traverse` transforms each value with an effect and swaps the structures (`(A -> F<B>) -> T<A> -> F<T<B>>`), and the behavior that joins results comes from `F` alone:
 
 | [INDEX] | [APPLICATIVE]       | [BEHAVIOR]                                                   |
 | :-----: | :------------------ | :----------------------------------------------------------- |
@@ -79,141 +72,116 @@ Equivalent queries (`from a in first from b in second select a + b`) need no cur
 |  [02]   | `Fin`, `Validation` | Every failure is collected, `TraverseM` stops at the first   |
 |  [03]   | `IO`                | Element effects overlap, and one failure fails the traversal |
 
-`Sequence` is `Traverse` with the identity function for input that is already nested. `TraverseM` and `SequenceM` perform the same swap under `Monad<M>`, and a type overrides them where it guarantees a different order (`Seq<A>` overrides `TraverseM` for serial evaluation). C# cannot convert a concrete nested value (`Seq<Option<int>>`) to `K<Seq, K<Option, int>>`, `values.Traverse(x => x).As()` is the working form of `Sequence` on concrete input. Types with success and failure cases traverse only the case that holds a value and lift the other case unchanged with `F.Pure`:
+- `values.Traverse(identity).As()` swaps a concrete `Seq<Option<A>>`, as C# converts it to no nested `K`
+- Types with more than one case traverse the case that holds a value, and lift the others unchanged with `F.Pure`
+- Member `Traverse` returns `K<F, Seq<B>>`, and one `.As()` narrows the outer type
 
 ```csharp
 internal static class OutcomeTraversal {
-    public static K<F, K<Outcome, B>> Traverse<F, A, B>(Func<A, K<F, B>> f, K<Outcome, A> ma) where F : Applicative<F> =>
-        F.Map<B, K<Outcome, B>>(value => new Outcome<B>(ma.As().Notes, value), f(ma.As().Value));
+    extension<A>(Outcome<A> outcome) {
+        public K<F, Outcome<B>> Traverse<F, B>(Func<A, K<F, B>> f) where F : Applicative<F> =>
+            f(outcome.Value).Map(value => new Outcome<B>(outcome.Notes, value));
+    }
 }
 ```
-
-Generic extensions return nested `K` interfaces. Traversable types declare member methods `Traverse` and `TraverseM` that return `K<F, Seq<B>>` with only the outer layer abstract, the caller adds one `.As()` where the outer concrete type is needed, and `Map` and `Apply` stay available on the `K` before that conversion.
 
 ## [06]-[MONADS]
 
-Monads sequence computations in a context through `Bind : M<A> -> (A -> M<B>) -> M<B>`, and the function receives the value of one contextual computation and returns the next computation in the same context. `Bind` implementations are the programmable semicolon that decides what happens between the steps. Effects are values that pure code composes (`IO<A>` wraps the computation and reads the clock on every run, never at construction), and a later computation depends on an earlier result while the whole stays one expression that LINQ renders as a line-by-line sequence. No general operation has the shape `M<A> -> A`, a context can hold no `A`, and lowering is type-specific through `Match` or a default. `Bind` keeps the composition lifted, and the monad preserves its no-value case. Each monad gives the same `Bind` shape a different between-step behavior:
+`Bind` passes the value of one computation to the function that returns the next, and each monad adds its own behavior between the steps:
 
-| [INDEX] | [MONAD]                      | [BEHAVIOR]                                                                |
-| :-----: | :--------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | `Option<A>`                  | Continues from `Some`, preserves `None` without invoking the continuation |
-|  [02]   | `Either<L, R>`               | Continues from `Right`, passes `Left` through                             |
-|  [03]   | `Fin<A>`, `Validation<F, A>` | Terminates on `Fail`, and `Apply` combines both failures with `+`         |
-|  [04]   | `Try<A>`                     | Builds another delayed thunk, `Run` moves the exception into `Fin`        |
-|  [05]   | `Iterable<A>`, `Seq<A>`      | Nested iteration, an empty collection terminates that branch              |
-|  [06]   | `Reader<Env, A>`             | Runs both stages with the same environment                                |
-|  [07]   | `Writer<W, A>`               | Threads the accumulated output to the next stage                          |
-|  [08]   | `State<S, A>`                | Runs the next stage with the state the previous one returned              |
-|  [09]   | `IO<A>`                      | Runs the deferred computation, then the one the continuation returns      |
+| [INDEX] | [MONAD]                      | [BEHAVIOR]                                                      |
+| :-----: | :--------------------------- | :-------------------------------------------------------------- |
+|  [01]   | `Option<A>`, `Either<L, R>`  | Continues from `Some` or `Right`, passes the other case through |
+|  [02]   | `Fin<A>`, `Validation<F, A>` | Stops on `Fail`, and `Apply` joins both failures with `+`       |
+|  [03]   | `Iterable<A>`, `Seq<A>`      | Nested iteration, an empty collection ends its branch           |
+|  [04]   | `Reader<Env, A>`             | Runs both stages with the same environment                      |
+|  [05]   | `Writer<W, A>`               | Threads the accumulated output to the next stage                |
+|  [06]   | `State<S, A>`                | Runs the next stage with the state the previous one returned    |
+|  [07]   | `IO<A>`, `Try<A>`            | Stays deferred until it runs                                    |
 
-Monads in a return type mark the expression with their behavior, `IO<A>` declares that it performs I/O and `Option<A>` that it can produce no value. Visible contexts separate effectful from non-effectful code and preserve composition. Custom monads are ordinary application types with cross-cutting behavior (a database monad that manages connections and I/O, a service monad that manages configuration and third-party access). Trait operations enable the generic library behavior including LINQ, and the type's supporting functions (`ask`, `tell`, `get`, `put`) form its practical API. Each is a single-feature monad, `Option` and `IO` do not combine in one expression, and transformers replace handwritten combined types that grow with every pairing.
+`FunctorLaw<F>.validate(fa)`, `ApplicativeLaw<F>.validate()`, and `MonadLaw<F>.validate()` return `Validation<Error, Unit>` for a custom witness with one accumulated `Error` per broken equation, and the monad check compares `Monad.recur` with `Bind`.
 
-## [07]-[VALIDATION]
+## [07]-[TRANSFORMERS]
 
-`FunctorLaw<F>.validate(fa)`, `ApplicativeLaw<F>.validate()`, and `MonadLaw<F>.validate()` return `Validation<Error, Unit>`, a failed equation contributes an accumulated `Error`, and `IsSuccess` reads the outcome. The functor check tests identity and composition on one value, the applicative check runs the functor equations and then identity, composition, homomorphism, and interchange, and the monad check runs the applicative equations, both identities, associativity, and the equivalence of `Monad.recur` with `Bind`:
-
-```csharp
-internal static class Validations {
-    public static Validation<Error, Unit> OptionFunctor => FunctorLaw<Option>.validate(Some(1));
-    public static Validation<Error, Unit> FinApplicative => ApplicativeLaw<Fin>.validate();
-    public static Validation<Error, Unit> FinMonad => MonadLaw<Fin>.validate();
-}
-```
-
-## [08]-[TRANSFORMERS]
-
-`Bind` continues only in the same higher-kinded type, `Option<A>` computations cannot bind `IO<B>`, and a nested `IO<Option<A>>` compiles while the caller inspects the inner `Option` by hand and reproduces its branching inside `IO`. Transformers package the nested behavior under the contract `MonadT<T, M> : Monad<T>` with `Lift<A>(K<M, A>) : K<T, A>`, and `T` is itself a monad that stacks inside another transformer. `OptionT` lifts an `IO` continuation through its LINQ `Bind` and `SelectMany` extensions without an explicit lift:
-
-```csharp
-internal static class Lookups {
-    public static OptionT<IO, Seq<string>> Lines(string input, Func<string, Option<string>> validatePath, Func<string, IO<Seq<string>>> readLines) =>
-        from path in OptionT.lift<IO, string>(validatePath(input))
-        from lines in readLines(path)
-        select lines;
-}
-```
-
-Regular monads become transformers only through a custom implementation, and the reverse holds through `Identity` (`OptionT<Identity, A>` corresponds to `Option<A>`) while the dedicated regular type stays preferable for performance. Transformer types have the `T` suffix. Known and lifted monads occupy no universal nesting order: `OptionT<M, A>` stores `K<M, Option<A>>` with `M` outside and `ReaderT<Env, M, A>` stores `Func<Env, K<M, A>>`. The concrete wrapped type and not the suffix decides what each `Run` returns, and a consumer stops after any layer when the partially unwrapped result serves another expression. No `IOT` exists: `IO<A>` is the innermost monad of an `IO` stack, repeated `lift(lift(lift(io)))` exposes the depth, and `liftIO` forwards the action through every transformer to the `IO` layer, where lifting is the identity. C# cannot make a transformer implement a trait only for the `M` that contains `IO`. `MonadIO<M>` is a constraint declaring that a type supports `IO`, and specialized `Bind` and `SelectMany` extensions let an `IO<B>` continuation appear in a `MonadIO<M>` expression:
+`Bind` continues in one higher-kinded type, and a transformer joins a second monad to it through `MonadT<T, M>` and `Lift`. Queries over `OptionT` and `FinT` bind an inner `IO` directly:
 
 ```csharp
 internal static class Stacks {
-    public static FinT<IO, Item> Charged(IO<Item> load, Func<Item, Fin<Item>> charge) =>
-        from item in FinT.liftIO<IO, Item>(load)
-        from charged in FinT.lift<IO, Item>(charge(item))
-        select charged;
-    public static IO<Item> Settled(FinT<IO, Item> charged) => charged.runFin.As().Bind(static fin => IO.lift(fin));
-    public static ReaderT<Settings, OptionT<IO>, int> Priced(Option<int> count, IO<int> unitPrice) =>
-        from settings in ReaderT.ask<OptionT<IO>, Settings>()
-        from quantity in ReaderT.lift<Settings, OptionT<IO>, int>(OptionT.lift<IO, int>(count))
-        from price in ReaderT.liftIO<Settings, OptionT<IO>, int>(unitPrice)
-        select quantity * price * settings.Factor;
-    public static Fin<Option<int>> Exit(ReaderT<Settings, OptionT<IO>, int> priced, Settings settings) =>
-        priced.Run(settings).As().Run().As().RunSafe();
+    public static FinT<IO, B> Checked<A, B>(Func<A, Fin<B>> check, IO<A> load) =>
+        from item in FinT.liftIO<IO, A>(load)
+        from valid in FinT.lift<IO, B>(check(item))
+        select valid;
+    public static IO<A> Lowered<A>(FinT<IO, A> stack) => +stack.runFin >> IO.lift;
+    public static ReaderT<decimal, OptionT<IO>, decimal> Priced(Option<int> count, IO<decimal> price) =>
+        from rate in ReaderT.ask<OptionT<IO>, decimal>()
+        from units in ReaderT.lift<decimal, OptionT<IO>, int>(OptionT.lift<IO, int>(count))
+        from each in ReaderT.liftIO<decimal, OptionT<IO>, decimal>(price)
+        select units * each * rate;
+    public static Fin<Option<A>> Exit<A>(decimal rate, ReaderT<decimal, OptionT<IO>, A> priced) => priced.Run(rate).As().Run().As().RunSafe();
 }
 ```
 
-`Settled` converts the `Fin` from `runFin` into an `IO` result through `IO.lift(Fin<A>)` and keeps a rejection's `Error`. `Exit` shows the layer order: `Run(settings)` yields `K<OptionT<IO>, int>`, the second `Run()` yields `K<IO, Option<int>>`, and `RunSafe` yields `Fin<Option<int>>`. `ValidationT<Error, IO, A>` values combine with the tuple `Apply`, and every effect runs before the errors accumulate.
+- `Lowered` moves a rejection from `Fin` onto the `IO` failure channel with its `Error`
+- `Exit` runs layers from the outside in: `Run(rate)` yields `K<OptionT<IO>, A>`, the next `Run()` `K<IO, Option<A>>`, and `RunSafe` `Fin<Option<A>>`
+- `IO` is the innermost monad of its stack, and `liftIO` passes an action through every layer
+- `MonadIO<M>` constrains generic code to a stack holding `IO`
 
-## [09]-[READERS]
+## [08]-[READERS]
 
-`ReaderT<Env, M, A>` wraps `Func<Env, K<M, A>>`, and its `Bind` runs both dependent stages with the same environment and lets `M.Bind` sequence their inner computations. `ask` retrieves no global state, it builds a function that lifts its eventual input into `M` with `M.Pure`, and everything before `Run` stays lazy. Environments are supplied once when the transformer runs, and the `IO` it returns runs at the application boundary. `Readable<M, Env>` abstracts environment access away from `Reader`, `ReaderT`, `Eff`, and any wrapper, declares `Asks`, `Ask` (a default over `Asks(identity)`), and `Local`, and does not require `Monad`. `Readable` module functions (`Readable.ask`, `asks`, `asksM`, `local`) take the witness as a type argument. Functions require only the capabilities they use and stay ignorant of how the monad stores the environment or which other capabilities (I/O, retries, cleanup) their arguments have:
+`Readable<M, Env>` reads an environment in `Reader`, `ReaderT`, `Eff`, and any wrapper, and a function constrains only the capabilities it uses:
 
 ```csharp
-internal sealed record Session(Principal Current, Seq<Permission> Permissions);
-
 internal static class Access {
-    public static K<M, Principal> Current<M>() where M : Readable<M, Session> =>
-        Readable.asks<M, Session, Principal>(static session => session.Current);
-    public static K<M, Unit> Require<M, P>() where M : Readable<M, Session>, Monad<M>, Fallible<M> where P : Permission =>
-        Readable.ask<M, Session>().Bind(static session =>
-            session.Permissions.Exists(static permission => permission is P)
-                ? M.Pure(unit)
-                : M.Fail<Unit>(Fault.Of(Reason.Missing, $"{session.Current} {typeof(P).Name}")));
+    public static K<M, Unit> Require<M, P>(P permission) where M : Readable<M, Set<P>>, Monad<M>, Fallible<M> =>
+        from held in Readable.ask<M, Set<P>>()
+        from _ in unless(held.Contains(permission), M.Fail<Unit>(new Rejected.Missing<P>(permission)))
+        select unit;
 }
 ```
 
-Running the request computation with `Run(session)` threads the read-only context through the stack, and authorization written once serves every monad that exposes the session through `Readable`. `local(f, ma)` maps `Env` to another `Env` of the same type for `ma` alone, and later computation sees the original. `with(f, ma)` maps an outer environment to a different type (`AppConfig -> DbConfig`), and a data layer receives only its configuration. `Env` is fixed in `Readable`, and `ReaderT.with<Env, InnerEnv, M, A>` supplies the mapping a wrapper exposes where it is useful. Any monad lifts into `ReaderT`, and lifting `Validation<F, A>` gives validators an environment. `ReaderT` sits outermost in most stacks and lets the inner monads reach the environment, a placement that is effective and not mandatory.
+- `local(f, ma)` maps the environment for `ma` alone under one type, and `ReaderT.with` maps an outer environment to another type
+- Lifting `Validation<F, A>` into `ReaderT` gives validators an environment
 
-## [10]-[STATE_AND_WRITER]
+## [09]-[STATE_AND_WRITER]
 
-`StateT<S, M, A>` wraps `Func<S, K<M, (A Value, S State)>>` and differs from `ReaderT` in its return type. Its `Bind` runs the next computation with the state the previous one returned, and an update propagates through every later operation while `Readable.local` alters an environment only for a nested scope. Stacks combine concerns without a custom type: `StateT` threads the current pool, `OptionT` stops the computation when nothing remains, and `IO` holds randomness and console interaction:
+`StateT<S, M, A>` runs each computation with the state the previous one returned, and `OptionT` below it stops the workflow when nothing remains:
 
 ```csharp
-internal sealed record Pool(Seq<Item> Items);
-
 internal static class Pools {
-    public static StateT<Pool, OptionT<IO>, Pool> Current => StateT.get<OptionT<IO>, Pool>();
-    public static StateT<Pool, OptionT<IO>, Unit> Replace(Pool pool) => StateT.put<OptionT<IO>, Pool>(pool);
-    public static StateT<Pool, OptionT<IO>, int> Remaining => StateT.gets<OptionT<IO>, Pool, int>(static pool => pool.Items.Count);
-    public static StateT<Pool, OptionT<IO>, Item> Take =>
-        from pool in Current
-        from item in OptionT.lift<IO, Item>(pool.Items.Head)
-        from _ in Replace(new Pool(pool.Items.Tail))
+    public static StateT<Seq<A>, OptionT<IO>, A> Taken<A>() =>
+        from pool in StateT.get<OptionT<IO>, Seq<A>>()
+        from item in OptionT.lift<IO, A>(pool.Head)
+        from _ in StateT.put<OptionT<IO>, Seq<A>>(pool.Tail)
         select item;
 }
 ```
 
-`Head` returns `None` for an empty pool, lifting it into `OptionT` stops the computation, and the update runs only when an item exists. `gets(f)` equals mapping `f` over `get`, and a named accessor concentrates knowledge of the state shape. Console operations lift into `IO` and compose in the same query, the `>>` operator expresses `ma.Bind(_ => mb)` when an earlier result is irrelevant, and `when(condition, mb)` keeps a conditional step inside the workflow. Recursive loops over the stack stay stack-safe, `IO` runs them without growing the CLR stack. Removing explicit state arguments hides which operations modify state and lets application-wide state approach a global variable. Keep state queries and updates small and named, partition the rules into pure functions over the state, keep I/O separate from the rules, use `Stateful.local` for a temporary context that is restored afterward and a propagating update for a durable change, and hide a deep stack behind one type.
+- `StateT.gets(f)` reads a projection, and `Stateful.local` restores the state after its computation
+- State holds what later steps read, and rules stay pure functions over it
+- `WriterT<W, M, A>` threads its output through every `Bind`, and `tell` alone combines it
+- `RWST<R, W, S, M, A>` implements `Readable`, `Writable`, and `Stateful` in one layer
 
-`WriterT<W, M, A>` is `StateT` with the threaded value renamed to output and constrained to `Monoid<W>`, and the distinct name declares that the threaded value is accumulated output. Representations that return `(W Output, A Value)` and combine outputs on every `Bind` waste work when either output is empty and rebuild growing immutable outputs on every step. The threaded representation `Func<W, (W Output, A Value)>` passes the accumulated output forward, and `tell` alone combines and needs the `Monoid<W>` constraint, `tell(value) = output => (output.Combine(value), unit)`. `StateT.modify<M, W>(output => output.Combine(value))` and `Stateful.modify` on any `Stateful<M, W>` are the same operation. `RWST<R, W, S, M, A>` implements `MonadT`, `Readable`, `Writable`, and `Stateful`.
+## [10]-[WRAPPERS]
 
-## [11]-[WRAPPERS]
-
-Application code composes the supplied transformers and hides the stack behind a stable type. Workflows read as a sequence of its operations and do not change when the private representation changes. Without derivation, the wrapper forwards `Map`, `Pure`, `Apply`, `Bind`, the `IO` operations, and the environment operations to the stack, and `Deriving` removes that forwarding: each exposed capability names its deriving trait, and the wrapper supplies `Transform` to unwrap and `CoTransform` to rewrap:
+Wrappers hide a stack behind one type, and each `Deriving` trait exposes a capability through `Transform` and `CoTransform`:
 
 ```csharp
-internal sealed record Settings(int Factor);
-internal sealed record App<A>(ReaderT<Settings, IO, A> Run) : K<App, A>;
+internal sealed record App<A>(ReaderT<Uri, IO, A> Stack) : K<App, A>;
 
-internal sealed class App : Deriving.MonadIO<App, ReaderT<Settings, IO>>, Deriving.Readable<App, Settings, ReaderT<Settings, IO>> {
-    public static K<ReaderT<Settings, IO>, A> Transform<A>(K<App, A> fa) => fa.As().Run;
-    public static K<App, A> CoTransform<A>(K<ReaderT<Settings, IO>, A> fa) => new App<A>(fa.As());
+internal sealed class App : Deriving.MonadIO<App, ReaderT<Uri, IO>>, Deriving.Readable<App, Uri, ReaderT<Uri, IO>> {
+    public static K<ReaderT<Uri, IO>, A> Transform<A>(K<App, A> fa) => ((App<A>)fa).Stack;
+    public static K<App, A> CoTransform<A>(K<ReaderT<Uri, IO>, A> fa) => new App<A>(fa.As());
 }
 
-internal static class AppExtensions {
-    public static App<A> As<A>(this K<App, A> ma) => (App<A>)ma;
-    public static IO<A> Run<A>(this K<App, A> ma, Settings settings) => ma.As().Run.Run(settings).As();
+internal static class Apps {
+    extension<A>(K<App, A> app) {
+        public App<A> As() => (App<A>)app;
+        public IO<A> Run(Uri source) => +app.As().Stack.Run(source);
+    }
 }
 ```
 
-Wrappers expose only the operations meaningful to one layer. A `Db<A>` over `StateT<DbEnv, IO, A>` fixes the database state and exposes connection, transaction, read, and write operations, and a `Service<A>` over `ReaderT<ServiceEnv, IO, A>` fixes a configuration for external calls. Each implements only its own compromises (converting a stateful database computation to plain `IO` discards the returned state, valid only where that state is unneeded). A higher-level `Api<A>` over `Free<ApiDsl, A>` joins them with DSL cases for a failure, a `Db<A>` action, and a `Service<A>` action. `Api<A>` lifts database work through explicit read-only or read-write operations and service work separately, and transactional work stays distinct from sending an external message. An interpreter runs `Api<A>` and returns `IO<A>`: `Pure` completes, `Bind` continues, a failure becomes failed `IO`, and each case runs its hidden stack with its environment. Nested transformers add lambdas, allocations, and CPU cost. Build from the pieces, hide the stack, and prioritize correctness, and when profiling shows the stack is a bottleneck, replace its private implementation with one custom monad behind the same API.
+- Workflows read the wrapper's operations, and its private stack changes without them
+- `Deriving.MonadIO` needs a stack that implements `MonadIO`, and `StateT` implements `Maybe.MonadIO`, whose wrapper lifts through `StateT.liftIO`
+- `Free<F, A>` joins wrappers over different stacks as cases one interpreter runs into `IO<A>`
+- Stacks a profile shows as a bottleneck become one custom monad behind the same wrapper

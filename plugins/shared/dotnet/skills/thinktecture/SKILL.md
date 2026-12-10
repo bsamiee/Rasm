@@ -8,7 +8,7 @@ description: "Use when declaring a Thinktecture type or fixing a TTRESG diagnost
 Covers declaring types `Thinktecture.Runtime.Extensions` generates (value objects, smart enums, ad hoc and regular unions), from generated API to framework integration packages.
 
 [REFERENCES]:
-- [01]-[SETTINGS](references/settings.md): Attribute settings of every generated family with defaults and effects, the generator's MSBuild properties
+- [01]-[SETTINGS](references/settings.md): Attribute and MSBuild settings with their defaults and effects
 - [02]-[FACTORY_PATHS](references/factory-paths.md): How each integration point reaches an object factory, with the Entity Framework Core read path
 - [03]-[SERILOG](references/serilog.md): Serilog destructuring policy with its depth limits and string rendering
 
@@ -19,34 +19,30 @@ Package names omit prefix `Thinktecture.Runtime.Extensions.` and analyzer codes 
 ## [01]-[VALUE_OBJECTS]
 
 Simple value objects wrap one key member under `[ValueObject<TKey>]`, complex value objects hold read-only members under `[ComplexValueObject]`:
-- Both are `partial`, generator adds `sealed` to a class and `readonly` to a struct and owns the private constructor
+- Generator adds `sealed` to a class and `readonly` to a struct and owns the private constructor
 - Hand-written part holds the validation hook and the type's behavior
 
 ```csharp
 [ValueObject<string>(SkipIComparable = true)]
-[ValidationError<Fault<Reason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class Code {
     public int Length => _value.Length;
 
-    static partial void ValidateFactoryArguments(ref Fault<Reason>? validationError, ref string value) {
-        string? trimmed = value.TrimOrNullify();
-        if (trimmed is not { Length: <= 16 }) {
-            validationError = Fault.Of(Reason.Invalid, value);
-            return;
-        }
-        value = trimmed.ToUpperInvariant();
-    }
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
+        (validationError, value) = value.Trim().ToUpperInvariant() switch {
+            { Length: > 0 and <= 16 } code => (null, code),
+            _ => (new ValidationError($"code '{value}' needs 1 to 16 characters"), value),
+        };
 }
 
 [ComplexValueObject]
-[ValidationError<Fault<Reason>>]
 internal sealed partial class Bounds {
     public decimal Lower { get; }
     public decimal Upper { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<Reason>? validationError, ref decimal lower, ref decimal upper) =>
-        validationError = lower <= upper ? null : Fault.Of(Reason.Invalid, (lower, upper));
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal lower, ref decimal upper) {
+        if (lower > upper) validationError = new ValidationError($"lower {lower} exceeds upper {upper}");
+    }
 }
 ```
 
@@ -77,12 +73,12 @@ Declaration rules the analyzer enforces:
 |  [09]   | `[TypeConverter]`                    | Emitted on a non-generic simple value object with factory methods                       |
 
 - Complex value objects take one argument per member in declaration order
-- `null` arguments for a non-nullable key or member return an error before the hook runs, the hook never repeats that null check
+- `null` arguments for a non-nullable key or member return an error before the hook runs
 
 ### [01.2]-[HOOK]
 
 `ValidateFactoryArguments` is `static partial void` with `ref TError? validationError` first and the key or each member by `ref` in declaration order:
-- Hook rejects by assigning the error and returning, and normalizes by assigning the `ref` parameter
+- Hook rejects by assigning the error, and normalizes by assigning the `ref` parameter
 - Compiler erases an absent hook
 - Every entry point runs the hook: `Create`, `TryCreate`, `Validate`, the conversion from the key, `Parse`, and `TryParse`
 - JSON converters, the MessagePack formatter, and model binding run the hook
@@ -95,12 +91,14 @@ Trailing parameters after the members are declared by value without a default (0
 
 ```csharp
 [ValueObject<decimal>(MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
-[ValidationError<Fault<Reason>>]
 internal sealed partial class Amount {
     private const int MinorUnit = 2;
 
-    static partial void ValidateFactoryArguments(ref Fault<Reason>? validationError, ref decimal value, MidpointRounding rounding) =>
-        (validationError, value) = value < 0 ? (Fault.Of(Reason.Invalid, value), value) : (null, decimal.Round(value, MinorUnit, rounding));
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal value, MidpointRounding rounding) =>
+        (validationError, value) = value switch {
+            >= 0m => (null, decimal.Round(value, MinorUnit, rounding)),
+            _ => (new ValidationError($"amount {value} is negative"), value),
+        };
 
     public static Amount Create(decimal value, MidpointRounding rounding) => CreateCore(value, rounding);
 }
@@ -128,7 +126,6 @@ String keys compare with `StringComparer.OrdinalIgnoreCase` by default and every
 
 `DefaultWithKeyTypeOverloads` adds operator overloads with the key type in both operand positions, `amount > 42m` compiles without a conversion:
 - Generator emits `operator checked +` beside the unchecked form when the key declares it
-- Represent absence as `Option<T>` in place of a `null` class
 - Hand-written `ToString()` sets `SkipToString` and `SkipIFormattable` together, the generated `IFormattable` formats the key on its own
 
 Complex value objects compose simple value objects, smart enums, and other complex value objects:
@@ -156,11 +153,6 @@ internal sealed partial class Kind {
 
     [UseDelegateFromConstructor]
     public partial decimal Round(decimal amount, int scale);
-
-    static partial void ValidateConstructorArguments(ref string key, ref decimal rate) {
-        if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("key is blank", nameof(key));
-        key = key.Trim().ToUpperInvariant();
-    }
 }
 ```
 
@@ -281,29 +273,20 @@ Generator gives the base a private constructor, types declared outside the base 
 - `switch` expressions over a `closed` base need no discard arm, and a discard arm after every case is `CS8510`
 - Class cases are `sealed` or keep private constructors (054), record cases are `sealed` (055)
 - Non-abstract cases are no less accessible than the base (056), a nested type that does not derive from the base is 106
-- Positional record cases are the natural form, abstract members hold behavior that needs no dependency
-- Transitions that read context pass it through the `Switch` state overload
-- Cases with an invariant keep a private constructor and a static `Validated` over `Unless` checks
+- Cases are positional records, and transitions pass their context through the `Switch` state overload as a tuple
+- `net11.0` libraries with no conversion, serializer, or `Switch` caller declare a `closed record` without the attribute
+- Cases with an invariant keep a private constructor and a static `From` returning `Fin`
 
 ```csharp
 [RegularUnion]
-internal abstract partial record Phase {
-    public abstract bool CanCancel();
+internal closed partial record Phase {
+    internal sealed record Open(string By) : Phase;
+    internal sealed record Closed(Instant At, string Reference) : Phase;
 
-    internal sealed record Open(string By) : Phase {
-        public override bool CanCancel() => true;
-    }
-    internal sealed record Closed(Instant At, string Reference) : Phase {
-        public override bool CanCancel() => false;
-    }
-}
-
-internal sealed record CloseRequest(Instant Now, string Reference, bool Allowed);
-
-internal static class Transitions {
-    public static Phase Close(Phase phase, CloseRequest request) =>
-        phase.Switch<CloseRequest, Phase>(request,
-            open: static (close, open) => close.Allowed ? new Phase.Closed(close.Now, close.Reference) : open,
+    public Phase Close(Instant now, string reference) =>
+        Switch<(Instant Now, string Reference), Phase>(
+            (now, reference),
+            open: static (close, _) => new Closed(close.Now, close.Reference),
             closed: static (_, closed) => closed);
 }
 ```
@@ -377,11 +360,12 @@ Ad hoc unions serialize no discriminator, a `string` factory is their one wire f
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.All, UseForModelBinding = true)]
 internal sealed partial class TextOrCount {
     public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item) {
-        item = null;
-        if (value is null) return null;
-        if (value.StartsWith("text:", StringComparison.Ordinal)) item = value["text:".Length..];
-        else if (value.StartsWith("count:", StringComparison.Ordinal) && int.TryParse(value["count:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count)) item = count;
-        return item is null ? new ValidationError($"'{value}' is neither text:<text> nor count:<integer>") : null;
+        item = value?.Split(':', 2) switch {
+            ["text", var text] => text,
+            ["count", var digits] when int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) => count,
+            _ => null,
+        };
+        return value is not null && item is null ? new ValidationError($"'{value}' is neither text:<text> nor count:<integer>") : null;
     }
 
     public string ToValue() => Switch(
@@ -395,60 +379,52 @@ internal sealed partial class TextOrCount {
 
 ## [06]-[VALIDATED_RESULTS]
 
-Generated `Validate` returns an error beside an `out` value, `TryCreate` returns `bool`, and `Create` throws. Domain factories returning `Fin` preserve native typed errors, with `Fault` the error record dotnet:coding declares:
-- Types no serializer, binder, `TypeConverter`, or `Parse` reads set `SkipFactoryMethods = true` and drop `[ValidationError<Fault<Reason>>]` with the hook
-- Their `Validated(members)` states the rule once, a numeric range included, as `Fault.Unless(rule, reason, members).Map(_ => new X(members))` over private constructor
-- Members pass as the subject, one value or a tuple, and the message names each with its value, no type writes message text
-- Independent rules join under the tuple `Apply`, a rule per element traverses with its index
-- Types a serializer, binder, `TypeConverter`, or `Parse` reads keep the hook, and `Validated` is `TryCreate(members, out X? x, out Fault<Reason>? fault) ? x : fault`
-- `[ObjectFactory]` converters on a `SkipFactoryMethods` type cost a `Validate` converting `Fin` back and change a complex type's wire shape
-- Generic consumers reach `Validate` through `IObjectFactory<T, TValue, TValidationError>`, retaining its nullable error and value contract
-- Ranges a relative change reaches implement `IMinMaxValue<TSelf>`, the change saturates into `MinValue` and `MaxValue` before `Validated`
-- Absence as the meaning is `X.Validated(raw).ToOption()`
-- Literal defaults pass to private constructor inside the type, outside it a hook type's to `Create` and a skipped type's to `Validated(…).ThrowIfFail()`
+Domain code reads one `From` returning `Fin`, and its error is a case of the union dotnet:coding declares:
+- Types a serializer, binder, `TypeConverter`, or `Parse` reads keep the rule in the hook, and `From` reads `TryCreate`
+- Every other type sets `SkipFactoryMethods = true`, and `From` states the rule once over the private constructor
+- Independent rules join under the tuple `Apply`, and a rule per element traverses
+- `DomainType<TSelf, TKey>` implementations let generic code decode any refined type through `From`
+- Generic consumers of converters reach `Validate` through `IObjectFactory<T, TValue, TValidationError>`
+- Ranges a relative change reaches implement `IMinMaxValue<TSelf>`, and the change saturates into them in place of failing
+- Literal defaults pass to the private constructor inside the type, and to `Create` or `From(…).ThrowIfFail()` outside it
 
 ```csharp
 [ValueObject<int>(SkipFactoryMethods = true)]
-internal sealed partial class Count : IMinMaxValue<Count> {
-    public static Count MinValue { get; } = new(0);
-    public static Count MaxValue { get; } = new(100);
+internal sealed partial class Percent : DomainType<Percent, int>, IMinMaxValue<Percent> {
+    public static Percent MinValue { get; } = new(0);
+    public static Percent MaxValue { get; } = new(100);
 
-    public Fin<Count> Next() => Validated(_value + 1);
-
-    public static Fin<Count> Validated(int value) => Fault.Unless(value >= MinValue && value <= MaxValue, Reason.Invalid, value).Map(_ => new Count(value));
+    public static Fin<Percent> From(int value) =>
+        guard<Error>(value >= MinValue && value <= MaxValue, () => new Rejected.Invalid<int>(value)).ToFin().Map(_ => new Percent(value));
+    public int To() => _value;
+    public Percent Moved(int delta) => new(int.Clamp(_value + delta, MinValue._value, MaxValue._value));
 }
 
-[ValueObject<string>]
-[ValidationError<Fault<Reason>>]
+[ValueObject<string>(SkipIComparable = true)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-internal sealed partial class Glyphs {
-    public static Fin<Glyphs> Validated(string value) => TryCreate(value, out Glyphs? glyphs, out Fault<Reason>? fault) ? glyphs : fault;
+internal sealed partial class Glyphs : DomainType<Glyphs, string> {
+    public static Fin<Glyphs> From(string value) => TryCreate(value, out Glyphs? glyphs) ? glyphs : new Rejected.Invalid<string>(value);
+    public string To() => _value;
 
-    static partial void ValidateFactoryArguments(ref Fault<Reason>? validationError, ref string value) =>
-        validationError = value.Length > 0 && toHashSet(value).Count == value.Length ? null : Fault.Of(Reason.Invalid, value);
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) {
+        if (value is "" || toHashSet(value).Count < value.Length) validationError = new ValidationError($"glyphs '{value}' are blank or repeat");
+    }
 }
 
 internal static class Crossings {
-    public static Fin<Seq<Count>> Counts(Seq<int> raw) => raw.Traverse(Count.Validated).As();
+    public static Fin<Seq<T>> Decoded<T, K>(Seq<K> raw) where T : DomainType<T, K> => raw.Traverse(T.From).As();
 }
 ```
 
 ## [07]-[CONVENIENCE_MEMBERS]
 
-Plain static members the package supplies beside its generators stay at the BCL boundary, code behind it uses `Seq<A>()`, `Seq(x)`, `Set(x)`, and `toSeq` in their place:
-- `Thinktecture.Empty.Action` converts to `Action` delegates through arity 16
-- `Empty.Disposable()` and `Empty.AsyncDisposable()` return cached no-op resources
-- `Empty.Collection<T>()`, `Empty.Dictionary<TKey, TValue>()`, `Empty.Lookup<TKey, TValue>()`, and `Empty.Set<T>()` return cached read-only empties
-- Empties follow the argument rules of the BCL collections, a `null` key throws on the dictionary
-- `SingleItem.Set` and `SingleItem.Dictionary` build a read-only collection around one item with an optional comparer
-- `SingleItem.Lookup` takes one key with its element sequence and enumerates that sequence live
+Plain static members of the package serve the BCL boundary, and code behind it uses `Seq<A>()`, `Seq(x)`, `Set(x)`, and `toSeq`:
+- `Thinktecture.Empty` holds no-op delegates and disposables and cached read-only collections, dictionaries, lookups, and sets
+- `SingleItem` builds a read-only set, dictionary, or lookup around one item
 - `ToReadOnlyCollection(count)` wraps a sequence without enumerating it and trusts the caller's count
-- `ToReadOnlyCollection(selector)` composes a projection with the source count and reruns the selector on every enumeration
-- `TrimOrNullify()` returns `null` for blank text and the trimmed text otherwise, `TrimOrNullify(maxLength)` cuts the trimmed text by `char` count
-- `TrimOrNullify` sits inside a validation hook that assigns the result back to `value`, an absent value is `Option<string>` through `Optional`
+- `ToReadOnlyCollection(selector)` reruns the selector on every enumeration
+- `TrimOrNullify()` returns `null` for blank text, and `TrimOrNullify(maxLength)` cuts the trimmed text by `char` count
 - `Thinktecture.Collections.ProjectionEqualityComparer<T, TItem>` compares projections
-- `StringKeyedObjectComparer<T>` compares `ToValue()` of any `IConvertible<string>` type with its `Ordinal` and culture fields
 - `StringKeyedObjectComparer<T>.Ordinal` restores exact matches for one collection of a case-insensitive type
 
 ## [08]-[FRAMEWORK_INTEGRATION]
@@ -472,7 +448,6 @@ Simple value objects and keyed smart enums cross every boundary as their key, co
 - Factory constructor `(bool skipObjectsWithJsonConverterAttribute, Func<Type, bool>? skipSpanBasedDeserialization)` skips attributed types
 - `skipSpanBasedDeserialization` opts single types out of span-based reads
 - Unknown keys and rejected values on read throw `JsonException` with the validation text
-- String keys read through a span-based converter
 - Regular unions need one `[JsonDerivedType]` on the base per case or a `[ObjectFactory<string>]` on the base, MessagePack has no integration for them
 - Newtonsoft `TypeNameHandling` reads a regular union and is a deserialization risk unless the binder restricts the types
 - Minimal APIs bind through `IParsable<T>.TryParse` and answer a failed bind with a plain 400
@@ -492,28 +467,20 @@ Simple value objects and keyed smart enums cross every boundary as their key, co
 
 ## [09]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                         | [CORRECT_FORM]                                                    |
-| :-----: | :------------------------------------------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `throw`, `Create`, `Parse`, `Get`, or a key cast inside the hook     | Assign `validationError` and `return`, a nested `Validate` result |
-|  [02]   | Hooks that trim into a local and never assign `value`                | `value = trimmed`                                                 |
-|  [03]   | `value.Trim().ToUpper()` in a hook depends on the current culture    | `value.Trim().ToUpperInvariant()`                                 |
-|  [04]   | String key without `[KeyMemberEqualityComparer]`                     | Equality comparer and `[KeyMemberComparer]` or `SkipIComparable`  |
-|  [05]   | `TrimOrNullify(maxLength)`, `Substring`, `Take`, or ranges in a hook | Reject the over-long input, a cut merges distinct inputs          |
-|  [06]   | `HasConversion` with a lambda that calls `Create`                    | `HasThinktectureValueConverter()` or the converter registration   |
-|  [07]   | Factory `[JsonConverter]` by hand, or at the host for a complex type | `Json` referenced by the declaring project, or an object factory  |
-|  [08]   | Catch-all `switch` arm over a smart enum, union, `Key`, or `Value`   | Generated `Switch` or `Map`                                       |
-|  [09]   | Lambdas without `static` in a `Switch` arm                           | State overload with a `static` lambda                             |
-|  [10]   | `SwitchPartially` where every case matters                           | Exhaustive `Switch`                                               |
-|  [11]   | Ad hoc union declared `partial struct`                               | `partial class`                                                   |
-|  [12]   | `string` failure case beside a `string` success value                | One distinct type per case                                        |
-|  [13]   | Hand-written serializers for an ad hoc union                         | `[ObjectFactory<string>]` with `ToValue` and `Validate`           |
-|  [14]   | `new List<T>()` as an empty `IReadOnlyList<T>` at the BCL boundary   | `Thinktecture.Empty.Collection<T>()`                              |
-|  [15]   | Hook bridge on unserialized types, `Create` in a `Try`, `Error.New`  | `SkipFactoryMethods`, `Unless` rule in `Validated`                |
-|  [16]   | `Items` scanned for the item with a matching `Key`                   | `Get(key)`, or `TryGet(key, out item)` where the key can miss     |
-|  [17]   | `switch` or `Equals` over text keys selecting one of a closed set    | `[SmartEnum<string>]` item per key, `TryGet` reads, `Key` writes  |
-|  [18]   | Smart enum or union `ToString` override, or one returning case text  | `Key`, or the consumer's own text through `Map`                   |
-|  [19]   | Union with `Switch` arms writing only host members from case fields  | `Func<T, IO<Unit>>` closures folded in order                      |
-|  [20]   | Stateless union cases selecting static presets of a host type        | Preset type itself, each caller passing its preset                |
-|  [21]   | `X.Create(<expression>)` on a drag delta, extent, or measured value  | `X.Validated(<expression>)` returning `Fin`                       |
-|  [22]   | `Clamp` before `Create`, or a successor restating the bound          | Saturation into `MinValue` and `MaxValue`, then `Validated`       |
-|  [23]   | Hand-written `JsonConverter` for a value parsed from text            | `[ObjectFactory<string>(UseForSerialization = SystemTextJson)]`   |
+| [INDEX] | [WRONG_FORM]                                                         | [CORRECT_FORM]                                                   |
+| :-----: | :------------------------------------------------------------------- | :--------------------------------------------------------------- |
+|  [01]   | `throw`, `Create`, `Parse`, `Get`, or a key cast inside the hook     | Assign `validationError`, or a nested `Validate` result          |
+|  [02]   | `value.Trim().ToUpper()` in a hook                                   | `value.Trim().ToUpperInvariant()`                                |
+|  [03]   | `TrimOrNullify(maxLength)`, `Substring`, `Take`, or ranges in a hook | Reject the over-long input, a cut merges distinct inputs         |
+|  [04]   | `HasConversion` with a lambda that calls `Create`                    | `HasThinktectureValueConverter()` or the converter registration  |
+|  [05]   | Factory `[JsonConverter]` by hand, or at the host for a complex type | `Json` referenced by the declaring project, or an object factory |
+|  [06]   | Discard `switch` arm over a smart enum, union, `Key`, or `Value`     | Generated `Switch` or `Map`, `switch` over a `closed` base       |
+|  [07]   | Ad hoc union declared `partial struct`                               | `partial class`                                                  |
+|  [08]   | `string` failure case beside a `string` success value                | One distinct type per case                                       |
+|  [09]   | `Items` scanned for the item with a matching `Key`                   | `Get(key)`, or `TryGet(key, out item)` where the key can miss    |
+|  [10]   | `switch` or `Equals` over text keys selecting one of a closed set    | `[SmartEnum<string>]` item per key, `TryGet` reads, `Key` writes |
+|  [11]   | Smart enum or union `ToString` override, or one returning case text  | `Key`, or the consumer's own text through `Map`                  |
+|  [12]   | Union with `Switch` arms writing only host members from case fields  | `Func<T, IO<Unit>>` closures folded in order                     |
+|  [13]   | Stateless union cases selecting static presets of a host type        | Preset type itself, each caller passing its preset               |
+|  [14]   | `X.Create(<expression>)` on a drag delta, extent, or measured value  | `X.From(<expression>)` returning `Fin`                           |
+|  [15]   | Hand-written `JsonConverter` for a value parsed from text            | `[ObjectFactory<string>(UseForSerialization = SystemTextJson)]`  |

@@ -4,183 +4,84 @@ Covers computations that depend on earlier inputs without mutating a value in pl
 
 ## [01]-[TRANSITIONS]
 
-Programs are stateful when behavior depends on previous inputs, and the label depends on the boundary: a server is stateless by itself while the server with its database forms a stateful system. State becomes an explicit input, and the operation returns its successor beside the value:
-
-```text
-stateless: Input -> Value
-stateful:  Input -> State -> (Value, NewState)
-```
-
-Callers pass the returned state into the next operation, earlier state values stay unchanged, and each new state affects later behavior. The shape `S -> (A, S)` characterizes the function, not the architecture around it, and `State<S, A>` wraps a `Func<S, (A Value, S State)>` while `StateT<S, M, A>` wraps a `Func<S, K<M, (A Value, S State)>>` for a transition with an effect in `M`. Explicit state passing suits an isolated transition, and once transitions are sequenced, extracting and forwarding the state by hand repeats itself, the operations capture that protocol:
-- `Map` transforms the produced value and preserves the returned state
-- `Bind` runs the first computation, uses its value to choose the next computation, then runs that computation with the returned state
-- `State.pure` lifts a value into a computation that returns the state unchanged
-- `State.gets` reads a projection, `State.put` replaces the state, `State.modify` replaces it with a function of it, `put` and `modify` produce `Unit`
-- `Select` and `SelectMany` expose the operations to query syntax, which hides the forwarding and preserves the dependency order
-- `Stateful.state` and `Stateful.local` are the trait forms for a wrapper over `State` or `StateT`
-- `Stateful.local` restores the prior state after the nested computation
-
-Produced values can be an `Option<A>` that the consumer matches at the boundary, or a function, which lets a stateful computation hold behavior beside data. Keep explicit tuple passing for a short state flow, use composition when many dependent transitions otherwise repeat the forwarding, and treat sequencing as semantic: each computation receives the state its predecessor produced.
+Stateful functions take state as an input and return its successor beside their value (`S -> (A, S)`). `State<S, A>` wraps that function, `StateT<S, M, A>` adds an effect `M`, and one isolated transition stays a tuple-returning function:
+- `State.pure` returns its state unchanged, `State.gets` reads a projection, `State.put` replaces the state, `State.modify` applies a function to it
+- Query clauses forward the state in their order, and each clause receives the state its predecessor returned
+- `Traverse` over a `Seq<A>` threads the state through each element
+- `Stateful.local` restores the prior state after a nested computation
 
 ## [02]-[CACHE]
 
-Lookups that cache results are state transitions over the cache: the `HashMap<string, decimal>` from codes to quotes is the state, and the lookup is a `State<HashMap<string, decimal>, decimal>`:
+Caching lookups are transitions over the cache, and a fetch on the `IO` error channel leaves its caller with the original cache:
 
 ```csharp
-internal static class QuoteCache {
-    public static State<HashMap<string, decimal>, decimal> Get(Func<string, decimal> fetch, string code) =>
-        from cached in State.gets<HashMap<string, decimal>, Option<decimal>>(cache => cache.Find(code))
-        from quote in cached.Match(
-            Some: static hit => State.pure<HashMap<string, decimal>, decimal>(hit),
-            None: () => Store(fetch(code), code))
-        select quote;
-    private static State<HashMap<string, decimal>, decimal> Store(decimal quote, string code) =>
-        State.modify<HashMap<string, decimal>>(cache => cache.Add(code, quote)).Map(_ => quote);
+internal static class Caches {
+    public static StateT<HashMap<K, V>, IO, V> Cached<K, V>(Func<K, IO<V>> fetch, K key) =>
+        from cache in StateT.get<IO, HashMap<K, V>>()
+        from value in cache.Find(key).Match(Some: IO.pure, None: () => fetch(key))
+        from _ in StateT.put<IO, HashMap<K, V>>(cache.AddOrUpdate(key, value))
+        select value;
 }
 ```
 
-Hits return the cached value with the same state, and a miss fetches, returns a new map with the quote, and uses no global state. The signature changes from a stateless lookup into a state transition:
-
-```text
-remote lookup: string -> decimal
-cached lookup: string -> HashMap<string, decimal> -> (decimal, HashMap<string, decimal>)
-```
-
-Application state starts as an empty map, dependent lookups bind in one query, and the host supplies the start state through `Run(state)`, which returns the value with the final state. Removing mutation does not remove the network effect, and passing the fetch as a `Func<string, decimal>` makes it explicit and testable with a deterministic function. The effect and its failure belong in the type, the fetch becomes `string -> IO<decimal>` and the cache becomes `StateT<HashMap<string, decimal>, IO, decimal>`:
-
-```csharp
-internal static class EffectfulQuoteCache {
-    public static StateT<HashMap<string, decimal>, IO, decimal> Get(Func<string, IO<decimal>> fetch, string code) =>
-        from cache in StateT.get<IO, HashMap<string, decimal>>()
-        from quote in cache.Find(code).Match(
-            Some: static hit => StateT.pure<HashMap<string, decimal>, IO, decimal>(hit),
-            None: () => Fetch(fetch, code, cache))
-        select quote;
-    private static StateT<HashMap<string, decimal>, IO, decimal> Fetch(Func<string, IO<decimal>> fetch, string code, HashMap<string, decimal> cache) =>
-        from quote in StateT.liftIO<HashMap<string, decimal>, IO, decimal>(fetch(code))
-        from _ in StateT.put<IO, HashMap<string, decimal>>(cache.Add(code, quote))
-        select quote;
-}
-```
-
-`StateT.get` reads the whole state, `StateT.liftIO` lifts the fetch into the transformer, and `StateT.put` writes the new map. Fetches that fail on the `IO` error channel leave the host with the original cache, and only a successful lookup yields a cache containing the new quote. `Run(state)` on a `StateT` returns `K<IO, (Value, State)>`, `.As()` converts it, `RunSafe()` executes it, and the host maps the `Fin` cases to its own result type. `IO` forked inside the transformer reads no state and writes none back.
+- Dependent lookups bind in one query, and `Run(state)` returns `K<IO, (Value, State)>` with the final cache
+- `IO` forked inside the transformer reads no state and writes none back
 
 ## [03]-[GENERATORS]
 
-Composable generators serve simulation. Conventional pseudo-random generators are deterministic but hide their state: the seed is an implicit input to the next call and the updated seed an implicit output. `State<int, A>` makes both explicit as `int -> (A, int)`, generation becomes repeatable and testable, the host chooses the seed through `Run(seed)`, and seeding from the clock is impure and not testable. Primitive generator `NextInt` scrambles its input seed and returns the result as both the value and the next seed, and every derived generator reuses it:
+Random generators take their seed as state, and a run repeats under one seed the host chooses. Derived generators compose one primitive, and each bind consumes the seed the previous one returned:
 
 ```csharp
-internal static class Generator {
-    public static State<int, int> NextInt { get; } = new(static seed => {
-        int shifted = seed ^ (seed >> 13);
-        int mixed = shifted ^ (shifted << 18);
-        int result = mixed & 0x7fffffff;
-        return (result, result);
-    });
-    public static State<int, bool> NextBool => NextInt.Map(static i => i % 2 is 0);
-    public static State<int, (int First, int Second)> Pair =>
-        from first in NextInt
-        from second in NextInt
-        select (first, second);
-    public static State<int, Option<int>> OptionalInt =>
-        from present in NextBool
-        from value in NextInt
-        select present ? Some(value) : Option<int>.None;
+internal static class Generators {
+    public static State<S, Seq<A>> Listed<S, A>(State<S, int> length, State<S, A> item) =>
+        from count in length
+        from items in toSeq(Range(0, count)).Traverse(_ => item).As()
+        select items;
+    public static State<S, Option<A>> Sometimes<S, A>(State<S, bool> present, State<S, A> item) =>
+        from some in present
+        from value in item
+        select some ? Some(value) : None;
 }
 ```
-
-`Map` changes only the value and keeps the next seed, a `char` generator reduces the integer modulo `char.MaxValue + 1` and casts. `Bind` threads the seed: the second generator always consumes the seed the first returned, and binding order decides the sequence of generator states. Recursive generators choose between an empty result and a generated head followed by another list, and `State.pure` supplies the empty result without consuming state:
-
-```csharp
-internal static class ListGenerator {
-    public static State<int, Seq<int>> Empty => State.pure<int, Seq<int>>(Seq<int>());
-    public static State<int, Seq<int>> Ints =>
-        from empty in Generator.NextBool
-        from list in empty ? Empty : NonEmpty
-        select list;
-    public static State<int, Seq<int>> NonEmpty =>
-        from head in Generator.NextInt
-        from tail in Ints
-        select head.Cons(tail);
-}
-```
-
-`Ints` yields an empty list half the time, one element a quarter of the time, and longer lists with halving probability, long lists are unlikely. For another distribution, generate a bounded length first and then that many values, and for a string, generate a character sequence and construct the string.
 
 ## [04]-[GENERALIZATION]
 
-`State<int, A>` specializes `State<S, A>` with an integer seed, and other state types use the same `Map`, `Bind`, and `State.pure`. Numbering the leaves of a tree in traversal order uses an integer counter as the state: a leaf pairs its value with the current count and returns the incremented count, and a branch numbers its left subtree, then its right subtree with the state the left returned. `Tree<T>` is a generic `[RegularUnion]`, and numbering needs no dependency and sits on an abstract member:
+Traversals of a recursive union thread any state through its leaves, and numbering is the traversal under a counter:
 
 ```csharp
-internal static class Numbering {
-    public static State<int, int> GetAndIncrement { get; } = new(static count => (count, count + 1));
-    public static Tree<(int Number, T Value)> Numbered<T>(Tree<T> tree) => tree.Number().Run(0).Value;
-}
+internal closed record Tree<T> {
+    internal sealed record Leaf(T Value) : Tree<T>;
+    internal sealed record Branch(Tree<T> Left, Tree<T> Right) : Tree<T>;
 
-[RegularUnion]
-internal abstract partial record Tree<T> {
-    public abstract State<int, Tree<(int Number, T Value)>> Number();
-
-    internal sealed record Leaf(T Value) : Tree<T> {
-        public override State<int, Tree<(int Number, T Value)>> Number() =>
-            Numbering.GetAndIncrement.Map(count => (Tree<(int Number, T Value)>)new Tree<(int Number, T Value)>.Leaf((count, Value)));
-    }
-    internal sealed record Branch(Tree<T> Left, Tree<T> Right) : Tree<T> {
-        public override State<int, Tree<(int Number, T Value)>> Number() =>
-            from left in Left.Number()
-            from right in Right.Number()
-            select (Tree<(int Number, T Value)>)new Tree<(int Number, T Value)>.Branch(left, right);
-    }
+    public State<S, Tree<R>> Traversed<S, R>(Func<T, State<S, R>> step) =>
+        this switch {
+            Leaf { Value: var value } => step(value).Map(Tree<R> (mapped) => new Tree<R>.Leaf(mapped)),
+            Branch { Left: var left, Right: var right } =>
+                from first in left.Traversed(step)
+                from second in right.Traversed(step)
+                select (Tree<R>)new Tree<R>.Branch(first, second),
+        };
+    public Tree<(int Number, T Value)> Numbered => Traversed<int, (int, T)>(static value => new(count => ((count, value), count + 1))).Run(0).Value;
 }
 ```
 
-Numbering returns a computation, supplying the initial counter runs it, `Run(0)` returns the numbered tree with the next counter, and `.Value` selects the tree. LINQ sequences the recursive transitions in a branch, and for a simpler case explicit state passing is clearer. Simulations and parsers use the same shape: a functional parser treats the input text as state and returns the parsed value with the unconsumed remainder, which is the model of `LanguageExt.Parsec`, where `Parser<T>` maps a `PString` to a `ParserResult<T>` carrying the unconsumed input.
+Parsers are transitions over unconsumed input, and `LanguageExt.Parsec` holds that form as `Parser<T>`.
 
 ## [05]-[LOOPS]
 
-Indefinite loops advance a state until a runtime condition holds, and their length is not known in advance, `Map` and `Fold` over a fixed collection do not supply the stopping rule. The model separates concerns, each an explicit value or function:
-- State transition: `Func<S, S>` produces the next state from the current one
-- Termination: `Func<S, bool>` decides whether a state is final
-- Execution: apply the transition until termination
-- Consumption: retain only the final state, or every intermediate state
-
-Loop execution keeps the mutable loop variable inside its mechanism and leaves the transition and stopping rule explicit. Tail-recursive functions return the final value or make their recursive call last, C# provides no tail-call optimization and each call adds a stack frame, a condition that takes many iterations can overflow the stack, and a small but unbounded iteration count does not remove the risk. `Trampoline.More` returns the recursive call as a deferred value and `Run()` evaluates the calls in a loop, and a reusable trampolined loop checks the stopping predicate before each transition:
+Loops separate a transition, a stopping rule, and a consumer. A lazy `Generate` advances the state in constant stack, `First` keeps its final state, and `TakeUntil` keeps each state with the one ending the run. `Monad.recur` runs a transition with effects:
 
 ```csharp
-internal static class Trampolined {
-    public static Trampoline<S> RunUntil<S>(S state, Func<S, bool> stop, Func<S, S> next) =>
-        stop(state)
-            ? Trampoline.Pure(state)
-            : Trampoline.More(() => RunUntil(next(state), stop, next));
-    public static Trampoline<Option<int>> FirstZero(Seq<int> deltas, int current, int nextIndex) =>
-        current is 0
-            ? Trampoline.Pure(Some(nextIndex - 1))
-            : deltas.At(nextIndex).Match(
-                Some: delta => Trampoline.More(() => FirstZero(deltas, current + delta, nextIndex + 1)),
-                None: static () => Trampoline.Pure(Option<int>.None));
+using SuperLinq;
+
+internal static class Loops {
+    public static S Final<S>(Func<S, bool> stop, Func<S, S> next, S state) => SuperEnumerable.Generate(state, next).First(stop);
+    public static Seq<S> Trace<S>(Func<S, bool> stop, Func<S, S> next, S state) => toSeq(SuperEnumerable.Generate(state, next).TakeUntil(stop));
+    public static IO<S> Run<S>(Func<S, bool> stop, Func<S, IO<S>> next, S state) =>
+        +Monad.recur<IO, S, S>(state, current => next(current).Map(after => stop(after) ? Next.Done<S, S>(after) : Next.Loop<S, S>(after)));
 }
 ```
 
-`FirstZero` handles exhaustion: `At` returns `None` past the end and the result is `None`, and an unreachable base case loops indefinitely. `Bind` chains a second `Trampoline` onto the final state with the stack still constant, `next` must produce a state satisfying `stop`, and a `next` that performs I/O or mutation keeps the expression impure. When the transition is an effect, `Monad.recur` returns only the terminal state, the state must contain everything both delegates need, a termination that depends on the last action or the latest random outcome belongs in the returned state, and the host runs the result with `RunSafe` and receives the final state as `Fin<S>`.
-
-When the intermediate states are meaningful, `LanguageExt.List.unfold` produces them lazily from an initial state and a step that returns `Some((emitted, next))` or `None` at the terminal state, and `toSeq` wraps the result as a `Seq` that reads each state on demand and keeps it:
-
-```csharp
-internal sealed record Session(int Remaining, bool HasExited);
-
-internal static class Traces {
-    public static Seq<Session> Of(Session initial, Func<Session, Session> advance) =>
-        toSeq(LanguageExt.List.unfold(initial, session => Step(session, advance)));
-    private static Option<(Session, Session)> Step(Session session, Func<Session, Session> advance) =>
-        session.HasExited ? None : Emit(advance(session));
-    private static Option<(Session, Session)> Emit(Session next) => Some((next, next));
-}
-```
-
-`Step` returns `Some` for the transition that first produces the terminal state and `None` on the following call, the sequence yields each state after a transition and not the initial state, and an already-terminal initial state yields an empty `Seq`, decide whether enumeration is empty, emits the initial state, or advances once when the initial state can be terminal. Constructing the sequence does not run the loop, reading it does:
-- `Last` reads until the sequence ends and returns the terminal state as an `Option`, `None` for an empty sequence
-- `Map` defines a lazy transformation of every yielded state, and `Fold` retains accumulated output beside the latest state
-- `Head` and `Take` stop enumeration before the loop's own condition, they serve intentional early termination alone
-- `foreach` is a consumer, and mutating an outer variable inside it reintroduces imperative state at the call site
-
-One `Seq` keeps every state it read, and a second pass does not rerun `advance`, while each `unfold` call constructs a new producer that reruns the whole process, when `advance` reads input or randomness, build the `Seq` once and read every required result from it.
+- Recursion over a structure of unbounded depth returns `Trampoline.More(() => …)` per call, and `Run()` evaluates the calls in a loop
+- States hold each fact their stopping rule reads, the last action and random outcome included
+- `toSeq` keeps each state it read, and a transition reading input or randomness takes one `Seq` that every consumer shares

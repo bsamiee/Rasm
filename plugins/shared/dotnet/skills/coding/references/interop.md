@@ -35,11 +35,11 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
 - Clang warnings print with exit code 0 unless `-Werror` makes them errors
 - `disable-runtime-marshalling` excludes variadic functions with exit code 0, and `--log exclusions` alone prints `by config option` for each
-- Remap rows no declaration matches print nothing, so a build compares each row's name with its headers
+- Remap rows no declaration matches print nothing, and a build compares each row's name with its headers
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
 - On macOS, NuGet's `libClangSharp` names Homebrew's `libzstd.1.dylib` by path, and a build against conda `clangdev` of its LLVM major replaces it
-- Native code writes the fields of each generated struct, so CS0649 is off for the generated file alone
-- C# declares no entry, aggregate, enumeration, or constant by hand, as the generated file holds each one the headers state
+- Native code writes the fields of each generated struct, and CS0649 is off for the generated file alone
+- Generated files hold every entry, aggregate, enumeration, and constant the headers state, in place of a hand declaration
 
 ## [02]-[STATUSES]
 
@@ -57,21 +57,20 @@ internal enum NativeStatus {
 
 internal static class Statuses {
     extension(NativeStatus status) {
-        public Fin<T> ToFin<T>(object subject, T value) =>
+        public Fin<T> ToFin<S, T>(S subject, T value) =>
             status switch {
                 NativeStatus.Success => value,
-                NativeStatus.InvalidArgument => Fault.Of(Reason.Invalid, subject),
-                NativeStatus.NotFound => Fault.Of(Reason.Missing, subject),
-                NativeStatus.OutOfRange => Fault.Of(Reason.OutOfRange, subject),
+                NativeStatus.InvalidArgument or NativeStatus.OutOfRange => new Rejected.Invalid<S>(subject),
+                NativeStatus.NotFound => new Rejected.Missing<S>(subject),
             };
     }
 }
 ```
 
-Blocks of this file restate the generated declarations they read. A caller reads the entry's out parameter after the call and passes it as `value`, and `Reason` is the package's reason enumeration.
+Blocks of this file restate the generated declarations they read. A caller reads the entry's out parameter after the call and passes it as `value`:
 - Switches naming every enumerator with no discard arm report CS8509 once the interface adds one, and a discard arm would hide it
-- CS8524 reports the same switch for integers outside every enumerator, which a discard arm alone answers, so it is off
-- Integers no arm names throw `SwitchExpressionException`, so an entry returns enumerators alone
+- CS8524 reports the same switch for integers outside every enumerator, which a discard arm alone answers, and stays off
+- Entries return enumerators alone, as an integer no arm names throws `SwitchExpressionException`
 - Each call of an entry passes its status to `ToFin`, as ClangSharp reports a header's `warn_unused_result` and writes none
 - `SetLastError = true` throws `MarshalDirectiveException` under `DisableRuntimeMarshalling` (CA1420), elsewhere stores `errno` or Win32 error alone
 - Failures a library keeps per thread reach C# through an entry of their own, called next on the same thread
@@ -192,15 +191,15 @@ internal static unsafe class Observers {
 }
 ```
 
-`LibraryImport` entries stand for the generated file's. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, so `&Changed` converts to it only where `CallConvs` names `CallConvCdecl`, as the platform's default convention is another function pointer type in C#.
-- `Observe` disposes its handle on every outcome but success, a throw included, and `Released` disposes it on success, so each context ends once
+`LibraryImport` entries stand for the generated file's. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, and `&Changed` converts to it only where `CallConvs` names `CallConvCdecl`, as the platform's default convention is another function pointer type in C#:
+- `Observe` disposes its handle on every outcome but success, a throw included, and `Released` disposes it on success, which ends each context once
 - Contexts are a `GCHandle<object>` whose target a type pattern tests, as `GCHandle<T>.FromIntPtr` trusts its caller for `T`
-- Exceptions leaving an `[UnmanagedCallersOnly]` method end the process, so each such body is one call into a catch boundary
-- `BufferHandle.Call` references its handle, so a `Dispose` from a handler or another thread destroys the buffer after the last call in progress
+- Bodies of `[UnmanagedCallersOnly]` methods are one call into a catch boundary, as an exception leaving one ends the process
+- `BufferHandle.Call` references its handle, and a `Dispose` from a handler or another thread destroys the buffer after the last call in progress
 - `DangerousAddRef` alone tells a closed handle, as a `Dispose` on another thread can follow an `IsClosed` test, and its exception answers `closed`
-- Calls after a `Dispose` enter no native code, so an `Observation` disposed after its buffer names no freed pointer
+- Calls after a `Dispose` enter no native code, and an `Observation` disposed after its buffer names no freed pointer
 - Interfaces stating one call at a time per object leave that order to the caller, as `BufferHandle` holds no lock
-- Finalizers run on a thread of their own, so a `SafeHandle` of an interface bound to one thread releases only where `disposing` is true
+- Finalizers run on a thread of their own, and a `SafeHandle` of an interface bound to one thread releases only where `disposing` is true
 - Managed owners a pointer depends on stay reachable through `GC.KeepAlive` after the call
 - Callback fields hold function pointers alone, as disabled runtime marshalling refuses delegates and `[UnmanagedFunctionPointer]` types
 - Elements of a span cross from a `fixed` block with `(nuint)span.Length`, and UTF-16 text crosses without a copy

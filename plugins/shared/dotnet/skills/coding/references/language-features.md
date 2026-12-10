@@ -9,9 +9,9 @@ Members differing by numeric type, element width, or per-type construction are o
 ```csharp
 internal static class Kernels {
     public static Fin<TCount> Taps<TCount>(double radius) where TCount : IBinaryInteger<TCount>, IMinMaxValue<TCount> =>
-        ((2d * double.Ceiling(radius)) + 1d) switch {
-            var taps => Fault.Unless(radius >= 0d && taps <= double.CreateTruncating(TCount.MaxValue), Reason.Invalid, radius).Map(_ => TCount.CreateTruncating(taps)),
-        };
+        from taps in Fin.Succ((2d * double.Ceiling(radius)) + 1d)
+        from _ in guard<Error>(radius >= 0d && taps <= double.CreateTruncating(TCount.MaxValue), () => new Rejected.Invalid<double>(radius))
+        select TCount.CreateTruncating(taps);
 }
 ```
 
@@ -29,8 +29,7 @@ internal interface IStreamed<TSelf, TStep> where TSelf : Gesture, IStreamed<TSel
     public TSelf Folded(TStep step);
 }
 
-[RegularUnion]
-internal abstract partial record Gesture {
+internal closed record Gesture {
     internal sealed record Scroll(Vector2 At, Vector2 Travel) : Gesture, IStreamed<Scroll, Vector2> {
         static Scroll IStreamed<Scroll, Vector2>.Of(Vector2 at, Vector2 step) => new(at, step);
         Scroll IStreamed<Scroll, Vector2>.Folded(Vector2 step) => this with { Travel = Travel + step };
@@ -55,25 +54,22 @@ internal static class Streams {
 
 ```csharp
 internal interface IStage<TSelf> where TSelf : IStage<TSelf> {
-    public static abstract TSelf Default { get; }
     public static abstract Option<Func<float, float>> Pass(TSelf state);
     public static virtual Seq<string> Inputs(TSelf state) => [];
 }
 
 internal sealed record Gain(float Factor) : IStage<Gain> {
-    public static Gain Default { get; } = new(1f);
     public static Option<Func<float, float>> Pass(Gain state) => state.Factor is 1f ? None : Some<Func<float, float>>(sample => sample * state.Factor);
 }
 
 internal sealed record Masked(string Channel) : IStage<Masked> {
-    public static Masked Default { get; } = new("alpha");
     public static Option<Func<float, float>> Pass(Masked state) => Some<Func<float, float>>(static sample => float.Clamp(sample, 0f, 1f));
     public static Seq<string> Inputs(Masked state) => [state.Channel];
 }
 
 internal static class Stages {
-    public static (Option<Func<float, float>> Pass, Seq<string> Inputs) Planned<TStage>(Option<TStage> state) where TStage : IStage<TStage> =>
-        state.IfNone(TStage.Default) switch { var held => (TStage.Pass(held), TStage.Inputs(held)) };
+    public static (Option<Func<float, float>> Pass, Seq<string> Inputs) Planned<TStage>(TStage state) where TStage : IStage<TStage> =>
+        (TStage.Pass(state), TStage.Inputs(state));
 }
 ```
 
@@ -120,7 +116,7 @@ internal sealed class Profile {
 }
 ```
 
-- Normalizations that cannot fail (trim, case, rounding) sit in `init`, and a rule that rejects input belongs in its type's `Validated` factory
+- Normalizations that cannot fail (trim, case, rounding) sit in `init`, and a rule that rejects input belongs in its type's `From` factory
 - Cached getters (`field ??= …`) sit in a class, a record compares its cache and `with` copies a stale one
 - Value objects mark a cached member `[IgnoreMember]`
 - Positional record parameters passed through a property initializer (`= Name`) skip its accessor's normalization
@@ -132,8 +128,7 @@ Collection expressions build spans, arrays, and types with a collection builder 
 ```csharp
 internal sealed record Face(string Caption, Option<string> Glyph);
 
-[RegularUnion]
-internal abstract partial record Node {
+internal closed record Node {
     internal sealed record Text(string Value) : Node;
     internal sealed record Art(string Source) : Node;
     internal sealed record Choice(Seq<Seq<Node>> Options) : Node;
@@ -141,18 +136,17 @@ internal abstract partial record Node {
 
 internal static class Faces {
     public static Seq<Node> Labelled(Face face) => [.. face.Glyph.Map<Node>(static glyph => new Node.Art(glyph)).ToSeq(), new Node.Text(face.Caption)];
-
     public static Seq<Node> Captioned(Face face) => [new Node.Text(face.Caption)];
-
     public static Func<Face, Seq<Node>> Fitting(params Seq<Func<Face, Seq<Node>>> preferred) => face => [new Node.Choice(preferred.Map(strategy => strategy(face)))];
-
-    public static Func<Face, Seq<Node>> Toolbar => Fitting(Labelled, Captioned);
+    public static readonly Func<Face, Seq<Node>> Toolbar = Fitting(Labelled, Captioned);
+    public static FrozenSet<string> Captions(Seq<Face> faces) => [with(StringComparer.OrdinalIgnoreCase), .. faces.Map(static face => face.Caption)];
 }
 ```
 
 - Optional items spread as `.. option.ToSeq()`, a conditional item as `.. (flag ? Some(item) : None).ToSeq()`
 - Strategies pass as method groups in preference order, and `params` collects them with no lambda list
-- `FrozenDictionary<TKey, TValue>` declares no builder (`CS0144`), and a frozen set under a comparer calls `FrozenSet.Create(comparer, …)`
+- `with(…)` as the first element passes constructor or builder arguments (comparer, capacity)
+- `FrozenDictionary<TKey, TValue>` declares no builder (`CS0144`), and `ToFrozenDictionary` builds one
 
 ## [06]-[UNSAFE_ACCESSORS]
 
@@ -198,7 +192,7 @@ internal static class Searches {
         T subject, Func<double, double> margin, double lower, double upper, double accuracy, [CallerMemberName] string search = "") =>
         Bisection.TryFindRoot(margin, lower, upper, accuracy, Math.ILogB(upper - lower) - Math.ILogB(double.Epsilon), out double root)
             ? root
-            : Fault.Of(Reason.Invalid, (search, subject, lower, upper));
+            : new Rejected.Invalid<(string, T, double, double)>((search, subject, lower, upper));
 }
 ```
 
@@ -207,3 +201,17 @@ internal static class Searches {
 - Helpers taking a delegate name their failure by `[CallerMemberName]` and `[CallerLineNumber]`, as captured text is the lambda's whole source
 - Keys and captions read their member symbol through `nameof`, `JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(<Item>))` deriving a kebab key
 - Overloads without caller information win resolution, `[OverloadResolutionPriority(-1)]` on them binds source calls to the caller information form
+
+## [08]-[CLOSED_TYPES]
+
+`closed` on a record or class limits its cases to its own assembly, and a switch naming each case needs no discard. `union` converts implicitly from each listed type, and one parameter replaces an overload per input type:
+
+```csharp
+internal union Due(Instant, Duration) {
+    public Instant From(Instant now) => this switch { Instant at => at, Duration span => now + span };
+}
+```
+
+- Switches missing a case report CS8509, and a discard arm hides the case a later change adds
+- Generic cases of a `closed` base use their type parameter in that base (CS9383), and an error base with generic cases stays `abstract`
+- `net10.0` lacks `IsClosedTypeAttribute` and `UnionAttribute`, and its libraries declare `[RegularUnion]` and `[AdHocUnion]` types

@@ -4,109 +4,54 @@ Covers the snapshot and transition model behind immutability rules, with persist
 
 ## [01]-[TRANSITIONS]
 
-Programs represent real-world change without mutation:
-- Mutation overwrites a value in place, an immutable update creates the next state's value
-- States are snapshots at a point in time
-- Transitions are functions from one snapshot to the next
-
-```text
-current state --transition--> next state
-      |                          |
-   unchanged                  new value
-```
-
-Entities keep their identity through successive immutable states, a frozen account stays the same account while its active and frozen states are distinct values. The model needs snapshots, transitions between them, and an association from entity identity to current snapshot. Avoiding mutation is a design discipline where transitions return new values, and enforcing immutability uses constructors, access restrictions, and immutable referenced values to prevent accidental violations of it.
-
-## [02]-[SHARED_MUTATION]
-
-Shared mutable state creates problems:
-- Lost updates, concurrent operations read the same old value and overwrite one another's results
-- Temporary invalid states, a multi-field update exposes intermediate combinations when fields change separately
-- Hidden coupling, every reader depends on every code path that can change the shared object
-- Loss of purity, changing state outside a function's local scope is an observable side effect
-
-Locks protect one update, atomicity across objects or subsystems needs coordinated ownership. Asynchronous and parallel operations can interleave accesses. Mutation confined to a function keeps the function pure, `Fold` expresses a local accumulator hidden from callers.
-
-## [03]-[VALUES_AND_ENTITIES]
-
-Values decide identity of a value object, and changing a date, a number, or a geometric shape produces a different value. Framework primitives, `LocalDate`, and `string` are immutable, and their operations (`LocalDate.PlusDays`) return new values, as custom immutable operations do:
+Entities keep one identity through successive snapshots, and a transition is a function from one snapshot to the next. The case records what a state proves, and a transition that only one state allows takes that case:
 
 ```csharp
-internal sealed record Point(double X, double Y);
+internal closed record Contract {
+    internal sealed record Draft(Id<Contract> Id, Seq<string> Clauses) : Contract;
+    internal sealed record Signed(Draft Terms, Instant At) : Contract;
 
-internal sealed record Circle(Point Center, double Radius);
-
-internal static class Shapes {
-    public static Circle Scaled(Circle circle, double factor) => new(circle.Center, circle.Radius * factor);
+    public static Draft Amended(Draft draft, string clause) => draft with { Clauses = draft.Clauses.Add(clause) };
+    public static Signed Sealed(Instant now, Draft draft) => new(draft, now);
 }
 ```
 
-Entity identity persists while state changes, each allowed change is a function constructing another immutable snapshot, and the previous snapshot stays intact.
+- Concurrent writers of a shared object lose updates and expose half-written combinations of its fields, and one reference to a snapshot swaps whole
+- Accumulators local to one function stay invisible to its callers, and `Fold` states them as a seed and a step
 
-## [04]-[SNAPSHOTS]
+## [02]-[SNAPSHOTS]
 
-Snapshots construct through factories that set initial values and copy a mutable input collection at the boundary out of reach of the caller's later changes:
+Factories copy a mutable input collection into a persistent one at the boundary, and nested fields update through a lens:
 
 ```csharp
-internal sealed record Entry(string Reference, decimal Amount);
+internal sealed record Address(string City, string Street);
 
-internal sealed record Snapshot(string Code, decimal Limit, Seq<Entry> Entries) {
-    public static Snapshot Opened(string code, IList<Entry> entries) => new(code, 0m, toSeq(entries));
+internal sealed record Person(string Name, Address Home, Seq<string> Tags) {
+    public static readonly Lens<Person, string> City = lens(
+        Lens<Person, Address>.New(static person => person.Home, static home => person => person with { Home = home }),
+        Lens<Address, string>.New(static home => home.City, static city => home => home with { City = city }));
 
-    public Snapshot Add(Entry entry) => this with { Entries = entry.Cons(Entries) };
-}
-
-internal static class Transitions {
-    public static Snapshot Limited(Snapshot snapshot, decimal limit) => snapshot with { Limit = limit };
+    public static Person Read(string name, Address home, IReadOnlyList<string> tags) => new(name, home, toSeq(tags).Strict());
+    public static Person Moved(string city, Person person) => City.Set(city, person);
 }
 ```
 
-`toSeq` in `Opened` copies the list argument into a `Seq<Entry>`. `Add` uses `Cons` to keep the newest entry at the front.
+- `toSeq` over a list reads it on demand, and `Strict()` copies it out of reach of later changes
+- Shallow copies are safe when each shared child is immutable, a read-only interface over a mutable collection is not
+- Copies share unchanged children, and an update allocates its changed values and their parents alone
 
-Partial immutability leaves mutation reachable:
-- Public setters let callers replace properties, private setters let code inside the class reassign them
-- Read-only interfaces over a mutable collection leave the graph mutable
-- Immutable top-level objects holding a mutable list are mutable, a shallow copy is safe only when every shared referenced value is immutable
-- Getter-only properties, constructors, immutable referenced values, and copy methods make the contract visible and prevent accidental mutation
+## [03]-[PERSISTENT_TREES]
 
-## [05]-[LIMITS]
-
-Reflection can alter private and read-only fields and no C# technique prevents all mutation, immutability prevents accidental mutation and communicates the intended model.
-
-## [06]-[COST]
-
-Immutable updates allocate a new top-level object and raise garbage collection. Copies are shallow, unchanged immutable children stay shared, and only changed values and the new parent allocate:
-- In-place mutation is cheaper for one write
-- Immutable updates improve safety, isolation, and reasoning
-- Mutable designs can require locks and defensive copying
-- Safety comes first, optimization goes to a measured hot path alone
-
-## [07]-[PERSISTENT_SEQUENCES]
-
-Persistence keeps earlier in-memory versions available after an update, independently of representation. `Head`, `Tail`, `Match`, and `Cons` describe sequence operations without implying linked nodes or constant-time prepends. Aggregate a long history with `Fold`, direct recursion grows the CLR stack.
-
-Use `dotnet:languageext` for collection representations and operation costs.
-
-## [08]-[PERSISTENT_TREES]
-
-`Map<K, V>` stores ordered keys in a balanced tree, and updates share unchanged subtrees. `Select` transforms values and `Fold` threads an accumulator through them.
-
-`Add`, `Find`, and `SetItem` associate an entity identity with its current snapshot. `Add` throws for a present key and `SetItem` for an absent one, both programming errors:
+`Map<K, V>` associates an entity identity with its current snapshot in a balanced tree. An update rebuilds the `O(log n)` path from the root to its key and shares each other subtree, so earlier versions stay readable:
 
 ```csharp
 internal static class Registry {
-    public static Map<string, Snapshot> Opened(Map<string, Snapshot> snapshots, string id, Snapshot state) => snapshots.Add(id, state);
-    public static Option<Snapshot> Current(Map<string, Snapshot> snapshots, string id) => snapshots.Find(id);
-    public static Map<string, Snapshot> Replaced(Map<string, Snapshot> snapshots, string id, Snapshot state) => snapshots.SetItem(id, state);
+    public static Map<Id<Contract>, Contract> Replaced(Map<Id<Contract>, Contract> contracts, Id<Contract> id, Func<Contract, Contract> next) =>
+        contracts.TrySetItem(id, next);
 }
 ```
 
-`Add` rebuilds only nodes from the root to the new key and shares every untouched subtree as structural sharing:
+- `Add` throws for a present key and `SetItem` for an absent one, and `AddOrUpdate` and `TrySetItem` accept both
+- `Cons` keeps the newest entry of a `Seq<A>` at its front, and a long history folds in place of direct recursion
 
-```text
-old root                 new root
- /    \                   /    \
-L      R         ->      L    rebuilt R
-```
-
-Balanced-tree insertion rebuilds an `O(log n)` path, rotations preserve balance while untouched subtrees stay shared. Immutable snapshots let components share values without coordinating changes.
+Use `dotnet:languageext` for collection representations and operation costs.

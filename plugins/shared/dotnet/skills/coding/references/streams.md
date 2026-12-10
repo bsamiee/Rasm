@@ -2,253 +2,106 @@
 
 Covers values that arrive over time and the process that owns a shared value, from the observable model to the entity registry.
 
-## [01]-[MODEL]
+## [01]-[OPERATORS]
 
-`IObservable<T>` combines the multiplicity of `IEnumerable<T>` with the delivery over time of `Task<T>`, an enumerable is an observable that produces all its values synchronously and a task an observable that produces one value:
+Streams hold transformations alone, and effects run where the host reduces the final `Source<A>` through `FoldReduce`. Rx operators without a member of one name take these forms:
 
-| [INDEX] | [CARDINALITY] | [SYNCHRONOUS]    | [ASYNCHRONOUS]   |
-| :-----: | :------------ | :--------------- | :--------------- |
-|  [01]   | One value     | `T`              | `Task<T>`        |
-|  [02]   | Many values   | `IEnumerable<T>` | `IObservable<T>` |
+| [INDEX] | [RX_OPERATOR]         | [SOURCE_FORM]                                      |
+| :-----: | :-------------------- | :------------------------------------------------- |
+|  [01]   | `First`               | `Take(1).Last()`                                   |
+|  [02]   | `Concat`, `StartWith` | `Combine`, with `Source.pure` for an initial value |
+|  [03]   | `Scan`, `GroupBy`     | `FoldReduce` into a state or a keyed `HashMap`     |
+|  [04]   | `CombineLatest`       | Rx operator over observables, then `Source.lift`   |
+|  [05]   | `Throttle`, `Sample`  | Rx operator over observables, then `Source.lift`   |
 
-Observables push notifications to an observer under the protocol `OnNext* (OnCompleted | OnError)?`: `OnNext(T)` delivers zero or more values, `OnCompleted()` ends the stream, `OnError(Exception)` ends it abnormally, a stream can run forever, and nothing emits after either terminal notification. `Subscribe` connects producer and consumer and returns the `IDisposable` that owns the subscription lifetime, which the consumer scopes or disposes, and a source that never completes depends on that disposal. `Source.lift(IObservable<A>)` supplies the observer once, and `Reduce(seed, f)` folds every value into one `IO<S>` that the host runs.
+- `Zip` pairs each value with one partner, and `CombineLatest` recomputes when either input invalidates a derived value
+- `Source.merge` rejoins branches after each one maps its filtered values to a common type
+- `Subject<T>` stands at a callback boundary no dedicated source expresses
 
-## [02]-[STRUCTURE]
+## [02]-[FAILURES]
 
-Stream programs have layers, the separation keeps the dataflow composable and shows where effects run and resources are managed:
-1. Acquire sources by adapting callbacks, tasks, collections, or external producers into observables
-2. Describe the dataflow by transforming and combining streams with operators, with no side effect in the layer
-3. Run effects at the boundary: observers on final streams hold output, persistence, and diagnostics, `FoldReduce` returns the host's `IO<S>`
-
-## [03]-[CREATION]
-
-Subscription behavior depends on the source, not every observable is lazy. Callback-based producers (a message subscription) enter through `Event.from`, event-based APIs through `FromEvent` or `FromEventPattern`, and a `Subject<T>` belongs only at a callback boundary no dedicated source expresses, stream definitions hold no observer calls.
-
-## [04]-[OPERATORS]
-
-Operators produce new observables in place of handling individual events imperatively, and the Rx names map onto `Source<A>`:
-
-| [INDEX] | [OPERATOR]      | [DESCRIPTION]                                                                   | [SOURCE]              |
-| :-----: | :-------------- | :------------------------------------------------------------------------------ | :-------------------- |
-|  [01]   | `Select`        | Maps each emitted value                                                         | `Map`                 |
-|  [02]   | `SelectMany`    | Maps each value to an observable or task, then flattens the inner values        | Query `from`          |
-|  [03]   | `Where`         | Retains values satisfying a predicate                                           | `Filter`              |
-|  [04]   | `Take`, `Skip`  | Retains the first count or timespan of values, or discards an initial portion   | `Take`, `Skip`        |
-|  [05]   | `First`         | Reduces the stream to its first value                                           | `Take(1).Last()`      |
-|  [06]   | `Concat`        | Emits the first stream, then subscribes to the second after the first completes | `Combine`             |
-|  [07]   | `StartWith`     | Prefixes a stream with initial values                                           | `pure` then `Combine` |
-|  [08]   | `Merge`         | Interleaves values from streams as they arrive                                  | `Source.merge`        |
-|  [09]   | `CombineLatest` | Recomputes from the latest values on either change, after both emitted          | None                  |
-|  [10]   | `Zip`           | Pairs each value with one matching partner                                      | `Zip`                 |
-|  [11]   | `Scan`          | Emits every successive accumulated state                                        | `Scan` on `Seq`       |
-|  [12]   | `GroupBy`       | Splits one stream into keyed streams                                            | None                  |
-
-Queries over `Source<A>` with a `from` per stage flatten the inner source of each value instead of blocking on it. `Combine` depends on completion, when its first source never completes the second is never observed. Partitioning is the stream form of branching, each branch transforms independently, normalizes to a common type, and rejoins with `Source.merge`:
-
-```csharp
-internal static class Branches {
-    extension<A>(Source<A> source) {
-        public (Source<A> Passed, Source<A> Failed) Partition(Func<A, bool> predicate) =>
-            (source.Filter(predicate), source.Filter(value => !predicate(value)));
-    }
-    public static IO<int> Rejoined(Source<int> source) {
-        (Source<int> passed, Source<int> failed) = source.Partition(static item => item > 1);
-        return Source.merge(passed.Map(static item => item * 10), failed).FoldReduce(0, static (sum, item) => sum + item);
-    }
-}
-```
-
-## [05]-[FAILURES]
-
-`OnError` is terminal: when a derived stream reports an error, that stream and every downstream stream terminate while upstream streams continue, only part of the dataflow stays active. Apply the operation with `Map`, return a `Fin<R>` per item, keep both cases in one stream by translating them to a common output with `Match`, or reduce the stream into values and errors:
+`OnError` ends its stream and each downstream stream, and an expected failure stays a `Fin<A>` value per item:
 
 ```csharp
 internal static class Failures {
-    public static Fin<decimal> Rate(HashMap<string, decimal> table, string code) => table.Find(code).ToFin(Fault.Of(Reason.Missing, code));
-    public static Source<Fin<decimal>> Outcomes(HashMap<string, decimal> table, Source<string> codes) => codes.Map(code => Rate(table, code));
-    public static Source<string> Outputs(HashMap<string, decimal> table, Source<string> codes) =>
-        Source.pure("Enter a code").Combine(
-            Outcomes(table, codes).Map(static outcome => outcome.Match(
-                Succ: static rate => rate.ToString(CultureInfo.InvariantCulture),
-                Fail: static error => error.Message)));
-    public static IO<(Seq<decimal> Rates, Seq<Error> Errors)> Partitioned(HashMap<string, decimal> table, Source<string> codes) =>
-        Outcomes(table, codes).FoldReduce(
-            (Rates: Seq<decimal>(), Errors: Seq<Error>()),
+    public static IO<(Seq<Error> Fails, Seq<B> Succs)> Partitioned<A, B>(Func<A, Fin<B>> step, Source<A> items) =>
+        items.Map(step).FoldReduce(
+            (Fails: Seq<Error>(), Succs: Seq<B>()),
             static (state, outcome) => outcome.Match(
-                Succ: rate => (state.Rates.Add(rate), state.Errors),
-                Fail: error => (state.Rates, state.Errors.Add(error))));
+                Succ: value => state with { Succs = state.Succs.Add(value) },
+                Fail: error => state with { Fails = state.Fails.Add(error) }));
 }
 ```
 
-One malformed message then cannot terminate a long-lived processing branch.
+## [03]-[EVENTS]
 
-## [06]-[EVENTS]
-
-Reactive streams express logic in which processing a new event depends on earlier events or another source. Pairing every value with its successor makes a transition explicit, and filtering the pairs recognizes a multi-key sequence without a mutable state machine:
+Logic over successive events pairs each value with its successor and filters the pairs, in place of a mutable state machine:
 
 ```csharp
 internal static class Transitions {
     extension<A>(Source<A> source) {
-        public Source<(A Previous, A Current)> PairWithPrevious() =>
-            source.Zip(source.Skip(1)).Map(static pair => (Previous: pair.First, Current: pair.Second));
+        public Source<(A Previous, A Current)> Paired => source.Zip(source.Skip(1)).Map(static pair => (pair.First, pair.Second));
     }
 }
 ```
 
-`Skip(1)` shifts the second subscription by one value and `Zip` pairs each value with its successor. The pairing subscribes to the source twice, each subscription observes values from its own subscription time, and the meaning depends on how the source behaves when subscribed more than once.
+Pairing subscribes to its source twice, and each subscription observes values from its own start.
 
-When one source emits faster than the output requires, reduce it before combining: `Zip` is the choice when each value has one matching partner, and `CombineLatest` when either input invalidates the derived value. When production outpaces consumption, the `Buffer<A>` given to `Conduit.make` states the policy, and the policy reflects whether intermediate values can be dropped, delayed, grouped, or preserved, and Rx names the time-based and grouping-based counterparts `Sample`, `Throttle`, `Debounce`, `Buffer`, and `Window`:
+## [04]-[AGENTS]
+
+Agents own one logical value that callers share: an inbox queues commands, and a fold over it handles them one at a time. The process replies after each command through a conduit the command holds, and an event persists before the next state replaces the last:
 
 ```csharp
-internal static class Backpressure {
-    public static Source<decimal> Converted(Source<decimal> amounts, Source<decimal> rates) =>
-        amounts.Zip(rates).Map(static pair => pair.First * pair.Second);
+internal sealed record Agent<S, C>(Conduit<(C Command, Conduit<Fin<S>, Fin<S>> Reply), (C Command, Conduit<Fin<S>, Fin<S>> Reply)> Inbox, ForkIO<S> Running) {
+    public static IO<Agent<S, C>> Started<E>(Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S initial) =>
+        from inbox in IO.lift(static () => Conduit.make(Buffer<(C Command, Conduit<Fin<S>, Fin<S>> Reply)>.Unbounded))
+        from running in inbox.Reduce(initial, (state, request) => Handled(decide, persist, state, request).Map(Reduced.Continue)).Fork()
+        select new Agent<S, C>(inbox, running);
+
+    public IO<S> Sent(C command) =>
+        from reply in IO.lift(static () => Conduit.make(Buffer<Fin<S>>.Unbounded))
+        from _ in Inbox.Post((command, reply))
+        from outcome in reply.Source.Take(1).Last()
+        from next in IO.lift(outcome)
+        select next;
+
+    private static IO<S> Handled<E>(
+        Func<S, C, Fin<(E Event, S Next)>> decide, Func<E, IO<Unit>> persist, S state, (C Command, Conduit<Fin<S>, Fin<S>> Reply) request) =>
+        from outcome in (from step in IO.lift(decide(state, request.Command))
+                         from _ in persist(step.Event)
+                         select Fin.Succ(step.Next)) | @catch(static error => IO.pure(Fin.Fail<S>(error)))
+        from _ in request.Reply.Post(outcome)
+        select outcome.IfFail(state);
 }
 ```
 
-`Scan` emits each accumulated state, including its seed, while `Aggregate` waits for completion. `FoldReduce` groups amounts by key, then SuperLinq's `Window(2, selector)` projects successive balances and LINQ `Any` stops at a crossing from nonnegative to negative. Reference `SuperLinq` directly:
+- `decide` is the pure transition, and its rejection or a persistence failure reaches the caller and keeps the state
+- `Complete()` on the inbox ends the fold, and `Await` on `Running` yields its final state
+- Each agent owns the smallest value with an invariant to protect, and work that reads no owned state runs outside the inbox
+- States are immutable snapshots, as a mutable one changes outside the fold
+- Agents serve one process, and ownership across processes takes an actor system
 
-```csharp
-using SuperLinq;
+## [05]-[ENTITIES]
 
-internal sealed record Entry(Guid Key, decimal Amount);
-
-internal static class Ledger {
-    public static IO<Seq<Guid>> Crossed(Source<Entry> entries) =>
-        entries
-            .FoldReduce(HashMap<Guid, Seq<decimal>>(), static (ledger, entry) =>
-                ledger.AddOrUpdate(entry.Key, amounts => amounts.Add(entry.Amount), Seq(entry.Amount)))
-            .Map(static ledger => toSeq(ledger.Filter(WentNegative).Keys));
-    private static bool WentNegative(Seq<decimal> amounts) {
-        Seq<decimal> balances = amounts.Scan(0m, static (balance, amount) => balance + amount);
-        return balances.Window(2, static step => step[0] >= 0m && step[1] < 0m).Any(identity);
-    }
-}
-```
-
-## [07]-[AGENTS]
-
-Parallel computations with independent inputs compute partial results and combine them without shared mutation, and some services need one application-wide sequence, cache, or representation of a unique real-world entity, and a copy per thread breaks correctness or defeats the purpose. When one logical value must be shared, serialize the operations that can change it, and each strategy has its scope:
-
-| [INDEX] | [STRATEGY]                   | [SCOPE]                                   | [LIMITATION]                                             |
-| :-----: | :--------------------------- | :---------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Lock                         | Arbitrary critical section                | Blocks threads, can deadlock or serialize unrelated work |
-|  [02]   | Compare-and-swap (`Atom`)    | One atomically replaced value             | Too narrow for many multi-value invariants               |
-|  [03]   | Transactional memory (`Ref`) | Coordinated updates with an atomic commit | Retries on conflict, transaction bodies hold no effects  |
-|  [04]   | Message passing (agent)      | State owned by a process, one handler     | Requires ownership, granularity, and lifecycle design    |
-
-Agents have an inbox that queues messages, state that only the agent owns, and a processing loop that handles one message at a time, and for each message the processing function can perform effects, send messages, create agents, and compute the state for the next message, the state is the fold of all messages received. The invariants are that no caller reads or mutates the owned state, that messages for one agent are processed sequentially, and that the state values passed through the loop are immutable snapshots, a mutable state object lets code outside the loop modify it concurrently. `Agent` keeps the state in the accumulator of a fold over the inbox, not in a private field, and avoids a recursive loop, which is not stack-safe in C#:
-
-```csharp
-internal static class Agent {
-    public static Conduit<M, M> Inbox<M>() => Conduit.make(Buffer<M>.Unbounded);
-    public static IO<ForkIO<S>> Start<S, M>(Conduit<M, M> inbox, S initial, Func<S, M, S> process) =>
-        inbox.Reduce(initial, (state, message) => Reduced.ContinueIO(process(state, message))).Fork();
-    public static IO<ForkIO<S>> Start<S, M>(Conduit<M, M> inbox, S initial, Func<S, M, IO<S>> process) =>
-        inbox.Reduce(initial, (state, message) => process(state, message).Map(Reduced.Continue)).Fork();
-}
-```
-
-`Reduce` runs the fold inside the conduit and calls one handler at a time, `Reduced.ContinueIO(next)` keeps the loop running and `Reduced.DoneIO(next)` ends it from inside the reducer, running the `IO<ForkIO<S>>` starts the loop, and `Await` yields the final state after `Complete()` closes the inbox. The second overload accepts an effectful processing function, and a stateless agent uses `Unit` as its state to serialize effects without retaining a value. Callers hold the inbox and the message contract, and the state type appears only in the returned `ForkIO<S>`.
-
-Putting every request through one agent makes the whole service sequential, align each agent with the smallest independently mutable resource with an invariant to protect, and serialize by dependency on shared state, not by request type or application layer. For a keyed cache, a coordinator holds only the registry of per-key agents and delegates immediately, requests for different keys progress concurrently, and requests for the same key queue behind one owner, which prevents duplicate lookups for that key. Each per-key agent holds an `Option<A>` of its cached value in its accumulator, `None` at first and `Some` after the first lookup, the processing function decides whether a remote lookup is needed, expiry and error handling remain explicit design concerns, and one agent sends every reply only when sending is fire-and-forget and does not delay its queue.
-
-Agents and actors share exclusive ownership, inboxes, sequential processing, and message-based cooperation, and differ in boundary: an agent is local to one process, referenced as an instance, unsupervised, and can leak mutable state when the discipline lapses, while an actor can run across machines, is referenced by location-transparent identity, is supervised, and prevents shared references through serialized messages. Use agents when all coordinated access passes through one process, and an actor system, with its own terminology, persistence, transport, and delivery guarantees, only when ownership must span processes. Agent messaging is command-oriented and effectful and is not a value-returning pipeline, either use a unidirectional event-driven flow between agents, or keep agents as private concurrency primitives behind value-returning APIs, and in both styles keep decisions in pure functions and use the agent only to order transitions and effects.
-
-## [08]-[REPLIES]
-
-Fire-and-forget `Post` supports a unidirectional flow but does not compose like a value-returning function, a message holds a per-request reply conduit the agent posts to after processing, and the caller reads the reply with `Take(1).Last()` on its source:
-
-```csharp
-internal sealed record Increment(int Amount, Conduit<int, int> Replies);
-
-internal static class Counting {
-    public static IO<int> Process(int state, Increment message) =>
-        message.Replies.Post(state + message.Amount).Map(_ => state + message.Amount);
-}
-
-internal sealed class Counter(Conduit<Increment, Increment> inbox) {
-    public IO<int> IncrementBy(int amount) {
-        Conduit<int, int> replies = Conduit.make(Buffer<int>.Unbounded);
-        return
-            from _ in inbox.Post(new Increment(amount, replies))
-            from reply in replies.Source.Take(1).Last()
-            select reply;
-    }
-}
-```
-
-`Agent.Start(inbox, 0, Counting.Process)` starts the loop that serves `Counter`, the processor has the type `State -> Message -> IO<State>` and posts the reply inside the effect, and from the caller's side the counter is a thread-safe stateful function from message to reply composed as an `IO` without a lock. The agent stays private behind the `Counter` facade, the facade exposes `IO<A>` whenever the result depends on agent processing, and the host runs it.
-
-## [09]-[ENTITIES]
-
-Event sourcing reconstructs a correct aggregate from concurrent events, but it does not protect a rule that depends on the state observed before an event is created: concurrent debits can each validate against the same snapshot, both events are accepted, and replaying them yields a balance that violates the limit while the log stays internally consistent. Associate one process with each entity, and one server process hosts millions of them when it is the sole route for changes, while cross-process access needs actors. The responsibilities separate into an immutable snapshot, pure functions that validate a command and compute the event with the next state, and the process that owns the current state and serializes commands:
-
-```csharp
-internal sealed record Snapshot(decimal Balance, decimal Limit);
-internal sealed record Debited(decimal Amount);
-internal sealed record Debit(decimal Amount, Conduit<Fin<Snapshot>, Fin<Snapshot>> Replies);
-
-internal static class Rules {
-    public static Fin<(Debited Event, Snapshot Next)> Debit(Snapshot state, decimal amount) =>
-        Fault.Unless(state.Balance - amount >= -state.Limit, Reason.Invalid, (state.Balance, amount))
-            .Map(_ => (new Debited(amount), state with { Balance = state.Balance - amount }));
-}
-
-internal sealed record EntityProcess(Conduit<Debit, Debit> Inbox, ForkIO<Snapshot> Running) {
-    public static IO<EntityProcess> Start(Func<Debited, IO<Unit>> persist, Snapshot initial) {
-        Conduit<Debit, Debit> inbox = Agent.Inbox<Debit>();
-        return Agent.Start(inbox, initial, (state, command) => Handle(persist, state, command))
-            .Map(running => new EntityProcess(inbox, running));
-    }
-
-    public IO<Snapshot> Debit(decimal amount) {
-        Conduit<Fin<Snapshot>, Fin<Snapshot>> replies = Conduit.make(Buffer<Fin<Snapshot>>.Unbounded);
-        return
-            from _ in Inbox.Post(new Debit(amount, replies))
-            from reply in replies.Source.Take(1).Last()
-            from next in IO.lift(reply)
-            select next;
-    }
-
-    private static IO<Snapshot> Handle(Func<Debited, IO<Unit>> persist, Snapshot state, Debit command) =>
-        Rules.Debit(state, command.Amount).Match(
-            Succ: transition =>
-                from _ in persist(transition.Event)
-                from __ in command.Replies.Post(transition.Next)
-                select transition.Next,
-            Fail: error =>
-                from _ in command.Replies.Post(error)
-                select state);
-}
-```
-
-Command path evaluates the pure transition against the current state, retains the state and returns the rejection when invalid, persists and publishes the event when valid, adopts the computed next state only after persistence succeeds, and returns the result, and `IO.lift(reply)` raises the rejection on the caller's `IO` error channel. The next message must not observe the new in-memory state before its event is persisted, persistence belongs inside the processing function and the pure transition stays outside the concurrency mechanism.
-
-Controllers need the one live process for an entity id, and an application-wide `AtomHashMap<Guid, EntityProcess>` owns that map. Registries that load missing state inside their update stall every lookup until the read completes, and the update reruns on conflict, the load happens in the caller's `IO` outside the registry: read `Find(id)` and return the existing process, otherwise load the state, start the process, and register it with `FindOrAdd(id, started)`, and its atomic check and add alone makes creation unique, the process that `FindOrAdd` did not return completes its inbox:
+Rules that read state before they create an event need one agent per entity, as concurrent commands otherwise validate against one snapshot. An `AtomHashMap` registers the live agent per identity, and state loads outside its update:
 
 ```csharp
 internal static class Registry {
-    public static IO<EntityProcess> Lookup(
-        AtomHashMap<Guid, EntityProcess> processes,
-        Func<Guid, IO<Option<Snapshot>>> load,
-        Func<Debited, IO<Unit>> persist,
-        Guid id) =>
-        processes.Find(id).Match(
-            Some: static process => IO.pure(process),
-            None: () =>
-                from found in load(id)
-                from state in IO.lift(found.ToFin(Fault.Of(Reason.Missing, id)))
-                from started in EntityProcess.Start(persist, state)
-                from resolved in IO.lift(() => processes.FindOrAdd(id, started))
-                from _ in ReferenceEquals(resolved, started) ? IO.pure(unit) : started.Inbox.Complete()
-                select resolved);
+    public static IO<Agent<S, C>> Found<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key) =>
+        from held in IO.lift(() => live.Find(key))
+        from agent in held.Match(Some: IO.pure, None: () => Registered(live, load, start, key))
+        select agent;
+
+    private static IO<Agent<S, C>> Registered<K, S, C>(AtomHashMap<K, Agent<S, C>> live, Func<K, IO<Option<S>>> load, Func<S, IO<Agent<S, C>>> start, K key) =>
+        from found in load(key)
+        from state in IO.lift(found.ToFin(new Rejected.Missing<K>(key)))
+        from started in start(state)
+        from kept in IO.lift(() => live.FindOrAdd(key, started))
+        from _ in unless(ReferenceEquals(kept, started), started.Inbox.Complete())
+        select kept;
 }
 ```
 
-Load and registration share one `IO` chain, the load answers `IO<Option<Snapshot>>`, and the registry matches its `None` once into an `Error` naming the id on the `IO` error channel when storage has no such entity, a rejected command and a missing entity use the same result type. Design rules:
-- Give an agent responsibility for owning and transitioning state, and move work that uses no owned state and needs no ordering outside the inbox
-- Make message types express intent (`Debit`, `Increment`)
-- Return immutable snapshots or derived results, even through a reply
-- Keeping every process alive loads its state at most once and grows memory with the resident processes, plan the lifecycle
-- Agents serialize ownership and model no object, orchestration unrelated to owned state stays in the caller's workflow
+- `FindOrAdd` keeps one agent per key, and the agent it refused completes its inbox
+- Updates on the registry rerun after a conflict, and a load inside one would repeat
+- Resident agents load their state once and hold it until removed, and their lifecycle is part of the design

@@ -12,9 +12,7 @@ Covers C# and every CoreCLR program, test assembly, and component a test loads, 
 
 ## [01]-[GATE]
 
-Facts read before a session, in order:
-1. `dotnet build <project> -c Debug` writes `<dll>` (program or test assembly running the code) with locals and sequence points optimization removes
-2. `<dll>` or the apphost beside it is `program`
+`dotnet build <project> -c Debug` writes the `<dll>` a session launches (program or test assembly) with locals and sequence points optimization removes, and `program` takes `<dll>` or the apphost beside it.
 
 ## [02]-[ROUTES]
 
@@ -36,9 +34,8 @@ Question to route:
 
 Launch facts:
 - `stop_on_entry: true` stops at the first line of `Main` with its arguments readable
-- `function` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method
-- Function breakpoints on an `async` method or iterator bind nothing, so the program runs past them: line breakpoint inside it
-- Release builds can omit sequence points or locals even with symbols. Rebuild Debug when a bound line stays unhit or a local is absent
+- `function` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method, and async methods and iterators take a line breakpoint
+- Bound line without a hit, or an absent local -> assembly is a Release build: rebuild Debug
 
 DNCDbg keys `settings` takes:
 
@@ -61,12 +58,12 @@ DOTNET_DefaultDiagnosticPortSuspend=1 <command> &
 ```
 
 - Runtime pauses before `Main`. Use `$!` as the attach pid
-- Variable holds every .NET process it reaches, so it stands on the program's own command, as `dotnet run` and `dotnet test` hold the CLI itself
+- Variable holds every .NET process it reaches and stands on the program's own command, as `dotnet run` and `dotnet test` hold the CLI itself
 - Attach resumes the runtime once its breakpoints bind
 - `Debugger.Launch()` starts no debugger on macOS: it returns `true` and `Debugger.IsAttached` stays `false`
 
 Attach readings:
-- Attach finding no CoreCLR debugger pipe -> process runs no CoreCLR, or started with `DOTNET_EnableDiagnostics=0`
+- No CoreCLR debugger pipe found -> process runs another runtime, or started with `DOTNET_EnableDiagnostics=0`
 - Hardened processes attach with no `get-task-allow`, as DNCDbg reads the runtime over its pipes
 
 ## [05]-[TESTS]
@@ -99,31 +96,24 @@ DNCDbg's exception filters:
 Readings:
 - `[External Code]` frames stand for runtime and library frames under Just My Code
 - At an unhandled stop, select the project frame beneath `[External Code]` if scopes return `0x80004005`
-- To stop at the original throw before unwinding, `launch` again with filter `all`
+- Original throw before unwinding -> `launch` again with filter `all`
 - `$exception` evaluates the exception in flight, and each frame's scope lists it as a local
 - `$pid` and `$tid` evaluate in a condition, `$tid == <id>` holding a breakpoint to one thread
 - Frames after an `await` run on a thread-pool thread, the awaiting caller absent until its continuation runs: breakpoint in the caller
 - `stepOut` refused with `0x80004005` in an `async ValueTask` method or async iterator after an `await` -> breakpoint in the caller, `continue`
 - `hit: "<n>"` stops from hit `<n>+1` in DNCDbg 1.3.0, which reads no `==`, `>=`, or `%` and stops on every hit given one
 - Condition the evaluator refuses -> stop on its first hit, `output: [stderr] Breakpoint error: The condition ... will be removed`, then every hit
-- Conditions take a form `evaluate` answers at a stop first
+- Forms `evaluate` answers at a stop are valid conditions
 - `evaluate` `{expression: <local>, value}` sets a local, and an `init` property refuses `cannot be assigned to`
 
-Expressions DNCDbg answers and refuses:
+DNCDbg evaluates member chains, indexers, operators between values, `new T(<arguments>)`, instance, extension, and static calls, and format specifiers `,h`, `,nq`, and `,ac`. Forms its evaluator refuses take a replacement:
 
-| [INDEX] | [FORM]                                                             |   [ANSWER]   | [IN_ITS_PLACE]                      |
-| :-----: | :----------------------------------------------------------------- | :----------: | :---------------------------------- |
-|  [01]   | Local, member chain, indexer (`items[0].Name`)                     |     Yes      |                                     |
-|  [02]   | Instance or extension call (`text.ToUpper()`, `items.First()`)     |     Yes      |                                     |
-|  [03]   | Arithmetic, `==` between values, `&&`                              |     Yes      |                                     |
-|  [04]   | Static call, each argument of its parameter's exact type           |     Yes      |                                     |
-|  [05]   | `new T(<arguments>)`, format specifiers `,h`, `,nq`, `,ac`         |     Yes      |                                     |
-|  [06]   | Static call converting an argument (`List<T>` to `IEnumerable<T>`) | `0x80070057` | Instance or extension call          |
-|  [07]   | `null` comparison, `is`, cast                                      |      No      | Value the local prints, `GetType()` |
-|  [08]   | Lambda, `?:`, `typeof`, `nameof`, `default`, `++`                  |      No      | Expression without them             |
-|  [09]   | Enum member by name                                                |      No      | Local holding it                    |
-
-Refused expressions say nothing about the program.
+| [INDEX] | [FORM]                                                                           | [REPLACEMENT]                       |
+| :-----: | :------------------------------------------------------------------------------- | :---------------------------------- |
+|  [01]   | Static call converting an argument (`List<T>` to `IEnumerable<T>`), `0x80070057` | Instance or extension call          |
+|  [02]   | `null` comparison, `is`, cast                                                    | Value the local prints, `GetType()` |
+|  [03]   | Lambda                                                                           | Extension call without a delegate   |
+|  [04]   | Enum member by name                                                              | Local holding it                    |
 
 ## [07]-[LIVE_READS]
 
@@ -142,9 +132,9 @@ ps eww -o command= -p <pid> | tr ' ' '\n' | rg '^TMPDIR='
 |  [03]   | `dotnet-trace collect -p <pid> --duration 00:00:00:10 -o <file>.nettrace`              | Sampled stacks                |
 |  [04]   | `dotnet-trace report <file>.nettrace topN -n 20`                                       | Methods by exclusive samples  |
 
-- `dotnet-stack` prints running frames alone, never queued work or an awaiting method
+- `dotnet-stack` prints running frames alone, and `dumpasync` of a heap dump lists awaiting methods
 - `jq -r '.Events[] | "\(.name) \(.value)"' <file>.json` reads counters (`dotnet.monitor.lock_contentions`, `dotnet.thread_pool.queue.length`)
-- `topN` samples every thread, so wait frames rank high and `--inclusive` ranks callers
+- `topN` samples every thread and ranks wait frames high, and `--inclusive` ranks callers
 - Durations take `dd:hh:mm:ss`
 - Each command reads a hardened process, as the socket belongs to the runtime
 
@@ -164,7 +154,7 @@ shasum -a 256 <file>
 ```
 
 - Hashes equal -> assembly built from the file as it is
-- Hashes differ -> process runs another revision, so its lines bind elsewhere: rebuild, start it again
-- No document for the file -> assembly compiled no such file, or carries no symbols
+- Hashes differ -> process runs another revision and its lines bind elsewhere: rebuild, start it again
+- No document for the file -> assembly compiled without it, or holds no symbols
 
 Cleanup beside `tool:debugging`: held starts and held test hosts never attached end by their pid, and dump, trace, counter, and `TestResults` files go.

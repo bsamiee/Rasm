@@ -5,13 +5,13 @@ description: "Use when writing or reviewing C#, covering functional design with 
 
 # [DOTNET_CODING]
 
-Covers C# design from signature shape to host boundary, with LanguageExt and Thinktecture types as vocabulary.
+Covers C# design from signature shape to host boundary over LanguageExt and Thinktecture types.
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Behavior held as function values and programs composed from them
 - [02]-[SEQUENCES](references/sequences.md): Collection work as deferred stages and folds in place of loops and accumulators
 - [03]-[RESULTS](references/results.md): Outcomes as values that workflows compose under result equations and hosts translate
-- [04]-[IMMUTABLE_DATA](references/immutable-data.md): Change modeled as successive snapshots, with limits and costs of immutability
+- [04]-[IMMUTABLE_DATA](references/immutable-data.md): Change modeled as successive snapshots, with persistent structures and their costs
 - [05]-[EFFECTS](references/effects.md): Side effects described as values around a pure core and run once by host
 - [06]-[STATE](references/state.md): Behavior depending on earlier inputs, with state as explicit input and its successor as output
 - [07]-[STREAMS](references/streams.md): Values that arrive over time and processes that serialize changes to one shared value
@@ -22,44 +22,37 @@ Covers C# design from signature shape to host boundary, with LanguageExt and Thi
 
 ## [01]-[FUNCTIONS]
 
-Function signatures are contracts, input types describe every value the function accepts and the return type every outcome the caller must handle. Arrow notation writes `()` for no input or no returned information and a tuple for grouped inputs, the delegate states the signature in code:
+Parameters run from configuration to policy to data, and one body then serves partial application, pipelines, and every container:
 
-| [INDEX] | [PURPOSE]                   | [ARROW_NOTATION]                      | [DELEGATE]                                |
-| :-----: | :-------------------------- | :------------------------------------ | :---------------------------------------- |
-|  [01]   | Transform a value           | `int -> string`                       | `Func<int, string>`                       |
-|  [02]   | Produce a value             | `() -> string`                        | `Func<string>`                            |
-|  [03]   | Consume a value for effects | `int -> ()`                           | `Action<int>`                             |
-|  [04]   | Perform an effect           | `() -> ()`                            | `Action`                                  |
-|  [05]   | Combine inputs              | `(int, int) -> int`                   | `Func<int, int, int>`                     |
-|  [06]   | Accept a function           | `(string, (IDbConnection -> R)) -> R` | `Func<string, Func<IDbConnection, R>, R>` |
+```csharp
+internal static class Prices {
+    public static readonly Func<decimal, decimal, Line, decimal> Quote = static (discount, tax, line) => line.Total * (1m - discount) * (1m + tax);
+    public static readonly Func<Line, decimal> Retail = par(Quote, 0m, 0.2m);
+    public static decimal Sum<F>(Func<Line, decimal> price, K<F, Line> lines) where F : Foldable<F> => lines.Fold(0m, (sum, line) => sum + price(line));
+}
+```
 
-- Use `Func` and `Action` for delegate values
-- Declared delegates stay for `ref`, `out`, `in`, `params`, and pointer parameters, one per signature, or names telling same-typed parameters apart
-- Extension members sit in one `extension(<receiver>)` block per receiver with its type parameters, constraints, and `ref` or `in` in place of `this`
-- Multi-argument method groups defeat generic type inference, a partially applied function is a `Func` field, property, or factory
-- `fun` gives an inline lambda its delegate type
-- Signatures leave semantic detail unstated (`Where` and `TakeWhile` share one), names state it
-- Records hold inputs and outputs, functions hold behavior
-- Members differing only in a number, sign, flag, or applied function are one member taking it as a parameter
+- `Func` and `Action` hold function values, declared delegates stay for `ref`, `out`, `in`, `params`, and pointer parameters
+- Multi-argument method groups defeat generic type inference, and a `Func` field passes to `Map` by name
+- Extension members sit in one `extension(<receiver>)` block per receiver with its type parameters and constraints, on types another library declares
+- Members differing in a number, sign, flag, or applied function are one member taking that value as a parameter
+- `bool` parameters that select behavior become a smart enum item holding the delegate, or a union case
 - Paths a caller names arrive as arguments, and sibling paths derive from them (`Path.ChangeExtension(file, ".tmp")`)
-- Constrained types exist only for a rule the domain owns, comparison stands where a consumer orders values, a type with no rule goes
+- Types exist for an enforced invariant, a matched case, or owned operations, and a record read once or holding only arguments is a tuple
+- Same-typed parameters take distinct refined types, and a swapped call then fails to compile
 
 ### [01.1]-[HONEST_SIGNATURES]
 
-Functions honor their signature when each declared input produces a declared output, they return no `null` and throw no exception as an outcome the signature omits. Correct a dishonest contract by narrowing the input to a validated type or widening the output to `Option<A>` or `Fin<A>`:
-- `int -> Tier` is incomplete when some integers fail validation, and `Quantity -> Tier` is accurate for every constructible `Quantity`
-- `string -> int` hides the undefined parses, `string -> Option<int>` describes every outcome, and `parseInt` has that signature
-- One-value `Unit` removes the `void` split between `Func` and `Action` and between `Task` and `Task<T>`, `void` stays on an imperative API
-- `fun` converts an `Action` into a `Func<Unit>`, and an `Action` overload delegates to the `Func<T>` implementation through it
-- `Unit` does not make an effectful function pure
-- Statements stay statements in a block body in place of `Unit` arithmetic or a discard ternary spelling them as a value
-- Nullable reference types stay enabled, `?` appears only where an external representation requires it, `Optional` converts it to `Option<A>` there
-- No empty string, zero, or other sentinel stands for a missing value, and a host reading `""` gets it from one `Option<string>` conversion
-- `!`, `object?` result casts, and `ValueUnsafe` on a value element skip checks, `Optional` lifts nullable results into an outcome naming the failure
+Signatures state each outcome, and narrowing an input to a refined type or widening the output to `Option<A>` or `Fin<A>` closes a gap:
+- `Unit` gives an effect a value, `fun` converts an `Action` into a `Func<Unit>`, and `void` stays on an imperative API
+- `?` appears only where an external representation requires it, and `Optional` converts it to `Option<A>` there
+- Missing values are `None`, and a host reading `""` gets it from one `Option<string>` conversion
+- `Optional` lifts a nullable result into an outcome naming its failure, where `!`, `object?` casts, and `ValueUnsafe` skip the check
+- Statements stay in a block body, in place of `Unit` arithmetic or a discard ternary spelling them as a value
 
 ### [01.2]-[PURITY]
 
-Functions are pure when their return value depends only on their inputs (immutable values fixed at construction included) and evaluation causes no side effect, a pure call's result replaces the call (referential transparency). Side effects are mutating state visible outside the function (instance fields included), mutating an argument, throwing, and I/O (clock, console, filesystem, database, network, or another process). Instance methods that read mutable fields and lambdas that close over mutable variables are impure, mutation local to a function that never escapes is no side effect. Pure functions are safe for parallel evaluation, lazy evaluation, and memoization. Expose a variable dependency as input data, clock and reader's culture enter as arguments in place of ambient clock and culture:
+Pure functions read their arguments and immutable values alone, and the clock and the reader's culture enter as arguments:
 
 ```csharp
 internal static class Stamps {
@@ -67,154 +60,104 @@ internal static class Stamps {
 }
 ```
 
-Pure methods can be static, every value they need is an argument or immutable, and a static method reads no mutable static field and performs no I/O a caller cannot replace.
-
 ### [01.3]-[HIGHER_ORDER_FUNCTIONS]
 
-Higher-order functions accept a function, return one, or both, and a delegate is the function value. The higher-order function owns the stable control flow and the caller supplies the varying rule: `Filter` owns iteration and the caller owns the inclusion criterion, `IfNone(Func<T>)` owns the cache miss and the caller owns the fallback work. Closures combine a lambda with its declaring context, the declared signature stays unary and the computation reads the captured values beside its argument:
-
-```csharp
-Seq<DayOfWeek> days = toSeq(Enum.GetValues<DayOfWeek>());
-Seq<DayOfWeek> StartingWith(string prefix) => days.Filter(day => day.ToString().StartsWith(prefix, StringComparison.Ordinal));
-Seq<DayOfWeek> matched = StartingWith("S");
-```
-
-Function factories turn configuration into behavior. `compose(f, g)` joins functions into one function that applies `f` first (method groups need its explicit type arguments), method chaining expresses the same flow inline:
-
-```csharp
-internal static class Factories {
-    public static Func<int, bool> IsMod(int divisor) => value => value % divisor is 0;
-    public static Seq<int> MultiplesOfThree => toSeq(Range(1, 20)).Filter(IsMod(3));
-}
-```
-
-Currying turns a function of `N` arguments into `N` unary functions (`curry`), partial application (`par`) fixes leading arguments and returns a function of the rest. Order parameters for left-to-right application: dependencies and configuration known at composition root, then policies that select behavior, then the runtime value. Dependencies are functions describing behavior a consumer needs: a clock is a `TimeProvider`, a validator `T -> Fin<T>`, a lookup `Guid -> Eff<RT, Option<T>>`, and persistence `T -> IO<Unit>`. Composition roots read configuration, adapt infrastructure into dependency functions, partially apply dependencies and policies, and inject only specialized functions into handlers. I/O calls make every delegating layer above them impure.
-
-Select the form by the call site:
-- Specialization when it simplifies call sites
-- Function collections when behaviors share a signature and vary as data
-- `ForAll` or `Exists` when a short-circuiting boolean suffices
-- Ordered rule table with an explicit fallback for a first-match decision over values
-- Returned closure to narrow a noisy API to one operation
-- Ordinary functions when the helper is larger than the duplication it removes or hides ordering, effects, missing-value behavior, or termination risk
+Dependencies are the functions a consumer calls: a validator is `T -> Fin<T>`, a lookup `Id<T> -> IO<Option<T>>`, a write `T -> IO<Unit>`, and a clock `IO<Instant>`. Call sites select the form:
+- Behaviors sharing a signature and varying as data -> collection of functions
+- First match over values -> ordered `(When, Then)` rows read by `Find`
+- One operation of a wide API -> closure over the rest
+- One container-specific overload per type -> `K<F, A>` under `Monad<F>` or `Foldable<F>`
+- Helper larger than the duplication it removes -> ordinary function
 
 ## [02]-[EXPRESSIONS]
 
-Expressions evaluate to values, and statements perform an action or control execution. Loops, calls made only for side effects, and branches that direct mutation are statements, and a conditional with alternatives that both return a value is an expression. Build a returned object in one expression that defines each property at creation, and extract a calculation into a function when it obscures the construction:
-
-```csharp
-internal static class Projections {
-    public static Output Make(Input input) =>
-        new() {
-            Total = input.Unit * input.Count,
-            Label = input.Alternate ? input.FirstChoice : input.SecondChoice,
-        };
-}
-```
-
-Prefer a query over a mutable accumulator, a named reduction (`Min(seed)`, `Max(seed)`) over a `Fold` that restates it, `Fold` with a seed for any other reduction, and indexed `Map` over a declared counter. One-arm `x switch { var y => … }` bindings stay for a value an expression reads more than once or inside a lambda, and a binding read once or never is inlined.
-
-Declarations state their type once, where it adds a fact: a local names its type and the value takes it from the target (`new()`, `[]`, `default`), and `var` stays in patterns. Text that differs by case is one expression choosing between complete values (`flag ? "Saved" : "Unsaved"`, or a switch expression), never a fragment spliced in or a statement per branch.
+Each `if` is a case the compiler checks, a table row, a composed predicate, or a delegate an item holds:
+- Reductions take their named member (`Min(seed)`, `Max(seed)`), then `Fold` with a seed
+- Values an expression reads twice bind in a query `let` or a pattern, and a value read once is inlined
+- Locals name their type and take the value from it (`new()`, `[]`, `default`), and `var` stays in patterns
+- Text that differs by case is one expression choosing between complete values, with no fragment spliced in
+- `with(comparer)` inside a collection expression replaces a constructor call followed by `Add` statements
 
 ### [02.1]-[PATTERN_MATCHING]
 
-Pattern matching selects a result from a value's type, shape, or properties, and keeps recognition, extraction, guards, and results together, where procedural type checks need casts and nested branches and virtual methods spread one rule across classes:
+Switch expressions over a closed base name every case, and relational patterns split one case by its data:
 
 ```csharp
-internal abstract record Entry(decimal Amount, decimal Rate);
-internal sealed record TieredEntry(decimal Amount, decimal Rate, decimal Bonus) : Entry(Amount, Rate);
-internal sealed record ClosedEntry(decimal Amount, decimal Rate) : Entry(Amount, Rate);
+internal closed record Entry {
+    internal sealed record Flat(decimal Amount, decimal Rate) : Entry;
+    internal sealed record Tiered(decimal Amount, decimal Rate, decimal Bonus) : Entry;
+    internal sealed record Settled : Entry;
 
-internal static class Rates {
-    public static decimal Apply(Entry entry) =>
-        entry switch {
-            TieredEntry { Amount: > 20_000m } tiered => tiered.Amount * (tiered.Rate + (tiered.Bonus * 1.25m)),
-            TieredEntry { Amount: > 10_000m and <= 20_000m } tiered => tiered.Amount * (tiered.Rate + tiered.Bonus),
-            ClosedEntry => 0m,
-            _ => entry.Amount * entry.Rate,
+    public decimal Interest =>
+        this switch {
+            Flat { Amount: var amount, Rate: var rate } => amount * rate,
+            Tiered { Amount: > 20_000m } tiered => tiered.Amount * (tiered.Rate + tiered.Bonus),
+            Tiered tiered => tiered.Amount * tiered.Rate,
+            Settled => 0m,
         };
 }
 ```
 
-Each arm states an input category beside its outcome, and the switch expression forms a function body or a `Func` passed to a higher-order function. Pattern forms:
-- Type patterns test a runtime type and bind the typed value only when the arm needs its properties
-- Property patterns inspect the shape of an object
-- Extended property patterns (`{ Parent.Name: "root" }`) inspect nested data without extracting each intermediate object
-- Relational and logical patterns (`>`, `and`, `not`) express ranges and exclusions inside a pattern
-- `when` adds a guard, `_` is the discard for the fallback arm
-- List patterns recognize values at the beginning, middle, or end of an array with known headers or footers
-
-Patterns can invoke getters, indexers, and `Deconstruct` with unspecified evaluation order. Keep those members pure, and decode fallible input into `Option<A>` or a closed union before matching.
+- Tuple switches are decision tables, where a subsumed row is CS8510 and an uncovered combination CS8509
+- List patterns bind delimited fields, headers, and footers by position
+- Patterns call getters, indexers, and `Deconstruct` in unspecified order, and those members stay pure
+- Fallible input decodes into `Option<A>` or a closed union before a match
 
 ### [02.2]-[TUPLES]
 
-Tuples group related values without inventing a type that has no independent meaning, and named elements hold lookup results together between `Map` operations on a `Seq<A>` until the next projection consumes them:
+Named tuple elements group values a later projection reads, return a second result in place of `out`, and key a table row:
 
 ```csharp
-internal static class Report {
-    public static Seq<string> Render(Seq<int> ids, Func<int, Item> getItem, Func<int, Seq<string>> getTags) =>
-        ids
-            .Map(id => (Item: getItem(id), Tags: getTags(id)))
-            .Map(static x => $"{x.Item.Name}: {string.Join(", ", x.Tags)}");
+internal static class Reports {
+    public static Seq<(Item Item, Seq<string> Tags)> Tagged(Func<Item, Seq<string>> tags, Seq<Item> items) =>
+        items.Map(item => (Item: item, Tags: tags(item))).Filter(static row => !row.Tags.IsEmpty);
 }
 ```
 
 ### [02.3]-[RECURSION]
 
-Recursive functions need a base case that returns the final value, a recursive case that calls the same function with values closer to that condition, and a returned value on every path. C# does not optimize tail calls, the depth bound and successor sharing select the form:
+C# guarantees no tail call, and depth bound and successor sharing select the form:
 
-| [INDEX] | [APPROACH]                | [USE_WHEN]                                                   | [COST]                                   |
-| :-----: | :------------------------ | :----------------------------------------------------------- | :--------------------------------------- |
-|  [01]   | Direct recursion          | Maximum depth small and bounded                              | Unbounded calls grow the stack           |
-|  [02]   | `Trampoline<A>`           | Pure transition, unbounded depth                             | Every step is a deferred call            |
-|  [03]   | `Monad.recur`             | Effectful transition, only the final value needed            | Intermediate states are lost             |
-|  [04]   | `LanguageExt.List.unfold` | Intermediate states are meaningful and compose as a `Seq<A>` | Each `unfold` call reruns the transition |
-|  [05]   | Graph traversal           | Shared or cyclic successors (dependencies, references)       | Graph built before the walk              |
+| [INDEX] | [APPROACH]                              | [USE_WHEN]                                             |
+| :-----: | :-------------------------------------- | :----------------------------------------------------- |
+|  [01]   | Union `Fold` with one function per case | Recursive union of small fixed depth                   |
+|  [02]   | `Trampoline<A>`                         | Pure recursion of unbounded depth                      |
+|  [03]   | `Monad.recur`                           | Effectful transition, only the final value needed      |
+|  [04]   | `SuperEnumerable.Generate`              | Pure transition, `First` or `TakeUntil` states its end |
+|  [05]   | `LanguageExt.List.unfold`               | Step emits a value apart from its state, `None` ends   |
+|  [06]   | `SuperEnumerable.TraverseDepthFirst`    | Tree read as a sequence of nodes                       |
+|  [07]   | Graph traversal                         | Shared or cyclic successors (dependencies, references) |
 
-Graphs build once into a read-only graph a record holds, successor functions walk as implicit graphs, and cyclic graphs order through their condensation with each cycle as one component. Recursive unions with children no other parent holds keep the union fold.
+Fixed points seed a frontier beside the visited set, and each step expands only new nodes:
+
+```csharp
+using SuperLinq;
+
+internal static class Traversals {
+    public static Set<A> Closure<A>(Func<A, Set<A>> next, Set<A> seed) =>
+        SuperEnumerable.Generate((Seen: Set<A>(), Edge: seed), step => (step.Seen + step.Edge, step.Edge.Bind(next) - step.Seen - step.Edge))
+            .First(static step => step.Edge.IsEmpty).Seen;
+}
+```
+
+Graphs build once into a read-only graph a record holds, and cyclic graphs order through their condensation with each cycle as one component.
 
 ## [03]-[IMMUTABILITY]
 
-Immutable values are fixed once created, a needed change derives a new value from existing values, and a state transition is a function that receives the old state and the information the change needs and returns the replacement. Language features constrain reassignment:
-- `readonly` protects the fields and not the objects reached through them
-- `init` accessors permit object-initializer syntax and prevent reassignment after initialization
-- `required` marks a property that cannot be omitted, optional parts are `init` members or defaulted parameters in place of a positional `None`
-- `record` supports nondestructive mutation through `with`, which copies the unchanged properties and leaves the original unchanged
-- State machines pattern match the next interaction to select the transition
-- Getter-only auto-properties get a compiler-generated readonly backing field, assigned inline or in the constructor
-- Types are records, classes, and unions, a `struct` only for a native call, package API (parallel action), or JIT-specialized generic kernel
-
-```csharp
-internal sealed record Document {
-    public required string Title { get; init; }
-    public required string Author { get; init; }
-    public Seq<string> Tags { get; init; }
-}
-
-internal static class Editions {
-    public static Document Retitled(Document document, string suffix) => document with { Title = $"{document.Title} {suffix}" };
-}
-```
-
-None of `readonly`, `init`, and `with` makes a referenced child object immutable, immutability extends through every referenced value:
-- Remove setters and construct through a constructor or factory that enforces required values and invariants, an invalid snapshot cannot exist
-- Seal the type, store collections as `Seq<A>`, copy a mutable input collection at the boundary with `toSeq`, and keep element types immutable
-- `Lens<A, B>` with `lens(outer, inner)` updates a nested field without a chain of `with` expressions
-- Confine local mutation to a scope that owns it, a `List<T>` or `Dictionary<K, V>` stays inside a scope that publishes an immutable value
+Transitions take the old state and return its replacement, and immutability extends through every referenced value:
+- Types are sealed records, classes, and unions, and a `struct` serves a native call, a package API, or a JIT-specialized generic kernel
+- Constructors and factories enforce each invariant, and no invalid snapshot exists
+- `required` marks each member a caller states, and optional parts are `init` members or defaulted parameters in place of a positional `None`
+- Mutable input collections copy at the boundary through `toSeq(...).Strict()`, and element types stay immutable
+- `Lens<A, B>` with `lens(outer, inner)` updates a nested field in place of a chain of `with` expressions
+- Local `List<T>` and `Dictionary<K, V>` stay inside a scope that publishes an immutable value
 - Mutable host options extending another copy it through the copy constructor and set the difference in an initializer (`new(source) { ... }`)
 
-In-place updates (`List<T>.Sort()`) destroy the prior value, transformations preserve it and `values` keeps its order:
-
-```csharp
-Seq<int> values = Seq(7, 6, 1);
-Seq<int> sorted = toSeq(values.Order());
-```
-
-Concurrent reorders of a shared list during a sum give readers an inconsistent traversal, a separate ordered view removes interference. Choose collections by their most frequent operation: `Seq<A>` for ordered reads, `Lst<A>` for indexed edits, `Map<K, V>` or `HashMap<K, V>` for keyed lookups successors update, `FrozenDictionary<K, V>` for a table built once and only read, `Set<A>` or `HashSet<A>` for uniqueness, and `Iterable<A>` for a lazy source.
+Collections follow their most frequent operation: `Seq<A>` for ordered reads, `Lst<A>` for indexed edits, `Map<K, V>` or `HashMap<K, V>` for keyed lookups successors update, `FrozenDictionary<K, V>` for a table built once and only read, `Set<A>` or `HashSet<A>` for uniqueness, and `Iterable<A>` for a lazy source.
 
 ## [04]-[RESULTS]
 
-Every function returns an explicit result type, and one type serves one concern:
+One result type serves one concern:
 
 | [INDEX] | [TYPE]             | [CONCERN]                                     |
 | :-----: | :----------------- | :-------------------------------------------- |
@@ -222,92 +165,96 @@ Every function returns an explicit result type, and one type serves one concern:
 |  [02]   | `Fin<A>`           | Expected failure, `Bind` stops, `Apply` joins |
 |  [03]   | `Either<L, R>`     | Value of either type, neither an error        |
 |  [04]   | `Validation<F, A>` | Failures of a monoid `F` other than `Error`   |
-|  [05]   | `Try<A>`           | Synchronous exception capture, deferred       |
-|  [06]   | `IO<A>`            | Side effects with a failure channel           |
-|  [07]   | `Eff<RT, A>`       | Effects that read a capability                |
+|  [05]   | `ChronicleT`       | Value beside non-fatal records                |
+|  [06]   | `Try<A>`           | Synchronous exception capture, deferred       |
+|  [07]   | `IO<A>`            | Side effects with a failure channel           |
+|  [08]   | `Eff<RT, A>`       | Effects that read a capability                |
 
-Input boundaries select the result type, functions preserve it, and conversions happen at one named boundary through the method named for the target (`ToFin`, `ToOption`, `ToSeq`). `Match`, `Run`, `RunSafe`, `IfNone`, and `IfFail` are host operations. Values of `A` and `Error` lift into `Fin<A>` by implicit conversion, `Pure(x)` and `Fail<Error>(e)` make the lift explicit where no target type fixes the result (a `var` local, an inferred type argument), and a `Unit` or `Error` in a position that fixes `Fin` converts alone. An empty `Seq<A>` is a result and not absence, `Option<Seq<A>>` exists only where the consumer responds differently to no collection and to an empty one. A producer that maps an operational failure to `None` hides the failure from the consumer.
+- Input boundaries select the type, and one named boundary converts it through the method naming the target (`ToFin`, `ToOption`, `ToSeq`)
+- `Match`, `Run`, `RunSafe`, `IfNone`, and `IfFail` are host operations
+- Values and errors convert to `Fin<A>` implicitly, and `Pure(x)` and `Fail<Error>(e)` lift where no target type fixes the result
+- Empty `Seq<A>` values are results, and `Option<Seq<A>>` exists where a consumer tells no collection from an empty one
+- Operational failures stay errors, as `None` hides them from the consumer
 
 ### [04.1]-[COMPOSITION]
 
-Give each step a function and select the operator by the step's signature and by whether the steps depend on each other:
+Step signatures and their dependence select the operator:
 
 | [INDEX] | [SIGNATURE]                | [OPERATOR]                             | [BEHAVIOR]                                                  |
 | :-----: | :------------------------- | :------------------------------------- | :---------------------------------------------------------- |
 |  [01]   | `T -> R`                   | `Map`                                  | Transforms a present value and preserves the result type    |
 |  [02]   | `T -> bool`                | `Filter` on `Option`, `guard` on `Fin` | Keeps a value only when it passes, `guard` names the error  |
 |  [03]   | `T -> F<R>`                | `Bind`, one `from` per step in LINQ    | Continues with a dependent step, the first failure stops it |
-|  [04]   | `(F<A>, F<B>)` independent | Tuple `Apply`                          | Joins every error under `Fin`, overlaps under `IO`          |
+|  [04]   | `(F<A>, F<B>)` independent | Tuple `Apply`, `f * fa * fb`           | Joins every error under `Fin`, overlaps under `IO`          |
 |  [05]   | `Seq<A>` with `A -> F<B>`  | `Traverse`, `TraverseM`                | `Traverse` accumulates or overlaps, `TraverseM` stops first |
 |  [06]   | `T -> void`                | `Iter`                                 | Performs the terminal effect only for a present value       |
 
 - Errors from one traversed element hold the element index
-- Values stay in one abstraction through the pipeline, an unwrap followed by a rewrap duplicates effect handling
-- Nested `Bind` calls become a query when an inner step reads the callback value, an inner step reading nothing bound moves to the outer chain
+- Nested `Bind` calls become a query when an inner step reads the callback value, and an inner step reading nothing bound moves to the outer chain
 - Final `from` clauses that `select` returns unchanged become `select <value>` over the earlier steps
-- Nested contexts (`IO<Option<A>>`) stay nested, the consumer matches the inner `Option` once and no chain binds through it with a transformer
-- Stacks that appear throughout a workflow become a dedicated type
+- Nested contexts (`IO<Option<A>>`) stay nested, and the consumer matches the inner `Option` once
+- `a | b` returns its first success or last failure, and `a + b` its first success or every failure
 
 ```csharp
 internal static class Workflow {
-    public static Fin<Account> Handle(Command command, Account state) =>
-        from normalized in Pure(Normalize(command)).ToFin()
-        from _ in Fault.Unless(IsValid(normalized), Reason.Invalid, normalized)
-        from next in state.Transition(normalized.Amount)
-        select next;
+    public static Fin<Account> Debited(Account account, decimal amount) =>
+        from valid in Positive<decimal>.From(amount)
+        let balance = account.Balance - valid.To()
+        from _ in guard<Error>(balance >= account.Limit, () => new Rejected.Invalid<decimal>(balance))
+        select account with { Balance = balance };
 }
 ```
 
 ### [04.2]-[ERRORS]
 
-Expected failures are data in return types, and exceptions signal developer defects, initialization failures, or third-party calls a boundary converts with `IO.lift` or `Try.lift`. Each raising package declares one reason smart enum of its domain reasons, and one `Fault<TReason>` record every package shares, an `Expected` over `IFaultReason`, holds the rejected value as subject, the reason, and optional index and cause. `Message` derives every fault's text from its subject and reason in one place, subject first, and `Create(string)` holds the text a generator states with no reason. `Fault.Of` and `Fault.Unless` infer the reason type, and call sites pass typed values and spell no phrase:
+Expected failures are cases of one error union per package rooted in `Expected`, and a generic case holds the rejected value under its own type. Each case states its message once, and `From` on a refined type decodes raw input through `DomainType<D, R>`:
 
 ```csharp
-[SmartEnum]
-public sealed partial class Reason : IFaultReason {
-    public static readonly Reason Invalid = new("rule violated");
-    public static readonly Reason Missing = new("missing");
-
-    public string Message { get; }
+public abstract record Rejected(string Message) : Expected(Message, 1_001) {
+    public sealed record Invalid<T>(T Value) : Rejected($"{Value} is invalid");
+    public sealed record Missing<T>(T Key) : Rejected($"{Key} is missing");
 }
 
-internal static class Accounts {
-    public static Fin<Account> Found(Option<Account> found, Guid id) => found.ToFin(Fault.Of(Reason.Missing, id));
-    public static Fin<Unit> Funded(decimal balance, decimal amount) => Fault.Unless(balance >= amount, Reason.Invalid, (balance, amount));
+[ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
+public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : struct, INumber<T> {
+    public static Fin<Positive<T>> From(T value) =>
+        guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
+    public T To() => _value;
 }
 ```
 
-Consumers classify an error by type with `IsType<E>` and `Filter<E>`, and a captured exception with `HasException<E>`. LanguageExt's `Errors.Cancelled`, `Errors.TimedOut`, `Errors.Closed`, and `Errors.ParseError` stand for those failures. A thrown exception stays the `Exceptional` the lift captured, and a boundary wraps it only to add a subject it lacks (a path), through `Catch` on its `HasException<E>` into an error that keeps the exception as its cause. `Fin<A>` holds violated business rules, `IO<A>` holds technical work and captures a thrown exception as `Exceptional`. Hosts separate both in one `Match`, `IsExceptional` logs detail and renders a generic failure, every other error renders its business message.
-
-Host calls signaling failure with `bool`, `-1`, or `null` become `Fin` at the call (`store.Write(file) ? unit : Error.New(...)`), and a failed step the caller continues past keeps its error message in the outcome.
-
-Subjects are a value or a tuple of values (`(slot, content.Id)`), a helper taking a delegate names its caller through `[CallerMemberName]` and `[CallerLineNumber]`, and each reason item states its wording once. Keys and captions read their member symbol (`nameof`), values print through their type's formatter under a culture argument, and text no host shows goes. Library faults name what failed and why, and the plug-in or command layer adds the remedy and localizes a caption once where it is declared.
+- `guard<Error>(rule, () => error)` builds its error only for a failed rule, and `found.ToFin(error)` names a missing value
+- `IsType<E>` and `Filter<E>` find typed errors inside `ManyErrors`, where a type pattern on the `Error` misses an accumulated failure
+- `Errors.Cancelled`, `Errors.TimedOut`, `Errors.Closed`, and `Errors.ParseError` stand for those failures
+- Exceptions signal defects, `IO.lift` and `Try.lift` capture a throwing call as `Exceptional`, and `HasException<E>` classifies it
+- Boundaries wrap a captured exception only to add a value it lacks (a path), through `Catch`, and keep the exception as its cause
+- Host calls answering `bool`, `-1`, or `null` become `Fin` at the call, and a step the caller continues past keeps its error in the outcome
+- Messages print values through their formatter, and the command layer adds a remedy and localizes a caption once where it is declared
 
 Use `dotnet:thinktecture` for value type validation.
 
 ### [04.3]-[UNIONS]
 
-Model each valid state a consumer inspects as a distinct case. States differing only by a tag are one record keyed by a smart enum item holding the data consumers read. Special values of one formula are one record of its parameters. Counting values a type has (a product multiplies its fields' counts, `Option<A>` adds one) exposes unneeded states:
+Each state a consumer inspects is one case holding only what that state proves, and a product of `bool` and `Option` fields multiplies states a sum would exclude:
 
 ```csharp
-[RegularUnion]
-internal abstract partial record Shape {
-    public double Area => Switch(
-        circle: static circle => double.Pi * circle.Radius * circle.Radius,
-        rectangle: static rectangle => rectangle.Width * rectangle.Height);
+internal closed record Order {
+    internal sealed record Draft(Id<Order> Id, Seq<(int Count, decimal Price)> Lines) : Order;
+    internal sealed record Placed(Draft Cart, Instant At) : Order;
 
-    internal sealed record Circle(double Radius) : Shape;
-    internal sealed record Rectangle(double Width, double Height) : Shape;
+    public decimal Total =>
+        this switch {
+            Draft { Lines: var lines } => lines.Fold(0m, static (sum, line) => sum + (line.Count * line.Price)),
+            Placed { Cart.Total: var total } => total,
+        };
 }
 ```
 
-- Shared derived members read current case data, record copies preserve stored base-constructor results unchanged
-- Call `Switch` only where behavior depends on the case, and pass the union onward elsewhere
-- Treat a case as an alternative to its siblings, name each case's data in its own terms, and hold mixed cases in one `Seq` of the base type
-- Unions fit a growing set of operations, abstract members fit a growing set of cases
-- Use a union of named outcomes when the consumer needs the names, and `Option`, `Fin`, or `Either` otherwise
-- Keep absence and failure separate when the consumer responds differently
-- Fold a recursive union with one replacement per constructor, and fold an unbounded depth through `Trampoline<A>`
+- States differing by a tag are one record keyed by a smart enum item, and types differing by a parameter are one generic (`Id<T>`)
+- Special values of one formula are one record of its parameters, and a toggle repeated on every case is one wrapping case
+- Alternatives among existing types are a `union` over those types, in place of a wrapper record per alternative
+- Callers switch only where behavior depends on the case, and pass the union onward elsewhere
+- Unions fit a growing set of operations, and abstract members fit a growing set of cases
 
 ### [04.4]-[ANTI_PATTERNS]
 
@@ -324,17 +271,22 @@ internal abstract partial record Shape {
 |  [09]   | Fields present together or meaningful under one flag                      | One `Option` of a record or one union case                  |
 |  [10]   | Union case that extends a sibling case                                    | Sibling cases with their own data                           |
 |  [11]   | `from` chain or `ToValidation` round trip over independent checks         | Tuple `Apply` or `Traverse` over `Fin` checks               |
+|  [12]   | `object?` subject or eager error argument                                 | Generic error case under a lazy `guard`                     |
+|  [13]   | Ternary or `if` on a comparison choosing a value                          | Relational pattern, `guard`, or decision table              |
+|  [14]   | One-arm `x switch { var y => … }`, early `return` in a `Bind` lambda      | Query `let` and `guard` clauses                             |
+|  [15]   | DTO, options, or patch record restating an owner                          | Owner's converters, `with`, or a generated mapping          |
+|  [16]   | Interface and class per strategy                                          | Smart enum item delegate                                    |
+|  [17]   | Lambda mutating captured state                                            | `Fold` or `Scan` state, `Atom.Swap`                         |
 
 ## [05]-[EFFECTS]
 
-`IO<A>` describes a side effect with a failure channel, performs nothing until the host runs it, and holds a rejection as an `Expected` on that channel in place of a nested result:
-- `IO.lift` defers a thunk, `IO.lift(Fin<A>)` puts an evaluated rejection on the channel
-- `IO.liftAsync` adapts a task thunk, its `EnvIO` overload passes `env.Token`
-- Operations that wait on I/O enter through `IO.liftAsync` and have no synchronous counterpart that blocks a thread
-- `IO.pure` and `IO.fail` build the plain cases
-- `Eff<RT, A>` reads a capability from a runtime `RT` through `Has<Eff<RT>, T>`, `IO<A>` converts to it implicitly
+`IO<A>` describes a side effect with a failure channel, performs nothing until the host runs it, and holds a rejection as an `Expected` on that channel:
+- `IO.lift` defers a thunk, and `IO.lift(Fin<A>)` puts an evaluated rejection on the channel
+- `IO.liftAsync` adapts a task thunk, its `EnvIO` overload passes `env.Token`, and each operation waiting on I/O enters through it
+- `when`, `unless`, and `Monad.iff` choose an effect by a flag
+- `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows `K<F, A>` to its concrete type
 
-Host runs the effect once, `RunSafe()` returns the `Fin<A>` for translation into the host's vocabulary, and `Run` throws and belongs to `Main`:
+Hosts run the effect once through `RunSafe()` and split expected failures from defects through `IsExpected`, and `Run` throws and belongs to `Main`:
 
 ```csharp
 internal static class Host {
@@ -347,30 +299,32 @@ internal static class Host {
 
 ### [05.1]-[DEPENDENCIES]
 
-Inject the narrowest dependency that represents what consumers need: a value for a stable snapshot, an `IO<A>` for an operation that must run on demand, a runtime `RT` for a consumer that reads many capabilities, and one interface resolved once for a seam each platform implements in full. Clocks behind an interface leave consumers impure, an injected date makes a consumer deterministic:
+Consumers receive the narrowest dependency they read: a value for a stable snapshot, an `IO<A>` for an operation run on demand, one record of `Func` and `IO` fields for a workflow, a runtime `RT` behind `Has<Eff<RT>, T>` for capabilities many workflows share, and one interface for a seam each platform implements in full:
 
 ```csharp
-internal static class Validators {
-    public static Func<Command, Fin<Command>> NotPast(LocalDate today) =>
-        command => Fault.Unless(command.Date >= today, Reason.Invalid, command.Date).Map(_ => command);
+internal sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<Instant> Now) {
+    public IO<Order.Placed> Place(Id<Order> id) =>
+        from found in Draft(id)
+        from draft in IO.lift(found.ToFin(new Rejected.Missing<Id<Order>>(id)))
+        from now in Now
+        let placed = new Order.Placed(draft, now)
+        from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
+        select placed;
 }
 ```
 
-Hosts read the date once from a `TimeProvider` argument (`time.ToZonedClock().GetCurrentDate()`). Request handling supplies each command's date later. `TimeProvider` supplies elapsed time through `GetTimestamp()` and `GetElapsedTime(start).ToDuration()`, each read inside its consuming `IO`, and the composition root alone names `TimeProvider.System`. `Duration` compares and scales as a value (`a - b < step * n`) and is the one time type model fields hold, a `TimeSpan`, tick, or second count appears only at an API taking one. Hosts log through `ILogger` with `[LoggerMessage]` members from one `LoggerFactory` per session, a sink interface over `(Error, Type, string)` restates it. Pair acquisition and release through `use`, closing its resource scope with `Bracket()`. Release functions return `void` or `IO<Unit>`, a commit follows successful work outside release.
+- Composition roots alone name `TimeProvider.System`, and fill clock fields from it (`IO.lift(time.GetCurrentInstant)`)
+- Elapsed time comes from `GetTimestamp()` and `GetElapsedTime(start).ToDuration()`, each read inside its consuming `IO`
+- `Duration` is the one time type model fields hold, and a `TimeSpan`, tick, or second count appears only at an API taking one
+- Hosts log through `ILogger` with `[LoggerMessage]` members from one `LoggerFactory` per session
+- `use` pairs acquisition with release and `Bracket()` closes the scope, and a commit follows successful work outside release
 
 ### [05.2]-[POLICIES]
 
-Failure policies are distinct operations:
+Failure policies are distinct operations the application composes around a library's result:
 - Fallback runs a lower-priority effect when the preferred one fails, `primary | secondary`, or `primary | @catch(predicate, f)` for one error class
 - Retry reruns a transient failure on a schedule, `Retry(Schedule.exponential(delay) | Schedule.recurs(attempts))`
 - Recovery maps a final error to a value at the host, `IfFail` on the `Fin<A>`
-
-Libraries return their result type with their own errors, the application composes the retry schedule, the fallback order, and the cache around it, and the host logs only a failure that reaches its translation. Traversals beyond the composition operators take a concurrency bound or keep every failure:
-
-| [INDEX] | [SCENARIO]                  | [TRAVERSAL]                             | [BEHAVIOR]                                            |
-| :-----: | :-------------------------- | :-------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Bounded concurrency         | Chunk, then `TraverseM` over the chunks | One chunk at a time, the chunk width sets the bound   |
-|  [02]   | Every effect, failures kept | `PartitionFallible`                     | Serial, no short-circuit, returns `Fails` and `Succs` |
 
 Keep state unshared, and when one logical value must be shared, serialize its changes:
 - `Atom<A>` replaces the value with compare-and-swap
@@ -381,15 +335,13 @@ Keep state unshared, and when one logical value must be shared, serialize its ch
 
 Delivery shape selects the construct:
 - `Source<A>` fits values that arrive over time, logic across events or sources (sequences, transitions, windows), and one-way dataflow
-- Expected per-item failures stay `Fin<A>` values inside the stream
 - Independent events take a callback or an `IO<A>`, request-response work stays out of a stream
 - Coordination that needs explicit queues and exact sequencing takes a `Conduit` as the queue or `Pipes` as the pipeline
 
 ## [06]-[NUMERICS]
 
 Numeric facts come from the package that states them. Sample loops read only spans and SIMD lanes, with `Matrix<double>`, quantities, and `BigInteger` outside the loop:
-- Roots, quadrature, splines, fits, quantiles, factorizations, antiderivatives, and gradients are members of the referenced numerics packages
-- Hand loops that converge, bisect, or sum a series are a defect
+- Roots, quadrature, splines, fits, quantiles, factorizations, and antiderivatives are package members, in place of a converging or summing loop
 - `TryFindRoot` receives a signed margin, bracket, caller accuracy, and iteration limit, a missed root stays a typed failure
 - Per-sample passes prepare native transforms once, bulk kernels or runtime-supported vectors consume allocation-free samples
 - Conversions every pass needs (a host buffer's 2D view, a matrix to lanes) sit once at the type that owns them

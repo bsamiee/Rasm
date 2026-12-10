@@ -25,10 +25,10 @@ internal static class Logging {
 `TryDestructure` receives the boxed value and calls `MetadataLookup.Find` on its runtime type:
 - Lookup walks base types, a smart enum item declared as a derived class unwraps to its key
 - Types without metadata return `null` and the policy declines
-- Keyed smart enums and simple value objects pass `GetKey(value)` to `CreatePropertyValue` with `destructureObjects: true`, ad hoc unions pass `GetValue(value)`
+- Keyed smart enums and simple value objects pass their key back to the pipeline, and ad hoc unions pass their `Value`
 - Complex value objects, keyless smart enums, and regular unions return `null`, `TryDestructure` returns `false`
 - Serilog reflection renders public instance properties of a declined value with a `$type` property
-- `destructureObjects: true` hands the inner value back to the pipeline and the policy runs again on it, a union holding a smart enum unwraps through both layers
+- Policy runs again on the inner value, and a union holding a smart enum unwraps through both layers
 - Inner values without metadata reach reflection with the limits of any `{@Property}`
 - Object factories never reach the log, the policy reads the key alone, a value object with a `string` factory that renders `42%` logs `42`
 
@@ -65,7 +65,7 @@ internal sealed partial class Channel {
 }
 
 [RegularUnion]
-internal abstract partial record Shape {
+internal closed partial record Shape {
     internal sealed record Circle(double Radius) : Shape;
 }
 
@@ -117,18 +117,10 @@ Without the policy, the same calls print:
 
 ## [04]-[STRING_RENDERING]
 
-`TypesToRenderAsString` is a `[Flags]` enum:
+`TypesToRenderAsString` names one flag per family (`SmartEnums`, `ValueObjects`, `AdHocUnions`):
 - Flagged families render as `new ScalarValue(value)`, Serilog calls `ToString()` on the value when it writes the event
 - Unflagged families unwrap as before
 - No flag reaches a complex value object, a keyless smart enum, or a regular union, the policy declines them first
-
-| [INDEX] | [MEMBER]       | [VALUE] | [EFFECT]                                         |
-| :-----: | :------------- | :------ | :----------------------------------------------- |
-|  [01]   | `None`         | 0       | Every supported family unwraps                   |
-|  [02]   | `SmartEnums`   | 1       | Keyed smart enums render through `ToString()`    |
-|  [03]   | `ValueObjects` | 2       | Simple value objects render through `ToString()` |
-|  [04]   | `AdHocUnions`  | 4       | Ad hoc unions render through `ToString()`        |
-|  [05]   | `All`          | 7       | `SmartEnums \| ValueObjects \| AdHocUnions`      |
 
 | [INDEX] | [INPUT]                          | `None`                     | `All`                         | `AdHocUnions`                 |
 | :-----: | :------------------------------- | :------------------------- | :---------------------------- | :---------------------------- |

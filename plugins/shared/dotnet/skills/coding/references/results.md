@@ -4,233 +4,136 @@ Covers the result-type flows, from validators to the equations results satisfy.
 
 ## [01]-[VALIDATION]
 
-Validators accept the request, return it on success for the next validator, and return the error for the violated rule. Rules reading the clock receive the date as an argument. `Fault.Unless` raises the package error record:
+Validators take raw input and return its refined value or the error of the violated rule, and a rule reading the clock takes the date as an argument. Independent rules join under tuple `Apply`:
 
 ```csharp
 internal sealed record Command(string Code, LocalDate Date);
 
 internal static class Rules {
-    public static Fin<Command> ValidCode(Command command) =>
-        Fault.Unless(command.Code.Length is 8 or 11 && command.Code.All(char.IsLetterOrDigit), Reason.Invalid, command.Code).Map(_ => command);
-    public static Fin<Command> ValidDate(Command command, LocalDate today) =>
-        Fault.Unless(command.Date > today, Reason.Invalid, command.Date).Map(_ => command);
-    public static Fin<Command> Valid(Command command, LocalDate today) =>
-        (ValidCode(command), ValidDate(command, today)).Apply(static (_, valid) => valid).As();
+    public static Fin<string> Code(string code) =>
+        guard<Error>(code is { Length: 8 or 11 } && code.All(char.IsLetterOrDigit), () => new Rejected.Invalid<string>(code)).ToFin().Map(_ => code);
+    public static Fin<LocalDate> After(LocalDate today, LocalDate date) =>
+        guard<Error>(date > today, () => new Rejected.Invalid<LocalDate>(date)).ToFin().Map(_ => date);
+    public static Fin<Command> Valid(LocalDate today, string code, LocalDate date) =>
+        (Code(code), After(today, date)).Apply(static (code, date) => new Command(code, date)).As();
 }
 ```
 
-Rules reading only the command run together under tuple `Apply`, and its failure holds each violated rule (`Error.Count` counts them). Value object fields join the same tuple through `X.Validated`. `Apply` takes 2 to 10 operands with one uncurried function. Checks reading an earlier result bind, the first failure stops later checks.
+- Failures under `Apply` hold each violated rule, `Error.Count` counts them, and `Filter<Rejected>` finds the typed ones
+- `Apply` takes 2 to 10 operands with one uncurried function, and value object fields join the tuple through their factory
+- Checks reading an earlier result bind, and cheap structural checks precede database or remote checks
 
-Collections of validators of shape `T -> Fin<T>` fold into one validator, and the traversal selects the behavior:
+Validator collections fold into one validator, and the traversal selects the behavior:
 
 ```csharp
 internal static class Validators {
-    public static Func<T, Fin<T>> FailFast<T>(Seq<Func<T, Fin<T>>> rules) =>
-        value => rules.TraverseM(rule => rule(value)).As().Map(_ => value);
-    public static Func<T, Fin<T>> Harvest<T>(Seq<Func<T, Fin<T>>> rules) =>
-        value => rules.Traverse(rule => rule(value)).As().Map(_ => value);
+    public static Func<T, Fin<T>> FailFast<T>(Seq<Func<T, Fin<T>>> rules) => value => rules.TraverseM(rule => rule(value)).As().Map(_ => value);
+    public static Func<T, Fin<T>> Harvest<T>(Seq<Func<T, Fin<T>>> rules) => value => rules.Traverse(rule => rule(value)).As().Map(_ => value);
 }
 ```
 
-`FailFast` skips the remaining rules after the first invalid result, cheap structural checks go before expensive database or remote checks, and `Harvest` evaluates every rule and accumulates every error for a caller that repairs all violations at once. Empty rule lists return the input as valid, on success the traversal holds one copy of the input per rule, and `Map` discards those copies.
-
 ## [02]-[WORKFLOWS]
 
-`Fin<A>` applies a function only to `Succ`, and `Fail` bypasses it and keeps its error. `Map` transforms the value with `A -> B`, `Bind` composes a step with `A -> Fin<B>`. `Where` on `Fin` fails with `Errors.None`, a predicate supplies `bool` and no `Error`, a check is a validator that constructs its error and composes with `Bind`, or a `guard` clause in a query:
+`Where` on `Fin` fails with `Errors.None`, and a lazy `guard<Error>` clause names its error. Values and errors convert to `Fin<A>` in each arm of a target-typed switch, and the decision is one table:
 
 ```csharp
 internal static class Roots {
     public static Fin<double> Ratio(double x, double y) =>
-        y == 0 ? Fault.Of(Reason.Invalid, y)
-        : x != 0 && Math.Sign(x) != Math.Sign(y) ? Fault.Of(Reason.Invalid, (x, y))
-        : Math.Sqrt(x / y);
-    public static Fin<string> Rendered(double x, double y) =>
-        Ratio(x, y).Map(static root => root.ToString(CultureInfo.InvariantCulture));
-    public static Fin<double> Nested(double x, double y) =>
-        Ratio(x, y).Bind(static root => Ratio(root, 1));
-    public static Fin<double> Root(double value) =>
-        from _ in guard<Error>(value >= 0, Fault.Of(Reason.Invalid, value)).ToFin()
-        select Math.Sqrt(value);
+        (x, y) switch {
+            (_, 0d) => new Rejected.Invalid<double>(y),
+            (> 0d, < 0d) or (< 0d, > 0d) => new Rejected.Invalid<(double, double)>((x, y)),
+            _ => double.Sqrt(x / y),
+        };
 }
-```
-
-Both `double` and `Error` convert to `Fin<double>` without a constructor call, and the ternary chain selects the lift by its return type. Fail-fast workflows bind steps that share the failure type `Error`, each `Succ` passes its value to the next step, the first `Fail` skips every later step and reaches the final handler, and `Unit` marks a success with no value:
-
-```csharp
-internal sealed record Request(string Key, decimal Amount);
-internal sealed record ValidRequest(string Key, decimal Amount);
-internal sealed record Model(string Key, decimal Balance, decimal Amount);
-internal sealed record Updated(string Key, decimal Balance);
 
 internal static class Pipeline {
-    public static Fin<ValidRequest> Validate(Request request) =>
-        Fault.Unless(request.Amount > 0, Reason.Invalid, request.Amount).Map(_ => new ValidRequest(request.Key, request.Amount));
-    public static Fin<Model> Load(Func<string, Option<(string Key, decimal Balance)>> find, ValidRequest request) =>
-        find(request.Key).ToFin(Fault.Of(Reason.Missing, request.Key)).Map(row => new Model(row.Key, row.Balance, request.Amount));
-    public static Fin<Updated> Update(Model model) =>
-        Fault.Unless(model.Balance >= model.Amount, Reason.Invalid, (model.Balance, model.Amount)).Map(_ => new Updated(model.Key, model.Balance - model.Amount));
-    public static Fin<Unit> Save(Updated model) =>
-        Fault.Unless(model.Balance <= Limits.Reporting, Reason.Invalid, model.Balance);
-    public static Fin<Unit> Handle(Func<string, Option<(string Key, decimal Balance)>> find, Request request) =>
-        Validate(request)
-            .Bind(valid => Load(find, valid))
-            .Bind(Update)
-            .Bind(Save);
+    public static Fin<(string Key, decimal Balance)> Debited(Func<string, Option<decimal>> find, decimal limit, (string Key, decimal Amount) request) =>
+        from amount in Positive<decimal>.From(request.Amount)
+        from balance in find(request.Key).ToFin(new Rejected.Missing<string>(request.Key))
+        let next = balance - amount.To()
+        from _ in guard<Error>(next >= 0m && next <= limit, () => new Rejected.Invalid<decimal>(next))
+        select (request.Key, next);
 }
 ```
 
-Every bound function returns the same failure type, choose the workflow's errors before composing it. Lifting a multi-argument function first with `Some`, mapping it over the first operand, and the tuple `Apply` produce the same result for a correct applicative, `Some` only when every input is `Some`, and lifting first follows partial application:
+Operators on `K<F, A>` state the same steps, `*` applies a lambda over independent operands and unary `+` narrows to the concrete type. One query body serves each container its caller names:
 
 ```csharp
 internal static class Lifting {
-    private static readonly Func<int, int, int> Multiply = static (x, y) => x * y;
-
-    public static Option<int> Mapped(Option<int> left, Option<int> right) => Multiply.Map(left).Apply(right);
-    public static Option<int> Lifted(Option<int> left, Option<int> right) => Some(Multiply).Apply(left).Apply(right);
-    public static Option<int> Tupled(Option<int> left, Option<int> right) => (left, right).Apply(Multiply).As();
+    public static Fin<int> Product(Fin<int> left, Fin<int> right) => +((static (int x, int y) => x * y) * left * right);
+    public static K<M, int> Total<M>(Func<string, K<M, int>> parse, string first, string second) where M : Monad<M> =>
+        from a in parse(first)
+        from b in parse(second)
+        select a + b;
+    public static Option<int> Optional(string first, string second) => +Total<Option>(static text => parseInt(text), first, second);
+    public static Fin<int> Named(string first, string second) => +Total<Fin>(static text => parseInt(text).ToFin(new Rejected.Invalid<string>(text)), first, second);
 }
 ```
-
-Chained `Apply` on `Option` returns `Option<int>`, and `As()` returns the concrete type from the `K<Option, int>` the tuple `Apply` returns.
-
-C# translates query clauses into method calls by name and signature, and an effect needs no `IEnumerable<T>` to take part: one `from` with `select` calls `Select`, an alias of `Map`, and every further `from` calls the ternary `SelectMany` that passes earlier values into the final projection without nested lambdas, one query shape runs over `Option` and over `Fin<A>`:
-
-```csharp
-internal static class Queries {
-    public static Fin<int> ValidInt(string text) => parseInt(text).ToFin(Errors.ParseError("not a number"));
-    public static Option<int> Total(string first, string second) =>
-        from a in parseInt(first)
-        from b in parseInt(second)
-        select a + b;
-    public static Fin<int> Sum(string first, string second) =>
-        from a in ValidInt(first)
-        from b in ValidInt(second)
-        select a + b;
-}
-```
-
-`let` translates to `Select` and works once mapping exists, `where` needs `Where`, which `Option` supplies beside `Filter`, and collection clauses (`orderby`) need not exist for `Option`, `Either`, or `Validation`. Right-associated `Bind` lets the innermost function close over every earlier value, and the query expresses that without nesting.
 
 ## [03]-[HOST_TRANSLATION]
 
-Validation returns `Fin`, `IO.lift(Fin<A>)` places a rejection on the `IO` error channel, one query binds both, and the effect runs only for a valid command. Exception-throwing dependencies convert at their integration boundary, and `IO.lift` captures the exception from only that call as an `Exceptional` error:
+Validation returns `Fin`, `IO.lift(Fin<A>)` places a rejection on the `IO` error channel, and `IO.lift` over one throwing call captures its exception as `Exceptional`:
 
 ```csharp
 internal static class Handler {
-    public static IO<Unit> Handle(Command command, LocalDate today, Action<Command> insert) =>
-        from valid in IO.lift(Rules.Valid(command, today))
+    public static IO<Unit> Handle(LocalDate today, Action<Command> insert, string code, LocalDate date) =>
+        from valid in IO.lift(Rules.Valid(today, code, date))
         from _ in IO.lift(() => insert(valid))
         select unit;
 }
 ```
 
-Tuple `Apply` reports both violations together, `RunSafe` at the outer boundary returns one `Fin<Unit>` for the host `Match`, and the host logs the `Inner` of a translated dependency failure beside the business errors it renders. Within the core the workflow composes with `Map` and `Bind`, and only an outer adapter translates when the protocol, UI, or host requires another response type:
-
-```csharp
-IActionResult Post(Request request) =>
-    Pipeline.Handle(find, request).Match<IActionResult>(
-        Succ: static _ => Ok(),
-        Fail: static error => BadRequest(error));
-```
-
-For an optional lookup the boundary translates `None` to not found and `Some(value)` to a successful response, and for `Fin` the boundary maps `Fail` and `Succ` to protocol status codes and payloads.
+Adapters at the protocol translate `None` into not found, an expected `Fail` into a rejected request with its message, and an exceptional one into a generic failure beside a log entry.
 
 ## [04]-[UNIONS]
 
-Discriminated unions hold exactly one of their alternatives, consumers pattern-match the value to reach its case and that case's data, and components that do not care which case they hold pass the union unchanged. Cases can be unrelated alternatives that share only an API type or a collection. Lookup outcomes are found, absent, and failed, `IO<Option<Item>>` names each: `Some` is the found item, `None` is absence, and a lookup failure sits on the `IO` error channel:
+Cases refine external input once, and application code consumes the classified case. `|` on `Option` picks the first classification present:
 
 ```csharp
-internal sealed record Item(int Id, string Name);
-
-internal static class Lookups {
-    public static IO<Option<Item>> Find(Func<int, Item?> store, int id) =>
-        IO.lift(() => Optional(store(id)));
-    public static IO<string> Describe(IO<Option<Item>> lookup) =>
-        lookup.Map(static found => found.Match(Some: static item => item.Name, None: static () => "no such item"));
-    public static IO<Unit> Notify(Action<string> transport, string address) => IO.lift(() => transport(address));
-}
-```
-
-`Optional` maps the `null` of a missing row to `None`, `IO.lift` captures a thrown lookup failure as an `Exceptional` error, `Describe` is the one consumer and matches the inner `Option` once inside `Map`, and the host receives the lookup failure in the `Fin` that `RunSafe()` returns, no caller infers the outcome from `null`, a status flag, or optional metadata. `Notify` returns `IO<Unit>`, where `Unit` is completion and the error channel holds transport failures.
-
-External input refines into typed cases in stages: the read comes in as a `Func<string>` dependency that another implementation can replace, `IO.lift` captures a read failure on the error channel, the text classifies once, and application code consumes the classified case:
-
-```csharp
-[RegularUnion]
-internal abstract partial record Input {
+internal closed record Input {
     internal sealed record Text(string Value) : Input;
-    internal sealed record Empty : Input;
     internal sealed record Number(int Value) : Input;
-}
+    internal sealed record Empty : Input;
 
-internal static class Inputs {
-    public static IO<Input> Read(Func<string> read) => IO.lift(() => Classify(read()));
-    public static Input Classify(string text) =>
-        string.IsNullOrWhiteSpace(text)
-            ? new Input.Empty()
-            : parseInt(text).Match<Input>(Some: static value => new Input.Number(value), None: () => new Input.Text(text));
+    public static Input Classified(string text) =>
+        (parseInt(text).Map<Input>(static value => new Number(value))
+            | Some(text).Filter(static value => !string.IsNullOrWhiteSpace(value)).Map<Input>(static value => new Text(value)))
+            .IfNone(static () => new Empty());
 }
 ```
 
-Code that needs a number handles `Number` directly and prompts again for the other cases, parsing and exception handling appear at no other call site, and the side-effecting read stays separate from the deterministic classification.
-
-Union cases can hold the union type itself, and a union of that kind models a tree (configuration, expressions, UI hierarchies, document fragments), while wire serialization stays with `System.Text.Json` at the host boundary:
+Cases holding their own union type model a tree. `Fold` on the base holds the recursion once, takes one function per case, and hands each container function its folded children:
 
 ```csharp
-[RegularUnion]
-internal abstract partial record Node {
+internal closed record Node {
     internal sealed record Text(string Value) : Node;
-    internal sealed record Number(decimal Value) : Node;
-    internal sealed record Flag(bool Value) : Node;
-    internal sealed record Nil : Node;
     internal sealed record Many(Seq<Node> Items) : Node;
     internal sealed record Keyed(Map<string, Node> Members) : Node;
-}
 
-internal sealed record NodeFold<R>(
-    Func<string, R> Text,
-    Func<decimal, R> Number,
-    Func<bool, R> Flag,
-    Func<R> Nil,
-    Func<Seq<R>, R> Many,
-    Func<Map<string, R>, R> Keyed);
-
-internal static class Folds {
-    public static R Fold<R>(Node node, NodeFold<R> fold) =>
-        node.Switch(
-            fold,
-            text: static (f, x) => f.Text(x.Value),
-            number: static (f, x) => f.Number(x.Value),
-            flag: static (f, x) => f.Flag(x.Value),
-            nil: static (f, _) => f.Nil(),
-            many: static (f, x) => f.Many(x.Items.Map(child => Fold(child, f))),
-            keyed: static (f, x) => f.Keyed(x.Members.Map(child => Fold(child, f))));
-    public static int Count(Node node) =>
-        Fold(node, new NodeFold<int>(
-            Text: static _ => 1, Number: static _ => 1, Flag: static _ => 1, Nil: static () => 1,
-            Many: static counts => 1 + counts.Fold(0, static (sum, child) => sum + child),
-            Keyed: static counts => 1 + counts.Fold(0, static (sum, child) => sum + child)));
-    public static int Depth(Node node) =>
-        Fold(node, new NodeFold<int>(
-            Text: static _ => 1, Number: static _ => 1, Flag: static _ => 1, Nil: static () => 1,
-            Many: static depths => 1 + depths.Fold(0, Math.Max),
-            Keyed: static depths => 1 + depths.Fold(0, Math.Max)));
+    public R Fold<R>(Func<string, R> text, Func<Seq<R>, R> many, Func<Map<string, R>, R> keyed) =>
+        this switch {
+            Text { Value: var value } => text(value),
+            Many { Items: var items } => many(items.Map(item => item.Fold(text, many, keyed))),
+            Keyed { Members: var members } => keyed(members.Map(member => member.Fold(text, many, keyed))),
+        };
+    public int Count => Fold(static _ => 1, static counts => counts.Fold(1, static (sum, count) => sum + count), static counts => counts.Fold(1, static (sum, count) => sum + count));
+    public int Depth => Fold(static _ => 1, static depths => 1 + depths.Fold(0, int.Max), static depths => 1 + depths.Fold(0, int.Max));
 }
 ```
 
-Scalar cases are the leaves and `Many` and `Keyed` are the containers, the recursive members are ordinary case properties that leave the generator's case discovery unchanged, and a fold takes one replacement per constructor: each scalar replacement receives that case's value, `Nil` receives nothing, and the container replacements receive already-folded child results. Recursion sits in `Fold` once, the handler record passes as the `Switch` state, every arm stays `static`, `Count` replaces every leaf with 1 and adds the node to its children, and `Depth` replaces each container with one more than its deepest child. Remaining operations follow the return-type rules: member lookup passes the requested key as the state and returns `Option<Node>`, a `Keyed` without the key and every other case answer `None`, typed extraction returns `Fin<A>` with an error naming the wanted and the found case, and an operation that preserves a case takes the case type directly when the caller already holds one, which removes the wrong-shape error from its signature.
+- Member lookup returns `Option<Node>`, and typed extraction returns `Fin<A>` with an error naming the wanted and the found case
+- Operations that preserve a case take its case type, which removes the wrong-case error from their signature
 
 ## [05]-[EQUATIONS]
 
-Dedicated `Apply` stays more efficient than one derived from `Bind` and keeps the semantics (accumulation) that a short-circuiting `Bind` cannot give. Implementations satisfy these equations for every value, including `None` and the failure case, and an implementation that hides mutation, counters, or state tied to the number of calls breaks safe refactoring:
+Refactoring between composition forms relies on equations each result type satisfies:
 
 ```text
-Functor identity:    fa.Map(x => x) == fa
-Functor composition: fa.Map(g).Map(f) == fa.Map(x => f(g(x)))
-Applicative:         a.Map(f).Apply(b) == Pure(f).Apply(a).Apply(b), with identity, composition, homomorphism, interchange
+Functor composition:  fa.Map(g).Map(f) == fa.Map(x => f(g(x)))
 Monad right identity: m.Bind(Pure) == m
 Monad left identity:  Pure(t).Bind(f) == f(t)
 Monad associativity:  m.Bind(f).Bind(g) == m.Bind(x => f(x).Bind(g))
 ```
 
-Both identities require `Pure` and `Bind` to wrap and unwrap without adding state changes, conditional behavior, or distortion. Associativity lets a multi-argument function enter a monadic pipeline, the right-associated form lets the innermost function close over every earlier value and a query expresses that without nested `Bind` calls.
+- Associativity lets a query replace nested `Bind` calls
+- `Fin` joins failures under `Apply` and stops at the first under `Bind`, so both forms agree on success alone

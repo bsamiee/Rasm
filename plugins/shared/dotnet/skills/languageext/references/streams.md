@@ -1,52 +1,45 @@
 # [STREAMS]
 
-`LanguageExt.Streaming` API from sources to pipes, with the buffer policies and their forking order.
+Covers the `LanguageExt.Streaming` API from sources to pipes, with the buffer policies and their forking order.
 
 ## [01]-[SOURCES]
 
-`Source.lift` accepts an `IObservable<A>` or an `IEnumerable<A>`. An observable implements `Subscribe`, and `Subscribe` receives the `IObserver<A>` the source supplies once, delivers `OnNext` per value, ends with `OnCompleted`, and returns the `IDisposable` that owns the subscription lifetime:
+`Source.lift` accepts an `IObservable<A>`, `IEnumerable<A>`, `IAsyncEnumerable<A>`, or BCL `Channel<A>`, and a reduction subscribes to it:
 
 ```csharp
-internal sealed class Replay<A>(Seq<A> items) : IObservable<A> {
-    public IDisposable Subscribe(IObserver<A> observer) {
-        _ = items.Iter(observer.OnNext);
-        observer.OnCompleted();
-        return Thinktecture.Empty.Disposable();
-    }
-}
-
 internal static class Sources {
     private static Action<string> onMessage = static _ => { };
     private static readonly Event<string> Messages = Event.from(ref onMessage);
 
-    public static Source<int> Observed => Source.lift(new Replay<int>(Seq(1, 2, 3)));
-    public static Source<int> Merged => Source.merge(Source.lift(Seq(1, 2)), Source.lift(Seq(3)));
-    public static Source<(int First, string Second)> Zipped => Source.lift(Seq(1, 2)).Zip(Source.lift(Seq("a", "b")));
-    public static IO<string> FirstMessage =>
+    public static Source<A> Prefixed<A>(A initial, IObservable<A> changes) => Source.pure(initial).Combine(Source.lift(changes));
+    public static IO<string> Next =>
         from messages in Messages.Subscribe()
-        from _ in IO.lift(static () => onMessage("hello"))
         from head in messages.Take(1).Last()
         select head;
 }
 ```
 
-Lifted single values emit and complete at once, lifted enumerables emit their elements and complete, and `Reduce` subscribes a lifted observable. `Source.pure` emits one value and completes, `Source.merge` joins sources, `Zip` pairs them, and `Map`, `Filter`, `Take`, `Skip`, and a query that flattens an inner source are the operators. `Event.from(ref Action<A>)` adds its callback to the delegate's invocation list, `Subscribe()` returns an `IO<Source<A>>` that receives every later invocation, and disposing the `Event` detaches the delegate. `Combine` subscribes to the second source only after the first completes, a first source that never completes hides the second, and `Source.pure(value).Combine(source)` prefixes an initial value.
+- `Combine` subscribes to its second source after the first completes, and `Source.merge` joins sources that overlap
+- `Event.from(ref Action<A>)` adds a callback to the delegate, `Subscribe()` receives later invocations, and disposing the `Event` detaches it
+- Custom observables call `OnCompleted` to end a reduction, and return the `IDisposable` that owns their subscription
 
 ## [02]-[REDUCTION]
 
-`FoldReduce(seed, f)` folds every value into one `IO<S>`, and `ReduceIO` lets the reducer stop with `Reduced.DoneIO` or continue with `Reduced.ContinueIO`. `Fold(f, seed)` is a `Source<S>` over a `foldWhile` transducer with a predicate that never fails, and no state reaches downstream. `FoldWhile` and `FoldUntil` yield the state when their predicate turns:
+`FoldReduce` folds every value into one `IO<S>`, and the reducer of `ReduceIO` stops with `Reduced.DoneIO` or continues with `Reduced.ContinueIO`:
 
 ```csharp
 internal static class Reductions {
     public static IO<int> Sum(Source<int> source) => source.FoldReduce(0, static (total, item) => total + item);
-    public static IO<int> UntilLimit(Source<int> source, int limit) =>
-        source.ReduceIO(0, (total, item) => item == limit ? Reduced.DoneIO(total + item) : Reduced.ContinueIO(total + item));
+    public static IO<int> UntilZero(Source<int> source) =>
+        source.ReduceIO(0, static (total, item) => item switch { 0 => Reduced.DoneIO(total), _ => Reduced.ContinueIO(total + item) });
 }
 ```
 
+`Fold(f, seed)` stays a `Source<S>` that emits no state before its source ends, and `FoldWhile` and `FoldUntil` emit the state when their predicate turns.
+
 ## [03]-[CONDUITS]
 
-`Conduit.make(Buffer<A>)` builds a `Sink<A>` and `Source<A>` pair, `Post` writes to the sink and `Comap` adapts its input type. `Complete()` closes the sink, a later `Post` fails. `Sink.lift(Channel<A>)` builds a sink over a BCL channel and `Source.lift(channel)` reads it, a `Sink<A>` subclass that forwards `Post` restates them. Buffer policies decide what happens when production outpaces consumption, consumers cannot slow a producer by requesting the next item:
+`Conduit.make(Buffer<A>)` builds a `Sink<A>` and `Source<A>` pair, where `Post` writes, `Comap` adapts the input type, and `Complete()` closes the sink to later posts. Buffer policies decide what happens when production outpaces consumption:
 
 | [INDEX] | [BUFFER]               | [BEHAVIOR]                                          |
 | :-----: | :--------------------- | :-------------------------------------------------- |
@@ -55,45 +48,34 @@ internal static class Reductions {
 |  [03]   | `Latest(seed)`         | Starts from the seed and keeps only the last value  |
 |  [04]   | `Newest(n)`            | Keeps the last `n` values                           |
 
-With an unbounded buffer, the producer posts and completes and the reduction reads afterward. A bounded buffer needs the consumer forked before the producer posts, or `Post` blocks on the full buffer:
+Bounded buffers need their consumer forked before the producer posts, as `Post` waits on a full buffer:
 
 ```csharp
 internal static class Queues {
-    public static IO<Seq<int>> Retained(Buffer<int> buffer, Seq<int> items) {
-        Conduit<int, int> queue = Conduit.make(buffer);
-        return
-            from _ in items.TraverseM(queue.Post).As()
-            from __ in queue.Complete()
-            from kept in queue.Reduce(Seq<int>(), static (kept, item) => Reduced.ContinueIO(kept.Add(item)))
-            select kept;
-    }
-    public static IO<Seq<int>> Drained(Buffer<int> buffer, Seq<int> items) {
-        Conduit<int, int> queue = Conduit.make(buffer);
-        return
-            from running in queue.Reduce(Seq<int>(), static (kept, item) => Reduced.ContinueIO(kept.Add(item))).Fork()
-            from _ in items.TraverseM(queue.Post).As()
-            from __ in queue.Complete()
-            from kept in running.Await
-            select kept;
-    }
-    public static IO<Unit> PostLength(Sink<int> sink, string text) => sink.Comap(static (string s) => s.Length).Post(text);
+    public static IO<S> Drained<A, S>(Func<S, A, S> step, S initial, Buffer<A> buffer, Seq<A> items) =>
+        from queue in IO.lift(() => Conduit.make(buffer))
+        from running in queue.Reduce(initial, (state, item) => Reduced.ContinueIO(step(state, item))).Fork()
+        from _ in items.TraverseM(queue.Post).As()
+        from __ in queue.Complete()
+        from kept in running.Await
+        select kept;
 }
 ```
 
-Conduits reduced under `Fork()` while a client posts are message queues, and a second conduit delivers a reply that `Source.Take(1).Last()` reads.
+- Unbounded and `Newest` buffers also serve a producer that posts and completes before the reduction starts
+- `Sink.lift(Channel<A>)` posts to a channel another API owns
 
 ## [04]-[PIPES]
 
-`ProducerT`, `PipeT`, and `ConsumerT` are the streaming roles with explicit queues and exact sequencing. `|` fuses them into one `EffectT`, and its `Run()` returns the underlying `K<IO, A>` for the host:
+`ProducerT`, `PipeT`, and `ConsumerT` are streaming roles with explicit queues and exact sequencing. `|` fuses them into one `EffectT`, and its `Run()` returns the underlying `K<IO, A>`:
 
 ```csharp
 internal static class Pipelines {
-    public static ProducerT<int, IO, Unit> Numbers => ProducerT.yieldAll<IO, int>(Seq(1, 2, 3));
-    public static PipeT<int, int, IO, Unit> Doubled => PipeT.map<IO, int, int>(static x => x * 2);
-    public static ConsumerT<int, IO, Unit> Accumulate(Atom<int> total) =>
-        ConsumerT.repeat(ConsumerT.awaiting<IO, int>().Bind(x => IO.lift(() => ignore(total.Swap(n => n + x)))));
-    public static IO<int> Run(Atom<int> total) => (Numbers | Doubled | Accumulate(total)).Run().As().Map(_ => total.Value);
+    public static IO<Unit> Copied<A, B>(Func<A, B> map, Func<B, IO<Unit>> write, Seq<A> items) =>
+        +(ProducerT.yieldAll<IO, A>(items)
+            | PipeT.map<IO, A, B>(map)
+            | ConsumerT.repeat(ConsumerT.awaiting<IO, B>().Bind(write))).Run();
 }
 ```
 
-`ProducerT.yieldAll` emits a sequence, `PipeT.map` transforms each value in transit, `ConsumerT.awaiting` receives one value, and `ConsumerT.repeat` loops it. `SinkT`, `SourceT`, and `ConduitT` are the remaining roles.
+`SinkT`, `SourceT`, and `ConduitT` lift sinks, sources, and conduits over another monad than `IO`.

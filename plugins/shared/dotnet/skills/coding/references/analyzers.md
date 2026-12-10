@@ -1,90 +1,94 @@
 # [ANALYZERS]
 
-Diagnostics derive from resolved source; code actions transform immutable document snapshots.
+Covers Roslyn analyzers, which derive diagnostics from bound source, and code actions, which transform immutable document snapshots.
 
 ## [01]-[REGISTRATION]
 
-Select syntax actions for grammar, operation actions for bound uses, and symbol actions for declarations. Register relevant kinds before callbacks inspect candidates. Relationships within a body collect under operation-block start and end actions; relationships within a type collect under symbol start and end actions. Cross-file aggregates collect under compilation start and end actions.
+Scope of a relationship selects its action:
+- Grammar -> syntax node action
+- Use of a bound member -> operation action
+- Declaration -> symbol action
+- Relationship within a body -> operation-block start and end
+- Relationship within a type -> symbol start and end
+- Aggregate across files -> compilation start and end
 
-Resolve dependency declarations in compilation-start state and register each rule with its required symbols. `GetSpecialType`, `WellKnownMemberNames`, and `DocumentationCommentId` supply compiler and API contracts; metadata names belong at dependency resolution. Derive overload sets through resolved owners. Missing dependencies disable their own matches without disabling unrelated rules or inventing substitute declarations.
-
-Analyzer instances can serve successive compilations. Compilation-start closures own symbols and compilation-dependent caches. `EnableConcurrentExecution` permits concurrent callbacks; start and end actions establish lifecycle ordering, while collecting actions require concurrent storage or isolated ownership. End actions consume completed collections. Cancellation can omit end actions, so resource disposal belongs to a scope that completes independently of callback scheduling.
-
-Consume semantic models supplied by contexts or operations; `Compilation.GetSemanticModel` creates another model outside shared analyzer state. Rules joining models across trees collect semantic-model actions and candidates independently, then consume an immutable model index at compilation end. Ordinary callback order establishes no readiness contract. End analysis uses its own cancellation token, and filtered editor requests establish no whole-compilation absence.
-
-`ConfigureGeneratedCodeAnalysis` separates generated-source collection from diagnostic reporting. `Analyze` enables callbacks for generated facts; `ReportDiagnostics` controls findings at generated locations, including compilation-end reports. Semantic queries expose generated declarations independently of callback policy. Analyzer options come from `AnalyzerConfigOptionsProvider` at global, syntax-tree, or additional-file scope. Per-file configuration cannot be inferred from global options alone. Severity controls reporting and can affect scheduling; filtering produced diagnostics saves no analysis work.
+Compilation-start state holds resolved symbols and compilation-dependent caches, as one analyzer instance serves successive compilations:
+- `GetSpecialType`, `WellKnownMemberNames`, and `DocumentationCommentId` state compiler and API names, and other metadata names resolve there once
+- Rules register with the symbols they require, and a missing dependency turns off its own rules alone
+- Collecting actions run concurrently under `EnableConcurrentExecution` and write to concurrent storage, and end actions read it complete
+- Cancellation can omit end actions, and a resource belongs to a scope that ends without them
+- Contexts and operations supply the shared semantic model, and `Compilation.GetSemanticModel` creates another
+- Rules joining models across trees collect semantic-model actions and candidates, and join them at compilation end
+- `GeneratedCodeAnalysisFlags.Analyze` enables callbacks in generated code, and `ReportDiagnostics` controls findings located there
+- `AnalyzerConfigOptionsProvider` answers per syntax tree and additional file, and global options hold none of those values
+- Severity can skip an analyzer's work, and filtering its produced diagnostics saves none
 
 ## [02]-[BINDING]
 
-Compare symbols through `SymbolEqualityComparer.Default`, or `IncludeNullability` when annotations affect the contract. Normalize to `OriginalDefinition` only when a rule equates declarations independently of construction. Preserve substitutions when inspecting a use. Reduced extension methods reach declarations through `ReducedFrom`; override chains and interface implementations retain their native relationships.
-
-Match a generic interface declaration by definition, then bind members of each constructed interface:
+Symbols compare through `SymbolEqualityComparer.Default`, or `IncludeNullability` where annotations affect the contract. Generic interfaces match by `OriginalDefinition`, then bind members of each constructed interface:
 
 ```csharp
-// --- [OPERATIONS] ----------------------------------------------------------------------
 internal static class Contracts {
     extension(INamedTypeSymbol type) {
-        public ImmutableArray<ISymbol> Implementations(INamedTypeSymbol contract, CancellationToken token) =>
+        public ImmutableArray<ISymbol> Implementations(INamedTypeSymbol contract) =>
             [.. type.AllInterfaces
-                .Where(face => {
-                    token.ThrowIfCancellationRequested();
-                    return SymbolEqualityComparer.Default.Equals(face.OriginalDefinition, contract.OriginalDefinition);
-                })
+                .Where(face => SymbolEqualityComparer.Default.Equals(face.OriginalDefinition, contract.OriginalDefinition))
                 .SelectMany(static face => face.GetMembers())
                 .Where(static member => member.Kind is SymbolKind.Method or SymbolKind.Property or SymbolKind.Event)
-                .Select(member => {
-                    token.ThrowIfCancellationRequested();
-                    return type.FindImplementationForInterfaceMember(member);
-                }).OfType<ISymbol>()];
+                .Select(type.FindImplementationForInterfaceMember)
+                .OfType<ISymbol>()];
     }
 }
 ```
 
-`FindImplementationForInterfaceMember` receives constructed members and supplies implicit, explicit, inherited, and default interface implementations. Explicit implementation lists alone miss ordinary implementations. Interface members without an implementation produce no result; returned symbols keep their constructed meaning.
+`FindImplementationForInterfaceMember` receives constructed members and returns implicit, explicit, inherited, and default implementations, where `ExplicitInterfaceImplementations` lists explicit ones alone.
 
-`IArgumentOperation.Parameter` identifies bound parameters independently of argument spelling or source order. `ArgumentKind` distinguishes explicit arguments, defaults, and parameter-array expansion. Parameter ordinals describe declaration correspondence, not evaluation order. Array accesses expose indices through `IArrayElementReferenceOperation`; property parameters describe indexers alone.
-
-Expression equivalence retains selected overloads, instantiated types, constant kinds, comparer behavior, and observable evaluation. Read `ConstantValue` before removing implicit conversions. Decimal scale and floating-point representations matter when consumers observe them. Property reads, indexers, conversions, operators, and calls can execute user code. Speculative binding establishes replacement binding, not purity or equivalent effects.
-
-`nameof` method groups can expose candidates through `SymbolInfo.CandidateSymbols` without ordinary reference operations. `GetAwaitExpressionInfo` supplies bound awaiter members and dynamic-await information. Name filters reduce candidate work; semantic identity decides ownership. Missing symbols, invalid operations, and absent models are legitimate answers for incomplete editor input. Report only violations established by resolved evidence.
+- `ReducedFrom` leads a reduced extension method to its declaration
+- `IArgumentOperation.Parameter` names the bound parameter under any argument spelling or order, and `ArgumentKind` marks defaults and expanded arrays
+- `IArrayElementReferenceOperation.Indices` holds array indices, and indexer arguments sit on `IPropertyReferenceOperation`
+- Equivalent expressions agree in selected overload, instantiated types, constant kind, and comparer
+- `ConstantValue` is read before implicit conversions are removed, and decimal scale and floating-point bits stay distinct
+- Property reads, indexers, conversions, and operators can run user code, and speculative binding proves binding alone
+- `nameof` of a method group answers through `SymbolInfo.CandidateSymbols`, and `GetAwaitExpressionInfo` returns bound awaiter members
+- Name filters reduce candidates, and symbol identity decides a match
+- Incomplete editor input gives missing symbols and invalid operations, and a rule reports only resolved evidence
 
 ## [03]-[SCOPES_AND_FLOW]
 
-Collect shared facts once at their narrowest common scope. Repeated whole-body walks from individual operations multiply traversal work. `Descendants` and `DescendantsAndSelf` use an explicit stack; `OperationWalker` recurses. Descendant enumeration enters nested functions, so body analysis defines function boundaries explicitly. Parent, base-type, and override chains iterate toward their endpoints. Pointwise questions short-circuit without building an index.
+Shared facts are collected once at their narrowest common scope, in place of a whole-body walk per operation:
+- `Descendants` and `DescendantsAndSelf` iterate with an explicit stack and enter nested functions, and `OperationWalker` recurses
+- Nested functions take local-function or anonymous-function graphs from their parent graph
+- Delegate targets and captured values follow the definitions reaching each invocation
+- `ControlFlowGraph` holds lowered operations distinct from `OriginalOperation`, and one syntax span can name more than one of them
+- `BasicBlock.BranchValue` is read beside block operations, initializers lower to assignments, and flow captures name intermediate values
+- Reaching definitions replace overwritten values and join predecessors at each read, and an unknown incoming value differs from an unreachable read
+- Exception regions supply paths normal successors omit, and a throwing branch without a destination takes them
+- `FinallyRegions` run in order before a branch destination, and traversal state holds the remaining continuations
 
-Use callback contexts' control-flow queries for their executable roots. Nested functions require local-function or anonymous-function graphs obtained from their actual parent graph. Declarations do not establish invocation; delegate targets and captured values follow definitions reaching each invocation. Opaque callbacks retain their external execution contracts.
-
-`ControlFlowGraph` contains a lowered operation tree distinct from `OriginalOperation`. Object identity does not cross those trees, and one syntax span can identify different lowered events. Read `BasicBlock.BranchValue` beside block operations. Initializers can lower to assignments; flow captures identify intermediate values introduced by lowering.
-
-Reaching definitions replace overwritten values and join predecessor alternatives at each read. Unknown incoming values differ from unreachable reads. Normal successors do not enumerate every implicit exception transfer; exception regions and required failure semantics determine additional paths. `FinallyRegions` execute in order before a branch destination, and `StructuredExceptionHandling` completion resumes its saved continuation. Traversal state includes remaining continuations, so one finally body can reach different destinations. Throwing branches without destinations require their exception-region semantics as well.
-
-Recursive generic queries need a finite analysis domain. Deduplicating constructed types cannot terminate expansion that continually nests type arguments; deduplicating original definitions loses substitutions. Summaries over type parameters and query modes join alternatives monotonically to a least fixed point. Follow member, argument, and indirection relationships only when the rule examines them. Graph packages supply traversal, strongly connected components, and dependency ordering; transfer functions and joins define analysis meaning.
+Recursive generic queries need a finite domain: summaries over type parameters and query modes join alternatives to a least fixed point, where a set of constructed types grows with each nested argument. Graph packages supply traversal, strongly connected components, and order.
 
 ## [04]-[CACHES]
 
-Cache derived facts where repeated consumers share semantic inputs. Keys retain constructed types, query modes, positions, and flow continuations whenever those facts affect an answer. Semantic models stay paired with their syntax trees and compilation. `LookupSymbols` depends on source position, so file-wide results cannot replace contextual lookup.
-
-Compilation ownership bounds retained syntax, symbols, and models. Weak compilation keys support shared analysis without retaining completed compilations. Concurrent dictionary factories can run repeatedly; factories compute unpublished values without changing another index or acquiring resources. Keep related facts in one cached result so atomic insertion publishes their relationship together.
-
-Publish completed answers, including absence, without retaining cancellation or thrown exceptions. Exception-caching `Lazy` instances can preserve a canceled computation for later requests. `SyntaxTreeValueProvider` uses weak keys, accepts no callback cancellation token, and converts callback exceptions into failed lookups. Keep cancellable semantic work in caches that preserve cancellation. Observe callback tokens during long traversals, pass tokens into supported native queries, and propagate cancellation to Roslyn without a diagnostic or fallback answer.
+Cached facts serve repeated consumers of the same semantic inputs:
+- Keys hold constructed type, query mode, position, and flow continuation wherever one affects the answer
+- Semantic models stay paired with their syntax tree and compilation, and `LookupSymbols` answers per source position
+- Weak compilation keys share analysis and release completed compilations
+- Concurrent dictionary factories can rerun, and each computes one value holding every related fact
+- `Lazy` caches a canceled computation as its exception, and a cache publishes completed answers alone, absence included
+- `SyntaxTreeValueProvider` takes no cancellation token and turns a callback exception into a failed lookup
+- Long traversals observe the callback token and propagate its cancellation to Roslyn
 
 ## [05]-[EDITS]
 
-Code actions read semantic facts from their captured document snapshot. Primary and additional locations identify source sites; diagnostic properties preserve facts a fix consumes. Resolve cross-document locations through their solution documents. Display text serves readers and does not select behavior. Rewrites preserve evaluation count, argument order, conversions, scope, and binding outside their intended correction.
-
-Group findings by original node and construct replacements from descendants already rewritten by `ReplaceNodes`:
+Code actions read semantic facts from their captured snapshot, and diagnostic properties and additional locations hold what a fix consumes. Rewrites keep evaluation count, argument order, conversions, and scope. Findings group by original node, and `ReplaceNodes` hands each replacement its rewritten descendants:
 
 ```csharp
-// --- [OPERATIONS] ----------------------------------------------------------------------
 internal static class Edits {
     extension(SyntaxNode root) {
         public SyntaxNode Replace<TNode>(
             IEnumerable<(TNode Node, Diagnostic Diagnostic)> sites,
             Func<TNode, ImmutableArray<Diagnostic>, TNode> replace, CancellationToken token) where TNode : SyntaxNode {
-            ILookup<TNode, Diagnostic> findings = sites.Select(site => {
-                token.ThrowIfCancellationRequested();
-                return site;
-            }).ToLookup(static site => site.Node, static site => site.Diagnostic);
+            ILookup<TNode, Diagnostic> findings = sites.ToLookup(static site => site.Node, static site => site.Diagnostic);
             return root.ReplaceNodes(findings.Select(static group => group.Key), (original, current) => {
                 token.ThrowIfCancellationRequested();
                 return current.CopyAnnotationsTo(replace(current, [.. findings[original]]))
@@ -95,26 +99,29 @@ internal static class Edits {
 }
 ```
 
-Replacement functions own trivia placement, including comments inside removed syntax. Annotation copying retains tracked identities through replacement. `TrackNodes` and `GetCurrentNode` preserve correspondence across sequential edits. Dependent declaration removals follow dependency order; source positions cannot order references across members. `SyntaxGenerator` constructs escaped identifiers and type expressions. Simplification and formatting annotations delegate cleanup to Roslyn; parentheses preserve precedence until simplification establishes safe removal.
-
-`FixAllProvider.Create` coordinates independent document transformations with document, project, and solution scopes by default. Its callback contributes document content only; additional scopes require an explicit declaration. `BatchFixer` merges independent actions and retains nonconflicting edits. Overlapping edits and shared declarations require coordinated transformations. Equivalence keys identify semantic alternatives independently of occurrence names. Cross-document or project changes return a solution action with a provider owning that scope.
+- Replacement functions own trivia, comments inside removed syntax included
+- `TrackNodes` and `GetCurrentNode` follow nodes across sequential edits, and copied annotations keep their identity through a replacement
+- `SyntaxGenerator` writes escaped identifiers and type expressions, and `Simplifier` and `Formatter` annotations leave cleanup to Roslyn
+- Removals of dependent declarations follow dependency order, as source positions order no reference across members
+- `FixAllProvider.Create` runs independent document edits over document, project, and solution, and wider scopes are declared
+- `BatchFixer` drops conflicting edits, and edits that overlap or share a declaration take one coordinated transformation
+- Equivalence keys name the alternative a user picked, apart from the symbol at one site
+- Edits across documents return a solution action under a provider owning that scope
 
 ## [06]-[LOADING]
 
-Compiler and editor hosts own Roslyn and framework assembly identities. Target frameworks describe compile-time APIs without establishing compatibility with loaded host assemblies. Direct package references own each named API; references to host-supplied compiler APIs exclude runtime assets. `PrivateAssets` controls propagation without preventing runtime copying.
-
-Analyzer project references can return runtime dependencies through `TargetPathWithTargetPlatformMoniker` before `GetTargetPath`. `RuntimeCopyLocalItems` supplies NuGet's resolved closure; `IncludeRuntimeDependency=false` and `ResolveableAssembly=false` keep companion paths out of application runtime and reference assembly items. Deployment supplies required dependency paths to the analyzer loader while retaining host-owned compiler assemblies.
-
-`DiagnosticAnalyzerAttribute` and `ExportCodeFixProviderAttribute` declare discovery metadata. Construction and instance lifetime belong to the consuming host. Composition attributes apply when that host uses their container; export metadata alone establishes no shared-instance behavior.
+Compiler and editor hosts own Roslyn and framework assembly identities, and a target framework states compile-time API alone:
+- Compiler packages are referenced directly with `ExcludeAssets="runtime"`, and `PrivateAssets` stops propagation while runtime files still copy
+- `GetTargetPath` of an analyzer project returns its dependencies through `TargetPathWithTargetPlatformMoniker`
+- `RuntimeCopyLocalItems` supplies the resolved closure, and dependency rows take `IncludeRuntimeDependency="false"`
+- `ResolveableAssembly="false"` on those rows keeps a consumer's compiler from referencing them
+- Analyzer instances belong to their host, and MEF sharing attributes apply only in a host composing through that container
 
 ## [07]-[MEASUREMENT]
 
-Build duration, compiler startup, and analyzer execution measure different costs. Incremental builds can skip compilation; compiler servers retain JIT and metadata state outside the measured client process. Compare equal source, package resolution, target, worker settings, and compiler-server policy. Record wall time, CPU, and peak resident memory separately.
-
-Measure fresh analyzer drivers; repeated queries on one `CompilationWithAnalyzers` can return retained results. Prepare parsing, references, and generator output before timing. State whether compiler binding ran before driver creation; driver queries include orchestration and required binding. Inject elapsed-time measurement and retain one process-wide allocation interval across asynchronous work:
+Analyzer cost is measured on a fresh driver over a compilation parsed, referenced, and generated before timing, as a reused `CompilationWithAnalyzers` returns retained results:
 
 ```csharp
-// --- [OPERATIONS] ----------------------------------------------------------------------
 internal static class Measurements {
     extension(Compilation compilation) {
         public async Task<(AnalysisResult Result, Duration Elapsed, long Allocated)> MeasureAsync(
@@ -130,6 +137,9 @@ internal static class Measurements {
 }
 ```
 
-Process-wide allocation counters include other managed work and exclude native allocations. Isolated workloads make intervals attributable; thread allocation counters cannot follow asynchronous continuations. Enable `LogAnalyzerExecutionTime` for execution telemetry. Telemetry counts registered actions, not executions or individual descriptors. Overlapping analyzer timers can exceed wall time; multi-rule analyzers require separate workload attribution.
-
-Compare cold and warm execution, serial and concurrent analysis, cancellation after analysis begins, and successive compilations with distinct symbols. Vary declaration depth, reference count, generic nesting, branch alternatives, and graph cycles to expose scaling and retained-state defects. Performance comparisons preserve diagnostic multiplicity, locations, and rewrite semantics alongside time and memory.
+- Driver time includes compiler binding unless it ran before the driver was created, and a result states which
+- Allocation counters are process-wide, and one isolated workload makes the interval attributable
+- `LogAnalyzerExecutionTime` enables telemetry, which counts registered actions and overlaps timers across concurrent analyzers
+- Build comparisons hold source, packages, worker count, and compiler server equal, and record wall time, CPU, and peak memory apart
+- Workloads vary declaration depth, reference count, generic nesting, and graph cycles, and runs cover cold, warm, concurrent, and canceled analysis
+- Faster analysis keeps diagnostic count, locations, and rewrites equal

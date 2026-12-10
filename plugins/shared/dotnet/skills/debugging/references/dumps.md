@@ -60,14 +60,14 @@ dotnet-dump analyze <heap>.dmp -c syncblk -c dumpasync -c 'dumpheap -stat -type 
 ```
 
 - `pe -nested` prints the exception of the current thread with its throw frames and inner exceptions
-- `parallelstacks` merges threads sharing frames, so a crowd waiting at one call reads as one stack
+- `parallelstacks` merges threads sharing frames, and threads waiting at one call read as one stack
 - `syncblk` names the thread owning each held monitor, whose stack in `clrstack -all` shows what it waits on
 - `Error requesting SyncBlk data`, or `dumpasync` printing nothing -> Mini dump: collect `Heap`
-- `dumpasync` warns that it misses runtime-async frames on .NET 11 and later, so an absent async frame proves nothing
+- `dumpasync` misses runtime-async frames on .NET 11 and later, and `clrstack -all` shows the running ones
 
 ## [04]-[NATIVE]
 
-Read native and managed frames through the SOS plug-in bundled with `dotnet-dump`. Set `<tool-dir>` to the directory holding its executable and `.store`.
+SOS plug-in bundled with `dotnet-dump` reads native and managed frames, and `<tool-dir>` holds its executable and `.store`:
 
 ```bash
 plugin=$(fd -H -p '<rid>/libsosplugin' '<tool-dir>/.store')
@@ -75,8 +75,8 @@ xcrun lldb --batch -c <file>.dmp -o "plugin load $plugin" -o 'clrstack -f' -o 't
 xcrun lldb --batch -p <pid> -o "plugin load $plugin" -o clrthreads -o 'clrstack -all' -o detach
 ```
 
-- On macOS, use Xcode's LLDB with `osx-arm64` or `osx-x64`. On Linux, use `lldb` with the matching Linux RID
-- For a tool managed by mise, `mise which dotnet-dump` names the executable behind its shim
+- Xcode's LLDB on macOS takes `osx-arm64` or `osx-x64`, and `lldb` on Linux the matching Linux RID
+- `mise which dotnet-dump` names the executable behind a mise shim
 - `clrstack -f` interleaves native frames with managed ones, the read for a fault inside interop
 - `-p` needs `get-task-allow` on a hardened process: the `dotnet` host holds it, and `dotnet build` apphosts carry no hardening
 - Attached processes run on after `detach`

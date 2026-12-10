@@ -21,7 +21,7 @@ Lease length selects storage, and ownership transfers explicitly:
 |  [06]   | Contiguous published result                 | `ImmutableArray<T>`                                         |
 
 - Owners outlive every view and asynchronous consumer, including canceled operations until completion
-- Read-only views restrict writes through the view, another alias can still mutate storage
+- Read-only views restrict writes through the view, and another alias can still mutate storage
 - `MemoryOwner<T>.Slice` moves its array into a returned owner and disposes its parent
 - Buffers one native call reads pin for the call (`using MemoryHandle` from `Pin()`, `fixed`)
 - Retained native buffers stay rooted through final use, with `MemoryHandle` or `GC.AllocateUninitializedArray<T>(length, pinned: true)`
@@ -39,15 +39,14 @@ internal static class Digests {
 
 ## [02]-[SCRATCH]
 
-Scratch holds values a later step needs or workspace a kernel requires. Bulk kernels write directly into their destination under each member's alias contract:
+Scratch holds values a later step needs or workspace a kernel requires. Bulk kernels write into their destination under each member's alias contract, and later stages run in place over it:
 
 ```csharp
-internal sealed record Levels(float Max) {
-    public void Coded(ReadOnlySpan<float> values, Span<float> codes) {
-        TensorPrimitives.Multiply(values, Max, codes);
-        TensorPrimitives.Add(codes, 0.5f, codes);
-        TensorPrimitives.Clamp(codes, 0f, Max, codes);
-        TensorPrimitives.Truncate(codes, codes);
+internal static class Levels {
+    public static void Coded(float max, ReadOnlySpan<float> values, Span<float> codes) {
+        TensorPrimitives.Multiply(values, max, codes);
+        TensorPrimitives.Round(codes, codes);
+        TensorPrimitives.Clamp(codes, 0f, max, codes);
     }
 }
 ```
@@ -65,10 +64,10 @@ internal static class Stages {
 }
 ```
 
-- Small bounded scratch uses one `stackalloc` outside loops, larger or data-sized scratch takes `SpanOwner<T>`
-- Uninitialized and rented storage must be written before reading, `AllocationMode.Clear` supplies zeroed pooled scratch
+- Small bounded scratch uses one `stackalloc` outside loops, and larger or data-sized scratch takes `SpanOwner<T>`
+- Uninitialized and rented storage is written before a read, and `AllocationMode.Clear` supplies zeroed pooled scratch
 - Output of unknown length fills an `ArrayPoolBufferWriter<T>` (`Utf8JsonWriter`, `TryFormat` into `GetSpan`) its scope reads as `WrittenSpan`
-- Stencil workspace derives row count and padding from dependency radius, a ring retains only rows later taps need
+- Stencil workspace derives row count and padding from the kernel radius, and a ring keeps only rows later taps read
 
 ## [03]-[VIEWS]
 
@@ -86,10 +85,10 @@ internal static class Planes {
 ```
 
 - Pitch is the element gap after each row (`stride - width`), and a view with a nonzero pitch reads row by row through `GetRowSpan`
-- Nonempty array-backed `Memory<T>.Cast` allocates a manager, retain stored casts and use `MemoryMarshal.Cast` for synchronous views
-- Column views (`GetColumn(c)`) take `Fill`, `CopyTo`, and `span.CopyTo(column)`, a channel plane needs no hand index
+- `Memory<T>.Cast` over an array allocates a manager and is stored once, and synchronous views take `MemoryMarshal.Cast`
+- Column views (`GetColumn(c)`) take `Fill`, `CopyTo`, and `span.CopyTo(column)`, in place of a hand index into a channel plane
 - Pinned array planes start at `Marshal.UnsafeAddrOfPinnedArrayElement(array, offset)`, `new Span2D<T>(array, offset, height, width, 0)` views each
-- `MemoryMarshal.Cast` reinterprets native layout and truncates incomplete target elements, external formats establish size and byte order first
+- `MemoryMarshal.Cast` reinterprets native layout and truncates an incomplete last element, after an external format checks size and byte order
 
 ## [04]-[KERNELS]
 
@@ -156,7 +155,7 @@ internal abstract partial class SampleDepth {
 
 ## [05]-[LANES]
 
-Native kernels select vector widths and handle remainders. Custom SIMD uses runtime support and measured workload costs, `IsHardwareAccelerated` describes support rather than relative speed. Per-pixel work uses `Vector4` or supported intrinsic vectors, and `ConditionalSelect` applies lane masks:
+Native kernels select vector widths and handle remainders, and custom SIMD follows a measurement, as `IsHardwareAccelerated` states support alone. Per-pixel work uses `Vector4` or supported intrinsic vectors, and `ConditionalSelect` applies lane masks:
 
 ```csharp
 internal static class Alpha {
@@ -172,12 +171,12 @@ internal static class Alpha {
 ```
 
 - Double-precision pixels split into `Vector128<double>` halves by `WidenLower` and `WidenUpper`, and one `Narrow(lower, upper)` stores them
-- Custom kernels load through `Vector128.Create(span)` and store through `CopyTo`, measured lower-level access uses element offsets
-- Overlapping tail vectors require a full vector and repeated writes that preserve results, in-place transforms need an untouched input
+- Custom kernels load through `Vector128.Create(span)` and store through `CopyTo`
+- Overlapping tail vectors need a full vector of input and idempotent writes, and an in-place transform reads an untouched copy
 
 ## [06]-[PARALLEL_PASSES]
 
-`ParallelHelper` batches ranges through one shared action, use a `readonly struct` and disjoint output slices. Accumulating passes give each band one row of a `bands × bins` buffer and merge rows with `TensorPrimitives.Add`. Caller-supplied band count bounds workspace and concurrency:
+`ParallelHelper` batches ranges through one shared `readonly struct` action writing disjoint output slices. Accumulating passes give each band one row of a `bands × bins` buffer and merge rows with `TensorPrimitives.Add`. Caller-supplied band count bounds workspace and concurrency:
 
 ```csharp
 internal interface IRowFold {
@@ -206,17 +205,16 @@ internal readonly struct Bands<TFold>(ReadOnlyMemory2D<Vector4> rows, Memory2D<i
 }
 ```
 
-- Parallelize one level with rows or bands, nested native kernels and outer passes share one concurrency budget
-- Measure sequential work against partitioning costs, `minimumActionsPerThread` bounds batch count but supplies no measured threshold
-- `Parallel.For` supports cancellation and partition-local state, retain its overload when those contracts select the operation
-- `ParallelHelper` supplies neither token nor worker state, row scratch belongs to a band and a retained token enters through action data
+- One level runs in parallel over rows or bands, and native kernels inside it share its concurrency budget
+- `minimumActionsPerThread` bounds batch count, and a measurement against sequential work sets it
+- `Parallel.For` supplies cancellation and partition-local state, and a `ParallelHelper` action holds its token and band scratch as data
 - `For2D(..outer, ..inner, action)` batches its outer range and calls `IAction2D.Invoke(i, j)` per cell, one destination row per cell
 - `ForEach` over `Memory2D<T>` writes elements in place through `IRefAction<T>`, and a read-only memory takes `IInAction<T>`
-- Overloads without an action argument run `default(TAction)`, an action holding data passes its instance and every type argument infers
+- Overloads without an action argument run `default(TAction)`, and an action holding data passes its instance
 
 ## [07]-[PUBLISHED_RESULTS]
 
-Filled arrays transfer to `ImmutableArray<T>` through `ImmutableCollectionsMarshal.AsImmutableArray` only when every mutable alias ends. Unknown result counts use `ImmutableArray<T>.Builder.DrainToImmutable`, which transfers full storage or copies a partial buffer. Records and value objects compare array members by reference, content equality requires an accessor matching element equality and hashing:
+Filled arrays transfer to `ImmutableArray<T>` through `ImmutableCollectionsMarshal.AsImmutableArray` only when every mutable alias ends. Unknown result counts use `ImmutableArray<T>.Builder.DrainToImmutable`, which transfers full storage or copies a partial buffer. Records and value objects compare array members by reference, and content equality takes an accessor matching element equality and hashing:
 
 ```csharp
 public sealed class SequenceEquality<T> : IEqualityComparerAccessor<ImmutableArray<T>> where T : notnull {
@@ -225,13 +223,13 @@ public sealed class SequenceEquality<T> : IEqualityComparerAccessor<ImmutableArr
 }
 ```
 
-- `CollectionsMarshal.AsSpan` borrows list storage, additions and removals wait until every span use ends
-- `CollectionsMarshal.GetValueRefOrAddDefault` merges with one lookup, additions and removals wait until every returned ref use ends
-- Byte hashes match byte equality, numeric equality folds representations element equality treats alike
+- `CollectionsMarshal.AsSpan` borrows list storage, and `GetValueRefOrAddDefault` merges with one dictionary lookup
+- Additions and removals wait until the borrowed span or ref goes out of use
+- Byte hashes match byte equality, and numeric hashes fold the representations element equality treats alike
 
 ## [08]-[SPAN_TEXT]
 
-Parsers enumerate source ranges through `Split` or `SplitAny` without token storage, empty character separators select Unicode whitespace. Result builders collect parsed values and drain once:
+Parsers enumerate source ranges through `Split` or `SplitAny` without token storage, where an empty separator set selects Unicode whitespace, and one builder drains its values into the result:
 
 ```csharp
 internal static class Numbers {
@@ -276,13 +274,13 @@ internal static class SharedExponent {
 }
 ```
 
-- Blocks in machine byte order reinterpret through `MemoryMarshal.Cast<byte, T>`, a foreign order swaps in place through span `ReverseEndianness`
-- Headers read into a `stackalloc` span through `ReadAtLeast(span, span.Length, throwOnEndOfStream: false)`, a short count refuses the file
+- Blocks in machine byte order reinterpret through `MemoryMarshal.Cast<byte, T>`, and a foreign order swaps in place through `ReverseEndianness`
+- Headers read into a `stackalloc` span through `ReadAtLeast(span, span.Length, throwOnEndOfStream: false)`, and a short count refuses the file
 - Headers write each field through `BinaryPrimitives.Write*` into one `stackalloc` span and leave in one `Stream.Write(span)`
-- Offset reads use `RandomAccess.Read` when consumers handle short counts, fixed-size records retain `ReadExactly` or `ReadAtLeast`
+- Offset reads use `RandomAccess.Read` where a consumer handles short counts, and fixed-size records take `ReadExactly`
 - `SequenceReader<byte>` reads segmented input (`TryReadLittleEndian`, `TryReadTo`), and `IsSingleSegment` with `FirstSpan` takes one span
 
-Persisted noncryptographic keys hash canonical bytes through `XxHash128`, `HashCode` and `string.GetHashCode` seed per process. Serialization defines field boundaries and byte order, floating-point normalization follows key equality. Numeric keys fold equal NaNs and signed zero, bit-identity keys preserve representations:
+Persisted noncryptographic keys hash canonical bytes through `XxHash128`, as `HashCode` and `string.GetHashCode` seed per process. Each field has a fixed byte order and a length where its size varies, and a numeric key folds NaN payloads and signed zero:
 
 ```csharp
 internal static class Canonical {
@@ -305,7 +303,7 @@ internal static class Canonical {
             return digest.Bytes(bytes.Span);
         }
 
-        public XxHash128 Number(double value) => digest.Integer(BitConverter.DoubleToInt64Bits(double.IsNaN(value) ? double.NaN : value is 0d ? 0d : value));
+        public XxHash128 Number(double value) => digest.Integer(BitConverter.DoubleToInt64Bits(value switch { double.NaN => double.NaN, 0d => 0d, _ => value }));
     }
 }
 ```
