@@ -32,12 +32,13 @@ class Received(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Answer(msgspec.Struct, frozen=True, kw_only=True):
-    """Response a hosted server sends once `delay` has passed."""
+    """Response a hosted server sends once optional `gate` is set and `delay` has passed."""
 
     status: int = 200
     headers: Mapping[str, str] = {}
     body: bytes = b""
     delay: timedelta = timedelta()
+    gate: anyio.Event | None = None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -50,6 +51,29 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
         The server's base URL and the requests it received so far, in arrival order.
     """
     received: list[Received] = []
+    stopped = portal.call(anyio.Event)
+
+    async def waited(gate: anyio.Event | None, delay: timedelta, /) -> bool:
+        """Waits for optional `gate` and `delay`, cancelling immediately when the server stops."""
+        reached = False
+
+        async def finish() -> None:
+            nonlocal reached
+            if gate is not None:
+                await gate.wait()
+            if delay > timedelta():
+                await anyio.sleep(delay / timedelta(seconds=1))
+            reached = True
+            waiting.cancel_scope.cancel()
+
+        async def stop() -> None:
+            await stopped.wait()
+            waiting.cancel_scope.cancel()
+
+        async with anyio.create_task_group() as waiting:
+            waiting.start_soon(finish)
+            waiting.start_soon(stop)
+        return reached
 
     async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
         if scope["type"] != "http":
@@ -66,7 +90,8 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
         )
         received.append(request)
         answer = answering(request)
-        await anyio.sleep(answer.delay / timedelta(seconds=1))
+        if not await waited(answer.gate, answer.delay):
+            return
         await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode(), value.encode()) for name, value in answer.headers.items()]})
         await send({"type": "http.response.body", "body": answer.body, "more_body": False})
 
@@ -74,7 +99,6 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
     host, port = listener.getsockname()
     config = Config()
     config.bind, config.graceful_timeout = [f"fd://{listener.detach()}"], 0
-    stopped = portal.call(anyio.Event)
     served = portal.start_task_soon(functools.partial(serve, app, config, shutdown_trigger=stopped.wait))
     stack.callback(served.result)
     stack.callback(portal.call, stopped.set)

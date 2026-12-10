@@ -10,7 +10,7 @@ import sys
 from typing import Annotated, Final, NoReturn
 
 from cyclopts import App, Group, Parameter
-lazy from expression import Error
+lazy from expression import Error, Ok
 lazy from opentelemetry import trace
 lazy from opentelemetry.configuration import ConfigurationError
 lazy from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
@@ -118,7 +118,7 @@ class Invocation:
         self.log.debug("Command started")
         command, bound, unparsed = self.app.parse_args(self.tokens)
         result = command(*bound.args, **bound.kwargs, **{name: self.folder(Folder(name)) for name in unparsed})
-        self.ended(await result if inspect.isawaitable(result) else result)
+        self.ended(await result if inspect.isawaitable(result) and not isinstance(result, Ok | Error) else result)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

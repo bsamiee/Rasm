@@ -28,6 +28,7 @@ members = [
     "rasm-foundry",
     "rasm-foundry-tests",
     "rasm-records",
+    "rasm-records-tests",
     "rasm-refurb",
     "rasm-refurb-tests",
     "rasm-telemetry",
@@ -7997,6 +7998,33 @@ requires-dist = [
     { name = "expression", specifier = ">=6.0.1" },
     { name = "msgspec", extras = ["toml"], specifier = ">=0.22.0" },
     { name = "numpy", specifier = ">=2.3.4" },
+]
+
+[[package]]
+name = "rasm-records-tests"
+version = "0.1.0"
+source = { virtual = "tests/libs/python/data/records" }
+dependencies = [
+    { name = "cbor2" },
+    { name = "expression" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cbor2" },
+    { name = "expression" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-records", editable = "libs/python/data/records" },
+    { name = "rasm-testing", editable = "tests/support/python" },
 ]
 
 [[package]]

@@ -1,0 +1,19 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-records-tests"
+version         = "0.1.0"
+requires-python = ">=3.15"
+
+dependencies = [
+    # --- [CORE]
+
+    "cbor2",        # Independent canonical CBOR oracle for framed BLAKE2b content hashes
+    "expression",   # Results, options, and blocks returned by records operations
+    "hypothesis",   # Property generators for trees, lenses, histories, and array layouts
+    "msgspec",      # Schema decoders, Meta validation, and struct codecs under test
+    "numpy",        # Array views, dtypes, byte orders, and read-only Frozen invariants
+    "pytest",       # Fixtures, parametrization, monkeypatching, and fault assertions
+    "rasm-records", # Library under test: faults, fields, stores, and keyed owner trees
+    "rasm-testing", # Outcome settling helpers
+]

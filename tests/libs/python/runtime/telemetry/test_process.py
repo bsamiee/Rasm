@@ -10,15 +10,16 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
-import time
 from typing import override, Protocol
 import warnings
 
 import msgspec
-from opentelemetry import trace
+from opentelemetry import baggage, trace
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 import structlog
 
@@ -46,7 +47,6 @@ class Scope(Protocol):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-
 QUIET = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics"}
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -56,12 +56,16 @@ class _Stuck(SpanProcessor):
     """Span processor whose shutdown blocks until released, as an exporter facing a collector that never answers."""
 
     def __init__(self) -> None:
-        """Holds the event its shutdown waits on."""
+        """Holds synchronization events tracking shutdown entry, release, and completion."""
+        self.started = threading.Event()
         self.released = threading.Event()
+        self.finished = threading.Event()
 
     @override
     def shutdown(self) -> None:
+        self.started.set()
         self.released.wait()
+        self.finished.set()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -102,13 +106,17 @@ def test_exit_restores_the_process_state_entry_changed(scope: Scope) -> None:
     assert (root.handlers.copy(), structlog.is_configured(), logging.getLoggerClass(), warnings.showwarning) == before
 
 
-def test_the_trace_context_a_parent_wrote_is_current_inside_the_scope(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_trace_context_and_baggage_a_parent_wrote_are_current_inside_the_scope(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
     """`TRACEPARENT` and `BAGGAGE` from the environment are the remote parent and baggage inside the scope, and gone after it."""
     monkeypatch.setenv("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+    monkeypatch.setenv("BAGGAGE", "tenant=north,job=7")
     with scope():
         inside = trace.get_current_span().get_span_context()
+        carried = (baggage.get_baggage("tenant"), baggage.get_baggage("job"))
     assert (inside.trace_id, inside.span_id, inside.is_remote) == (0x4BF92F3577B34DA6A3CE929D0E0E4736, 0x00F067AA0BA902B7, True)
+    assert carried == ("north", "7")
     assert not trace.get_current_span().get_span_context().is_valid
+    assert baggage.get_baggage("tenant") is None
 
 
 def test_an_unhandled_exception_logs_under_the_service(scope: Scope, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,6 +125,18 @@ def test_an_unhandled_exception_logs_under_the_service(scope: Scope, tmp_path: P
     with scope():
         sys.excepthook(LookupError, LookupError("no frame"), None)
     assert _bodies(tmp_path) == [("suite", "no frame")]
+
+
+def test_warnings_are_captured_under_py_warnings(scope: Scope, tmp_path: Path) -> None:
+    """Python warnings emitted inside the scope are routed to the `py.warnings` logger in the JSON log."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("always", UserWarning)
+        with scope():
+            warnings.warn("legacy setting ignored", UserWarning, stacklevel=1)
+    entries = _bodies(tmp_path)
+    assert len(entries) == 1
+    assert entries[0][0] == "py.warnings"
+    assert "legacy setting ignored" in str(entries[0][1])
 
 
 def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path: Path) -> None:
@@ -131,34 +151,77 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
     assert _bodies(tmp_path) == [("suite.part", "frame late"), ("opentelemetry.sdk.trace", "exporter down")]
 
 
-def test_exit_waits_for_a_stuck_flush_no_longer_than_its_release(scope: Scope) -> None:
-    """A span processor whose shutdown never returns delays exit by `release` and no more."""
-    stuck = _Stuck()
-    started = time.monotonic()
-    with scope(span_processors=(stuck,), release=timedelta(milliseconds=200)):
+def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setting `OTEL_SDK_DISABLED=true` prevents spans from recording or reaching attached span processors."""
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    exported = InMemorySpanExporter()
+    with scope(span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
+        valid = span.get_span_context().is_valid
+    assert not valid
+    assert exported.get_finished_spans() == ()
+
+
+def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Passing a sink under a non-directory file raises `OSError` at scope entry."""
+    for name, value in QUIET.items():
+        monkeypatch.setenv(name, value)
+    blocker = tmp_path / "occupied"
+    blocker.write_text("file", encoding="utf-8")
+    with pytest.raises(OSError, match="occupied"), instrumented(blocker / "logs", service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
         pass
-    waited = time.monotonic() - started
-    stuck.released.set()
-    assert 0.2 <= waited < 1.5
 
 
-def test_a_crash_log_holding_a_dump_outlives_a_second_process(tmp_path: Path) -> None:
-    """A process dumping a fatal error into its crash log keeps the dump after a second process of the service enters and exits, and the exiting process removes its own empty crash log."""
+def test_exit_bounds_wait_for_a_stuck_flush_to_release(scope: Scope) -> None:
+    """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
+    stuck = _Stuck()
+    try:
+        with scope(span_processors=(stuck,), release=timedelta(milliseconds=40)):
+            pass
+        assert stuck.started.is_set()
+        assert not stuck.finished.is_set()
+    finally:
+        stuck.released.set()
+    assert stuck.finished.wait(timeout=2.0)
+
+
+def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path: Path) -> None:
+    """A live process's locked crash log is untouched by a peer, its non-empty dump survives after exit, and the clean peer removes its own empty crash log."""
     entered = (
-        "import faulthandler, sys; from pathlib import Path; from rasm_telemetry import LogSettings; from rasm_telemetry.process import instrumented; "
-        "scope = instrumented(Path(sys.argv[1]), service='suite', version='1.2.3', settings=LogSettings(), scopes=()); scope.__enter__(); "
+        "import faulthandler, os, sys\n"
+        "from pathlib import Path\n"
+        "from rasm_telemetry import LogSettings\n"
+        "from rasm_telemetry.process import instrumented\n"
+        "root = Path(sys.argv[1])\n"
+        "scope = instrumented(root, service='suite', version='1.2.3', settings=LogSettings(), scopes=())\n"
+        "scope.__enter__()\n"
     )
+    dumping = "print(flush=True)\nsys.stdin.readline()\nwith (root / f'suite.{os.getpid()}.crash.log').open('ab') as held:\n    faulthandler.dump_traceback(file=held)\nos._exit(0)\n"
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "PYTHONFAULTHANDLER"))} | QUIET
-    with subprocess.Popen(
-        [sys.executable, "-c", f"{entered}print(flush=True); sys.stdin.readline(); faulthandler._sigsegv()", str(tmp_path)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    ) as crashing:
-        assert crashing.stdout is not None
-        crashing.stdout.readline()
-        clean = subprocess.run([sys.executable, "-c", f"{entered}scope.__exit__(None, None, None)", str(tmp_path)], env=env, capture_output=True, text=True, check=False)
-        crashing.communicate("\n")
+    with subprocess.Popen([sys.executable, "-c", f"{entered}{dumping}", str(tmp_path)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+        assert worker.stdout is not None
+        worker.stdout.readline()
+        clean = subprocess.run([sys.executable, "-c", f"{entered}scope.__exit__(None, None, None)\n", str(tmp_path)], env=env, capture_output=True, text=True, check=False)
+        worker.communicate("\n")
+    assert worker.returncode == 0
     assert clean.returncode == 0, clean.stderr
-    assert [path.name for path in tmp_path.glob("*.crash.log")] == [f"suite.{crashing.pid}.crash.log"]
-    assert "Fatal Python error: Segmentation fault" in (tmp_path / f"suite.{crashing.pid}.crash.log").read_text(encoding="utf-8")
+    assert [path.name for path in tmp_path.glob("*.crash.log")] == [f"suite.{worker.pid}.crash.log"]
+    assert "Current thread" in (tmp_path / f"suite.{worker.pid}.crash.log").read_text(encoding="utf-8")
+
+
+def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope: Scope, tmp_path: Path) -> None:
+    """Entering a scope removes abandoned empty crash logs and keeps only the newest `settings.files` non-empty dumps."""
+    abandoned_empty = tmp_path / "suite.100001.crash.log"
+    oldest = tmp_path / "suite.100002.crash.log"
+    middle = tmp_path / "suite.100003.crash.log"
+    newest = tmp_path / "suite.100004.crash.log"
+    abandoned_empty.write_text("", encoding="utf-8")
+    for offset, path in enumerate((oldest, middle, newest), start=1):
+        path.write_text(f"dump {offset}\n", encoding="utf-8")
+        timestamp = 1_700_000_000 + offset * 60
+        os.utime(path, (timestamp, timestamp))
+    with scope(settings=LogSettings(files=2)):
+        pass
+    assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

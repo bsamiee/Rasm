@@ -11,6 +11,7 @@ import pytest
 import structlog
 
 from rasm_telemetry import LogSettings
+from rasm_testing import hosting
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -60,3 +61,8 @@ def written() -> list[dict[str, object]]:
 def handler(written: list[dict[str, object]]) -> logging.Handler:
     """Returns the library handler of default settings writing for service `suite` at version `1.2.3`, each line decoded into `written`."""
     return LogSettings().handler(_Decoding(written), service="suite", version="1.2.3")
+
+
+hosted = hosting.hosted
+portal = hosting.portal
+pytest_itemcollected = hosting.pytest_itemcollected
