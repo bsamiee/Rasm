@@ -153,11 +153,10 @@ jobs:
                   PULUMI_ACCESS_TOKEN="$(doppler secrets get PULUMI_ACCESS_TOKEN --config deploy --plain)"
                   printf '::add-mask::%s\n' "${PULUMI_ACCESS_TOKEN}"
                   export PULUMI_ACCESS_TOKEN
-                  stacks="$(pulumi stack ls --organization bsamiee --project rasm-infra --output json)"
-                  updates="$(jq --raw-output '.[].name' <<< "${stacks}" | while read -r stack; do
-                      pulumi stack history --stack "${stack}" --output json --page-size 1 | jq --compact-output --arg stack "${stack}" '.[] | .stack = $stack'
+                  updates="$(pulumi stack ls --organization bsamiee --project rasm-infra --output json | jq --raw-output '.[] | "\(.name) \(.url)"' | while read -r stack url; do
+                      pulumi stack history --stack "${stack}" --output json --page-size 1 | jq --compact-output --arg stack "${stack}" --arg url "${url}" '.[] + $ARGS.named'
                   done)"
-                  jq -L .github -rn --argjson stacks "${stacks}" --arg run "${GITHUB_RUN_ID}" 'include "deploy"; [inputs] | updates($stacks; $run)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -rs --arg run "${GITHUB_RUN_ID}" 'include "deploy"; updates($run)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
             - *save
             - name: Remove BuildKit container builders
               if: ${{ always() && steps.apply.outcome != 'skipped' }}

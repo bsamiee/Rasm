@@ -98,4 +98,4 @@ jobs:
                   jq -r '.[].deleted[].id' "${RUNNER_TEMP}/families.json" | xargs -r -n 1 -P 4 gh cache delete
             - name: Write cache family summary
               run: |-
-                  jq -L .github -r 'include "maintenance"; summary' "${RUNNER_TEMP}/families.json" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -r --arg ref "${GITHUB_REF}" 'include "maintenance"; summary($ref; now)' "${RUNNER_TEMP}/families.json" | tee -a "${GITHUB_STEP_SUMMARY}"
