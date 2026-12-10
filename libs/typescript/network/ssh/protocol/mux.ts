@@ -2,7 +2,7 @@ import { makeNet } from '@effect/platform-node/NodeSocket';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader, SshWriter } from '@peculiar/ssh';
 import { Signal } from '@rasm/process/posix/signal';
-import { Array, Boolean, Bytes, Cause, Data, Deferred, type Duration, Effect, Exit, Filter, Function, Match, Number, Option, pipe, PlatformError, Predicate, Queue, Record, Redacted, Result, Scope, Semaphore, Sink, Stream, String, Struct, TxRef } from 'effect';
+import { Array, Bytes, Cause, Data, Deferred, type Duration, Effect, Equal, Exit, Filter, flow, Function, Match, Number, Option, pipe, PlatformError, Predicate, Queue, Record, Redacted, Result, Scope, Semaphore, Sink, Stream, String, Struct, TxRef } from 'effect';
 import { Host, type NetAddress } from 'effect/net';
 import { type ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -12,16 +12,6 @@ import { Forward } from '#/forward';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Field = number | bigint | boolean | string | Uint8Array | { readonly raw: Uint8Array };
-
-interface ChannelState {
-    readonly windowBytes: Result.Result<number, SshError>;
-    readonly windowDelta: number;
-    readonly eofSent: boolean;
-    readonly closeSent: boolean;
-    readonly remoteClosed: boolean;
-    readonly failure: Option.Option<SshError>;
-    readonly pendingReplies: readonly Deferred.Deferred<boolean, SshError>[];
-}
 
 type SessionOptions<E, R> = {
     readonly env?: ChildProcess.CommandOptions['env'];
@@ -84,29 +74,13 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
         return yield* Scope.provide(effect, scope).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
     });
 
-    static readonly toPlatformError = (
-        error: SshError,
-        options: {
-            readonly module: string;
-            readonly method: string;
-            readonly pathOrDescriptor?: string | number | undefined;
-            readonly onSftp?: ((code: number) => PlatformError.PlatformError) | undefined;
-        },
-    ): PlatformError.PlatformError => {
-        const system = (_tag: PlatformError.SystemErrorTag) =>
-            PlatformError.systemError({
-                _tag,
-                module: options.module,
-                method: options.method,
-                description: error.message,
-                ...(options.pathOrDescriptor === undefined ? {} : { pathOrDescriptor: options.pathOrDescriptor }),
-                cause: error,
-            });
+    static readonly toPlatformError = (error: SshError, { onSftp, ...target }: Pick<Parameters<typeof PlatformError.systemError>[0], 'module' | 'method' | 'pathOrDescriptor'> & { readonly onSftp?: (code: number) => PlatformError.PlatformError }): PlatformError.PlatformError => {
+        const system = (_tag: PlatformError.SystemErrorTag) => PlatformError.systemError({ ...target, _tag, description: error.message, cause: error });
         return SshError.fields.reason.match(error.reason, {
             Unreachable: () => system(unreachableSystemTag(error.cause)),
             Refused: () => system('PermissionDenied'),
             Protocol: () => system('InvalidData'),
-            Sftp: ({ code }) => options.onSftp?.(code) ?? system('Unknown'),
+            Sftp: ({ code }) => onSftp?.(code) ?? system('Unknown'),
         });
     };
 
@@ -123,11 +97,10 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             Match.orElse(({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, this.subject)),
         );
 
-    private readonly frames = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, bounds?: { readonly minimum: number; readonly maximum: number }, label = 'frame') =>
+    private readonly frames = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, { minimum = 0, maximum = 256 * 1024, label = 'frame' } = {}) =>
         Effect.fnUntraced({ self: this }, function* (this: Mux, buffer: Uint8Array) {
             const header = yield* gather(pull, 4, buffer);
-            const length = new SshReader(header).readUint32();
-            yield* Effect.filterOrFail(Effect.succeed(length), Number.between(bounds ?? { minimum: 0, maximum: 256 * 1024 }), SshError.from({ _tag: 'Protocol', detail: `${label} length ${length}` }, this.subject));
+            const length = yield* Effect.filterOrFail(Effect.succeed(new SshReader(header).readUint32()), Number.between({ minimum, maximum }), (found) => SshError.of({ _tag: 'Protocol', detail: `${label} length ${found}` }, this.subject, found));
             const packet = yield* gather(pull, 4 + length, header);
             return [packet.subarray(4, 4 + length), 4 + length === packet.length ? new Uint8Array() : packet.subarray(4 + length)] as const;
         });
@@ -144,7 +117,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
             yield* writer.write(packFrame([], [wire.request.hello, wire.version]));
             const [hello, buffer] = yield* readFrame(new Uint8Array());
             const greeting = new SshReader(hello);
-            yield* Effect.try({ try: (): readonly [number, number] => [greeting.readUint32(), greeting.readUint32()], catch: () => protocol(`hello length ${hello.length}`) }).pipe(
+            yield* Effect.try({ try: () => [greeting.readUint32(), greeting.readUint32()] as const, catch: () => protocol(`hello length ${hello.length}`) }).pipe(
                 Effect.filterOrFail(
                     ([code, version]) => code === wire.request.hello && version === wire.version,
                     ([code, version]) => protocol(`hello 0x${code.toString(16).padStart(8, '0')} version ${version}`),
@@ -155,19 +128,24 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                 Effect.flatMap(([frame, tail]) =>
                     Result.gen(function* () {
                         const reader = new SshReader(frame);
-                        const [code, id] = yield* Result.try({ try: (): readonly [number, number] => [reader.readUint32(), reader.readUint32()], catch: () => `reply length ${frame.length}` });
+                        const [code, id] = yield* Result.try({ try: () => [reader.readUint32(), reader.readUint32()] as const, catch: () => `reply length ${frame.length}` });
                         const label = `reply 0x${code.toString(16).padStart(8, '0')}`;
                         const parse = yield* Result.fromNullishOr(muxReplies.get(code), () => label);
-                        yield* id === wire.id ? Result.void : Result.fail(`${label} id ${id}`);
-                        const parsed = yield* Result.try({ try: () => parse(reader), catch: () => `${label} length ${frame.length}` });
-                        yield* reader.remaining() === 0 ? Result.void : Result.fail(`${label} length ${frame.length}`);
-                        yield* MuxReply.$is('Proxy')(parsed) || tail.length === 0 ? Result.void : Result.fail(`${label} trailing ${tail.length}`);
+                        yield* Result.liftPredicate(id, Equal.equals(wire.id), (found) => `${label} id ${found}`);
+                        const parsed = yield* Result.try({ try: () => parse(reader), catch: Function.constUndefined }).pipe(
+                            Result.filterOrFail(() => reader.remaining() === 0, Function.constUndefined),
+                            Result.mapError(() => `${label} length ${frame.length}`),
+                            Result.filterOrFail(
+                                Predicate.or(MuxReply.$is('Proxy'), () => tail.length === 0),
+                                () => `${label} trailing ${tail.length}`,
+                            ),
+                        );
                         return [parsed, tail] as const;
                     }).pipe(Result.mapError(protocol), Effect.fromResult),
                 ),
                 Effect.catchReason('SocketError', 'SocketCloseError', () => Effect.succeed([MuxReply.Closed(), new Uint8Array()] as const)),
             );
-            return { reply, rest, pull, writer, socket };
+            return { reply, rest, pull, writer };
         },
         (effect) => Effect.catchTag(effect, 'SocketError', SshError.from({ _tag: 'Unreachable' }, this.subject)),
     );
@@ -176,136 +154,124 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
 
     private readonly channel = Effect.fnUntraced(
         { self: this },
-        function* (this: Mux, kind: string, fields: readonly Field[], requests: readonly { readonly name: string; readonly detail: string; readonly body: readonly Field[] }[] = []) {
+        function* (this: Mux, kind: string, fields: readonly Field[], requests: readonly { readonly name: string; readonly detail?: string; readonly body: readonly Field[] }[] = []) {
             const unreachable = SshError.from({ _tag: 'Unreachable' }, this.subject);
             const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, this.subject);
             const { rest, pull, writer } = yield* this.proxy();
-            const confirmOpen = Deferred.makeUnsafe<{ readonly remote: number; readonly packet: number }, SshError>();
-            const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
-            const state = TxRef.makeUnsafe<ChannelState>({ windowBytes: Result.succeed(0), windowDelta: 0, eofSent: false, closeSent: false, remoteClosed: false, failure: Option.none(), pendingReplies: [] });
-            const [requestLock, writeLock, frameLock] = [Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1)];
-            const [data, extended] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>()]);
             const send = (type: number, ...body: readonly Field[]) => Effect.mapError(writer.write(packFrame([0, type], body)), unreachable);
-            const sendChannel = (type: number, ...body: readonly Field[]) =>
-                TxRef.get(state).pipe(
-                    Effect.flatMap(({ closeSent }) => (closeSent ? protocol('channel closed') : send(type, ...body))),
-                    frameLock.withPermit,
-                );
-            const failChannel = (error: SshError) =>
-                TxRef.modify(state, (current): [readonly Deferred.Deferred<boolean, SshError>[], ChannelState] => [current.pendingReplies, { ...current, windowBytes: Result.fail(error), failure: Option.orElseSome(current.failure, Function.constant(error)), pendingReplies: [] }]).pipe(
-                    Effect.flatMap((waiters) => Effect.all([Deferred.fail(confirmOpen, error), Queue.fail(data, error), Queue.fail(extended, error), Deferred.fail(status, error), Effect.forEach(waiters, Deferred.fail(error), { discard: true })], { discard: true })),
-                );
-            const closeOutputs = Effect.all([TxRef.update(state, (current) => ({ ...current, remoteClosed: true })), Queue.end(data), Queue.end(extended)], { discard: true });
-            const sendClose = (remote: number) => Effect.ignore(send(wire.message.close, remote)).pipe(Effect.when(TxRef.modify(state, (current): [boolean, ChannelState] => (current.closeSent ? [false, current] : [true, { ...current, closeSent: true }]))), Effect.uninterruptible, frameLock.withPermit);
-            const requireOpen = confirmOpen.pipe(Deferred.poll, Effect.flatMap(Option.getOrElse(() => protocol('message before open'))));
-            const creditBytes = (remote: number, length: number) =>
-                TxRef.modify(state, (current): [number, ChannelState] => {
-                    const next = current.windowDelta + length;
-                    const adjusted: [number, ChannelState] = next >= wire.window / 2 ? [next, { ...current, windowDelta: 0 }] : [0, { ...current, windowDelta: next }];
-                    return current.remoteClosed ? [0, current] : adjusted;
-                }).pipe(
-                    Effect.flatMap((due) => sendChannel(wire.message.windowAdjust, remote, due).pipe(Effect.ignore, Effect.when(Effect.succeed(due > 0)))),
-                    Effect.uninterruptible,
-                );
-            yield* Stream.unfold(rest, this.frames(pull)).pipe(
-                Stream.mapEffect((frame) =>
+            const readMessage = flow(
+                this.frames(Effect.mapError(pull, unreachable)),
+                Effect.flatMap(([frame, tail]) =>
                     Result.gen(function* () {
                         const reader = new SshReader(frame);
-                        const [pad, type, recipient] = yield* Result.try({ try: (): readonly [number, number, number] => [reader.readUint8(), reader.readUint8(), reader.readUint32()], catch: () => `truncated length ${frame.length}` });
-                        yield* pad === 0 ? Result.void : Result.fail(`pad ${pad}`);
+                        const [pad, type, recipient] = yield* Result.try({ try: () => [reader.readUint8(), reader.readUint8(), reader.readUint32()] as const, catch: () => `truncated length ${frame.length}` });
+                        yield* Result.liftPredicate(pad, Equal.equals(0), (found) => `pad ${found}`);
                         const parse = yield* Result.fromNullishOr(channelMessages.get(type), () => `unknown message ${type}`);
-                        yield* recipient === 0 ? Result.void : Result.fail(`recipient ${recipient}`);
-                        const parsed = yield* Result.try({ try: () => parse(reader), catch: () => `malformed message ${type}` });
-                        yield* ChannelMessage.$is('OpenConfirmation')(parsed) && parsed.packet === 0 ? Result.fail('zero max packet size') : Result.void;
-                        yield* ChannelMessage.$is('Request')(parsed) || reader.remaining() === 0 ? Result.void : Result.fail(`trailing ${reader.remaining()}`);
-                        return parsed;
+                        yield* Result.liftPredicate(recipient, Equal.equals(0), (found) => `recipient ${found}`);
+                        const message = yield* Result.try({ try: () => parse(reader), catch: () => `malformed message ${type}` }).pipe(
+                            Result.filterOrFail((parsed) => !(ChannelMessage.$is('OpenConfirmation')(parsed) && parsed.packet === 0), Function.constant('zero max packet size')),
+                            Result.filterOrFail(
+                                Predicate.or(ChannelMessage.$is('Request'), () => reader.remaining() === 0),
+                                () => `trailing ${reader.remaining()}`,
+                            ),
+                        );
+                        return [message, tail] as const;
                     }).pipe(Result.mapError(SshError.from({ _tag: 'Protocol', detail: `message ${frame.subarray(0, 2).join(' ')} length ${frame.length}` }, this.subject)), Effect.fromResult),
                 ),
-                Stream.takeUntil(Predicate.or(ChannelMessage.$is('Close'), ChannelMessage.$is('OpenFailure'))),
+            );
+            yield* send(wire.message.open, kind, 0, wire.window, wire.packet, ...fields);
+            const [opening, buffered] = yield* readMessage(rest);
+            const opened = Match.value(opening).pipe(
+                Match.tags({ OpenConfirmation: Result.succeed, OpenFailure: ({ detail }) => Result.fail(SshError.of({ _tag: 'Refused', detail }, this.subject)) }),
+                Match.orElse(() => Result.fail(protocol('message before open'))),
+            );
+            const { remote, packet } = yield* Effect.fromResult(opened);
+            const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
+            const state = TxRef.makeUnsafe({
+                windowBytes: Result.map(opened, Struct.get('window')),
+                windowDelta: 0,
+                closeSent: false,
+                remoteClosed: false,
+                pendingReply: Option.none<Deferred.Deferred<boolean, SshError>>(),
+            });
+            const [writeLock, frameLock] = [Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1)];
+            const [data, extended] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>()]);
+            const sendChannel = (type: number, ...body: readonly Field[]) =>
+                TxRef.get(state).pipe(
+                    Effect.flatMap(({ closeSent }) => (closeSent ? protocol('channel closed') : send(type, remote, ...body))),
+                    frameLock.withPermit,
+                );
+            const sendClose = send(wire.message.close, remote).pipe(Effect.ignore, Effect.when(TxRef.modify(state, (current) => [!current.closeSent, { ...current, closeSent: true }])), Effect.uninterruptible, frameLock.withPermit);
+            const failChannel = (error: SshError) =>
+                TxRef.modify(state, (current) => [current.pendingReply, { ...current, windowBytes: Result.andThen(current.windowBytes, Result.fail(error)) }]).pipe(
+                    Effect.flatMap((reply) => Effect.all([Queue.fail(data, error), Queue.fail(extended, error), Deferred.fail(status, error), reply.pipe(Option.map(Deferred.fail(error)), Effect.transposeOption)], { discard: true })),
+                );
+            const closeOutputs = Effect.all([TxRef.update(state, (current) => ({ ...current, remoteClosed: true })), Queue.end(data), Queue.end(extended)], { discard: true });
+            const creditBytes = (length: number) =>
+                TxRef.modify(state, (current) => {
+                    const received = current.windowDelta + length;
+                    const due = !current.remoteClosed && received >= wire.window / 2 ? received : 0;
+                    return [due, { ...current, windowDelta: received - due }];
+                }).pipe(
+                    Effect.flatMap((due) => sendChannel(wire.message.windowAdjust, due).pipe(Effect.ignore, Effect.when(Effect.succeed(due > 0)))),
+                    Effect.uninterruptible,
+                );
+            yield* Stream.unfold(buffered, readMessage).pipe(
                 Stream.runForEach(
                     ChannelMessage.$match({
-                        OpenConfirmation: ({ remote, window, packet }) =>
-                            Effect.suspend(() => (Deferred.isDoneUnsafe(confirmOpen) ? protocol('duplicate open confirmation') : TxRef.update(state, (current) => ({ ...current, windowBytes: Result.succeed(window) })).pipe(Effect.andThen(Deferred.succeed(confirmOpen, { remote, packet })), Effect.asVoid))),
-                        OpenFailure: ({ detail }) => Deferred.fail(confirmOpen, SshError.of({ _tag: 'Refused', detail }, this.subject)).pipe(Effect.flatMap((failed) => failChannel(protocol(`unexpected open failure: ${detail}`)).pipe(Effect.when(Effect.succeed(!failed))))),
+                        OpenConfirmation: () => protocol('duplicate open confirmation'),
+                        OpenFailure: ({ detail }) => protocol(`unexpected open failure: ${detail}`),
                         WindowAdjust: ({ bytes }) =>
-                            Effect.andThen(
-                                requireOpen,
-                                TxRef.modify(state, (current): [boolean, ChannelState] => Result.match(current.windowBytes, { onFailure: () => [false, current], onSuccess: (available) => (available + bytes > 0xff_ff_ff_ff ? [true, current] : [false, { ...current, windowBytes: Result.succeed(available + bytes) }]) })),
-                            ).pipe(
-                                Effect.filterOrFail(Boolean.not, () => protocol('window overflow')),
-                                Effect.asVoid,
-                            ),
-                        Data: ({ bytes }) => Effect.andThen(requireOpen, Queue.offer(data, bytes)).pipe(Effect.asVoid),
-                        ExtendedData: ({ dataType, bytes }) => Effect.flatMap(requireOpen, ({ remote }) => (dataType === wire.stderr ? Queue.offer(extended, bytes).pipe(Effect.asVoid) : creditBytes(remote, bytes.length))),
-                        Eof: () => Effect.andThen(requireOpen, closeOutputs),
-                        Close: Effect.fnUntraced(function* () {
-                            const opened = yield* Deferred.poll(confirmOpen);
-                            yield* closeOutputs;
-                            yield* opened.pipe(Option.map(Effect.flatMap(({ remote }) => sendClose(remote))), Option.map(Effect.ignore), Effect.transposeOption);
-                            yield* failChannel(protocol('close'));
-                        }),
-                        Exit: (message) => Effect.andThen(requireOpen, Deferred.succeed(status, message.status)).pipe(Effect.asVoid),
-                        Request: ({ wantReply }) => Effect.flatMap(requireOpen, ({ remote }) => sendChannel(wire.message.failure, remote).pipe(Effect.ignore, Effect.when(Effect.succeed(wantReply)))),
-                        Reply: ({ ok }) =>
-                            Effect.andThen(
-                                requireOpen,
-                                TxRef.modify(state, (current): [Option.Option<Deferred.Deferred<boolean, SshError>>, ChannelState] => [Array.head(current.pendingReplies), { ...current, pendingReplies: Array.drop(current.pendingReplies, 1) }]),
-                            ).pipe(Effect.flatMap(Option.match({ onNone: () => protocol('unexpected reply'), onSome: (waiter) => Deferred.succeed(waiter, ok).pipe(Effect.asVoid) }))),
+                            TxRef.modify(state, (current) => {
+                                const windowBytes = Result.map(current.windowBytes, Number.sum(bytes));
+                                return [windowBytes, { ...current, windowBytes }];
+                            }).pipe(Effect.filterOrFail(Result.match({ onFailure: Function.constTrue, onSuccess: Number.isLessThanOrEqualTo(0xff_ff_ff_ff) }), () => protocol('window overflow'))),
+                        Data: ({ bytes }) => Queue.offer(data, bytes),
+                        ExtendedData: ({ dataType, bytes }) => (dataType === wire.stderr ? Queue.offer(extended, bytes) : creditBytes(bytes.length)),
+                        Eof: () => closeOutputs,
+                        Close: () => Effect.all([closeOutputs, sendClose, protocol('close')], { discard: true }),
+                        Exit: (message) => Deferred.succeed(status, message.status),
+                        Request: ({ wantReply }) => sendChannel(wire.message.failure).pipe(Effect.ignore, Effect.when(Effect.succeed(wantReply))),
+                        Reply: ({ ok }) => TxRef.modify(state, (current) => [current.pendingReply, { ...current, pendingReply: Option.none() }]).pipe(Effect.flatMap(Option.match({ onNone: () => protocol('unexpected reply'), onSome: Deferred.succeed(ok) }))),
                     }),
                 ),
-                Effect.catch((error) => failChannel(Socket.isSocketError(error) ? unreachable(error) : error)),
+                Effect.catch(failChannel),
                 Effect.tapDefect(() => failChannel(unreachable())),
                 Effect.tapCause(Effect.logError),
                 Effect.forkScoped,
             );
-            yield* send(wire.message.open, kind, 0, wire.window, wire.packet, ...fields);
-            const { remote, packet } = yield* Deferred.await(confirmOpen);
-            yield* Effect.addFinalizer(() => sendClose(remote));
-            const transmitFrom = (bytes: Uint8Array, offset: number): Effect.Effect<void, SshError> =>
-                Effect.uninterruptibleMask((restore) =>
-                    Effect.tap(
-                        restore(
-                            Effect.tx(
-                                Effect.gen(function* () {
-                                    const current = yield* TxRef.get(state);
-                                    const available = yield* Effect.fromResult(current.windowBytes);
-                                    const size = Math.min(available, bytes.length - offset, packet);
-                                    yield* size === 0 ? Effect.txRetry : TxRef.set(state, { ...current, windowBytes: Result.succeed(available - size) });
-                                    return size;
-                                }),
-                            ),
-                        ),
-                        (size) => sendChannel(wire.message.data, remote, bytes.subarray(offset, offset + size)),
-                    ),
-                ).pipe(
-                    offset > 0 ? Effect.onInterrupt(() => Effect.andThen(sendClose(remote), failChannel(protocol('interrupted mid-frame')))) : Function.identity,
-                    Effect.flatMap((size) => transmitFrom(bytes, offset + size)),
-                    Effect.when(Effect.succeed(offset < bytes.length)),
-                    Effect.asVoid,
-                );
+            yield* Effect.addFinalizer(() => sendClose);
             const transmitChunk = (bytes: Uint8Array) =>
-                TxRef.get(state).pipe(
-                    Effect.filterOrFail(
-                        ({ eofSent }) => !eofSent,
-                        () => protocol('write after eof'),
-                    ),
-                    Effect.andThen(transmitFrom(bytes, 0)),
-                );
+                Effect.uninterruptibleMask((restore) => {
+                    const transmitFrom = (offset: number): Effect.Effect<void, SshError> =>
+                        Effect.gen(function* () {
+                            const current = yield* TxRef.get(state);
+                            const available = yield* Effect.fromResult(current.windowBytes);
+                            const size = Math.min(available, bytes.length - offset, packet);
+                            yield* size === 0 ? Effect.txRetry : TxRef.set(state, { ...current, windowBytes: Result.succeed(available - size) });
+                            return size;
+                        }).pipe(
+                            Effect.tx,
+                            restore,
+                            offset > 0 ? Effect.onInterrupt(() => Effect.andThen(sendClose, failChannel(protocol('interrupted mid-frame')))) : Function.identity,
+                            Effect.tap((size) => sendChannel(wire.message.data, bytes.subarray(offset, offset + size))),
+                            Effect.flatMap((size) => transmitFrom(offset + size)),
+                            Effect.when(Effect.succeed(offset < bytes.length)),
+                            Effect.asVoid,
+                        );
+                    return transmitFrom(0);
+                });
             yield* Effect.forEach(
                 requests,
-                ({ name, detail, body }) => {
-                    const waiter = Deferred.makeUnsafe<boolean, SshError>();
-                    const queued = TxRef.modify(state, (current): [Option.Option<SshError>, ChannelState] =>
-                        Option.match(current.failure, {
-                            onSome: (failure): [Option.Option<SshError>, ChannelState] => [Option.some(failure), current],
-                            onNone: (): [Option.Option<SshError>, ChannelState] => (current.closeSent ? [Option.some(protocol('channel closed')), current] : [Option.none<SshError>(), { ...current, pendingReplies: [...current.pendingReplies, waiter] }]),
-                        }),
-                    ).pipe(
-                        Effect.flatMap(Option.match({ onNone: () => send(wire.message.request, remote, name, true, ...body), onSome: Effect.fail })),
-                        Effect.onError(Function.constant(TxRef.update(state, (current) => ({ ...current, pendingReplies: current.pendingReplies.filter((entry) => entry !== waiter) })))),
-                        frameLock.withPermit,
+                ({ name, detail = name, body }) => {
+                    const reply = Deferred.makeUnsafe<boolean, SshError>();
+                    return TxRef.modify(state, (current) => [current.windowBytes, { ...current, pendingReply: Option.some(reply) }]).pipe(
+                        Effect.flatMap(Effect.fromResult),
+                        Effect.andThen(sendChannel(wire.message.request, name, true, ...body)),
+                        Effect.uninterruptible,
+                        Effect.andThen(Deferred.await(reply)),
+                        Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, this.subject)),
                     );
-                    return requestLock.withPermit(Effect.uninterruptibleMask((restore) => queued.pipe(Effect.andThen(restore(Deferred.await(waiter)))))).pipe(Effect.filterOrFail(Function.identity, () => SshError.of({ _tag: 'Refused', detail }, this.subject)));
                 },
                 { discard: true },
             );
@@ -315,65 +281,55 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                 status,
                 eof: Effect.when(
                     send(wire.message.eof, remote),
-                    TxRef.modify(state, (current): [boolean, ChannelState] => (current.closeSent || current.eofSent ? [false, current] : [true, { ...current, eofSent: true }])),
+                    TxRef.modify(state, (current) => [!current.closeSent && Result.isSuccess(current.windowBytes), { ...current, windowBytes: Result.flatMap(current.windowBytes, () => Result.fail(protocol('write after eof'))) }]),
                 ).pipe(Effect.asVoid, Effect.uninterruptible, frameLock.withPermit, writeLock.withPermit),
-                close: Effect.asVoid(sendClose(remote)),
-                request: (name: string, ...body: readonly Field[]) => sendChannel(wire.message.request, remote, name, false, ...body),
-                stdout: Stream.tap(Stream.fromQueue(data), ({ length }) => creditBytes(remote, length)),
-                stderr: Stream.tap(Stream.fromQueue(extended), ({ length }) => creditBytes(remote, length)),
+                close: sendClose,
+                request: (name: string, ...body: readonly Field[]) => sendChannel(wire.message.request, name, false, ...body),
+                stdout: Stream.tap(Stream.fromQueue(data), ({ length }) => creditBytes(length)),
+                stderr: Stream.tap(Stream.fromQueue(extended), ({ length }) => creditBytes(length)),
             };
         },
-        (effect) => this.within(effect),
+        this.within,
     );
 
-    private readonly session = <E, R>(request: { readonly name: string; readonly detail: string; readonly body: readonly Field[] }, options?: SessionOptions<E, R>) =>
+    private readonly session = <E, R>(request: { readonly name: string; readonly body: readonly Field[] }, options?: SessionOptions<E, R>) =>
         Effect.gen({ self: this }, function* () {
             const channel = yield* this.channel(
                 'session',
                 [],
                 [
                     ...Record.collect(Record.filter(options?.env ?? {}, Predicate.isNotUndefined), (key, value) => ({ name: 'env', detail: `env ${key}`, body: [key, Predicate.isString(value) ? value : Redacted.value(value)] })),
-                    ...Option.fromUndefinedOr(options?.pty).pipe(
-                        Option.map((pty) => ({ name: 'pty-req', detail: 'pty-req', body: [pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0)] })),
-                        Option.toArray,
-                    ),
+                    ...Array.fromNullishOr(options?.pty).map((pty) => ({ name: 'pty-req', body: [pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0)] })),
                     request,
                 ],
             );
-            const base = {
-                stdout: channel.stdout,
-                stderr: channel.stderr,
-                stdin: Sink.forEachArray(channel.transmitAll).pipe(Sink.mapEffect(() => channel.eof)),
-                write: channel.transmit,
-                eof: channel.eof,
-                resize: (pty: NonNullable<SessionOptions<E, R>['pty']>) => channel.request('window-change', ...dimensions(pty)),
-                signal: (signal: ChildProcess.Signal) => channel.request('signal', signal.replace(/^SIG/u, '')),
-            };
-            yield* Effect.when(
-                Effect.addFinalizer(() => base.signal('SIGTERM').pipe(Effect.when(channel.status.pipe(Deferred.isDone, Effect.map(Boolean.not))), Effect.ignore)),
-                Effect.succeed(options?.closeSignal !== false),
-            );
-            const status: Effect.Effect<ChildProcessSpawner.ExitStatus, SshError | E> = Deferred.await(channel.status);
-            return yield* Match.value(options?.stdin).pipe(
-                Match.when(Predicate.isUndefined, () => Effect.ignore(channel.eof).pipe(Effect.as({ ...base, exit: status }))),
-                Match.when(Predicate.isString, () => Effect.succeed({ ...base, exit: status })),
-                Match.orElse(
-                    Effect.fnUntraced(function* (input: Stream.Stream<Uint8Array, E, R>) {
-                        const stdinFailure = Deferred.makeUnsafe<never, E>();
-                        yield* input.pipe(
-                            Stream.mapError((error) => ({ error })),
-                            Stream.runForEachArray(channel.transmitAll),
-                            Effect.catchTag('SshError', Function.constant(Effect.void)),
-                            Effect.mapError(Struct.get('error')),
-                            Effect.ensuring(Effect.ignore(channel.eof)),
-                            Effect.onError((cause) => Deferred.failCause(stdinFailure, cause).pipe(Effect.when(Effect.succeed(!Cause.hasInterruptsOnly(cause))))),
-                            Effect.ignore,
-                            Effect.forkScoped,
-                        );
-                        return { ...base, exit: stdinFailure.pipe(Deferred.await, Effect.raceFirst(status), Effect.tap(stdinFailure.pipe(Deferred.poll, Effect.flatMap(Effect.transposeOption)))) };
-                    }),
+            const signal = (name: ChildProcess.Signal) => channel.request('signal', name.replace(/^SIG/u, ''));
+            yield* Effect.addFinalizer(() => signal('SIGTERM').pipe(Effect.when(Effect.succeed(options?.closeSignal !== false && !Deferred.isDoneUnsafe(channel.status))), Effect.ignore));
+            const stdinFailure = Deferred.makeUnsafe<never, E>();
+            yield* Match.value(options?.stdin).pipe(
+                Match.when(Predicate.isUndefined, () => Effect.ignore(channel.eof)),
+                Match.when(Predicate.isString, () => Effect.void),
+                Match.orElse((input) =>
+                    input.pipe(
+                        Stream.mapError((error) => ({ error })),
+                        Stream.runForEachArray(channel.transmitAll),
+                        Effect.catchTag('SshError', Function.constant(Effect.void)),
+                        Effect.mapError(Struct.get('error')),
+                        Effect.ensuring(Effect.ignore(channel.eof)),
+                        Effect.onErrorIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Deferred.failCause(stdinFailure, cause)),
+                        Effect.ignore,
+                        Effect.forkScoped,
+                    ),
                 ),
             );
+            return {
+                ...Struct.pick(channel, ['stdout', 'stderr', 'eof']),
+                stdin: Sink.forEachArray(channel.transmitAll).pipe(Sink.mapEffect(() => channel.eof)),
+                write: channel.transmit,
+                resize: (pty: NonNullable<SessionOptions<E, R>['pty']>) => channel.request('window-change', ...dimensions(pty)),
+                signal,
+                exit: stdinFailure.pipe(Deferred.await, Effect.raceFirst(Deferred.await(channel.status)), Effect.tap(stdinFailure.pipe(Deferred.poll, Effect.flatMap(Effect.transposeOption)))),
+            };
         });
 
     // --- [CONTROL]
@@ -388,30 +344,27 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     readonly stop = Effect.fn('Mux.stop')(() => Effect.asVoid(this.request(MuxReply.$is('Ok'), wire.request.stop)));
     readonly info = Effect.fn('Mux.info')((name: 'connection' | 'channels') => Effect.map(this.request(MuxReply.$is('ExtInfo'), wire.request.info, [name]), Struct.get('message')));
     readonly cancel = Effect.fn('Mux.cancel')((forward: Forward) => Effect.asVoid(this.request(MuxReply.$is('Ok'), wire.request.close, encodeForward(forward))));
-    readonly forward = Effect.fn('Mux.forward')({ self: this }, function* (this: Mux, forward: Forward) {
-        const reply = yield* this.request(Predicate.or(MuxReply.$is('Ok'), MuxReply.$is('RemotePort')), wire.request.open, encodeForward(forward));
-        return yield* Match.value({ forward, reply }).pipe(
-            Match.when({ forward: { _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } }, reply: { _tag: 'RemotePort' } }, (allocated) =>
-                Host.hostPort(allocated.forward.bind.host, allocated.reply.port).pipe(
-                    Result.filterOrFail(({ port }) => port > 0, Function.constUndefined),
-                    Result.mapError(SshError.from({ _tag: 'Protocol', detail: `remote port ${allocated.reply.port}` }, this.subject)),
-                    Result.map((bind) => Forward.cases.Remote.make({ bind, connect: allocated.forward.connect })),
-                    Effect.fromResult,
+    readonly forward = Effect.fn('Mux.forward')((forward: Forward) =>
+        Match.value(forward).pipe(
+            Match.when({ _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } }, ({ bind, connect }) =>
+                this.request(MuxReply.$is('RemotePort'), wire.request.open, encodeForward(forward)).pipe(
+                    Effect.flatMap(({ port }) =>
+                        Host.hostPort(bind.host, port).pipe(
+                            Result.filterOrFail((allocated) => allocated.port > 0, Function.constUndefined),
+                            Result.mapError(SshError.from({ _tag: 'Protocol', detail: `remote port ${port}` }, this.subject)),
+                            Result.map((allocated) => Forward.cases.Remote.make({ bind: allocated, connect })),
+                            Effect.fromResult,
+                        ),
+                    ),
                 ),
             ),
-            Match.when({ forward: { _tag: 'Remote', bind: { _tag: 'HostPort', port: 0 } } }, (unallocated) => this.reject(unallocated.reply)),
-            Match.when({ reply: { _tag: 'Ok' } }, () => Effect.succeed(forward)),
-            Match.orElse((other) => this.reject(other.reply)),
-        );
-    });
+            Match.orElse((fixed) => Effect.as(this.request(MuxReply.$is('Ok'), wire.request.open, encodeForward(fixed)), fixed)),
+        ),
+    );
     readonly proxy = Effect.fn('Mux.proxy')(() =>
-        this.within(
-            this.connect(wire.request.proxy, []).pipe(
-                Effect.filterOrFail(
-                    ({ reply }) => MuxReply.$is('Proxy')(reply),
-                    ({ reply }) => this.reject(reply),
-                ),
-            ),
+        this.connect(wire.request.proxy, []).pipe(
+            Effect.filterOrFail(Predicate.Struct({ reply: MuxReply.$is('Proxy') }), ({ reply }) => this.reject(reply)),
+            this.within,
         ),
     );
 
@@ -419,19 +372,19 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
 
     readonly exec = Effect.fn('Mux.exec')(
         <E = never, R = never>(words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: SessionOptions<E, R> & { readonly format?: CommandLine.Format | undefined }) =>
-            CommandLine.join(words, { format: options?.format ?? 'posix' }).pipe(
+            CommandLine.join(words, options).pipe(
                 Effect.fromResult,
-                Effect.flatMap((line) => this.session({ name: 'exec', detail: 'exec', body: [line] }, options)),
+                Effect.flatMap((line) => this.session({ name: 'exec', body: [line] }, options)),
             ),
         Mux.scoped,
     );
-    readonly shell = Effect.fn('Mux.shell')(<E = never, R = never>(options?: SessionOptions<E, R>) => this.session({ name: 'shell', detail: 'shell', body: [] }, { ...options, stdin: options?.stdin ?? 'pipe' }).pipe(Mux.scoped));
+    readonly shell = Effect.fn('Mux.shell')(<E = never, R = never>(options?: SessionOptions<E, R>) => this.session({ name: 'shell', body: [] }, { ...options, stdin: options?.stdin ?? 'pipe' }).pipe(Mux.scoped));
     readonly subsystem = Effect.fn('Mux.subsystem')(
         { self: this },
         function* (this: Mux, name: string, maxFrame: number) {
             const channel = yield* this.channel('session', [], [{ name: 'subsystem', detail: `subsystem ${name}`, body: [name] }]);
             yield* Stream.runDrain(channel.stderr).pipe(Effect.ignore, Effect.forkScoped);
-            const frames = yield* Stream.toPull(Stream.unfold(new Uint8Array(), this.frames(yield* Stream.toPull(channel.stdout), { minimum: 1, maximum: maxFrame }, `${name} frame`)));
+            const frames = yield* Stream.toPull(Stream.unfold(new Uint8Array(), this.frames(yield* Stream.toPull(channel.stdout), { minimum: 1, maximum: maxFrame, label: `${name} frame` })));
             return {
                 nextFrame: Effect.mapBoth(frames, { onSuccess: Array.headNonEmpty, onFailure: (error) => (Cause.isDone(error) ? SshError.of({ _tag: 'Unreachable', output: `${name} stream closed` }, this.subject) : error) }),
                 send: (type: number, ...fields: readonly Field[]) => channel.transmit(packFrame([type], fields)),
@@ -465,8 +418,9 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
                     Effect.succeed({
                         write: (chunk: Uint8Array | string | Socket.CloseEvent) =>
                             Match.value(chunk).pipe(
-                                Match.when(Socket.isCloseEvent, (event) => Effect.mapError(event.code > 1000 ? Effect.ensuring(channel.eof, channel.close) : channel.eof, writeSocketError)),
-                                Match.orElse((bytes) => Effect.mapError(channel.transmit(encodeChunk(bytes)), writeSocketError)),
+                                Match.when(Socket.isCloseEvent, ({ code }) => (code > 1000 ? Effect.ensuring(channel.eof, channel.close) : channel.eof)),
+                                Match.orElse((bytes) => channel.transmit(encodeChunk(bytes))),
+                                Effect.mapError(writeSocketError),
                             ),
                         writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => Effect.mapError(channel.transmitAll(chunks.map(encodeChunk)), writeSocketError),
                     }),
@@ -505,14 +459,14 @@ const packFrame = (prefix: readonly number[], fields: readonly Field[]): Uint8Ar
 const gather = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, need: number, initial: Uint8Array): Effect.Effect<Uint8Array, E> => {
     const collect = (chunks: readonly Uint8Array[], total: number): Effect.Effect<Uint8Array, E> =>
         total >= need
-            ? Effect.succeed(chunks.length === 1 && chunks[0] !== undefined ? chunks[0] : Bytes.concat(chunks))
+            ? Effect.succeed(chunks.length > 1 ? Bytes.concat(chunks) : (chunks[0] ?? initial))
             : Effect.flatMap(pull, (incoming) =>
                   collect(
                       [...chunks, ...incoming],
-                      incoming.reduce((acc, chunk) => acc + chunk.length, total),
+                      incoming.reduce((sum, chunk) => sum + chunk.length, total),
                   ),
               );
-    return initial.length >= need ? Effect.succeed(initial) : collect(initial.length === 0 ? [] : [initial], initial.length);
+    return collect(initial.length === 0 ? [] : [initial], initial.length);
 };
 
 const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: NonNullable<SessionOptions<never, never>['pty']>) => [cols, rows, widthPx, heightPx];
@@ -522,8 +476,8 @@ const writeSocketError = (cause: SshError) => Socket.SocketError.make({ reason: 
 const unreachableSystemTag = Match.type<unknown>().pipe(
     Match.withReturnType<PlatformError.SystemErrorTag>(),
     Match.when(Cause.isTimeoutError, () => 'TimedOut'),
-    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketOpenError')), ({ kind }) => (kind === 'Timeout' ? 'TimedOut' : 'Unknown')),
-    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason('SocketError', 'SocketCloseError')), () => 'UnexpectedEof'),
+    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason<Socket.SocketError>()('SocketError', 'SocketOpenError')), ({ kind }) => (kind === 'Timeout' ? 'TimedOut' : 'Unknown')),
+    Match.whenFilter(Filter.compose(Filter.fromPredicate(Socket.isSocketError), Filter.reason<Socket.SocketError>()('SocketError', 'SocketCloseError')), () => 'UnexpectedEof'),
     Match.orElse(() => 'Unknown'),
 );
 
@@ -545,8 +499,7 @@ const muxReplies = new Map<number, (reader: SshReader) => MuxReply>([
     [
         wire.reply.extInfo,
         (reader) => {
-            const status = reader.readUint32();
-            const message = reader.readString();
+            const [status, message] = [reader.readUint32(), reader.readString()] as const;
             return status === 1 ? MuxReply.ExtInfo({ message }) : MuxReply.Refused({ detail: message });
         },
     ],
@@ -557,9 +510,8 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
     [
         wire.message.fail,
         (reader) => {
-            const detail = `${reader.readUint32()} ${reader.readString()}`.trim();
-            reader.readString();
-            return ChannelMessage.OpenFailure({ detail });
+            const [code, description] = [reader.readUint32(), reader.readString(), reader.readString()] as const;
+            return ChannelMessage.OpenFailure({ detail: `${code} ${description}`.trim() });
         },
     ],
     [wire.message.windowAdjust, (reader) => ChannelMessage.WindowAdjust({ bytes: reader.readUint32() })],
@@ -575,16 +527,14 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
             return Match.value(name).pipe(
                 Match.when('exit-status', () => ChannelMessage.Exit({ status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) } })),
                 Match.when('exit-signal', () => {
+                    const [raw] = [reader.readString(), reader.readUint8(), reader.readString(), reader.readString()] as const;
                     const signal = pipe(
-                        reader.readString(),
+                        raw,
                         String.split('@'),
                         Array.headNonEmpty,
                         Signal.parse,
                         Option.getOrElse((): ChildProcess.Signal => 'SIGTERM'),
                     );
-                    reader.readUint8();
-                    reader.readString();
-                    reader.readString();
                     return ChannelMessage.Exit({ status: { _tag: 'Signaled', signal } });
                 }),
                 Match.orElse(() => ChannelMessage.Request({ wantReply })),
