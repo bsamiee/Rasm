@@ -23,19 +23,19 @@ const Options = Schema.Struct({
     description: 'Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task',
 });
 
-const Run = Schema.Struct({
-    root: Schema.String,
-    words: Schema.Array(Schema.String),
-    browser: Schema.Boolean,
-    maxWorkers: Schema.optionalKey(Schema.Int),
-    group: Schema.NonEmptyArray(
-        Schema.Struct({
-            id: Schema.String,
-            options: Schema.toType(Options),
-            project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }),
-        }),
-    ),
-});
+class Run extends Schema.Opaque<Run>()(
+    Schema.Struct({
+        root: Schema.String,
+        words: Schema.Array(Schema.String),
+        maxWorkers: Schema.optionalKey(Schema.Int),
+        group: Schema.NonEmptyArray(
+            Schema.Struct({
+                id: Schema.String,
+                options: Schema.toType(Options),
+            }),
+        ),
+    }),
+) {}
 
 const TaskResult = Schema.Struct({
     task: Schema.String,
@@ -67,7 +67,7 @@ const run = executor.batch(Options, (tasks, { root }) => {
                     return executorName !== undefined && parseExecutor(executorName)[1] === 'browser';
                 });
                 const cwd = dirname(resolve(root, config));
-                const encoded = yield* Schema.encodeEffect(Run)({ root, words, browser, group, ...(maxWorkers !== undefined && { maxWorkers }) }).pipe(Effect.orDie);
+                const encoded = yield* Schema.encodeEffect(Run)({ root, words, group, ...(maxWorkers !== undefined && { maxWorkers }) }).pipe(Effect.orDie);
                 const runner = groups.length === 1 && !browser && env['VITEST'] !== 'true' ? yield* Effect.promise(() => import('#/executors/run/runner')) : undefined;
                 const outcome =
                     runner === undefined
@@ -99,7 +99,7 @@ const run = executor.batch(Options, (tasks, { root }) => {
                                   process.exitCode = undefined;
                                   return previous;
                               }),
-                              () => Effect.promise(() => runner.runGroup(encoded)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Outcome))),
+                              () => runner.runGroup(encoded),
                               (previous) =>
                                   Effect.sync(() => {
                                       process.chdir(previous.cwd);
@@ -125,4 +125,4 @@ const run = executor.batch(Options, (tasks, { root }) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { run };
+export { run, type Run };
