@@ -101,8 +101,7 @@ enum Failure {
 - Failing bodies print `Error: <Debug>` with no line, and each variant holds its refused subject beside a foreign error lacking it (`ParseIntError`)
 - `thiserror::Error` reads each field, where a `Debug` derive alone leaves them unread under `dead_code`
 - `Option` values a later step needs bind through `.ok_or(<variant>)?`, and an expected error a step reads through `let Err(error) = &got else { .. }`
-- `claims` stays out as a second form of `?` and `assert_matches!`, and a variant's subject names the input where its panic named a line
-- `assert_matches!` is stable at `std::assert_matches` and takes `use std::assert_matches;`
+- `assert_matches!` comes from `use std::assert_matches;`
 
 Each fact takes the assertion that prints it whole, its message interpolating the case's inputs:
 
@@ -176,8 +175,8 @@ Rows from the source's partitions and limits come first, and each missed mutant 
 |  [07]   | Model       | `prop_state_machine!` against a standard-library value                                  |
 |  [08]   | Real engine | Suite against the engine whose answer is the behavior                                   |
 
-- Limits, calls, and argument orders the source states take a hand break each, as no mutant genre makes those breaks
-- Snapshots join a suite for rendered output that is the product, never as the answer to a missed mutant, as a pin names no change it catches
+- Limits, calls, and argument orders the source states take a hand break each
+- Snapshots join a suite for rendered output that is the product, and a missed mutant takes a row naming the change it catches
 
 ## [06]-[EDITING]
 

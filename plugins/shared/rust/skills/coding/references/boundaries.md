@@ -71,24 +71,32 @@ pub struct Label(String);
 - `derive_unchecked` takes nutype's `derive_unchecked` feature, and `DeserializeFromStr` comes from `serde_with`
 - `DeserializeFromStr` reads a JSON string alone, and a numeric newtype keeps nutype's `Deserialize`
 
-Domain types whose wire shape differs decode through a derived record of that shape, and the constructor goes in `TryFrom`:
+Records ruled across fields decode through their own derive under `remote = "Self"`, and their `Deserialize` returns the constructor's outcome:
 
 ```rust
 #[derive(Debug, Deserialize)]
-#[serde(try_from = "Bounds")]
+#[serde(remote = "Self")]
 pub struct Band {
     low: u16,
     high: u16,
 }
 
-impl TryFrom<Bounds> for Band {
-    type Error = Inverted;
+impl Band {
+    pub fn new(low: u16, high: u16) -> Result<Self, Inverted> { (low < high).then_some(Self { low, high }).ok_or(Inverted { low, high }) }
+}
 
-    fn try_from(Bounds { low, high }: Bounds) -> Result<Self, Inverted> { (low < high).then_some(Self { low, high }).ok_or(Inverted { low, high }) }
+impl<'de> Deserialize<'de> for Band {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where D: Deserializer<'de> {
+        let Self { low, high } = Self::deserialize(deserializer)?;
+        Self::new(low, high).map_err(de::Error::custom)
+    }
 }
 ```
 
-`Bounds` derives `Deserialize` over `low` and `high`, and `Inverted` is the crate error naming both.
+`remote = "Self"` derives an inherent `deserialize` that `Self::deserialize` calls ahead of the trait's, and `Inverted` is the crate error naming both fields:
+- Refused members keep their whole path (`band.low`), and an inverted pair reports the field holding the band
+- Types decoding from another shape take `#[serde(try_from = "<Wire>")]` over a type of that shape (`[u16; 2]`)
 
 Records borrow text from a buffer that outlives them:
 - `&'a str` refuses a JSON string holding an escape (`\n`, `\"`), and `#[serde(borrow)] Cow<'a, str>` borrows unescaped text and owns the rest
@@ -176,7 +184,7 @@ pub struct Frame {
 `Quantity` is a `nutype` over `u32`, and `Frame::read(&mut Cursor::new(bytes))` names the stream position of a bad magic or a refused quantity:
 - Length prefixes are `temp` on read and computed from the collection on write, `#[binrw]` preceding the derives to remove each `temp` field
 - `count` grows a list of wider items as they arrive, `Vec<u8>` reserves the whole count at once, and a count past the stream's end fails there
-- `try_map` and `try_calc` box their error through `as _`, and a crate denying `clippy::as_underscore` expects it on the module, never the type
+- `try_map` and `try_calc` box their error through `as _`, and a crate denying `clippy::as_underscore` expects it on the module
 - Hand-written readers take a peer's length through `reader.take(length).read_to_end(&mut buffer)`, which grows as bytes arrive
 - `read_to_end` over `take` returns fewer bytes than `length` at the stream's end, and the reader refuses that count as a truncation
 
@@ -218,30 +226,21 @@ pub struct Settings {
     pub timeout: SignedDuration = SignedDuration::from_secs(30),
 }
 
-impl TryFrom<Vec<Table>> for Settings {
-    type Error = serde_path_to_error::Error<toml::de::Error>;
-
-    fn try_from(tables: Vec<Table>) -> Result<Self, Self::Error> {
-        let merged = tables.into_iter().fold(Table::new(), layered);
-        serde_path_to_error::deserialize(merged)
-    }
-}
+pub fn settings(files: Vec<Table>) -> Result<Settings, serde_path_to_error::Error<toml::de::Error>> { serde_path_to_error::deserialize(layered(files)) }
 
 #[must_use]
-pub fn layered(lower: Table, upper: Table) -> Table {
-    upper.into_iter().fold(lower, |mut table, (key, above)| {
-        let merged = match (table.remove(&key), above) {
-            (Some(Value::Table(below)), Value::Table(above)) => Value::Table(layered(below, above)),
-            (_, above) => above,
-        };
-        table.insert(key, merged);
-        table
-    })
+pub fn layered(tables: impl IntoIterator<Item = Table>) -> Table {
+    let values = tables.into_iter().flatten().into_grouping_map();
+    let merged = values.reduce(|below, _, above| match (below, above) {
+        (Value::Table(below), Value::Table(above)) => layered([below, above]).into(),
+        (_, above) => above,
+    });
+    merged.into_iter().collect()
 }
 ```
 
 Each file parses through `toml::from_str::<Table>`, and a syntax error names its line and column:
-- `Settings::try_from(Vec::new())` returns each field's default
+- `settings(Vec::new())` returns each field's default
 - `timeout = "5m"` decodes through `SignedDuration`'s own format, and `timeout = 5` reports `timeout`
 
 ## [06]-[ENTRY_POINT]
@@ -252,14 +251,10 @@ Each file parses through `toml::from_str::<Table>`, and a syntax error names its
 fn main() -> ExitCode {
     let args = Args::parse();
     let runtime = Builder::new_current_thread().enable_all().build().map_err(Failure::Runtime);
-    let ran = runtime.and_then(|runtime| runtime.block_on(run(args)));
-    ran.map_or_else(reported, |()| ExitCode::Ok)
+    runtime.and_then(|runtime| runtime.block_on(run(args))).map_or_else(reported, |()| ExitCode::Ok)
 }
 
-fn reported(error: Failure) -> ExitCode {
-    let printed = writeln!(io::stderr().lock(), "{}", Report::new(&error));
-    printed.map_or_else(ExitCode::from, |()| error.into())
-}
+fn reported(error: Failure) -> ExitCode { writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()) }
 ```
 
 `ExitCode` is `sysexits::ExitCode`, `run` returns `Result<(), Failure>`, and `Failure` is the crate error converting into `ExitCode`:
@@ -280,11 +275,7 @@ where
     T: Serialize,
 {
     let mut out = BufWriter::new(out);
-    let lines = records.into_iter().try_for_each(|record| {
-        let mut line = serde_json::to_vec(&record)?;
-        line.push(b'\n');
-        out.write_all(&line)
-    });
+    let lines = records.into_iter().try_for_each(|record| writeln!(out, "{}", serde_json::to_string(&record)?));
     match lines.and_then(|()| out.flush()) {
         Err(closed) if closed.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         written => written,
@@ -294,7 +285,7 @@ where
 
 `written(io::stdout().lock(), records)` writes one line per record, and a reader closing the pipe ends output as success:
 - `print!`, `println!`, and `eprintln!` panic once a reader closes the stream, and `writeln!` on a locked handle returns `io::ErrorKind::BrokenPipe`
-- `serde_json::to_writer` writes a refused record's prefix before it fails, and `to_vec` before `write_all` writes each record whole or not at all
+- `serde_json::to_writer` writes a refused record's prefix before it fails, and `to_string` refuses a record before any of it is written
 - `Stdout` flushes at each newline even into a pipe, and bulk output wraps its lock in `BufWriter` and calls `flush`, a dropped one losing its error
 - `serde_json::Error` converts through `io::Error::from`, an I/O cause returning its own `io::Error` and a refused value `InvalidData`
 

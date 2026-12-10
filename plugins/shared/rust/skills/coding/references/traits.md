@@ -53,18 +53,14 @@ pub trait Archive: Send + Sync {
     fn put(&self, key: &str, bytes: &[u8]) -> impl Future<Output = Result<(), ArchiveError>> + Send;
 }
 
-pub async fn mirrored<A, B>(primary: &A, replica: &B, key: &str, bytes: &[u8]) -> Result<(), NEVec<ArchiveError>>
-where
-    A: Archive + ?Sized,
-    B: Archive + ?Sized,
-{
+pub async fn mirrored(primary: &(impl Archive + ?Sized), replica: &(impl Archive + ?Sized), key: &str, bytes: &[u8]) -> Result<(), NEVec<ArchiveError>> {
     let (first, second) = future::join(primary.put(key, bytes), replica.put(key, bytes)).await;
-    Validated::from(first).map2(Validated::from(second), |(), ()| ()).ok()
+    Validated::from(first).map2(second.into(), |(), ()| ()).ok()
 }
 ```
 
 One `mirrored` serves a concrete archive, a `&DynArchive<'_>`, and a `Box<DynArchive<'_>>`, its future `Send` in each case:
-- Traits whose dynamic values reach spawned tasks state `Send + Sync` as supertraits
+- Traits whose dynamic values reach spawned tasks state `Send + Sync` as supertraits and `+ Send` on each future
 - `new_box`, `new_arc`, and `new_rc` erase an owned value, and `from_box`, `from_ref`, and `from_mut` an existing pointer, with no implicit coercion
 - Bridge impls cover `Box<T>`, `&mut T` where every receiver borrows, and `&T` where each is `&self`, all over `T: ?Sized`
 - `bridge(dyn)` or `bridge(none)` replaces the bridge impls where a crate's own impl overlaps them

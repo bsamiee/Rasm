@@ -24,16 +24,17 @@ Float code takes its order, conversions, and formulas from std and package membe
 - Counts enter float arithmetic as `f64::from` of a `u32`, or through `nalgebra::convert::<usize, f64>` for a `usize`
 - Wrapped values (an angle, a longitude) take `rem_euclid`, where `%` keeps the dividend's sign
 - Formulas a package member names take it (`Point::lerp`, `Vector2::perp`, `Unit::try_new_and_get` returning a direction with its norm)
+- Empty float `sum` is `-0.0`, and a total a reader sees folds from `0.0`
 - Members returning NaN for no samples (`Data::quantile`, `WeightedMean::mean`) run after the caller refuses an empty input
 
 ## [03]-[TOLERANCES]
 
 Tolerances and limits are values a caller passes, and comparisons read them:
-- Computed floats compare within a tolerance parameter, never by `==` or a crate constant
+- Computed floats compare within a tolerance parameter
 - Tolerances pair an absolute part for values near zero with a relative part for values of any magnitude
 - Comparisons call `approx::relative_eq!(next, last, epsilon = absolute, max_relative = relative)` in place of a hand-written bound
 - Tests assert computed floats through `approx::assert_relative_eq!` with the tolerance their oracle states
-- Solvers take the caller's tolerance and iteration limit through their setters (`with_abs_tol`, `with_max_iter`), never a package default
+- Solvers take the caller's tolerance and iteration limit through their setters (`with_abs_tol`, `with_max_iter`)
 - Limits a callee derives from its input (a schedule's length) are `Option`, `None` where the input yields none
 - Absent limits stay `None` through every read, a stand-in (`f64::INFINITY`, `u64::MAX`) appearing only as a foreign call's plain argument
 
@@ -61,8 +62,8 @@ where
 
 Plain values meet quantities at fixed points:
 - Kernels over `f64` read each quantity once through `get::<meter>()` and return through `Length::new::<meter>`
-- Coordinates are one point type (`Point2<f64>`), never parallel `x` and `y` parameters
-- Durations build through their unit's constructor (`Duration::from_mins`, `SignedDuration::from_hours`), never seconds times a factor
+- Coordinates are one point type (`Point2<f64>`)
+- Durations build through their unit's constructor (`Duration::from_mins`, `SignedDuration::from_hours`)
 
 ## [05]-[SOLVERS]
 
@@ -86,7 +87,7 @@ Roots, integrals, differential equations, factorizations, derivatives, statistic
 |  [14]   | Conic program             | `clarabel` `DefaultSolver`                                             |
 |  [15]   | Nonlinear program         | `nlopt` `Nlopt::optimize`                                              |
 
-- Fourier transforms of one length share a plan and one `get_inplace_scratch_len()` buffer through `process_with_scratch`, never `process`
+- Fourier transforms of one length share a plan and one `get_inplace_scratch_len()` buffer through `process_with_scratch`
 - Fourier transform outputs are unnormalized, and code scales a forward then inverse round trip by `1 / len`
 - Spatial indexes hold each point's position in the slice they were built from, and results join back to records through it
 
@@ -109,8 +110,7 @@ impl Pattern {
 
     pub fn solved(&self, values: &[f64], load: &Col<f64>) -> Result<Col<f64>, LltError> {
         let matrix = SparseColMat::new_from_argsort(self.structure.clone(), &self.order, values)?;
-        let factor = Llt::try_new_with_symbolic(self.symbolic.clone(), matrix.as_ref(), Side::Lower)?;
-        Ok(factor.solve(load))
+        Ok(Llt::try_new_with_symbolic(self.symbolic.clone(), matrix.as_ref(), Side::Lower)?.solve(load))
     }
 }
 ```

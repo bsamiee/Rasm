@@ -19,7 +19,8 @@ additional_cargo_test_args = ["--no-tests=warn"]
 - `exclude_globs` keeps the `[lib]` and `[[bin]]` targets of test packages out, as every library and binary target of a selected package takes mutants
 - `cap_lints = true` keeps a denied lint from marking a mutant unviable
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
-- Baselines test the mutated package alone whatever `test_package` names, and a green `cargo nextest run -p <package> -p <support>` stands in for one through `--baseline=skip`
+- Baselines test the mutated package alone whatever `test_package` names
+- `--baseline=skip` takes a green `cargo nextest run -p <package> -p <support>` in place of a baseline
 - Runs copy the tree and leave the source untouched, where `--in-place` edits the checkout
 
 Scope flags select what a run mutates:
@@ -35,7 +36,7 @@ Scope flags select what a run mutates:
 
 - `-E` before `--` is `--exclude-re` and drops mutants, and `-E` after `--` is nextest's filterset selecting the tests each mutant runs
 - `cargo mutants --list` with a run's flags prints the set it tests, and `--list --json` adds each mutant's genre, function, and span
-- Struct field deletions skip `--re`, `--exclude-re`, and `exclude_re`, joining every run of their file, missed in a run filtered to tests claiming none
+- Struct field deletions join every run of their file whatever `--re` and `--exclude-re` state
 - Integration test targets, `#[cfg(test)]` items, `#[test]` functions, `unsafe fn`, and every method named `new` take no mutants
 - `--in-diff` exits 5 for a diff the tree no longer matches and 6 for an unreadable diff file
 - `--in-diff` exits 0 with nothing tested for text that is no diff, a diff under `diff.noprefix`, or a diff touching no mutant
@@ -54,8 +55,6 @@ Each genre of mutant names the case that catches it:
 |  [06]   | Match arm deleted beside a `_` arm          | Row routed into each arm                             |
 |  [07]   | Match guard replaced with `true` or `false` | Row the guard accepts beside a row it refuses        |
 |  [08]   | Field deleted from a literal with `..base`  | Assertion on the whole record                        |
-
-Genres never change a literal, delete a statement, or swap arguments, and those breaks take a hand edit of a copy-backed source, a red run, and the copy moved back.
 
 ## [03]-[OUTCOMES]
 
@@ -78,19 +77,19 @@ for log in mutants.out/log/*.log; do rg -o '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$'
 
 - Tests absent from the first count catch nothing, and a test in the second holds a catch no other test makes
 - Missed mutants take one verdict each: a case red against it, deletion of code with no effect, or a rebuild of a form both versions compute alike
-- Mutants over cost or observability code (a capacity hint, a cache, a log event) take a benchmark or a `tracing-test` case where cost or event is the contract
+- Mutants over code with cost or log events as its contract (a capacity hint, a cache, an audit line) take a benchmark or a `tracing-test` case
 
 Whole-suite runs over `line`, a reader of one line under a deadline and a byte limit, miss one mutant there:
 
 ```text
-MISSED   size/src/lib.rs:103:18: replace match guard count as u64 == limit with true in line
+MISSED   <source>:<line>:<column>: replace match guard count as u64 == limit with true in line
 ```
 
-Its guard separates a line cut at its byte limit from a peer closing before its newline, and no row sent a short line then a close, so the next row writes that partition and sees it red under the mutant.
+Its guard separates a line cut at its byte limit from a peer closing before its newline, and no row sent a short line then a close. Its next row writes that partition and sees it red under the mutant.
 
 ## [04]-[PROOF]
 
 One test's caught mutants are those its filtered run fails on, every other test out:
-- `-- -E 'test(/^<module>::<function>(::|$)/)'` filters a run to one function's rows, and `(::|$)` closes the name, as an open prefix also selects every function whose name extends it
+- `-- -E 'test(/^<module>::<function>(::|$)/)'` filters a run to one function's rows, `(::|$)` leaving out functions with a longer name
 - `-- -E 'test(=<test>)'` filters a run to one row
 - Suites catch the same set before and after a deletion when the deleted tests held nothing the rest miss

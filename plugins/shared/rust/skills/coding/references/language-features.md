@@ -8,7 +8,7 @@ Each crate root names the gates its code uses in `#![feature(..)]`, and each int
 
 ```rust
 #[must_use]
-pub fn stops(order: &Order, catalog: &Catalog) -> Vec<(Sku, Option<Stop>)> {
+pub fn stops(catalog: &Catalog, order: &Order) -> Vec<(Sku, Option<Stop>)> {
     order
         .lines
         .iter()
@@ -51,10 +51,10 @@ pub struct Layout {
 `Layout { title, wrap: Wrap { width: Some(columns), .. }, .. }` sets a title and wraps at the `columns` a caller read from its terminal:
 - Required fields (`title`) take no default and appear in every literal, and their record derives no `Default` filling them with an empty value
 - `#[derive(Default)]` reads each declared default, and a container-level `#[serde(default)]` decodes a missing field to it
-- Field-level `#[serde(default)]` decodes a missing field to its type's `Default` (`0` for `indent`), never the declared value
+- Field-level `#[serde(default)]` decodes a missing field to its type's `Default` (`0` for `indent`) in place of the declared value
 - Defaults are constant expressions, and text defaults through `&'static str` or `Cow::Borrowed` where `String::from` fails to compile
 - Crates writing a `..` literal of a foreign record enable `default_field_values`, and `Default::default()` needs no gate
-- Typed dependencies (a store, a layer) enter as a parameter beside the record, never a defaulted field
+- Typed dependencies (a store, a layer) enter as a parameter beside the record
 
 ## [03]-[TRAIT_ALIASES]
 
@@ -141,5 +141,5 @@ pub fn improves<const SIDE: Side>(quote: &Quote<SIDE>, best: &Quote<SIDE>) -> bo
 - `ConstParamTy` derives beside `PartialEq` and `Eq` over integers, `bool`, `char`, arrays, tuples, and other `ConstParamTy` types
 - Float and `Option` fields refuse the derive, and a struct under `min_adt_const_params` holds fields as visible as itself
 - Private fields take `adt_const_params`, and reference fields (`&'static str`) add `unsized_const_params`
-- Incomplete gates (`unsized_const_params`) fail `-D warnings` unless the root states `#![expect(incomplete_features, reason = "..")]`
+- Incomplete gates (`unsized_const_params`, `explicit_tail_calls`) take `#![expect(incomplete_features, reason = "..")]` at the root
 - Kinds holding data of their own are one struct per kind in a type parameter's position

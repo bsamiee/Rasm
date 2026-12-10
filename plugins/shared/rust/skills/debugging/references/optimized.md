@@ -18,7 +18,7 @@ Optimized and installed binaries answer by what their profile left. Use `tool:de
 ## [02]-[STOPS]
 
 - Line breakpoints bind a location per inlined copy or answer `moved to line <n>`, and a stop can land in an inlined std frame above the program's
-- Function breakpoints bind the out-of-line copy, which inlined callers never run, so a line breakpoint inside the function stops in place of one
+- Function breakpoints bind the out-of-line copy, which inlined callers never run, and a line breakpoint inside the function stops in place of one
 - Variables optimized away leave no `local` row, and an absent one is neither zero nor `None`
 
 ## [03]-[PANIC_RECORDS]
@@ -26,4 +26,4 @@ Optimized and installed binaries answer by what their profile left. Use `tool:de
 - `panicked at <file>:<line>:<column>` and its message survive optimization and stripping
 - Binaries stripped of symbols print an empty `RUST_BACKTRACE=1` backtrace, and `RUST_BACKTRACE=full` prints addresses alone
 - Binaries keeping symbols print function names, with files and lines where debug info sits beside them or in their named objects
-- Test harnesses ignore the profile's `panic` strategy, so a `panic = "abort"` path needs the program itself
+- Test harnesses ignore the profile's `panic` strategy, and a `panic = "abort"` path needs the program itself

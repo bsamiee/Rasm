@@ -14,16 +14,17 @@ Covers Rust programs, test binaries, and code rustc loads, under CodeLLDB with r
 
 ## [01]-[BUILD]
 
-Debug info of a profile decides what a stop reads:
+Debug info of a profile decides what a stop reads, and `cargo build -v` prints the `-C debuginfo` each crate takes:
 
-| [INDEX] | [PROFILE]                         | [STOP_READS]                                 |
-| :-----: | :-------------------------------- | :------------------------------------------- |
-|  [01]   | `dev`, `test` under nightly Cargo | Files and lines, no locals or types          |
-|  [02]   | `dev`, `test` under stable Cargo  | Locals, parameters, and types                |
-|  [03]   | `debug`                           | Locals, parameters, and types                |
-|  [04]   | `release`                         | Symbols alone, see `references/optimized.md` |
+| [INDEX] | [PROFILE]                           | [STOP_READS]                                 |
+| :-----: | :---------------------------------- | :------------------------------------------- |
+|  [01]   | `dev`, `test` at `line-tables-only` | Files and lines, no locals or types          |
+|  [02]   | `debug`, and `dev` or `test` at `2` | Locals, parameters, and types                |
+|  [03]   | `release`, no `debuginfo` flag      | Symbols alone, see `references/optimized.md` |
 
-Built-in profile `debug` inherits `dev` with `debug = true` and writes into `dev`'s folder, so `target/debug/<bin>` is whichever profile built last:
+Cargo's newest nightly builds move the default of `dev` and `test` from `2` to `line-tables-only`.
+
+Built-in profile `debug` inherits `dev` with `debug = true` and writes into `dev`'s folder, where `target/debug/<bin>` is whichever profile built last:
 - `cargo build --profile debug` builds it once, and `build.profile = "debug"` in `.cargo/config.toml` makes `cargo build` and `cargo test` take it
 - `cargo nextest` takes it as `--cargo-profile debug`, as its own `--profile` names a nextest profile
 
@@ -65,9 +66,9 @@ Test binaries launch with `program` and `cwd` from the nextest query above, and 
 cargo nextest run --cargo-profile debug -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' --"
 ```
 
-`PASS` or `FAIL` there reports the debugger's exit, never the test's.
+`PASS` or `FAIL` there reports the debugger's exit.
 
-Attaches take the program's own pid, never `cargo` or a runner parent, read by `ps -o pid,ppid,command -p <pid>`, and `resume` `pause` stops it with system frames above the program's.
+Attaches take the program's own pid, a child of `cargo` or the runner that `ps -o pid,ppid,command` lists, and `resume` `pause` stops it with system frames above the program's.
 
 ## [04]-[PANICS]
 
@@ -103,15 +104,14 @@ Rust names and lines bind as frames print them:
 - `main` binds the C entry point first, and `<crate>::main` binds the Rust one alone
 - Macro lines (`println!`, `format!`, `vec!`) bind a location per expansion part and stop at each, and `next` leaves the line
 - `async fn` lines stop where a caller builds the future, and body statements stop when a task polls it
-- `step_in` skips `std`, `core`, and `alloc` frames, as CodeLLDB sets `target.process.thread.step-avoid-regexp`
-- `repl` `settings set target.process.thread.step-avoid-regexp ''` lets `step_in` enter them
+- `step_in` skips `std`, `core`, and `alloc` frames until `repl` `settings set target.process.thread.step-avoid-regexp ''` clears CodeLLDB's filter
 
 ## [07]-[ASYNC]
 
 Async code runs as futures a runtime polls:
 - Stops after an `.await` land in `<crate>::<fn>::{closure#0}` on a runtime worker thread, with locals kept across the await and `_task_context`
-- Frames below are the runtime's poll chain (`tokio::runtime::task::harness::poll_future`), so read top frames of one thread
-- Suspended tasks hold no frame on any thread and resume on any worker, so a breakpoint after the `.await` replaces a step over it
+- Frames below are the runtime's poll chain (`tokio::runtime::task::harness::poll_future`), and the program's frames are the top ones of one thread
+- Suspended tasks hold no frame on any thread and resume on any worker, and a breakpoint after the `.await` replaces a step over it
 - Tokio's `Handle::dump`, awaited inside its runtime under `tokio::time::timeout`, lists every task with its await chain for the program to print
 - `Handle::dump` exists on Linux in builds with `--cfg tokio_unstable`, tokio feature `taskdump`, and `split-debuginfo = "off"`
 
@@ -124,7 +124,7 @@ Async code runs as futures a runtime polls:
     - To override the map, launch with `"settings": {"sourceMap": {"/rustc/<hash>": "<matching sysroot>/lib/rustlib/src/rust"}}`
 - Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
 - Dependency frames name no file -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
-- Debug build behaves and optimized build does not -> read `references/checks.md` before blaming the optimizer
+- Debug build behaves and optimized build does not -> read `references/checks.md`, as undefined behavior shows there first
 
 ## [09]-[PROOF]
 

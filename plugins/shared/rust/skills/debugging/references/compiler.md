@@ -20,4 +20,4 @@ Dylint lint libraries load into `dylint-driver`, a `rustc` wrapper built for the
 4. Function breakpoint `register_lints` stops where the library registers its passes, as library breakpoints bind once it loads
 5. `DYLINT_LIST` `1` with arguments `rustc -W help` lists the library's lints and compiles no crate
 
-`cargo dylint` builds libraries under `release` into `<target-dir>/dylint/libraries/<toolchain>/release/lib<name>@<toolchain>.<extension>`, so their variables need `debug` set in that profile, and the driver of the toolchain in the file name loads them.
+`cargo dylint` builds libraries under `release` into `<target-dir>/dylint/libraries/<toolchain>/release/lib<name>@<toolchain>.<extension>`. Their variables need `debug` set in that profile, and the driver of the toolchain in the file name loads them.

@@ -18,7 +18,7 @@ Behavior that is an engine's answer (a query, a migration, a protocol exchange) 
 |  [02]   | Map port         | `get_host_port_ipv4`                                        |
 |  [03]   | Remove container | `ContainerAsync` drop, unless `TESTCONTAINERS_COMMAND=keep` |
 
-Docker hosts resolve from the first source set in row order, never from a Docker context:
+Docker hosts resolve from the first source set in row order, and a Docker context sets none:
 
 | [INDEX] | [SOURCE]                                    | [FEATURE]           |
 | :-----: | :------------------------------------------ | :------------------ |
@@ -38,11 +38,7 @@ Wire-level doubles run the whole client stack against scripted answers on a real
 ```rust
 async fn quota(limit: &str) -> MockServer {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/v1/quota"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "limit": limit })))
-        .mount(&server)
-        .await;
+    Mock::given(method("GET")).and(path("/v1/quota")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "limit": limit }))).mount(&server).await;
     server
 }
 
@@ -79,9 +75,7 @@ Fakes are a second implementor of a capability trait the code under test takes, 
 struct Fixed(BTreeMap<&'static str, u64>);
 
 impl Quotas for Fixed {
-    async fn limit(&self, tenant: &str) -> Result<u64, FetchError> {
-        self.0.get(tenant).copied().ok_or_else(|| FetchError::Tenant { tenant: tenant.to_owned() })
-    }
+    async fn limit(&self, tenant: &str) -> Result<u64, FetchError> { self.0.get(tenant).copied().ok_or_else(|| FetchError::Tenant { tenant: tenant.to_owned() }) }
 }
 
 async fn upload_at_its_tenants_limit_is_accepted_and_one_byte_past_is_not(quotas: &impl Quotas, tenant: &str, limit: u64) -> Result<(), FetchError> {
@@ -105,7 +99,7 @@ async fn fixed_quotas_hold_the_quota_contract() -> Result<(), FetchError> {
 
 `Quotas` is the production trait `accepted` takes, and `Remote`, its HTTP implementor mapping a 404 to `FetchError::Tenant`, runs the same functions over a `MockServer` and once more in the suite against the real service:
 - Cases one implementor alone produces (a 500 kept as `FetchError::Http`) stay rows of that implementor's own tests
-- Fakes return crate errors alone, and generated mocks stay out, as a per-call expectation asserts a call whatever came of it
+- Fakes return crate errors alone, and take the place of generated mocks, as a per-call expectation asserts a call whatever came of it
 - Spies are fakes sending each call as one enum value into an `mpsc` channel the test drains once its source ends, where call order is the product
 - Code taking a concrete client, with no trait in its signature, takes a wire double in place of a fake
 
@@ -119,10 +113,10 @@ const DEADLINE: Duration = Duration::from_secs(5);
 #[tokio::test(start_paused = true)]
 async fn line_inside_the_deadline_is_read_and_silence_ends_at_it() -> Result<(), LineError> {
     let late = Builder::new().wait(DEADLINE - Duration::from_millis(1)).read(b"16KiB\n").build();
-    assert_eq!(line(late, DEADLINE, 64).await?, "16KiB\n", "a line one millisecond inside the deadline");
+    assert_eq!(line(DEADLINE, 64, late).await?, "16KiB\n", "a line one millisecond inside the deadline");
     let (silent, _held) = tokio::io::duplex(64);
     let started = Instant::now();
-    assert_matches!(line(silent, DEADLINE, 64).await, Err(LineError::Deadline { deadline: DEADLINE }));
+    assert_matches!(line(DEADLINE, 64, silent).await, Err(LineError::Deadline { deadline: DEADLINE }));
     assert_eq!(started.elapsed(), DEADLINE, "a silent peer is given up on at the deadline");
     Ok(())
 }

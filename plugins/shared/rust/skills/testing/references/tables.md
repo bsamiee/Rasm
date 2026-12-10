@@ -33,10 +33,12 @@ fn size_text_outside_the_grammar_is_refused_by_its_reason(#[case] text: &str, #[
 - Tests read `<module>::<function>::case_<n>_<row>`, `<n>` counting from 1 zero-padded to the row count's width
 - `test(/^<module>::<function>::/)` selects a table, and `test(=<module>::<function>::case_2_one_kibibyte)` one row
 - Attributes written before a `#[case]` apply to that row alone, and attributes after the last row to every row
-- `#[case(default)]` and `#[case(default(<expr>))]` give a column a fallback, which a row takes by omitting a trailing value or writing `_`, and `#[case(opt)]` takes an `Option` column
-- `#[context] context: Context` (`use rstest::Context;`) hands the body its row's name as `context.description`, `Some` inside a `#[case]` row, the name a snapshot or an object prefix takes
-- String literals convert through `FromStr` into a column's type (`#[case] at: Timestamp` from `"2026-11-24T10:00:00Z"`), so a row states a value in its source's notation
-- Columns hold functions or closures (`fn(Record) -> Record` edits of one base row, `impl AsyncFn(&Path) -> io::Result<()>` arrangements), so a row states the one change defining its partition
+- `#[case(default)]` and `#[case(default(<expr>))]` give a column a fallback, which a row takes by omitting a trailing value or writing `_`
+- `#[case(opt)]` takes an `Option` column
+- `#[context] context: Context` (`use rstest::Context;`) hands the body its row's name as `context.description`, `Some` inside a `#[case]` row
+- String literals convert through `FromStr` into a column's type (`#[case] at: Timestamp` from `"2026-11-24T10:00:00Z"`)
+- Columns hold functions or closures stating the one change that defines a partition (`fn(Record) -> Record` edits of one base row)
+- Arrangement columns take `impl AsyncFn(&Path) -> io::Result<()>`
 - Async functions under `#[rstest]` take `#[tokio::test]` or `#[test_attr(..)]`, and one with neither fails to compile
 
 ## [02]-[MATRICES]
@@ -55,7 +57,7 @@ fn odd_count_in_any_unit_stays_in_that_unit(#[case] count: u64, #[values(Unit::B
 ```
 
 `Size::largest` states bytes as a count in the largest unit dividing them, and each test reads like `odd_count_in_any_unit_stays_in_that_unit::case_2_three::unit_3_Unit__MiB`:
-- Value segments read `<argument>_<n>_<expression>`, the expression sanitized and cut to 64 characters, and a doc comment before a value replaces it as the name
+- Value segments read `<argument>_<n>_<expression>`, the expression sanitized and cut to 64 characters, and a doc comment before a value names it
 - Products cross inputs whose outcome follows one rule across every value, and a row whose outcome changes with the value joins a table of its own
 
 ## [03]-[FILES]
@@ -73,7 +75,6 @@ fn fixture_text_reads_as_the_bytes_beside_it(#[files("fixtures/sizes/*.size")] i
 ```
 
 `Failure` holds `io::Error` and `SizeError` through `#[from]` and a `Count` variant naming the file a `ParseIntError` came from, and each test reads `input_<n>_fixtures_sizes_<stem>`, `<stem>` the file's name:
-- Globs expand at compile time and an empty glob fails the build, so a new file joins once the test file recompiles
+- Globs expand at compile time, an empty glob fails the build, and a new file joins once the test file recompiles
 - `#[mode = str]` and `#[mode = bytes]` pass `include_str!` and `include_bytes!` contents, rebuilding the test when a matched file changes
 - `#[exclude("<regex>")]` drops matching paths, dot-prefixed paths stay out unless `#[include_dot_files]`, and directories stay out unless `#[dirs]`
-- One `#[test]` looping over a folder reports every file as one verdict, and a `#[files]` table reports each file alone

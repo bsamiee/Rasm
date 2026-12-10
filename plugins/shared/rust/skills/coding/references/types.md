@@ -2,16 +2,9 @@
 
 ## [01]-[CARDINALITY]
 
-`Flagged` and `Payment` each hold an order's payment:
+`Payment` holds one variant per state an order's payment reaches:
 
 ```rust
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Flagged {
-    pub paid: bool,
-    pub paid_at: Option<Timestamp>,
-    pub refund: Option<Refund>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Payment {
     Unpaid,
@@ -21,31 +14,25 @@ pub enum Payment {
 ```
 
 `T` counts instants and `R` refunds:
-- `Flagged` counts `2 × (1 + T) × (1 + R)` values, a paid order with no instant and an unpaid order holding a refund among them
-- `Payment` counts `1 + T + T × R`, one value per state an order reaches
-- Consumers match `Payment` once with no flag tested against its `Option`
+- `Payment` counts `1 + T + T × R` values, each one a state
+- `paid: bool` beside an `Option` instant and an `Option` refund counts `2 × (1 + T) × (1 + R)`, a paid order with no instant among them
 
-Key sets are an enum deriving `Enum`, and `EnumMap::from_fn` over a `match` builds a table that fails to compile when a key lacks its arm:
+Key sets are an enum deriving `Enum`, and `EnumMap::try_map` builds a table holding a value for every key or names the key its source lacks:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Enum)]
 pub enum Zone {
     Domestic,
     Continental,
     Overseas,
 }
 
-#[must_use]
-pub fn tariff() -> EnumMap<Zone, Decimal> {
-    EnumMap::from_fn(|zone| match zone {
-        Zone::Domestic => Decimal::new(450, 2),
-        Zone::Continental => Decimal::new(1_200, 2),
-        Zone::Overseas => Decimal::new(3_500, 2),
-    })
+pub fn tariff(quotes: &HashMap<Zone, Decimal>) -> Result<EnumMap<Zone, Decimal>, TariffError> {
+    EnumMap::from_fn(|zone| quotes.get(&zone)).try_map(|zone, quote| quote.copied().ok_or(TariffError::Unquoted { zone }))
 }
 ```
 
-`tariff()[zone]` has no absent case, where a `HashMap<Zone, Decimal>` answers `get` with an `Option` and panics on a missing index.
+Indexing a built table (`tariff[zone]`) has no absent case, and values no input decides are one `match` over the key with no table.
 
 ## [02]-[CONSTRAINED_VALUES]
 
@@ -70,41 +57,49 @@ pub type Rating = BoundedU8<1, 5>;
 
 ## [03]-[IDENTITIES]
 
-Identities are one type over a `ConstParamTy` kind enum, holding any value that names a thing, and one `Display` and `FromStr` serve every kind:
+Numeric identities are one type whose parameter names the entity:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ConstParamTy, Display, FromStr)]
-#[display(rename_all = "lowercase")]
-#[from_str(rename_all = "lowercase")]
+#[derive_where(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Serialize, Deserialize)]
+#[serde(transparent, bound = "")]
+pub struct Id<T>(NonZero<u64>, PhantomData<fn() -> T>);
+```
+
+`Id<Order>` passed where `Id<Customer>` belongs fails to compile:
+- `derive_where` and `bound = ""` add no bound on `T`
+- `Option<Id<T>>` takes 8 bytes through the niche of `NonZero`, and a decoded 0 is refused
+
+Identities printing their kind are one type over a `ConstParamTy` enum, and one `Display` and `FromStr` serve every kind:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ConstParamTy, strum::Display, IntoStaticStr)]
+#[strum(serialize_all = "lowercase", const_into_str)]
 pub enum Kind {
     Order,
     Customer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Display, SerializeDisplay, DeserializeFromStr)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display, SerializeDisplay, DeserializeFromStr)]
 #[display("{KIND}:{name}")]
-pub struct Id<const KIND: Kind> {
+pub struct Handle<const KIND: Kind> {
     pub name: Name,
 }
 
-impl<const KIND: Kind> FromStr for Id<KIND> {
-    type Err = IdError;
+impl<const KIND: Kind> FromStr for Handle<KIND> {
+    type Err = HandleError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let refused = || IdError { expected: KIND, found: s.to_owned() };
-        let (kind, name) = s.split_once(':').ok_or_else(refused)?;
-        match (kind.parse::<Kind>(), Name::try_new(name)) {
-            (Ok(parsed), Ok(name)) if parsed == KIND => Ok(Self { name }),
-            _ => Err(refused()),
-        }
+        let name = s.strip_prefix(KIND.into_str()).and_then(|rest| rest.strip_prefix(':'));
+        let name = name.ok_or_else(|| HandleError::Kind { expected: KIND, found: s.to_owned() })?;
+        Ok(Self { name: Name::try_new(name)? })
     }
 }
 ```
 
-`Name` is a `nutype` over `String` refusing an empty name or one holding `:`, and `IdError` holds the kind it expected with the text it refused:
-- `Id<{ Kind::Order }>` passed where `Id<{ Kind::Customer }>` belongs fails to compile
-- `order:a1` read as a customer's identity is refused
-- `SerializeDisplay` and `DeserializeFromStr` write an identity as its text and read it through `from_str`
+`Name` is a `nutype` over `String` refusing an empty name or one holding `:`, and `HandleError` holds its `NameError` through `#[from]`:
+- `order:a1` read as `Handle<{ Kind::Customer }>` is refused with the kind it expected and the text it found
+- `SerializeDisplay` and `DeserializeFromStr` write a handle as its text and read it through `from_str`
 
 UUID identities take `TypedUuid<K>` of `newtype-uuid`, one row of `impl_typed_uuid_kinds!` (`newtype-uuid-macros`) declaring each kind and its alias:
 
@@ -134,53 +129,52 @@ pub struct Job<R = Option<Retry>> {
 }
 
 #[must_use]
-pub fn resolved(stated: Job, fallback: Retry) -> Job<Retry> {
-    let retry = stated.retry.unwrap_or(fallback);
-    Job { retry, ..stated }
-}
+pub fn resolved(fallback: Retry, stated: Job) -> Job<Retry> { Job { retry: stated.retry.unwrap_or(fallback), ..stated } }
 ```
 
-`Job` names a stated record wherever a decoder or a caller writes it, and `Job<Retry>` a resolved one, read with no `None` arm:
-- Fields a later stage decides each take a parameter of their own (`Job<R = Option<Retry>, H = Option<HostId>>`)
-- Stages write their field beside `..`
-
-Stage forms without a type parameter each lose a guarantee:
-
-| [INDEX] | [FORM]                                        | [FAULT]                                  |
-| :-----: | :-------------------------------------------- | :--------------------------------------- |
-|  [01]   | `struct ResolvedJob` restating `Job`'s fields | Fields written twice, second copy drifts |
-|  [02]   | `Job` returned with `retry: Some(fallback)`   | Consumers keep unreachable `None` arm    |
+`Job` names a stated record wherever a decoder or a caller writes it, and `Job<Retry>` a resolved one, read with no `None` arm. Each further field a later stage decides takes a parameter of its own (`Job<R = Option<Retry>, H = Option<HostId>>`).
 
 ## [05]-[TYPESTATE]
 
-Lifecycles one owner drives through fixed steps take their state as a type parameter, and each transition is a declared `Precedes` impl:
+Records hold what every state shares over a parameter defaulting to the sum of states, and each transition is one `From` impl over a state and its event:
 
 ```rust
+#[derive(Debug, Clone, From, TryInto)]
+pub enum State {
+    Draft,
+    Placed(Placed),
+    Paid(Paid),
+}
+
 #[derive(Debug, Clone)]
-pub struct Order<S> {
-    pub id: OrderId,
+pub struct Order<S = State> {
+    pub id: Id<Order>,
     pub lines: NEVec<Line>,
     pub state: S,
 }
 
-pub trait Precedes<T> {}
+impl<S> Order<S> {
+    pub fn advanced<E, T>(self, event: E) -> Order<T>
+    where T: From<(S, E)> {
+        Order { state: (self.state, event).into(), ..self }
+    }
 
-impl Precedes<Placed> for Draft {}
-impl Precedes<Paid> for Placed {}
+    pub fn narrowed<T>(self) -> Result<Order<T>, T::Error>
+    where T: TryFrom<S> {
+        Ok(Order { state: self.state.try_into()?, ..self })
+    }
+}
 
-#[must_use]
-pub fn advance<S, T>(order: Order<S>, state: T) -> Order<T>
-where S: Precedes<T> {
-    Order { state, ..order }
+impl From<(Placed, Receipt)> for Paid {
+    fn from((Placed { at }, receipt): (Placed, Receipt)) -> Self { Self { placed: at, receipt } }
 }
 ```
 
-`Draft`, `Placed { at }`, and `Paid { at, reference }` are the state records, and `advance` moves an order along any declared transition:
-- `advance(order, Placed { at })` accepts a draft alone, and a paid order has no successor
+`Placed { at }` and `Paid { placed, receipt }` are the state records, and `stored.narrowed::<Placed>()?.advanced(receipt)` returns an `Order<Paid>`:
+- `advanced` accepts each pair an impl joins, and a paid order has no successor
+- `narrowed` refuses an order in another state with `derive_more`'s `TryIntoError`, its `input` the state it held
 - Operations valid in one state take its type alone (`fn refund(order: &Order<Paid>, ..)`)
-- Branching states implement `Precedes` once per successor
-- Stored orders load as `enum Stored { Draft(Order<Draft>), Placed(Order<Placed>), Paid(Order<Paid>) }`, one match reaching each state's operations
-- Lifecycles with no owner driving fixed steps, their state read at each use, stay one enum with no type parameter
+- Stores and consumers reading the state at each use hold `Order`, its default `State` matched once
 
 ## [06]-[PERSISTENT_COLLECTIONS]
 

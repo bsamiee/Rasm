@@ -6,23 +6,21 @@ Cursor pages over sorted rows are one generic function taking the row's key:
 
 ```rust
 #[must_use]
-pub fn page<T, K>(rows: &[T], mut key: impl FnMut(&T) -> K, after: Option<K>, size: NonZero<usize>) -> (&[T], Option<K>)
+pub fn page<T, K>(key: impl Fn(&T) -> K, size: NonZero<usize>, after: Option<K>, rows: &[T]) -> (&[T], Option<K>)
 where K: Ord {
-    let start = after.map_or_default(|cursor| rows.partition_point(|row| key(row) <= cursor));
-    let (_, rest) = rows.split_at(start);
-    let (taken, left) = rest.split_at_checked(size.get()).unwrap_or((rest, &[]));
+    let (_, rest) = rows.split_at(after.map_or_default(|cursor| rows.partition_point(|row| key(row) <= cursor)));
+    let (taken, left) = rest.split_at(rest.len().min(size.get()));
     (taken, taken.last().filter(|_| !left.is_empty()).map(key))
 }
 ```
 
-`page(&orders, |order| order.id, cursor, size)` serves listings sorted by a unique key:
-- `partition_point` returns an index `split_at` accepts on every input
-- Pages longer than the remaining rows take them all
+`page(|order| order.id, size, cursor, &orders)` serves listings sorted by a unique key:
+- `partition_point` and `min` return an index `split_at` accepts on every input
 - `page` returns the last key it took as its cursor while more rows remain
 
 ## [02]-[RULE_TABLES]
 
-Rules differing per case are rows of one `const` table, each naming a field, the cases refusing it, and its test, and one filter reads every row:
+Rules differing per case are rows of one `const` table, each naming a field, the cases refusing it, and its test, and one adapter reads every row:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,20 +30,20 @@ pub enum Carrier {
     Freight,
 }
 
-pub fn refused(parcel: &Parcel, carrier: Carrier) -> impl Iterator<Item = Field> {
+pub fn refused(carrier: Carrier, parcel: &Parcel) -> impl Iterator<Item = Field> {
     const RULES: [(Field, &[Carrier], fn(&Parcel) -> bool); 4] = [
         (Field::Weight, &[Carrier::Post], |parcel| parcel.grams > 2_000),
         (Field::Weight, &[Carrier::Courier], |parcel| parcel.grams > 30_000),
         (Field::Insurance, &[Carrier::Post], |parcel| parcel.insured.is_some()),
         (Field::Signature, &[Carrier::Post, Carrier::Freight], |parcel| parcel.signed),
     ];
-    RULES.into_iter().filter(move |(_, refusing, test)| refusing.contains(&carrier) && test(parcel)).map(|(field, _, _)| field)
+    RULES.into_iter().filter_map(move |(field, refusing, test)| (refusing.contains(&carrier) && test(parcel)).then_some(field))
 }
 ```
 
 `Parcel` holds `grams`, `insured`, and `signed`, and `Field` names each of them:
-- `RULES`'s type names its `fn` column, and each closure capturing nothing coerces to it with no `as fn(..)` cast
-- New carriers and rules are one row each, where a function per carrier restates each test it shares with another
+- `RULES`'s type names its `fn` column, and each closure capturing nothing coerces to it
+- New carriers and rules are one row each
 
 ## [03]-[FINDINGS]
 
@@ -104,5 +102,5 @@ where L: Ledger {
 `Ledger::update` commits the transition its closure returns in one atomic step, where a load and a save apart lose a concurrent update:
 - `main` calls `bind(store)` once, and each request borrows the captured ledger
 - `#[define_opaque]` under `type_alias_impl_trait` fixes `Depositing<L>` to the returned closure type
-- Opaque aliases take no inherent or trait `impl`, and `bind` stays a free `fn` named by its verb
 - Records hold `deposit: Depositing<Store>` with no box or type parameter
+- Opaque aliases take no inherent or trait `impl`

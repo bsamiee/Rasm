@@ -40,11 +40,12 @@ test = false
 ```
 
 `<package>` holds the tests of `<crate>`, `[lib]` the types its fixture binary `peer` and its tests share, and `<support>` the workspace's support crate:
-- Cargo builds every `tests/*.rs` file and every `tests/*/main.rs` as a crate of its own, each linking every dependency again, and one `[[test]]` target holds `mod <module>;` lines
+- Cargo links each `tests/*.rs` and `tests/*/main.rs` as a crate of its own, and one `[[test]]` target holds every `mod <module>;` line
 - Packages whose test root is no auto-discovered path declare that `[[test]]` target and set `autotests = false`
-- `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which a library harness (`#![cfg(test)]` in `lib.rs`) lacks, and a test package takes a `[[test]]` target for them
-- Second targets exist for a case needing a crate attribute of its own (`#![feature(..)]`, a global allocator) or `harness = false`, and a feature set takes a second package
-- Modules name the subject they test, never a crate or a mechanism
+- `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which a library harness (`#![cfg(test)]` in `lib.rs`) lacks
+- Second targets hold a case needing a crate attribute of its own (`#![feature(..)]`, a global allocator) or `harness = false`
+- Second packages hold a feature set of their own
+- Modules name the subject they test
 
 ## [02]-[PROCESSES]
 
@@ -84,27 +85,29 @@ test-group = "<group>"
 ```
 
 `<services>` is the package of tests against real services, its `<module>` of in-process cases running in the default profile, `<group>` a resource its tests share, and `<version>` the nextest release checks before merge run:
-- `default-filter` selects what a plain run takes, `-E` intersects with it, and `-P services` runs that profile, which inherits every other key of `default`
+- `default-filter` selects what a plain run takes, and `-E` intersects with it
+- `-P services` runs that profile, which inherits every other key of `default`
 - `fail-fast = false` runs every test after a failure, and a mutant's log then lists each test it fails
 - Overrides state the measured time behind each raised `slow-timeout` beside the configuration
 - `leak-timeout` with `result = "fail"` fails a test whose child outlives it while holding its output
-- `slow-timeout` with `terminate-after` ends a hung test: SIGTERM to its process group, then SIGKILL to the test process once it outlives the grace period
+- `slow-timeout` with `terminate-after` sends a hung test's process group SIGTERM, and its process SIGKILL past the grace period
 - Filters name tests by `package()`, `binary_id(<package>::<target>)`, and `test()` over the whole test name
 - Filters naming an absent package or binary refuse the configuration with exit status 96, and the same filter in `-E` exits 94
 - Removals of a package, binary, or test module delete each override naming it in the same change
 - `test-group` caps how many tests sharing one resource run at once, and `threads-required = "num-test-threads"` runs a test alone
-- Setup scripts (`[scripts.setup.<script>]` with `[[profile.<profile>.scripts]]`) need `experimental = ["setup-scripts"]`, run before the tests their filter matches, and pass variables through `$NEXTEST_ENV`
+- Setup scripts (`[scripts.setup.<script>]`, `[[profile.<profile>.scripts]]`) need `experimental = ["setup-scripts"]`
+- Scripts run before the tests their filter matches and pass variables through `$NEXTEST_ENV`
 
 ## [04]-[BINARIES]
 
 Tests run a binary the way a person does, through its path:
 - Binaries of a test's own package are `env!("CARGO_BIN_EXE_<bin>")`, built before the test target
-- Peers a test runs as a process are `[[bin]]` targets of the test package with `test = false`, each flag selecting one behavior a case needs (`--silent`, `--oversized`, a refused start)
+- Peers a test runs as a process are `[[bin]]` targets of the test package with `test = false`, a flag per behavior (`--silent`, `--oversized`)
 - Binaries of another package come through an artifact dependency, read as `env!("CARGO_BIN_FILE_<DEPENDENCY>_<bin>")`
 - `<DEPENDENCY>` is the dependency's name uppercased with underscores for dashes, and `<bin>` keeps its spelling
 - `CARGO_BIN_FILE_<DEPENDENCY>` with no suffix exists only where the bin name equals the dependency's package name
 - `lib = true` keeps the dependency's library importable beside its binary
-- Artifact dependencies are a nightly Cargo feature, and `.cargo/config.toml` holds `[unstable] bindeps = true`, as nextest's own `cargo metadata` call reads that key and no `-Z` flag
+- Artifact dependencies are a nightly Cargo feature enabled in `.cargo/config.toml`, as nextest's `cargo metadata` call reads no `-Z` flag
 - Stable toolchains reach a binary through `CARGO_BIN_EXE_<bin>` alone, from tests inside the binary's own package
 - Artifact variables reach `env!` at compile time under both runners, and the runtime environment holds them under `cargo test` alone
 
@@ -125,6 +128,6 @@ bindeps = true
 ## [05]-[HARNESSES]
 
 `harness = false` targets run their own `main`:
-- `libtest-mimic` builds one `Trial` per case discovered at run time (a corpus file, a fixture binary), and nextest lists, selects, and reports each one alone
+- `libtest-mimic` builds one `Trial` per case discovered at run time (a corpus file, a fixture binary), each one nextest lists and reports alone
 - `Trial::bench` prints `: bench`, which nextest's listing refuses, and a harness run under nextest registers `Trial::test` trials alone
 - `criterion` benches take `[[bench]]` with `harness = false` and answer nextest's listing as `: benchmark`

@@ -1,6 +1,6 @@
 # [RUST_CHECKS]
 
-Checks find undefined behavior, memory errors, and races a stop cannot show, on the paths and schedules a run executes. Clean runs prove nothing about other paths or schedules.
+Checks find undefined behavior, memory errors, and races a stop cannot show, on the paths and schedules a run executes.
 
 ## [01]-[CHOICE]
 
@@ -22,7 +22,7 @@ Miri interprets Rust and runs no foreign code:
 5. `MIRIFLAGS="-Zmiri-many-seeds=0..16" cargo miri test -p <package> <test>` runs 16 schedules and prints `FAILING SEED: <n>`
 6. `MIRIFLAGS="-Zmiri-seed=<n>"` repeats that schedule, and `-Zmiri-backtrace=full` prints its backtrace unpruned
 
-nextest runs each test in its own process, so a race between tests needs `cargo miri test`. `cargo miri clean` rebuilds a stale Miri sysroot.
+nextest runs each test in its own process, and a race between tests needs `cargo miri test`. `cargo miri clean` rebuilds a stale Miri sysroot.
 
 ## [03]-[SANITIZERS]
 

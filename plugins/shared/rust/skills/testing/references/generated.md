@@ -32,12 +32,12 @@ fn size_in_its_largest_unit_reads_back_as_its_bytes(#[strategy = bytes()] bytes:
 
 `Size::largest` states bytes as a count in the largest unit dividing them, `Unit::VARIANTS` comes from `strum::VariantArray`, and `factor` writes each unit's definition apart from the code under test:
 - Round trips pass for a rendering in bytes every time, and the second relation fails on a count and unit that disagree, the third on a smaller unit
-- `prop_oneof!` puts the limit and the values beside it (`1023`, `1024`, `u64::MAX`) in every run and shrinks toward earlier arms, so arms run from simplest to widest
+- `prop_oneof!` puts the limit and the values beside it (`1023`, `1024`, `u64::MAX`) in every run
+- Arms run from simplest to widest, as a failure shrinks toward earlier arms
 - `#[strategy = <expr>]` is the one argument form, an argument without it draws `any::<T>()`, and a failure prints `<Name>Args { bytes: .. }`
 - `#[property_test]` adds `#[test]` itself, and a second `#[test]` runs the test twice under `cargo test`
 - `prop_assert!`, `prop_assert_eq!`, and `prop_assert_ne!` return a failed case in place of a panic, and `?` turns any `std::error::Error` into one
-- Bodies are synchronous, and async code under a property runs through `block_on` of a current-thread runtime held in a `LazyLock` static, built once per nextest process
-- `proptest!` blocks in a suite being edited convert to `#[property_test]`, one form for every property, and a converted block's stated `cases` then holds against `PROPTEST_CASES`
+- Bodies are synchronous, and async code under a property runs through `block_on` of a current-thread runtime held in a `LazyLock` static
 
 ## [02]-[STRATEGIES]
 
@@ -55,19 +55,18 @@ Strategies build valid inputs, as a filter discards draws and starves shrinking:
 |  [08]   | Recursive value               | `leaf.prop_recursive(depth, size, branch, \|inner\| ..)`           |
 |  [09]   | Named reusable strategy       | Function returning `impl Strategy`, or `prop_compose!`             |
 
-- `prop_filter("<reason>", ..)` rejects locally and `prop_assume!` globally, each a reject the run counts, and a filter stays where no generating form exists
-- Reach of a target class reads from a test drawing a sample through `TestRunner::deterministic()` and `Strategy::new_tree(..)` (`ValueTree` in scope, its `Reason` mapped into a `Failure` variant), asserting each class appears
+- `prop_filter("<reason>", ..)` rejects locally and `prop_assume!` globally, each for a case no generating form reaches
+- Reach of each target class is a test of its own, drawing a sample through `TestRunner::deterministic()` and `Strategy::new_tree(..)`
 - Set and map collections reject draws until their minimum size holds when elements collide
 
 ## [03]-[CONFIGURATION]
 
-Runs take 256 cases and shrink up to four times that count:
-- `config = ProptestConfig { cases: 512, ..ProptestConfig::default() }` sets a field on `#[property_test]`, where a stated field beats `PROPTEST_CASES`, and `proptest!` and `prop_state_machine!` let the variable win
+Configuration comes from the test, the environment, or `.cargo/config.toml`:
+- `config = ProptestConfig { cases: 512, ..ProptestConfig::default() }` on `#[property_test]` sets a field, which beats `PROPTEST_CASES`
+- `prop_state_machine!` blocks let `PROPTEST_CASES` win over a stated field
 - `PROPTEST_CASES`, `PROPTEST_RNG_SEED`, and `PROPTEST_VERBOSE` set a run from outside, and a fixed seed repeats every draw of a run
 - Failures print their minimal input and no seed while persistence is off, and that input is the case a `#[case]` row takes
-- `.cargo/config.toml` `[env]` holds `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, any value of it disabling persistence, as each printed minimal input becomes a named `#[case]` row and its class a raised share of draws
-- Persistence left on writes `proptest-regressions/<module>.txt` in the parent of the nearest folder holding `lib.rs` or `main.rs`, replaying every saved seed into that module
-- `[[test]]` targets of one package holding a module of one name share that file
+- `.cargo/config.toml` `[env]` holds `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, any value disabling `proptest-regressions/` files
 
 ## [04]-[MODELS]
 
@@ -88,9 +87,7 @@ impl ReferenceStateMachine for Held {
 
     fn init_state() -> BoxedStrategy<u64> { Just(0).boxed() }
 
-    fn transitions(held: &u64) -> BoxedStrategy<Step> {
-        prop_oneof![(0..=CAPACITY - held + 1).prop_map(Step::Reserve), (0..=held + 1).prop_map(Step::Release)].boxed()
-    }
+    fn transitions(held: &u64) -> BoxedStrategy<Step> { prop_oneof![(0..=CAPACITY - held + 1).prop_map(Step::Reserve), (0..=held + 1).prop_map(Step::Release)].boxed() }
 
     fn apply(held: u64, step: &Step) -> u64 {
         match *step {
@@ -131,7 +128,7 @@ prop_state_machine! {
 ```
 
 `Budget` holds a `capacity` and the bytes `held`, `reserved` returns the next budget or a `Refusal` naming the bytes asked and left, and `CAPACITY` is 100:
-- `transitions` draws from the model's state, each amount reaching one past what the state allows, so refusals and saturation both occur
+- `transitions` draws from the model's state, each amount reaching one past what the state allows, where a refusal or a saturation occurs
 - `StateMachineTest::apply` receives the model's state after the step, and `check_invariants` runs after every step
 - `StateMachineTest` takes a unit type local to the test crate, as the orphan rule refuses an impl for the production type there
 - Hooks report a broken postcondition by panicking, and `preconditions` gates each drawn step, counting a refused one as a local reject
@@ -143,4 +140,4 @@ prop_state_machine! {
 - `#[proptest(strategy = "<expr>")]` takes an expression as a quoted string, and proptest-derive refuses an unquoted one with its error E0026
 - `#[proptest(weight = <weight>)]` weights a variant, `#[proptest(skip)]` drops it, and `#[proptest(filter = "<closure>")]` filters a field
 - `#[proptest(params(<T>))]` replaces the parameters, read as `params` inside each expression and filled through `any_with`
-- Derived impls name `proptest` by that crate name, so the test crate depends on `proptest` directly
+- Derived impls name `proptest` by that crate name, and the test crate depends on `proptest` directly

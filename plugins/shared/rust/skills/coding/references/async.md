@@ -14,14 +14,14 @@
 Services hold a `TaskTracker` for each task they start over their lifetime, and a `CancellationToken` stops the loop that starts them:
 
 ```rust
-pub async fn serve<H>(listener: TcpListener, handler: Arc<H>, stop: CancellationToken) -> Result<(), ServiceError>
-where H: Handler + Send + Sync + 'static {
+pub async fn serve<H>(handler: Arc<H>, stop: CancellationToken, listener: TcpListener) -> Result<(), ServiceError>
+where H: Handler<handle(..): Send> + Send + Sync + 'static {
     let tracker = TaskTracker::new();
-    let connections = TcpListenerStream::new(listener).filter_map(async |accepted| match accepted {
-        Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => None,
-        accepted => Some(accepted),
-    });
-    let accepted = connections
+    let accepted = TcpListenerStream::new(listener)
+        .filter_map(async |accepted| match accepted {
+            Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => None,
+            accepted => Some(accepted),
+        })
         .take_until(stop.cancelled())
         .try_for_each(async |stream| {
             let handler = Arc::clone(&handler);
@@ -37,7 +37,7 @@ where H: Handler + Send + Sync + 'static {
 
 Accepting ends when `stop` fires or an accept fails, and `close` with `wait` lets each accepted connection finish before `serve` returns:
 - `filter_map` skips a connection its peer reset before `accept` returned it, and any other accept error ends `serve`
-- `handle` returns `()` and records its connection's outcome itself
+- `handle` is a plain `async fn` of `Handler` returning `()`, and it records its connection's outcome itself
 - `axum::serve(..).with_graceful_shutdown(stop.cancelled_owned())` stops accepting on the token and waits for open connections
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
@@ -51,7 +51,7 @@ Accepting ends when `stop` fires or an accept fails, and `close` with `wait` let
 Programs drain on the first signal and abandon the drain on a second signal or at a deadline:
 
 ```rust
-pub async fn drained<F>(serving: F, stop: &CancellationToken, mut signals: impl Stream + Unpin, grace: Duration) -> Option<F::Output>
+pub async fn drained<F>(grace: Duration, stop: &CancellationToken, mut signals: impl Stream + Unpin, serving: F) -> Option<F::Output>
 where F: Future {
     let mut serving = pin!(future::maybe_done(serving));
     tokio::select! {
@@ -68,7 +68,7 @@ where F: Future {
 }
 ```
 
-`drained(serve(listener, handler, stop.child_token()), &stop, signals, grace)` returns the serving output, or `None` once the drain is abandoned:
+`drained(grace, &stop, signals, serve(handler, stop.child_token(), listener))` returns the serving output, or `None` once the drain is abandoned:
 - `maybe_done` keeps the serving output across both races, and `take_output` reads it once
 - Serving is a branch of both races, and a future no `select!` polls makes no progress (an accept loop accepts nothing)
 - `biased;` polls serving first, and a drain finishing at the instant of a second signal or the deadline wins
@@ -78,11 +78,10 @@ where F: Future {
 `removed` runs every removal to its outcome under the caller's bound and returns each failure:
 
 ```rust
-pub async fn removed<S>(store: &S, keys: Vec<Key>, bound: NonZero<usize>) -> Result<(), NEVec<StoreError>>
+pub async fn removed<S>(store: &S, bound: NonZero<usize>, keys: Vec<Key>) -> Result<(), NEVec<StoreError>>
 where S: Store {
     let outcomes = stream::iter(keys).map(|key| store.remove(key)).buffer_unordered(bound.get());
-    let failed = outcomes.filter_map(async |outcome| outcome.err()).collect::<Vec<_>>().await;
-    NEVec::try_from_vec(failed).map_or(Ok(()), Err)
+    NEVec::try_from_vec(outcomes.filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(()), Err)
 }
 ```
 
@@ -150,7 +149,7 @@ Shared state takes the construct its access pattern names, and values changing t
 Owning tasks fold the request stream through a pure transition and answer each request on its `oneshot` sender:
 
 ```rust
-pub async fn owned<S, C, R>(initial: S, transition: impl Fn(S, C) -> (S, R), requests: mpsc::Receiver<(C, oneshot::Sender<R>)>) -> S {
+pub async fn owned<S, C, R>(transition: impl Fn(S, C) -> (S, R), initial: S, requests: mpsc::Receiver<(C, oneshot::Sender<R>)>) -> S {
     ReceiverStream::new(requests)
         .fold(initial, async |state, (command, reply)| {
             let (next, answer) = transition(state, command);
@@ -177,7 +176,7 @@ Other constructs go through their own API:
 - `moka::future::Cache::try_get_with(key, load)` runs one load for concurrent callers of a missing key and caches only an `Ok`
 - `try_get_with` returns `Result<V, Arc<E>>` with one failure every waiter shares, and a crate error variant holds the `Arc<E>` as its source
 - `get_with_by_ref` and `try_get_with_by_ref` take a borrowed key and build the owned key on insertion alone
-- Cache keys hold every input the cached value depends on, and a value `get` clones on each hit is an `Arc<T>` when large
+- Values `get` clones on each hit are an `Arc<T>` when large
 
 ## [07]-[TELEMETRY]
 
@@ -186,9 +185,9 @@ Values known after span entry fill a field the span declared empty:
 ```rust
 #[tracing::instrument(skip_all, fields({ ACCOUNT } = %command.account, { BALANCE } = field::Empty))]
 pub async fn deposited(deposit: &impl AsyncFn(Deposit) -> Result<Account, LedgerError>, command: Deposit) -> Result<Account, LedgerError> {
-    let account = deposit(command).await?;
-    Span::current().record(BALANCE, field::display(account.balance));
-    Ok(account)
+    deposit(command).await.inspect(|account| {
+        Span::current().record(BALANCE, field::display(account.balance));
+    })
 }
 ```
 
@@ -198,7 +197,7 @@ Spans, events, metrics, and log fields read crate key constants (`ACCOUNT`, `BAL
 - Spans ending in failure take `OpenTelemetrySpanExt::set_status(Status::error(..))` and `ERROR_TYPE` from the error's classifier (`is_timeout`)
 - Failures a program continues past record `%Report::new(error)` under `EXCEPTION_MESSAGE` through `unwrap_or_else(|error| tracing::debug!(..))`
 - Trace context crosses a wire through a propagator over the carrier itself (`HeaderExtractor(&headers)`, an `Injector` over a JSON object)
-- Forwarded requests inject the current `Context` into the outgoing carrier, never the inbound one
+- Forwarded requests inject the current `Context` into the outgoing carrier
 - Spans take a parent only where their carrier holds one
 - `skip_all` keeps arguments out of a span unless a field names them
 - Spawned tasks start outside the caller's span, `in_current_span()` entering it and `instrument(span)` giving the task its own
@@ -209,16 +208,14 @@ Spans, events, metrics, and log fields read crate key constants (`ACCOUNT`, `BAL
 Applications compose each failure policy around a library's own error, retry running through `backon` with its schedule a parameter:
 
 ```rust
-pub async fn fetched<S>(source: &S, id: ItemId, schedule: impl BackoffBuilder) -> Result<Item, SourceError>
+pub async fn fetched<S>(source: &S, schedule: impl BackoffBuilder, id: ItemId) -> Result<Item, SourceError>
 where S: Source {
-    let attempts = (|| source.fetch(id)).retry(schedule).when(SourceError::is_transient);
-    attempts.adjust(|error, planned| planned.map(|delay| error.retry_after.unwrap_or(delay))).await
+    (|| source.fetch(id)).retry(schedule).when(SourceError::is_transient).adjust(|error, planned| planned.map(|delay| error.retry_after.unwrap_or(delay))).await
 }
 ```
 
 `when` names the failures that repeat, `retry_after` holds a server's `Retry-After` delay, and `adjust` replaces only a planned delay:
 - `adjust` returning `Some` where the schedule gave `None` retries past its end
-- `ExponentialBuilder::default()` waits one second, doubles up to a 60-second cap, and stops after 3 retries
 - `with_jitter`, `with_max_times`, `with_max_delay`, and `with_total_delay` reshape the schedule, and `with_jitter_seed` fixes a test's jitter
 - `ExponentialBuilder` multiplies each delay as `f32` seconds, and a first delay `f32` cannot hold exactly (100 ms) drifts by nanoseconds each step
 - `retry` takes any `Duration` iterator as schedule, and exact delays a test or protocol fixes step by `iter::successors` over `checked_mul`
