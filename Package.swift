@@ -395,7 +395,6 @@ let userInterface: [Target] = [
             .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "HeapModule", package: "swift-collections"),
             .product(name: "OrderedCollections", package: "swift-collections"),
-            .product(name: "SwiftUINavigation", package: "swift-navigation"),
         ],
         path: "libs/swift/ui/Interface",
         resources: [.process("Localizable.xcstrings")],
@@ -415,7 +414,6 @@ let userInterface: [Target] = [
             .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "HeapModule", package: "swift-collections"),
             .product(name: "OrderedCollections", package: "swift-collections"),
-            .product(name: "SwiftUINavigation", package: "swift-navigation"),
         ],
         path: "libs/swift/ui/Overlays",
         resources: [.process("Localizable.xcstrings")],
@@ -596,6 +594,7 @@ let tests: [Target] = [
         dependencies: [
             "Appearance",
             "Motion",
+            "TestSupport",
             "Windowing",
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
@@ -808,10 +807,6 @@ let package = Package(
         .package(url: "https://github.com/swift-otel/swift-otel", from: "1.6.1", traits: ["OTLPHTTP"]),
         .package(url: "https://github.com/swift-otel/swift-otel-semantic-conventions", .upToNextMinor(from: "1.44.0"), traits: [.defaults, "Experimental"]),
         .package(url: "https://github.com/swift-otel/swift-w3c-trace-context", from: "1.0.0"),
-
-        // --- [USER_INTERFACE]
-
-        .package(url: "https://github.com/pointfreeco/swift-navigation", from: "2.11.2", traits: ["CasePaths", "CustomDump", "IssueReporting"]),
 
         // --- [DISTRIBUTION]
 

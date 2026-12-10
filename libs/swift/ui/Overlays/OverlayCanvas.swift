@@ -7,7 +7,6 @@ import Observation
 import OrderedCollections
 public import Pointer
 public import SwiftUI
-import SwiftUINavigation
 public import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -407,14 +406,13 @@ extension View {
         descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
         @ContentBuilder content: @escaping @MainActor () -> Card,
     ) -> some View {
-        let deduplicated = isPresented.removeDuplicates()
-        return modifier(
+        modifier(
             OverlayBindingModifier(
-                item: deduplicated.wrappedValue ? true : nil,
-                id: deduplicated.wrappedValue ? true : nil,
+                item: isPresented.wrappedValue ? true : nil,
+                id: isPresented.wrappedValue ? true : nil,
                 controller: controller,
                 descriptor: descriptor,
-                clearBinding: { deduplicated.wrappedValue = false },
+                clearBinding: { if isPresented.wrappedValue { isPresented.wrappedValue = false } },
             ) { _ in content() }
         )
     }
@@ -425,14 +423,13 @@ extension View {
         descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
         @ContentBuilder content: @escaping @MainActor (Item) -> Card,
     ) -> some View {
-        let deduplicated = item.removeDuplicates { lhs, rhs in lhs?.id == rhs?.id }
-        return modifier(
+        modifier(
             OverlayBindingModifier(
-                item: deduplicated.wrappedValue,
-                id: deduplicated.wrappedValue?.id,
+                item: item.wrappedValue,
+                id: item.wrappedValue?.id,
                 controller: controller,
                 descriptor: descriptor,
-                clearBinding: { deduplicated.wrappedValue = nil },
+                clearBinding: { if item.wrappedValue != nil { item.wrappedValue = nil } },
                 build: content,
             )
         )
