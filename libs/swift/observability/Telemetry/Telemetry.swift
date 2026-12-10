@@ -244,6 +244,7 @@ public enum Telemetry: Sendable {
         }
         let exporting = configuration.logs.enabled || configuration.metrics.enabled || configuration.traces.enabled
         if exporting {
+            let host = HostInfo()
             let attributes: [String: String?] = [
                 OTelAttribute.service.version: serviceVersion,
                 OTelAttribute.service.instance.id: UUID().uuidString,
@@ -251,13 +252,13 @@ public enum Telemetry: Sendable {
                 OTelAttribute.process.executable.name: process.processName,
                 OTelAttribute.process.runtime.name: "swift",
                 OTelAttribute.host.name: process.hostName,
-                OTelAttribute.host.id: (try? HostInfo.platformUUID())?.uuidString,
-                OTelAttribute.host.type: try? HostInfo.product(),
-                OTelAttribute.host.arch: try? HostInfo.machine(),
+                OTelAttribute.host.id: (try? host.platformUUID.get())?.uuidString,
+                OTelAttribute.host.type: try? host.product.get(),
+                OTelAttribute.host.arch: try? host.machine.get(),
                 OTelAttribute.os.type: "darwin",
                 OTelAttribute.os.description: process.operatingSystemVersionString,
-                OTelAttribute.os.buildId: try? HostInfo.buildVersion(),
-                OTelAttribute.os.version: try? HostInfo.productVersion(),
+                OTelAttribute.os.buildId: try? host.buildVersion.get(),
+                OTelAttribute.os.version: try? host.productVersion.get(),
             ]
             (configuration.serviceName, configuration.resourceAttributes) = (serviceName, attributes.compactMapValues(\.self))
         }

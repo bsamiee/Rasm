@@ -113,7 +113,7 @@ extension ApplicationSession {
         _ body: ([Container]) async throws(AutomationError) -> Value,
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
-        let frontPID: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+        let frontPID: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
         let front: RunningApplication? =
             switch Result(catching: { () throws(ApplicationError) -> RunningApplication? in
                 guard let frontPID else { return nil }
@@ -150,7 +150,7 @@ extension ApplicationSession {
         let restoring: Result<Bool?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> Bool? in
                 guard !standing else { return nil }
-                let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+                let fronted: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
                 guard fronted == process, let front, front.process.pid != process else { return nil }
                 let activations = await self.messages()
                 guard front.activate() else { return false }
@@ -176,7 +176,7 @@ extension ApplicationSession {
             }
         let presented: Value = try value.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+        let fronted: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
         let ahead: Bool = standing && !shown.isEmpty && front?.process.pid != process && fronted == process
         let stated: ActivationState? = ahead ? .foreground : shown.first { held in held == .foreground } ?? shown.first
         let activation: ActivationState? = back.map(ActivationState.restored(back:)) ?? stated
@@ -248,7 +248,7 @@ extension ApplicationSession {
         let subject = "\(action.rawValue) on \(element.diagnosticName)"
         let process: pid_t = instance.process.pid
         if native || extra, !instance.isActive {
-            let owner = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+            let owner = try AutomationError.mapping(ProcessSerial.frontProcess())
             if owner != process { _ = instance.activate() }
         }
         let events = messages(replaying: false)

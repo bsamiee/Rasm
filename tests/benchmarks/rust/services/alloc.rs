@@ -2,7 +2,6 @@ use std::alloc::System;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
-use rasm_bench_services::measure_native;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,12 +10,16 @@ static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+mod native;
+mod workloads;
+
 fn main() {
-    must(measure_native(
+    must(native::measure_native(
         |fixture| {
             let (actual, sample) = ALLOCATOR.measure(|| fixture.run())?;
+            let actual = actual?;
             sample.require_no_retained()?;
-            Ok((actual?, sample))
+            Ok((actual, sample))
         },
         NativeReport::allocation,
         &NativeOptions::parse(),

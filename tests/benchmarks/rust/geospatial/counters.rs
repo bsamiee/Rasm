@@ -1,8 +1,13 @@
+#![feature(default_field_values)]
+
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, request_interactive_qos};
-use rasm_bench_geospatial::{Failure, Scenario};
+
+use crate::workloads::{Failure, Scenario};
 
 // --- [COMPOSITION] ----------------------------------------------------------------------
+
+mod workloads;
 
 fn main() -> Result<(), Failure> {
     request_interactive_qos()?;

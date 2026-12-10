@@ -132,7 +132,7 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     (!settings.enable_tagging).ok_or_else(|| KrillaError::Validation(vec![(ValidationError::MissingTagging, settings.configuration.validators())]))?;
     let mut document = opened(settings, options)?;
     let mut resizer = fast_image_resize::Resizer::new();
-    rasters::frames(tiff)?.enumerate().try_for_each(|(index, frame)| {
+    rasters::frames(tiff)?.into_iter().enumerate().try_for_each(|(index, frame)| {
         let (paper, raster) = frame?;
         let size = crate::extent(paper)?;
         let image = rasters::image(&raster, rasters::target(&raster, paper, options.resolution), &mut resizer).map_err(|error| PdfError::Refused(nev![(Subject::Page(index), error)]))?;

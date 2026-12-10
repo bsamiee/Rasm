@@ -2,7 +2,6 @@
 
 #include "metal/shaders/shared/msl/blend.h"
 #include "metal/shaders/shared/msl/color.h"
-#include "metal/shaders/shared/msl/math.h"
 #include "metal/shaders/shared/msl/overlay.h"
 #include "metal/shaders/shared/msl/sdf.h"
 #include "overlay_shader_types.h"
@@ -37,7 +36,7 @@ constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::li
                       metal::max(uniforms.shadow_feather, 0.5F) * overlay_glow_sigma_extent + metal::max(metal::abs(uniforms.shadow_offset.x), metal::abs(uniforms.shadow_offset.y)),
                       uniforms.shadow_color.a > 0.0F);
     const float pad = metal::max(inst.shadow_pad, shadow_extent) + uniforms.rim_width + 2.0F;
-    const float2 pixel = (min_pt - pad) + uv * ((max_pt - min_pt) + 2.0F * pad);
+    const float2 pixel = metal::mix(min_pt - pad, max_pt + pad, uv);
     return Overlay_instance_vertex_out{
         overlay_to_ndc(pixel, uniforms.viewport.inv_size),
         pixel,
@@ -59,110 +58,90 @@ constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::li
 
     const float p = metal::saturate(inst.progress);
     const float2 bounds_size = metal::max(inst.bounds.zw, float2(1.0F));
+    const float2 inv_size = 1.0F / bounds_size;
     const float2 half_size = 0.5F * bounds_size;
-    const float2 center = inst.bounds.xy + half_size;
-    const float2 local = in.pixel - center;
-    const float2 uv = safe_div(in.pixel - inst.bounds.xy, bounds_size);
+    const float2 offset = in.pixel - inst.bounds.xy;
+    const float2 local = offset - half_size;
+    const float2 uv = offset * inv_size;
 
-    const bool is_horizontal = inst.edge == rasm_edge_direction_left || inst.edge == rasm_edge_direction_right;
-    const float along = metal::select(
-        metal::select(metal::select(uv.y, 1.0F - uv.y, inst.edge == rasm_edge_direction_top), 1.0F - uv.x, inst.edge == rasm_edge_direction_left), uv.x, inst.edge == rasm_edge_direction_right);
-    const float across = metal::select(uv.x, uv.y, is_horizontal);
+    const bool horizontal = inst.edge == rasm_edge_direction_left || inst.edge == rasm_edge_direction_right;
+    const bool mirrored = inst.edge == rasm_edge_direction_top || inst.edge == rasm_edge_direction_left;
+    const auto oriented = [=](const float2 v) { return metal::select(v, v.yx, horizontal); };
+    const auto mirror = [=](const float t) { return metal::select(t, 1.0F - t, mirrored); };
+    const float across = oriented(uv).x;
+    const float along = mirror(oriented(uv).y);
 
-    const float2 target_min_uv = safe_div(inst.target_bounds.xy - inst.bounds.xy, bounds_size);
-    const float2 target_max_uv = safe_div(inst.target_bounds.xy + inst.target_bounds.zw - inst.bounds.xy, bounds_size);
-    const float target_near_along =
-        metal::select(metal::select(metal::select(target_max_uv.y, 1.0F - target_min_uv.y, inst.edge == rasm_edge_direction_top), 1.0F - target_min_uv.x, inst.edge == rasm_edge_direction_left),
-                      target_max_uv.x,
-                      inst.edge == rasm_edge_direction_right);
-    const float2 target_center_uv = safe_div(inst.target_bounds.xy + 0.5F * inst.target_bounds.zw - inst.bounds.xy, bounds_size);
-    const float2 target_scale_uv = safe_div(metal::max(inst.target_bounds.zw, float2(1.0F)), bounds_size);
-    const float t_center = metal::select(target_center_uv.x, target_center_uv.y, is_horizontal);
-    const float t_scale = metal::select(target_scale_uv.x, target_scale_uv.y, is_horizontal);
+    const float3 genie_phase = metal::smoothstep(float3(0.0F, 0.35F, 0.85F), float3(0.55F, 1.0F, 1.0F), float3(p));
+    const auto genie = [=] {
+        const float4 target_uv = (float4(inst.target_bounds.xy, inst.target_bounds.xy + inst.target_bounds.zw) - inst.bounds.xyxy) * inv_size.xyxy;
+        const float target_near = mirror(oriented(metal::select(target_uv.zw, target_uv.xy, mirrored)).y);
+        const float2 ends = metal::mix(float2(1.0F, 0.0F), float2(target_near), genie_phase.xy);
+        const float warped_along = (along - ends.y) / metal::max(ends.x - ends.y, 1e-4F);
+        const float funnel = 0.5F - 0.5F * metal::fast::cospi(metal::saturate(warped_along));
+        const float center = oriented(0.5F * (target_uv.xy + target_uv.zw)).x;
+        const float scale = oriented(metal::max(inst.target_bounds.zw, float2(1.0F)) * inv_size).x;
+        const float warped_across = center + (across - center) / metal::max(metal::mix(1.0F, scale, funnel * genie_phase.x), 1e-3F);
+        return oriented(float2(warped_across, mirror(warped_along)));
+    };
 
-    const float phase1 = metal::smoothstep(0.0F, 0.55F, p);
-    const float phase2 = metal::smoothstep(0.35F, 1.0F, p);
-    const float cur_near = metal::mix(1.0F, target_near_along, phase1);
-    const float cur_far = metal::mix(0.0F, target_near_along, phase2);
-    const float span_along = metal::max(cur_near - cur_far, 1e-4F);
-    const float warped_along = (along - cur_far) / span_along;
-    const float funnel_curve = 0.5F - 0.5F * metal::cospi(metal::saturate(warped_along));
-    const float target_width = metal::mix(1.0F, metal::mix(t_scale, 1.0F, 1.0F - funnel_curve), phase1);
-    const float warped_across = t_center + (across - t_center) / metal::max(target_width, 1e-3F);
-
-    const float2 genie_uv = metal::select(metal::select(metal::select(float2(warped_across, warped_along), float2(warped_across, 1.0F - warped_along), inst.edge == rasm_edge_direction_top),
-                                                        float2(1.0F - warped_along, warped_across),
-                                                        inst.edge == rasm_edge_direction_left),
-                                          float2(warped_along, warped_across),
-                                          inst.edge == rasm_edge_direction_right);
-
-    const float2 block_count = metal::max(bounds_size / metal::max(inst.pixel_block_size * (1.0F + p * 8.0F), 1.0F), float2(1.0F));
-    const float2 pixel_uv = (metal::floor(uv * block_count) + 0.5F) / block_count;
+    const float2 cell = metal::min(metal::max(inst.pixel_block_size * (1.0F + p * 8.0F), 1.0F) * inv_size, 1.0F);
+    const float2 pixel_uv = (metal::floor(uv / cell) + 0.5F) * cell;
 
     const bool is_genie = active_mode == rasm_window_proxy_mode_genie && !reduce_motion;
     const bool is_pixelate = active_mode == rasm_window_proxy_mode_pixelate && !reduce_motion;
-    const float2 sample_uv = metal::select(metal::select(uv, genie_uv, is_genie), pixel_uv, is_pixelate);
+    const float2 sample_uv = is_genie ? genie() : metal::select(uv, pixel_uv, is_pixelate);
     const float2 atlas_uv = inst.uv_bounds.xy + metal::saturate(sample_uv) * inst.uv_bounds.zw;
     const half4 sampled = proxy_texture.sample(linear_zero, atlas_uv);
 
     const float2 proxy_local = metal::select(local, (sample_uv - 0.5F) * bounds_size, is_genie);
-    const float d = sdf_shape_distance(proxy_local, half_size, inst.corner_radii, continuous);
+    const auto distance = [&](const float2 at) { return sdf_shape_distance(at, half_size, inst.corner_radii, continuous); };
+    const float d = distance(proxy_local);
     const float aa = overlay_aa_width(d, in.inv_pixel_scale);
     const half clip_mask = half(sdf_aa_fill(d, aa)) * half(p < 1.0F || !is_genie);
-
-    const float shadow_d = sdf_shape_distance(proxy_local - uniforms.shadow_offset, half_size, inst.corner_radii, continuous);
-    const half shadow_mask = half(sdf_analytic_shadow(shadow_d, uniforms.shadow_feather)) * half(uniforms.shadow_color.a > 0.0F);
-    const half rim_mask = half(sdf_aa_stroke(d + 0.5F * uniforms.rim_width, uniforms.rim_width, aa)) * half(is_hovered_or_selected && uniforms.rim_width > 0.0F);
+    const half rim_mask = half(sdf_aa_stroke(d + 0.5F * uniforms.rim_width, uniforms.rim_width, aa)) * half(is_hovered_or_selected);
 
     const float noise = ign_dither(in.position.xy);
     const float soft = metal::max(inst.feather, 0.05F);
     const float thresh = metal::mix(-soft, 1.0F + soft, p);
-    const half dissolve_mask = half(metal::smoothstep(thresh - soft, thresh + soft, noise)) * half(1.0F - p);
+    const auto reveal = [=](const float field) { return half(metal::smoothstep(thresh - soft, thresh + soft, field)); };
+    const half simple_fade = half(1.0F - p);
+    const half dissolve_mask = reveal(noise) * simple_fade;
 
     const float clamped_along = metal::saturate(along);
     const float burn_field = noise * 0.65F + (1.0F - clamped_along) * 0.35F;
-    const half burn_mask = half(metal::smoothstep(thresh - soft, thresh + soft, burn_field)) * half(1.0F - p);
+    const half burn_mask = reveal(burn_field) * simple_fade;
     const float ember_half_w = soft * metal::max(uniforms.burn_ember_width, 1e-3F);
-    const half ember_band = half(metal::smoothstep(thresh - ember_half_w, thresh, burn_field) * (1.0F - metal::smoothstep(thresh, thresh + ember_half_w, burn_field))) * half(p > 0.0F && p < 1.0F);
+    const float2 ember_edges = metal::smoothstep(float2(thresh - ember_half_w, thresh), float2(thresh, thresh + ember_half_w), float2(burn_field));
+    const half ember_band = half(ember_edges.x * (1.0F - ember_edges.y)) * half(p > 0.0F && p < 1.0F);
 
-    const half wipe_mask = half(metal::smoothstep(thresh - soft, thresh + soft, clamped_along)) * half(p < 1.0F);
+    const half wipe_mask = reveal(clamped_along) * half(p < 1.0F);
 
-    const float aspect = bounds_size.x / bounds_size.y;
-    const float iris_dist = metal::length((uv - 0.5F) * float2(aspect, 1.0F));
-    const float iris_max = 0.5F * metal::length(float2(aspect, 1.0F)) + soft;
+    const float iris_dist = metal::fast::length(local) * inv_size.y;
+    const float iris_max = metal::fast::length(half_size) * inv_size.y + soft;
     const float iris_r = metal::mix(iris_max, -soft, p);
     const half circle_mask = half(1.0F - metal::smoothstep(iris_r - soft, iris_r + soft, iris_dist)) * half(p < 1.0F);
 
     const float peek_band = metal::max(inst.edge_peek_extent, 1.0F);
-    const float along_span = metal::select(bounds_size.y, bounds_size.x, is_horizontal);
-    const float across_span = metal::select(bounds_size.x, bounds_size.y, is_horizontal);
-    const float peek_dist = (1.0F - clamped_along) * along_span;
+    const float2 spans = oriented(bounds_size);
+    const float peek_dist = (1.0F - clamped_along) * spans.y;
     const half peek_vignette = half(metal::smoothstep(0.0F, peek_band, peek_dist));
-    const half peek_pill = half(sdf_aa_fill(metal::abs(across - 0.5F) * across_span - metal::min(across_span * 0.15F, peek_band * 2.0F), aa)) * (1.0H - peek_vignette);
+    const half peek_pill = half(sdf_aa_fill(metal::abs(across - 0.5F) * spans.x - metal::min(spans.x * 0.15F, peek_band * 2.0F), aa)) * (1.0H - peek_vignette);
 
-    const half simple_fade = half(1.0F - p);
-    const half genie_fade = half(1.0F - metal::smoothstep(0.85F, 1.0F, p));
-    const half mode_mask = metal::select(metal::select(metal::select(metal::select(metal::select(metal::select(simple_fade, genie_fade, active_mode == rasm_window_proxy_mode_genie),
-                                                                                                 dissolve_mask,
-                                                                                                 active_mode == rasm_window_proxy_mode_dissolve),
-                                                                                   burn_mask,
-                                                                                   active_mode == rasm_window_proxy_mode_burn),
-                                                                     wipe_mask,
-                                                                     active_mode == rasm_window_proxy_mode_wipe),
-                                                       circle_mask,
-                                                       active_mode == rasm_window_proxy_mode_circle),
-                                         metal::mix(1.0H, peek_vignette, 0.5H) * simple_fade,
-                                         active_mode == rasm_window_proxy_mode_edge_peek);
+    const half4 lower_modes = half4(simple_fade, half(1.0F - genie_phase.z), dissolve_mask, burn_mask);
+    const half4 upper_modes = half4(wipe_mask, simple_fade, circle_mask, metal::mix(1.0H, peek_vignette, 0.5H) * simple_fade);
+    const half mode_mask = metal::select(lower_modes, upper_modes, bool4(active_mode > 3U))[active_mode & 3U];
     const half opacity = overlay_effective_alpha(half(metal::saturate(inst.opacity)), reduce_transparency);
     const half active_mask = metal::select(mode_mask, simple_fade, reduce_motion) * opacity;
 
-    const half4 base_proxy = half4(sampled.rgb * clip_mask * active_mask, sampled.a * clip_mask * active_mask);
-    const half4 ember_premul = premul_masked(half4(half3(uniforms.burn_color.rgb) * half(1.0F + uniforms.hdr_boost), half(uniforms.burn_color.a)),
-                                             ember_band * clip_mask * opacity * half(active_mode == rasm_window_proxy_mode_burn && !reduce_motion));
-    const half4 pill_premul = premul_masked(half4(uniforms.burn_color), peek_pill * 0.45H * clip_mask * simple_fade * opacity * half(active_mode == rasm_window_proxy_mode_edge_peek));
+    const half4 base_proxy = sampled * clip_mask * active_mask;
+    const half4 ember_premul = premul_safe(half4(half3(uniforms.burn_color.rgb) * half(1.0F + uniforms.hdr_boost), half(uniforms.burn_color.a)),
+                                           ember_band * clip_mask * opacity * half(active_mode == rasm_window_proxy_mode_burn && !reduce_motion));
+    const half4 pill_premul = premul_safe(half4(uniforms.burn_color), peek_pill * 0.45H * clip_mask * simple_fade * opacity * half(active_mode == rasm_window_proxy_mode_edge_peek));
     const half4 proxy_premul = blend_normal_premul(base_proxy, blend_normal_premul(ember_premul, pill_premul));
 
-    const half4 rim_premul = premul_masked(half4(uniforms.rim_color), rim_mask * active_mask);
-    const half4 shadow_premul = premul_masked(half4(uniforms.shadow_color), shadow_mask * (1.0H - clip_mask) * active_mask);
+    const half4 rim_premul = premul_safe(half4(uniforms.rim_color), rim_mask * active_mask);
+    const bool shadowed = uniforms.shadow_color.a > 0.0F && clip_mask < 1.0H && active_mask > 0.0H;
+    const half shadow_mask = shadowed ? half(sdf_analytic_shadow(distance(proxy_local - uniforms.shadow_offset), uniforms.shadow_feather)) * (1.0H - clip_mask) * active_mask : 0.0H;
+    const half4 shadow_premul = premul_safe(half4(uniforms.shadow_color), shadow_mask);
     return blend_normal_premul(blend_normal_premul(shadow_premul, proxy_premul), rim_premul);
 }

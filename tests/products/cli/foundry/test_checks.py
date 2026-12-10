@@ -3,10 +3,9 @@
 from pathlib import Path
 
 from expression import Error, Ok
-from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
 import pytest
 
+from rasm.testing.fonts import draw_ttf
 from rasm_foundry._checks import inspected
 from rasm_records import Reason
 
@@ -39,22 +38,9 @@ def test_a_truncated_report_is_refused_as_invalid(tmp_path: Path, program: Path)
 def test_the_installed_fontspector_report_decodes_for_every_face(tmp_path: Path) -> None:
     """The installed fontspector's report over a Regular and a Bold of one family decodes, each face holding checks of its own file and the `opentype/family/` checks of the folder they share."""
     faces = (tmp_path / "Probe-Regular.ttf", tmp_path / "Probe-Bold.ttf")
+    triangle = (((100, 0), (300, 700), (500, 0)),)
     for face in faces:
-        pen = TTGlyphPen(None)
-        pen.moveTo((100, 0))
-        pen.lineTo((300, 700))
-        pen.lineTo((500, 0))
-        pen.closePath()
-        builder = FontBuilder(1000, isTTF=True)
-        builder.setupGlyphOrder([".notdef", "A"])
-        builder.setupCharacterMap({0x41: "A"})
-        builder.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "A": pen.glyph()})
-        builder.setupHorizontalMetrics({".notdef": (500, 0), "A": (600, 100)})
-        builder.setupHorizontalHeader(ascent=800, descent=-200)
-        builder.setupNameTable({"familyName": "Probe", "styleName": face.stem.removeprefix("Probe-")})
-        builder.setupOS2()
-        builder.setupPost()
-        builder.save(face)
+        face.write_bytes(draw_ttf({"A": (600, triangle)}, {0x41: "A"}, family="Probe", style=face.stem.removeprefix("Probe-"), descent=-200))
     family = inspected(faces).map(lambda checks: {face: frozenset(check.check_id.startswith("opentype/family/") for check in held) for face, held in checks.items()})
     assert family == Ok(dict.fromkeys(faces, frozenset({True, False})))
 

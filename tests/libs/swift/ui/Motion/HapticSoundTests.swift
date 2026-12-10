@@ -88,11 +88,14 @@ struct HapticSoundTests {
     @Test
     func soundPreloadEnforcesDurationBeforeAllocation() async throws {
         let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
-        let fitting = try #require(SoundSamples(samples: Array(repeating: 0, count: 48), sampleRate: 48_000))
-        let oversized = try #require(SoundSamples(samples: Array(repeating: 0, count: 49), sampleRate: 48_000))
+        let fittingSamples = SoundSamples(samples: Array(repeating: Float(0), count: 48), sampleRate: 48_000)
+        let oversizedSamples = SoundSamples(samples: Array(repeating: Float(0), count: 49), sampleRate: 48_000)
+        let fitting = try #require(fittingSamples)
+        let oversized = try #require(oversizedSamples)
         try await player.preload(.pcm(fitting))
         let error = await #expect(throws: CocoaError.self) { try await player.preload(.pcm(oversized)) }
-        #expect(error?.code == .fileReadTooLarge)
+        let isTooLarge = error?.code == .fileReadTooLarge
+        #expect(isTooLarge)
     }
 
     @Test
@@ -104,16 +107,19 @@ struct HapticSoundTests {
                 let file = try AVAudioFile(forWriting: url, settings: format.settings)
                 let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
                 buffer.frameLength = 1
-                do {
-                    guard case .float(var channel) = unsafe buffer.mutableChannelData(0) else { throw CocoaError(.fileReadUnknown) }
-                    channel[0] = 0
+                switch unsafe buffer.mutableChannelData(0) {
+                    case .float(var channel): channel[0] = 0
+                    case .int16: throw CocoaError(.fileReadUnknown)
+                    case .int32: throw CocoaError(.fileReadUnknown)
+                    @unknown default: throw CocoaError(.fileReadUnknown)
                 }
                 try file.write(from: buffer)
                 return .file(url)
             }
             let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
             let oversizedFile = await #expect(throws: CocoaError.self) { try await zeroDuration.preload(sources[0]) }
-            #expect(oversizedFile?.code == .fileReadTooLarge)
+            let isFileTooLarge = oversizedFile?.code == .fileReadTooLarge
+            #expect(isFileTooLarge)
             let player = SoundEffectPlayer(maximumCacheCount: 2)
             try await player.preload(sources[0])
             try await player.preload(sources[1])

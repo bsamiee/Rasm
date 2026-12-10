@@ -3,6 +3,7 @@
 #include "compute_shader_types.h"
 #include "metal/shaders/shared/msl/blend.h"
 #include "metal/shaders/shared/msl/color.h"
+#include "metal/shaders/shared/msl/math.h"
 #include "metal/shaders/shared/msl/optics.h"
 #include "metal/shaders/shared/msl/sdf.h"
 
@@ -14,77 +15,44 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-inline auto lens_profile(const float2 local, const float2 half_size, const float corner_radius) -> float {
-    const float distance = sdf_rounded_box(local, half_size, corner_radius);
-    const float bezel = metal::max(corner_radius, 0.25F * metal::min(half_size.x, half_size.y));
-    const float u = metal::smoothstep(-bezel, 0.0F, distance);
-    return metal::sqrt(metal::max(1.0F - u * u, 0.0F));
-}
-
-inline auto lens_normal(const float2 local, const float2 half_size, const float corner_radius, const float thickness) -> float3 {
-    constexpr float eps = 0.75F;
-    const float dx = lens_profile(local + float2(eps, 0.0F), half_size, corner_radius) - lens_profile(local - float2(eps, 0.0F), half_size, corner_radius);
-    const float dy = lens_profile(local + float2(0.0F, eps), half_size, corner_radius) - lens_profile(local - float2(0.0F, eps), half_size, corner_radius);
-    return safe_normalize(float3(-dx * thickness, -dy * thickness, 2.0F * eps));
-}
-
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void liquid_lens_effect(metal::texture2d<half, metal::access::write> output [[texture(0)]],
                                    metal::texture2d<half, metal::access::sample> backdrop [[texture(1)]],
                                    constant rasm_liquid_lens_uniforms& uniforms [[buffer(0)]],
                                    const uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= output.get_width() || gid.y >= output.get_height()) {
-        return;
-    }
     const float2 position = float2(gid) + 0.5F;
     const float2 local = position - uniforms.center;
-    const float distance = sdf_rounded_box(local, uniforms.extent, uniforms.corner_radius);
+    const auto field = [&](const float2 at) __attribute__((always_inline)) { return sdf_rounded_box(at, uniforms.extent, uniforms.corner_radius); };
+    const float distance = field(local);
     const float coverage = sdf_aa_fill(distance, 1.0F);
     const half4 base = backdrop.read(gid);
-    if (coverage <= 0.0F) {
-        output.write(base, gid);
-        return;
-    }
+    const auto lit = [&]() -> half4 {
+        constexpr float2 eps = float2(0.75F, 0.0F);
+        const float bezel = metal::max(uniforms.corner_radius, 0.25F * metal::min(uniforms.extent.x, uniforms.extent.y));
+        const float4 edge = metal::smoothstep(-bezel, 0.0F, float4(field(local + eps.xy), field(local - eps.xy), field(local + eps.yx), field(local - eps.yx)));
+        const float4 height = metal::sqrt(metal::max(1.0F - edge * edge, 0.0F));
+        const float3 normal = safe_normalize(float3((height.yw - height.xz) * uniforms.thickness, 2.0F * eps.x));
+        const float mismatch = (1.0F - uniforms.refractive_index) / (1.0F + uniforms.refractive_index);
+        const float fresnel = fresnel_schlick(normal.z, mismatch * mismatch) * uniforms.fresnel_strength;
 
-    const float3 normal = lens_normal(local, uniforms.extent, uniforms.corner_radius, uniforms.thickness);
-    const float3 incident = float3(0.0F, 0.0F, -1.0F);
-    const float cos_theta = metal::saturate(metal::dot(-incident, normal));
-    const float f0 = metal::pow((1.0F - uniforms.refractive_index) / (1.0F + uniforms.refractive_index), 2.0F);
-    const float fresnel = fresnel_schlick(cos_theta, f0) * uniforms.fresnel_strength;
+        const float2 reach = normal.xy * (uniforms.thickness * 12.0F);
+        const float sin_sq = 1.0F - normal.z * normal.z;
+        const auto spectrum = [&](const auto tap) {
+            return [&](const auto... index) { return (... + (tap(index) * float4(optical_cie_d65_weights[index], 1.0F / float(sizeof...(index))))); }(0U, 1U, 2U, 3U, 4U);
+        };
+        const auto bent = [&](const uint index) {
+            const float eta = 1.0F / cauchy_ior(uniforms.refractive_index, uniforms.dispersion, optical_cie_d65_lambdas[index]);
+            return float4(backdrop.sample(linear_clamp, position + reach * (eta * normal.z - metal::fast::sqrt(1.0F - eta * eta * sin_sq))));
+        };
+        const float4 spectral = metal::any(reach != 0.0F) ? spectrum(bent) : spectrum([still = float4(backdrop.sample(linear_clamp, position))](uint) { return still; });
+        const half4 refracted = half4(half3(spectral.rgb), half(metal::saturate(spectral.a)));
 
-    float3 spectral = float3(0.0F);
-    float sampled_alpha = 0.0F;
-    const float n_dot_i = metal::dot(normal, incident);
-    for (uint band = 0U; band < 5U; ++band) {
-        const float ior = cauchy_ior(uniforms.refractive_index, uniforms.dispersion, optical_cie_d65_lambdas[band]);
-        const float eta = 1.0F / ior;
-        const float k = 1.0F - eta * eta * (1.0F - n_dot_i * n_dot_i);
-        const float3 ray = k < 0.0F ? metal::reflect(incident, normal) : metal::refract(incident, normal, eta);
-        const float2 offset = ray.xy * uniforms.thickness * 12.0F;
-        const float4 sample = float4(backdrop.sample(linear_clamp, position + offset));
-        spectral += sample.rgb * optical_cie_d65_weights[band];
-        sampled_alpha += sample.a * 0.2F;
-    }
-
-    const float2 normalized_uv = safe_div(local, uniforms.extent * 2.0F) + 0.5F;
-    float cosine = 0.0F;
-    const float sine = metal::sincos(uniforms.band_angle, cosine);
-    const float band_glow = specular_sweep_band(normalized_uv, float2(cosine, sine), 0.5F, uniforms.band_width);
-
-    const half4 refracted = half4(half3(spectral), half(metal::saturate(sampled_alpha)));
-    const half4 tint_premul = premul_safe(half4(half3(uniforms.tint_color.rgb), half(uniforms.tint_color.a)));
-    const half4 tinted = blend_normal_premul(refracted, tint_premul);
-    const float rim = sdf_aa_stroke(distance, 1.5F, 1.0F) * fresnel;
-    const half4 rim_premul = premul_safe(half4(half3(uniforms.rim_color.rgb), half(rim * uniforms.rim_color.a)));
-    half4 lit = blend_normal_premul(tinted, rim_premul);
-    lit.rgb = metal::max(lit.rgb + half3(uniforms.rim_color.rgb) * half(band_glow * fresnel * 0.5F), half3(0.0H));
-
-    output.write(metal::mix(base, lit, half(coverage)), gid);
+        const float2 sweep = float2(metal::cos(uniforms.band_angle), metal::sin(uniforms.band_angle));
+        const float glow = specular_sweep_band(safe_div(local, uniforms.extent * 2.0F) + 0.5F, sweep, 0.5F, uniforms.band_width);
+        const half4 rim = premul_safe(half4(half3(uniforms.rim_color.rgb), half(sdf_aa_stroke(distance, 1.5F, 1.0F) * fresnel * uniforms.rim_color.a)));
+        const half4 glass = blend_normal_premul(blend_normal_premul(refracted, premul_safe(half4(uniforms.tint_color))), rim);
+        return half4(metal::max(glass.rgb + half3(uniforms.rim_color.rgb) * half(glow * fresnel * 0.5F), 0.0H), glass.a);
+    };
+    output.write(coverage <= 0.0F ? base : metal::mix(base, lit(), half(coverage)), gid);
 }

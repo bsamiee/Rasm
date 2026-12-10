@@ -2,13 +2,13 @@
 
 from pathlib import Path
 from time import perf_counter
+from types import SimpleNamespace
 from typing import Literal
 
 import bpy
 import gpu
 import numpy as np
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close
 from rasm.blender_host.plugin import PreviewSampler
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _place_stack(darkroom: DarkroomHost, scene: bpy.types.Scene, profile: Literal["grade", "optics", "film"]) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+def _place_stack(darkroom: SimpleNamespace, scene: bpy.types.Scene, profile: Literal["grade", "optics", "film"]) -> tuple[bpy.types.SceneCompositorEffect, ...]:
     catalog = darkroom.catalog
     match profile:
         case "grade":
@@ -42,7 +42,7 @@ def _place_stack(darkroom: DarkroomHost, scene: bpy.types.Scene, profile: Litera
 @pytest.mark.parametrize("profile", ["grade", "optics", "film"])
 @pytest.mark.parametrize("height,width", [(1080, 1920), (2160, 3840)], ids=("1080p", "4k"))
 def test_bench_darkroom_compositor_stacks(
-    benchmark: BenchmarkFixture, darkroom: DarkroomHost, camera_scene: bpy.types.Scene, sampler: PreviewSampler, profile: Literal["grade", "optics", "film"], height: int, width: int
+    benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, profile: Literal["grade", "optics", "film"], height: int, width: int
 ) -> None:
     """Measures CPU compositor stacks across 1080p and 4K linear plates."""
     sampler.device("CPU")
@@ -64,7 +64,7 @@ def test_bench_darkroom_compositor_stacks(
 def test_bench_darkroom_compositor_cpu_vs_gpu_parity(
     benchmark: BenchmarkFixture,
     request: pytest.FixtureRequest,
-    darkroom: DarkroomHost,
+    darkroom: SimpleNamespace,
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
     blender_artifacts: Path,

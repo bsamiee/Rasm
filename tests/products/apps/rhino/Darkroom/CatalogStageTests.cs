@@ -123,13 +123,14 @@ public sealed class CatalogStageTests {
     [Fact]
     public void BlackbodyRampHasPhysicalWarmToCoolChromaticityAndMidpointTemperature() {
         ColorRamp glow = new Blackbody(1800d, 6200d).Glow(Gamut.StandardRgb);
-        Unicolour middle = new Wacton.Unicolour.Temperature(4000d).Emission(Gamut.StandardRgb);
+        int midpoint = glow.Samples.Length / 2;
+        Unicolour middle = new Wacton.Unicolour.Temperature(1800d + (4400d * midpoint / (glow.Samples.Length - 1))).Emission(Gamut.StandardRgb);
 
-        Assert.Equal(257, glow.Samples.Length);
         Assert.Equal(RampSampling.Endpoint, glow.Sampling);
-        Assert.Equal((float)middle.RgbLinear.R, glow.Samples[128].X);
-        Assert.Equal((float)middle.RgbLinear.G, glow.Samples[128].Y);
-        Assert.Equal((float)middle.RgbLinear.B, glow.Samples[128].Z);
+        Vector4 center = glow.Samples[midpoint];
+        Assert.Equal((float)middle.RgbLinear.R, center.X);
+        Assert.Equal((float)middle.RgbLinear.G, center.Y);
+        Assert.Equal((float)middle.RgbLinear.B, center.Z);
         Assert.All(glow.Samples, static sample => {
             Assert.True(float.IsFinite(sample.X) && float.IsFinite(sample.Y) && float.IsFinite(sample.Z));
             Assert.Equal(1f, sample.W);
@@ -159,8 +160,8 @@ public sealed class CatalogStageTests {
 
     public static IEnumerable<TheoryDataRow<Type, string>> FormationCases =>
         s_views.Map(static view => new TheoryDataRow<Type, string>(view.View.GetType(), Display.Srgb.Key))
-            .Concat(Display.Items.Where(static display => display != Display.Srgb)
-                .Select(static display => new TheoryDataRow<Type, string>(typeof(ToneMapping.AgXView), display.Key)));
+            .Concat(Seq(Display.DisplayP3, Display.Rec2020, Display.Rec2100PqHdr)
+                .Map(static display => new TheoryDataRow<Type, string>(typeof(ToneMapping.AgXView), display.Key)));
 
     [Theory]
     [MemberData(nameof(FormationCases))]

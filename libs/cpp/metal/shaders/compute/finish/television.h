@@ -46,5 +46,5 @@ typedef struct Cross_color_parameters {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto scanline(const uint row, const int32_t lines, const uint height) -> uint { return uint(ulong(row) * ulong(lines) / ulong(height)); }
+inline auto scanline(const uint row, const int32_t lines, const uint height) -> uint { return row * (uint(lines) / height) + row * (uint(lines) % height) / height; }
 #endif

@@ -112,7 +112,7 @@ package struct Capture: Encodable, Sendable {
         if let missing = Permission.screenCapture.missing {
             throw AutomationError(subject: "screenshot", reason: .privacy(missing))
         }
-        let connection = try AutomationError.mapping { try ServerConnection() }
+        let connection = try AutomationError.mapping(ServerConnection())
         let plans: [CapturePlan] = try await CapturePlan.displays(connection: connection)
         return await concurrentMap(plans) { plan in
             await Result { () async throws(AutomationError) -> Self in

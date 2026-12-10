@@ -17,20 +17,19 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public async Task WritingOneMetaEntryReplacesOnlyThatEntryAndReadsOnlyTheRequestedType() {
-        (MetaData prior, MetaData updated) = await RhinoHost.RunAsync(IO.lift(static () => {
-            MetaName count = MetaName.Create("Count");
-            MetaName label = MetaName.Create("Label");
-            MetaData initial = (from one in count.Write(new MetaData(), 7)
-                                from two in label.Write(one, "joint")
+        (Option<int> prior, Option<int> updatedCount, Option<string> updatedLabel, Option<string> wrongType) = await RhinoHost.RunAsync(IO.lift(static () => {
+            MetaName countKey = MetaName.Create("Count");
+            MetaName labelKey = MetaName.Create("Label");
+            MetaData initial = (from one in countKey.Write(new MetaData(), 7)
+                                from two in labelKey.Write(one, "joint")
                                 select two).ThrowIfFail();
-            return (initial, count.Write(initial, 19).ThrowIfFail());
+            MetaData updated = countKey.Write(initial, 19).ThrowIfFail();
+            return (countKey.Read<int>(initial), countKey.Read<int>(updated), labelKey.Read<string>(updated), countKey.Read<string>(updated));
         }));
-        MetaName count = MetaName.Create("Count");
-        MetaName label = MetaName.Create("Label");
-        Assert.Equal(Some(7), count.Read<int>(prior));
-        Assert.Equal(Some(19), count.Read<int>(updated));
-        Assert.Equal(Some("joint"), label.Read<string>(updated));
-        Assert.True(count.Read<string>(updated).IsNone);
+        Assert.Equal(Some(7), prior);
+        Assert.Equal(Some(19), updatedCount);
+        Assert.Equal(Some("joint"), updatedLabel);
+        Assert.True(wrongType.IsNone);
     }
 
     // --- [TREES]
@@ -61,10 +60,10 @@ public sealed class DataTypesAndMetaTests {
     public async Task IntegerKeyConversionRoundsHalfAwayFromZeroAndRejectsOverflow() {
         await RhinoHost.RunAsync(DataTypes.Number<SequenceNumber, int, Fault<RhinoReason>>());
         (Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
-            Seq(0.49, 0.5, 1.49, 1.5, 2.5, int.MaxValue - 0.49)
+            Seq(0.49, 0.5, 1.5, int.MaxValue - 0.49)
                 .Map(static value => (ConversionServer.ConvertTQ<double, SequenceNumber>(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
             ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _))));
-        Assert.Equal(Seq((true, 0), (true, 1), (true, 1), (true, 2), (true, 3), (true, int.MaxValue)), rounded);
+        Assert.Equal(Seq((true, 0), (true, 1), (true, 2), (true, int.MaxValue)), rounded);
         Assert.False(overflow);
     }
 }

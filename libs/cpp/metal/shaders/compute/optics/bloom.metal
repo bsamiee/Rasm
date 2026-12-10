@@ -23,28 +23,34 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 namespace {
 
 template <int... Offset, typename F>
-inline auto pyramid(const int2 at, const F color) -> float4 {
-    const auto tap = [&](const int2 offset) -> float4 {
-        const int2 reach = metal::abs((at & 1) - offset);
-        const int2 binomial = metal::max(6 - reach * (reach + 3) / 2, 0);
-        const int weight = binomial.x * binomial.y;
-        return weight > 0 ? float(weight) * color((at & ~1) + offset) : float4(0.0F);
+inline auto pyramid(const int2 at, const F weighted) -> float4 {
+    const auto binomial = [parity = at & 1](const int offset) {
+        const int2 reach = metal::abs(parity - offset);
+        return metal::max(6 - reach * (reach + 3) / 2, 0);
     };
-    const auto row = [&](const int down) { return (... + tap(int2(Offset, down))); };
+    const auto row = [&](const int down) __attribute__((always_inline)) {
+        const auto tap = [&, lift = binomial(down).y](const int across) __attribute__((always_inline)) -> float4 {
+            const int weight = binomial(across).x * lift;
+            return weight > 0 ? weighted((at & ~1) + int2(across, down), float(weight)) : float4(0.0F);
+        };
+        return (... + tap(Offset));
+    };
     return (... + row(Offset));
 }
 
 inline auto ghost_copy(const Write output, const uint2 position) {
-    const float2 middle = float2(output.get_width(), output.get_height()) / 2.0F;
-    const float2 offset = float2(position) + 0.5F - middle;
-    return [=, reach = metal::length(offset / middle)](const Sampled source, const float scale) -> float4 {
+    const float2 extent = float2(output.get_width(), output.get_height());
+    const float2 offset = pixel_offset(position, extent);
+    return [=, reach = metal::length(offset / (extent / 2.0F))](const Sampled source, const float scale) -> float4 {
         const float weight = 1.0F - metal::abs(scale) * reach;
-        return weight > 0.0F ? weight * source.sample(linear_zero, middle + scale * offset) : float4(0.0F);
+        return weight > 0.0F ? weight * source.sample(linear_zero, extent / 2.0F + scale * offset) : float4(0.0F);
     };
 }
 
 inline auto spencer(const float degrees) -> float {
-    return 0.384F * 2.61e6F * metal::exp(-metal::pow(degrees / 0.02F, 2.0F)) + 0.478F * 20.91F / metal::pow(degrees + 0.02F, 3.0F) + 0.138F * 72.37F / metal::pow(degrees + 0.02F, 2.0F);
+    const float core = degrees / 0.02F;
+    const float halo = 1.0F / (degrees + 0.02F);
+    return 0.384F * 2.61e6F * metal::exp(-core * core) + (0.478F * 20.91F * halo + 0.138F * 72.37F) * halo * halo;
 }
 
 }
@@ -52,18 +58,18 @@ inline auto spencer(const float degrees) -> float {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bloom_downsample(Write output [[texture(0)]], Read finer [[texture(1)]], constant Bloom_downsample& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float4 sum = pyramid<-2, -1, 0, 1, 2>(2 * int2(position), [&](const int2 index) {
+    const float4 sum = pyramid<-2, -1, 0, 1, 2>(2 * int2(position), [&](const int2 index, const float weight) {
         const float4 color = clamped(finer, index);
         const float peak = metal::select(0.0F, metal::max3(color.r, color.g, color.b), parameters.weighted != 0);
-        return (1.0F / (1.0F + metal::max(0.0F, peak))) * float4(color.rgb, 1.0F);
+        return weight / (1.0F + metal::max(0.0F, peak)) * float4(color.rgb, 1.0F);
     });
     output.write(metal::select(float4(0.0F), float4(sum.rgb / sum.a, 0.0F), bool4(sum.a > 0.0F)), position);
 }
 
 [[kernel]] void
 bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [[texture(2)]], constant Bloom_merge& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float4 spread = pyramid<-2, 0, 2>(int2(position), [&](const int2 index) { return texel(coarse, index / 2, rasm_metal_wrap_mode_code_mirror, rasm_metal_wrap_mode_code_mirror); }) / 64.0F;
-    output.write(parameters.fine * fine.read(position) + parameters.coarse * spread, position);
+    const float4 spread = pyramid<-2, 0, 2>(int2(position), [&](const int2 index, const float weight) { return weight * clamped(coarse, index >> 1); });
+    output.write(metal::fma(fine.read(position), parameters.fine, parameters.coarse / 64.0F * spread), position);
 }
 
 [[kernel]] void ghost_sources(Write output [[texture(0)]], Sampled narrow [[texture(1)]], Sampled wide [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
@@ -85,6 +91,6 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
 [[kernel]] void spread_veiling(Write output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
     const int2 size = int2(parameters.block.width, parameters.block.height);
-    const float degrees = parameters.degrees_per_pixel * metal::length(float2(at) - float2(size - 1) * 0.5F);
+    const float degrees = parameters.degrees_per_pixel * metal::length(pixel_offset(uint2(at), float2(size)));
     output.write(float4(metal::all(at >= 0 && at < size) ? spencer(degrees) : 0.0F), position);
 }

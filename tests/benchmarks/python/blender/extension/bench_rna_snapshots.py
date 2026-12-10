@@ -1,6 +1,6 @@
 """Benchmarks for RNA snapshot projection/restoration and native property access."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Annotated, Literal
 
 import bpy
@@ -11,7 +11,7 @@ from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_g
 from rasm.blender_host.plugin import datablock_counts, Registered
 from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture
-from rasm_extension.data import assigned, Descriptor, Snapshot
+from rasm_extension.data import assigned, Descriptor, RnaPath, Snapshot, Value
 from rasm_extension.settings import Attachment
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -89,7 +89,7 @@ def test_bench_rna_snapshot_capture_parse_and_restore(benchmark: BenchmarkFixtur
     expected_z = tuple(obj.location.z for obj in objects)
     expected_geometry = digest_scene_geometry(scene)
     before_ids = datablock_counts()
-    mutations = tuple({("location",): (float(index), 0.5, 10.0)} for index in range(object_count))
+    mutations: tuple[Mapping[RnaPath, Value], ...] = tuple({("location",): (float(index), 0.5, 10.0)} for index in range(object_count))
 
     def run() -> tuple[Snapshot, ...]:
         captured = tuple(settled(Snapshot.parsed("rna", snapshot.text)) for snapshot in capture())

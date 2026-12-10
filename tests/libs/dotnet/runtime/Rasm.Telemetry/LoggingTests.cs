@@ -28,11 +28,11 @@ internal sealed class ReloadableSettings(LogSettings initial) : IOptionsMonitor<
         return new Subscription(_listeners, listener);
     }
 
-    public void Update(LogSettings next) {
+    public Action PendingUpdate(LogSettings next) {
         CurrentValue = next;
         Action<LogSettings, string?>[] snapshot;
         lock (_listeners) snapshot = [.. _listeners];
-        foreach (Action<LogSettings, string?> listener in snapshot) listener(next, Options.DefaultName);
+        return () => toSeq(snapshot).Iter(listener => listener(next, Options.DefaultName));
     }
 
     private sealed class Subscription(List<Action<LogSettings, string?>> listeners, Action<LogSettings, string?> listener) : IDisposable {
@@ -65,7 +65,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         IConfiguration config = FoldersTests.Configuration([("LOG_LEVEL", alias)]);
         LogSettings read = LogSettings.Read(config, "app", ["App.Core"]);
         Assert.Empty(read.Rejected);
-        Assert.Contains(read.Rules, rule => rule.CategoryName is "App.Core" && rule.LogLevel == expected);
+        Assert.Equal(expected, read.Rules.Last(static rule => rule.CategoryName is "App.Core").LogLevel);
     }
 
     [Fact]
@@ -120,7 +120,10 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         ]);
         LogSettings rejected = LogSettings.Read(invalid, "svc", ["Svc"]);
         Assert.Equal(5, rejected.Rejected.Count);
-        Assert.Equal(LogFile.Default(parsed.File.Directory).Target, rejected.File.Target);
+        Assert.Equal(
+            Set(("SVC_LOG_TARGET", "socket"), ("SVC_LOG_SIZE", "0"), ("SVC_LOG_FILES", "-2"), ("SVC_LOG_FILTER", "malformed"), ("SVC_LOG_FILTER", "Scope=nope")),
+            toSet(rejected.Rejected.Map(static rejection => (rejection.Setting, rejection.Value))));
+        Assert.Equal(LogTarget.File, rejected.File.Target);
         Assert.Equal(8L << 20, rejected.File.Size);
         Assert.Equal(7, rejected.File.Files);
     }
@@ -203,7 +206,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     // --- [RELOADER]
 
     [Fact]
-    public async Task LogFilterReloaderNotifiesOnReloadAndSurvivesConcurrentReloadAndDispose() {
+    public void LogFilterReloaderNotifiesOnReloadAndIgnoresPendingReloadAfterDisposal() {
         LogSettings initial = LogSettings.Read(FoldersTests.Configuration([]), "svc", ["Svc"]);
         ReloadableSettings monitor = new(initial);
         using LogFilterReloader reloader = new(monitor);
@@ -213,7 +216,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         using IDisposable callback = first.RegisterChangeCallback(_ => Interlocked.Increment(ref notified), state: null);
         Assert.False(first.HasChanged);
 
-        monitor.Update(initial);
+        monitor.PendingUpdate(initial)();
         Assert.True(first.HasChanged);
         Assert.Equal(1, Volatile.Read(ref notified));
 
@@ -224,28 +227,10 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         using IDisposable lateCallback = first.RegisterChangeCallback(_ => Interlocked.Increment(ref lateNotified), state: null);
         Assert.Equal(1, Volatile.Read(ref lateNotified));
 
-        await Parallel.ForEachAsync(Enumerable.Range(0, 64), TestContext.Current.CancellationToken, async (_, cancellationToken) => {
-            ReloadableSettings localMonitor = new(initial);
-            LogFilterReloader localReloader = new(localMonitor);
-            using ManualResetEventSlim gate = new(initialState: false);
-            Task updater = Task.Run(() => {
-                gate.Wait(cancellationToken);
-                for (int i = 0; i < 64; i++) localMonitor.Update(initial);
-            }, cancellationToken);
-            Task reader = Task.Run(() => {
-                gate.Wait(cancellationToken);
-                for (int i = 0; i < 64; i++) {
-                    IChangeToken token = localReloader.GetChangeToken();
-                    using IDisposable reg = token.RegisterChangeCallback(static _ => { }, state: null);
-                }
-            }, cancellationToken);
-            Task disposer = Task.Run(() => {
-                gate.Wait(cancellationToken);
-                localReloader.Dispose();
-            }, cancellationToken);
-            gate.Set();
-            await Task.WhenAll(updater, reader, disposer).ConfigureAwait(false);
-        });
+        Action pending = monitor.PendingUpdate(initial);
+        reloader.Dispose();
+        pending();
+        Assert.False(second.HasChanged);
     }
 
     // --- [HELPERS]

@@ -63,7 +63,8 @@ struct PanelsTests {
         let isClear = clearInteractive.style == .clear
         #expect(isClear)
         #expect(clearInteractive.effectIsInteractive)
-        #expect(clearInteractive.tintColor == .systemBlue)
+        let isBlueTint = clearInteractive.tintColor == .systemBlue
+        #expect(isBlueTint)
 
         let tintedHost =
             SurfaceChrome.makeGlassHost(
@@ -71,7 +72,8 @@ struct PanelsTests {
                 contentView: content,
                 tintColor: .systemGreen,
             ) as? SurfaceGlassView
-        #expect(tintedHost?.tintColor == .systemGreen)
+        let isGreenTint = tintedHost?.tintColor == .systemGreen
+        #expect(isGreenTint)
     }
 
     @Test
@@ -397,8 +399,10 @@ struct PanelsTests {
         panel.dismiss(reason: .outsideClick)
         panel.dismiss(reason: .programmatic, animated: false)
 
+        let dismissedOnce = dismissals == 1
+        let outsideClickOnly = reasons == [.outsideClick]
         #expect(!panel.isPresented)
-        #expect(dismissals == 1)
-        #expect(reasons == [.outsideClick])
+        #expect(dismissedOnce)
+        #expect(outsideClickOnly)
     }
 }

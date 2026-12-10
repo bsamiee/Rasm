@@ -1,9 +1,7 @@
-use core::hash::Hasher as _;
-
 use itertools::Itertools as _;
 use nalgebra::Point3;
+use nonempty_collections::NEVec;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::Xxh3Default;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,16 +22,13 @@ pub(crate) trait Runner {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn digest(values: impl IntoIterator<Item = u64>) -> u64 {
-    let mut hash = Xxh3Default::new();
-    for value in values {
-        hash.write(&value.to_le_bytes());
-    }
-    hash.finish()
-}
-
 pub(crate) fn close(actual: f64, expected: f64, tolerance: f64) {
     assert!((actual - expected).abs() <= tolerance, "expected {expected}, got {actual}, tolerance {tolerance}");
+}
+
+pub(crate) fn describe_errors<E>(errors: NEVec<E>) -> String
+where E: core::fmt::Display {
+    errors.into_iter().map(|error| error.to_string()).join("; ")
 }
 
 pub(crate) fn surface_area(mesh: &TriMesh) -> f64 {

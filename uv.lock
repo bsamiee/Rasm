@@ -8036,11 +8036,11 @@ source = { virtual = "tests/products/cli/foundry" }
 dependencies = [
     { name = "anyio" },
     { name = "expression" },
-    { name = "fonttools" },
     { name = "pytest" },
     { name = "rasm-cli" },
     { name = "rasm-foundry" },
     { name = "rasm-records" },
+    { name = "rasm-testing", extra = ["fonts"] },
     { name = "sysexits" },
 ]
 
@@ -8048,11 +8048,11 @@ dependencies = [
 requires-dist = [
     { name = "anyio" },
     { name = "expression" },
-    { name = "fonttools" },
     { name = "pytest" },
     { name = "rasm-cli", editable = "libs/python/runtime/cli" },
     { name = "rasm-foundry", editable = "products/cli/foundry" },
     { name = "rasm-records", editable = "libs/python/data/records" },
+    { name = "rasm-testing", extras = ["fonts"], editable = "tests/support/python/testing" },
     { name = "sysexits" },
 ]
 

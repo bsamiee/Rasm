@@ -453,7 +453,7 @@ package actor SessionRegistry {
                         uniqueKeysWithValues: listed.instances.map { instance in
                             let read = Result { () throws(AutomationError) -> InstanceState.Activity in
                                 let serial: ProcessSerial? = ProcessSerial(process: instance.process.pid)
-                                let pending: Duration? = try AutomationError.mapping { try serial?.pendingEventAge() }
+                                let pending: Duration? = try AutomationError.mapping(serial?.pendingEventAge())
                                 let thread: MainThread.Status? =
                                     switch Result(catching: { () throws(Errno) -> MainThread.Status? in
                                         try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }

@@ -26,6 +26,8 @@ public sealed class TypographyTests {
 
                 Assert.Equal(original, string.Concat(cut.Map(static piece => piece.Text)), StringComparer.Ordinal);
                 Assert.True(cut.ForAll(static piece => piece.Text.Length > 0 && piece.Role == Some(StyleRole.Code)));
+                Seq<int> boundaries = cut.Scan(0, static (offset, piece) => offset + piece.Text.Length);
+                Assert.All(rawOffsets.Where(offset => offset > 0 && offset < original.Length), offset => Assert.Contains(offset, boundaries));
             });
 
     [Fact]
@@ -89,10 +91,10 @@ public sealed class TypographyTests {
     // --- [WRAPPING_ELISION_AND_HIT_TESTING]
 
     [Theory]
-    [InlineData(0f)]
-    [InlineData(0.5f)]
-    [InlineData(1f)]
-    public void TypesettingElidesSingleLineAcrossTruncationAnchors(float truncation) {
+    [InlineData(0f, false, true)]
+    [InlineData(0.5f, true, true)]
+    [InlineData(1f, true, false)]
+    public void TypesettingElidesSingleLineAcrossTruncationAnchors(float truncation, bool keepsPrefix, bool keepsSuffix) {
         using Shaping shaping = new();
         Theme theme = CoreStateTests.DefaultTheme();
         Cascade cascade = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
@@ -106,7 +108,9 @@ public sealed class TypographyTests {
 
         Assert.True(set.Truncated);
         Typeset.Line onlyLine = Assert.Single(set.Lines);
-        Assert.Contains(onlyLine.Runs, static held => held.Run.Kind is FontRunKind.Ellipsis);
+        (Typeset.Run _, float markerX) = Assert.Single(onlyLine.Runs.Filter(static held => held.Run.Kind is FontRunKind.Ellipsis));
+        Assert.Equal(keepsPrefix, onlyLine.Runs.Exists(held => held.Run.Kind is FontRunKind.Normal && held.X < markerX));
+        Assert.Equal(keepsSuffix, onlyLine.Runs.Exists(held => held.Run.Kind is FontRunKind.Normal && held.X > markerX));
         Assert.True(set.Size.Width <= 80.5f);
     }
 
@@ -121,11 +125,11 @@ public sealed class TypographyTests {
         Typeset.Line line = Assert.Single(ascii.Lines);
         Typeset.Run run = line.Runs[0].Run;
         float midY = line.Metrics.Height / 2f;
-        for (int index = 0; index <= 11; index++) {
+        Assert.All(Range(0, 12), index => {
             float x = line.Runs[0].X + run.Caret(index);
             HitTestResult hit = ascii.HitTest(new SKPoint(x + 0.1f, midY));
             Assert.InRange(Math.Abs(hit.ClosestCodePointIndex - index), 0, 1);
-        }
+        });
 
         Typeset bidi = Typesetting.Set(shaping, new View.Text(["Hello مرحبا world"]), cascade, style, 200f, new CultureInfo("ar"));
         Assert.NotEmpty(bidi.Lines);

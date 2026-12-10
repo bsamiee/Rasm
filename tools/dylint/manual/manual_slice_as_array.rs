@@ -69,7 +69,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let mut applicability = Applicability::MachineApplicable;
             let argument = Sugg::hir_with_context(cx, receiver, expr.span.ctxt(), "..", &mut applicability);
             let argument = if typeck.expr_ty(receiver).is_ref() { argument } else { borrowed(argument) };
-            let length = length.map_left(|parameter| cx.tcx.item_ident(parameter));
+            let length = length.map_left(|parameter| snippet(cx, cx.tcx.item_ident(parameter).span, ".."));
             let copied = if target.is_ref() { "" } else { ".copied()" };
             span_lint_hir_and_then(
                 cx,

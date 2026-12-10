@@ -14,7 +14,7 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor as _};
 use rustc_hir::{AnonConst, Expr, ExprKind, HirId, ItemId};
 use rustc_infer::infer::TyCtxtInferExt as _;
-use rustc_lexer::TokenKind;
+use rustc_lexer::TokenKind::{BlockComment, LineComment, Whitespace};
 use rustc_lint::LateContext;
 use rustc_middle::ty::{
     self, Binder, BottomUpFolder, Clauses, FnSig, GenericArgKind, GenericArgs, PolyFnSig, Ty, TyCtxt, TypeFoldable, TypeFolder, TypeSuperFoldable as _, TypeVisitableExt as _, TypeckResults,
@@ -111,10 +111,8 @@ impl<'tcx> Bodies<'tcx> {
                 let nested = match (ex.kind, typeck.expr_ty(ex).kind()) {
                     (ExprKind::Closure(closure), ty::Closure(_, args)) => Some((args.as_closure().sig_as_fn_ptr_ty(), closure.body)),
                     (ExprKind::Closure(closure), ty::CoroutineClosure(_, args)) => Some((args.as_coroutine_closure().signature_parts_ty(), closure.body)),
-                    (ExprKind::Closure(closure), ty::Coroutine(_, args)) => {
-                        let signature = args.as_coroutine().sig();
-                        Some((Ty::new_tup(tcx, &[signature.resume_ty, signature.yield_ty, signature.return_ty]), closure.body))
-                    }
+                    (ExprKind::Closure(closure), ty::Coroutine(_, args)) =>
+                        Some(args.as_coroutine().sig()).map(|signature| (Ty::new_tup(tcx, &[signature.resume_ty, signature.yield_ty, signature.return_ty]), closure.body)),
                     (ExprKind::ConstBlock(constant), _) => Some((tcx.type_of(constant.def_id).instantiate_identity().skip_normalization(), constant.body)),
                     _ => None,
                 };
@@ -127,11 +125,9 @@ impl<'tcx> Bodies<'tcx> {
                     .into_iter()
                     .flatten(),
                 );
-                if let Some((_, body)) = nested {
-                    let start = self.operations.len();
-                    self.visit_body(tcx.hir_body(body))?;
-                    self.operations.push(Resolved::Body(start));
-                }
+                let start = self.operations.len();
+                nested.map_or(ControlFlow::Continue(()), |(_, body)| self.visit_body(tcx.hir_body(body)))?;
+                self.operations.extend(nested.map(|_| Resolved::Body(start)));
                 intravisit::walk_expr(self, ex)
             }
 
@@ -202,10 +198,8 @@ impl<'tcx> Bodies<'tcx> {
                     .collect::<Option<Vec<_>>>()
             });
             over(&left_pieces?, &right_pieces?, |left_piece, right_piece| {
-                let [left_code, right_code] = [left_piece, right_piece].map(|piece| {
-                    tokenize_with_text(piece).filter(|(kind, ..)| !matches!(kind, TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. })).map(|(_, token, _)| token)
-                });
-                left_code.eq(right_code)
+                let code = |piece| tokenize_with_text(piece).filter(|(kind, ..)| !matches!(kind, Whitespace | LineComment { .. } | BlockComment { .. })).map(|(_, token, _)| token);
+                code(left_piece).eq(code(right_piece))
             })
             .then(Vec::new)
         })

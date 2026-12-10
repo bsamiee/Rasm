@@ -44,7 +44,7 @@ public sealed class FramesAndMorphsTests {
     [InlineData(1d, double.NaN)]
     [InlineData(1d, double.NegativeInfinity)]
     public void ThroughLawRejectsNonFiniteKeyCoordinates(double at, double value) =>
-        Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(Law.Through.Validated([(0d, 1d), (at, value)])).Reason);
+        Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)])).Reason);
 
     // --- [STATIONS]
 

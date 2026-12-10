@@ -1,5 +1,7 @@
 #![feature(default_field_values)]
 
+use core::hint::black_box;
+
 use cases::matrix;
 use tango_bench::{Benchmark, benchmark_fn, tango_benchmarks};
 
@@ -13,7 +15,8 @@ fn paired() -> Vec<Benchmark> {
     matrix()
         .map(|case| {
             benchmark_fn(case.name, move |bencher| {
-                let (_, _, run) = (case.prepare)();
+                let (digest, _, run) = (case.prepare)();
+                black_box(digest);
                 bencher.iter(run)
             })
         })

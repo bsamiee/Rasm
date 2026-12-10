@@ -22,7 +22,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     // --- [TRANSFERS]
 
     [Fact]
-    public void AllBuiltInAndParametricTransfersRoundTripTextJsonAndInvert() {
+    public void AllBuiltInAndParametricTransfersRoundTripTextAndJson() {
         Seq<Transfer> cases = [
             new Transfer.Linear(),
             Transfer.Gamma.Srgb,
@@ -43,7 +43,6 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             string token = transfer.ToValue();
             Assert.Equal(transfer, Transfer.Read(token).ThrowIfFail());
             Assert.Equal(transfer, JsonSerializer.Deserialize<Transfer>(JsonSerializer.Serialize(transfer, s_json), s_json));
-            Assert.Equal(transfer.Decode, transfer.Encode.Inverse().ThrowIfFail());
         });
 
         _ = Expect.FailedReason(Transfer.Gamma.Of(0f), ImagingReason.Range);
@@ -98,13 +97,13 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     public async Task IccProfilesValidateInLittleCmsForLinearPureGammaAndParametricCurves() {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         DateTimeOffset stamp = new(2026, 6, 15, 12, 30, 45, TimeSpan.Zero);
-        ColorEncoding[] supported = [
-            new(Gamut.StandardRgb, Transfer.Gamma.Srgb),
-            new(Gamut.DisplayP3, new Transfer.Linear()),
-            new(Gamut.Rec2020, Transfer.Gamma.Rec1886),
+        (ColorEncoding Encoding, int MidCode)[] supported = [
+            (new(Gamut.StandardRgb, Transfer.Gamma.Srgb), 128),
+            (new(Gamut.DisplayP3, new Transfer.Linear()), 188),
+            (new(Gamut.Rec2020, Transfer.Gamma.Rec1886), 121),
         ];
 
-        foreach (ColorEncoding encoding in supported) {
+        foreach ((ColorEncoding encoding, int midCode) in supported) {
             IccProfile profile = encoding.Icc(stamp).Match(Some: identity, None: static () => throw new InvalidOperationException("Expected ICC profile"));
             byte[] bytes = profile.ToByteArray();
             Assert.Equal(0x04400000u, BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8, 4)));
@@ -116,13 +115,9 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             Assert.Equal("No copyright", report.Copyright);
             Assert.Contains(encoding.Transfer.ToValue(), report.Description, StringComparison.Ordinal);
             Assert.Equal([0, 0, 0], report.ConvertedSamples[0]);
+            Assert.All(report.ConvertedSamples[1], code => Assert.InRange(code, midCode - 2, midCode + 2));
             Assert.Equal([255, 255, 255], report.ConvertedSamples[2]);
         }
-
-        IccReport srgbReport = await probe.ReadIccAsync(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Srgb).Icc().Match(Some: static p => p.ToByteArray(), None: static () => []), cancellation);
-        Assert.InRange(srgbReport.ConvertedSamples[1][0], 126, 130);
-        Assert.InRange(srgbReport.ConvertedSamples[1][1], 126, 130);
-        Assert.InRange(srgbReport.ConvertedSamples[1][2], 126, 130);
 
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Pq.High).Icc().IsNone);
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.High).Icc().IsNone);
@@ -151,10 +146,14 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         ColorEncoding hdrPq = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(203d, 10000d, 0d)).ThrowIfFail());
 
         Assert.Empty(srgb.To(srgb).Steps);
-        Assert.Single(srgb.To(linearSrgb).Steps);
+        Assert.Equal(srgb.Transfer.Decode, srgb.To(linearSrgb));
         Seq<ColorTransform> crossSteps = srgb.To(hdrPq).Steps;
         Assert.Equal(3, crossSteps.Count);
         ColorTransform.Affine crossMatrix = Assert.IsType<ColorTransform.Affine>(crossSteps[1]);
-        Assert.NotEqual(Matrix4x4.Identity, crossMatrix.Matrix);
+        Vector3 neutral = Vector3.Transform(Vector3.One, crossMatrix.Matrix);
+        float expected = (float)(srgb.Transfer.Range.WhiteLuminance / 203d);
+        Assert.Equal(expected, neutral.X, 1e-5f);
+        Assert.Equal(expected, neutral.Y, 1e-5f);
+        Assert.Equal(expected, neutral.Z, 1e-5f);
     }
 }

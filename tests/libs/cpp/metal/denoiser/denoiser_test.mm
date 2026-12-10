@@ -107,7 +107,15 @@ struct Fixture {
     }
 
     auto request(id<MTLBuffer> image, Kind kind = beauty, Quality quality = balanced) const -> rasm_metal_denoise_request {
-        return {.image_buffer = (__bridge void*)image, .albedo_buffer = nullptr, .normal_buffer = nullptr, .width = width, .height = height, .kind = kind, .quality = quality, .flags = no_flags};
+        return {.image_buffer = (__bridge void*)image,
+                .albedo_buffer = nullptr,
+                .normal_buffer = nullptr,
+                .width = width,
+                .height = height,
+                .kind = kind,
+                .quality = quality,
+                .flags = no_flags,
+                .reserved = 0U};
     }
 
     // --- [EXECUTION]

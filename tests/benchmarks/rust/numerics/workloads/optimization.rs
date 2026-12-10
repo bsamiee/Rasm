@@ -8,12 +8,12 @@ use good_lp::{Expression, SolutionStatus, highs};
 use nalgebra::{DMatrix, DVector, convert};
 use nlopt::Algorithm;
 use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
-use rasm_bench::must;
+use rasm_bench::{digest_chunks, must};
 use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Settings, Target, allocation, optimize, rank, solve};
 use rasm_stats::{Bounds, Space};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,7 +111,7 @@ fn linear_case(variables: usize, coupling: Coupling) -> Case {
             require(solution.shares.shape() == fixture.optimum.shape(), "LP solution shape")?;
             require(solution.shares.iter().zip(&fixture.optimum).all(|(&actual, &expected)| (actual - expected).abs() < 1.0e-7), "LP planted unique optimum")?;
             require((solution.objective - fixture.objective).abs() < 1.0e-6, "LP exact optimal objective")?;
-            Ok(digest_values(iter::once(solution.objective).chain(solution.shares.iter().copied())))
+            Ok(digest_chunks(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
         },
     )
 }
@@ -159,7 +159,7 @@ fn quadratic_case(variables: usize, coupling: Coupling) -> Case {
             require(solution.x.iter().zip(&fixture.optimum).all(|(&actual, &expected)| (actual - expected).abs() < 1.0e-6), "QP analytical minimizer")?;
             require((&fixture.weights * DVector::from_column_slice(&solution.x) - &fixture.budgets).iter().all(|residual| residual.abs() < 1.0e-6), "QP equality feasibility")?;
             require((solution.obj_val - fixture.objective).abs() < 1.0e-6 && (solution.obj_val_dual - fixture.objective).abs() < 1.0e-6, "QP primal and dual optimal objective")?;
-            Ok(digest_values([solution.obj_val, solution.obj_val_dual].into_iter().chain(solution.x.iter().copied())))
+            Ok(digest_chunks([solution.obj_val, solution.obj_val_dual].into_iter().chain(solution.x.iter().copied()).map(f64::to_le_bytes)))
         },
     )
 }
@@ -205,7 +205,9 @@ fn pareto_case(points: usize) -> Case {
                 }),
                 "Pareto analytical fronts, violations and normalized crowding",
             )?;
-            Ok(digest_values(members.into_iter().flat_map(|member| [convert::<usize, f64>(member.point), convert::<usize, f64>(member.front), member.violation, member.crowding])))
+            Ok(digest_chunks(
+                members.into_iter().flat_map(|member| [convert::<usize, f64>(member.point), convert::<usize, f64>(member.front), member.violation, member.crowding]).map(f64::to_le_bytes),
+            ))
         },
     )
 }
@@ -252,18 +254,17 @@ fn nonlinear_case(dimensions: usize) -> Case {
             require(solution.point.len() == dimensions, "Rosenbrock solution shape")?;
             require(solution.point.iter().all(|value| (value - 1.0).abs() < 1.0e-6), "Rosenbrock analytical minimizer")?;
             require(solution.objective.abs() < 1.0e-6, "Rosenbrock optimal objective")?;
-            Ok(digest_values(iter::once(solution.objective).chain(solution.point.iter().copied())))
+            Ok(digest_chunks(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
         },
     )
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
     [100, 5_000]
         .into_iter()
         .flat_map(|variables| [Coupling::Sparse, Coupling::Dense].into_iter().flat_map(move |coupling| [linear_case(variables, coupling), quadratic_case(variables, coupling)]))
         .chain([1_000, 20_000].into_iter().map(pareto_case))
         .chain([10, 100].into_iter().map(nonlinear_case))
-        .collect()
 }

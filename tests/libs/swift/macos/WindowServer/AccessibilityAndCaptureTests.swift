@@ -336,14 +336,15 @@ struct AccessibilityAndCaptureTests {
         captureDouble.state.withLock { current in
             current.backingStoreImages = [transparent]
         }
-        await #expect {
+        let failure = await #expect(throws: WindowServerError.self) {
             _ = try await service.captureWindow(10)
-        } throws: { error in
-            guard let serverError = error as? WindowServerError, case .attempts(let attempts) = serverError.reason else {
-                return false
-            }
-            return attempts.count == 2
         }
+        let attemptCount: Int? =
+            switch failure?.reason {
+                case .attempts(let attempts): attempts.count
+                default: nil
+            }
+        expectNoDifference(attemptCount, 2)
     }
 
     @Test

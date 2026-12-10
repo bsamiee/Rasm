@@ -91,6 +91,21 @@ static inline void record_reallocated(void* const block, size_t prior_bytes, boo
     }
 }
 
+static inline void record_batch(void** const blocks, unsigned count, void (*const record)(size_t, uint64_t)) {
+    const uint64_t epoch = count != 0U && blocks != nullptr ? rasm_bench_tracking_epoch() : 0U;
+    if (epoch == 0U) {
+        return;
+    }
+    for (unsigned index = 0U; index < count; ++index) {
+#pragma clang unsafe_buffer_usage begin
+        const void* const block = blocks[index];
+#pragma clang unsafe_buffer_usage end
+        if (block != nullptr) {
+            record(malloc_size(block), epoch);
+        }
+    }
+}
+
 static void* bench_malloc(size_t size) {
     void* const block = interpose_malloc.original(size);
     record_allocated(block);
@@ -186,16 +201,12 @@ static void bench_malloc_zone_free(malloc_zone_t* zone, void* pointer) {
 
 static unsigned bench_malloc_zone_batch_malloc(malloc_zone_t* zone, size_t size, void** results, unsigned requested) {
     const unsigned count = interpose_malloc_zone_batch_malloc.original(zone, size, results, requested);
-    for (unsigned index = 0U; index < count; ++index) {
-        record_allocated(results[index]);
-    }
+    record_batch(results, count, rasm_bench_record_alloc);
     return count;
 }
 
 static void bench_malloc_zone_batch_free(malloc_zone_t* zone, void** blocks, unsigned count) {
-    for (unsigned index = 0U; index < count; ++index) {
-        record_freed(blocks[index]);
-    }
+    record_batch(blocks, count, rasm_bench_record_free);
     interpose_malloc_zone_batch_free.original(zone, blocks, count);
 }
 

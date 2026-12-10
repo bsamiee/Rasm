@@ -60,7 +60,7 @@ Each `if` choosing a value becomes a checked case, table row, composed predicate
 - Strategy interfaces, flag parameters, and overrides per case become an item delegate (`tier.Shipping(weight)`) or one generated `Switch` on the base
 - Comparisons become relational and list patterns (`> 0d and < double.PositiveInfinity` also rejects NaN), and null checks `Option` combinators
 - `Option.Traverse` runs an optional effect and `Option.Fold(value, step)` applies an optional step, where `Match` relifts `None` by hand
-- Preconditions are lazy `guard<Error>(rule, () => error)` clauses, and `when`, `unless`, and `iff` choose effects by a flag or an `IO<bool>`
+- Preconditions are lazy `guard<Error>(rule, () => error)` clauses, and `when`, `unless`, and `iff` choose among effects workflows return
 - Host predicates with `out` results chain under `&&`, `is var x` names each value between them, and one conditional states result and fallback
 - Rewriting and lowering one union is one `Switch` returning `Either<T, R>`, where `Left` holds a rewritten case its caller lowers again
 
@@ -93,7 +93,7 @@ public sealed partial class Tier {
 
 Each loop is a named traversal taking its seed, step, and stop condition as arguments, and laziness supplies the early exit:
 - `try` and `using` become `Try.lift` and `use` under `Bracket()`, counters `Enumerable.Sequence` or `InfiniteSequence(0, 1).TakeWhile(rule)`
-- One `switch` inside one `SelectMany` yields rows of every case of a mixed sequence, with `_ => []` for cases yielding none
+- One `switch` in a sequence `Map` binds a value read twice in place of `let`, in `SelectMany` it yields rows of every case, `_ => []` for none
 - `Fold` on a recursive union is its catamorphism: recursion lives once, and each result (`Value`, `Depth`) is one algebra of per-case functions
 - C# has no guaranteed tail calls, so pure recursion past a small fixed depth runs through `Trampoline<A>` and an effectful loop through `Monad.recur`
 - Fixed points seed a frontier beside the visited set in a lazy `Generate`, each step expands only new nodes, and `First` ends at an empty frontier
@@ -163,7 +163,7 @@ public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, 
 
 N near-identical declarations collapse into one table, one generic body, one wrapping case, or one generator:
 - Fields per enum member become one `Enum.GetValues<E>()` table, smart enum `Items` derive lookups, and combined items derive from their parts
-- Flags and toggles repeated on every case become one wrapping case, and a field every arm sets becomes one `with` over the `switch` result
+- Toggles on every case become one wrapping case, a field every case repeats an abstract `{ get; init; }` property, and one every arm sets a `with`
 - Kernels per operation become one generic body: `TensorPrimitives` over spans, or a `static abstract` call the JIT specializes per `struct` argument
 - Mapperly derives each mapping into a schema another system owns (`OrderMessage`), and one generic user mapping converts a whole refinement family
 - `[GeneratedRegex]` and Parsec combinators (`chainl1` for left-associative operators) replace hand-written scanners and parsers
@@ -188,12 +188,12 @@ public static partial class Wire {
 
 Each smell sits beside its rebuild:
 
-| [INDEX] | [SMELL]                                                          | [REBUILD]                                                   |
-| :-----: | :--------------------------------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | Static class holding unrelated members                           | Each member on the type it reads                            |
-|  [02]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind | Query `let` and `guard` clauses                             |
-|  [03]   | Declared `out`, sentinel default, `object?`, or `ValueUnsafe`    | `Option` or tuple, typed subject, host sentinel at lowering |
-|  [04]   | Lambda mutating captured state, `ConcurrentDictionary` as a set  | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`             |
-|  [05]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`  | `Sum(selector)`, `IO.lift(fin)`                             |
-|  [06]   | `Filter` discarding a finished `Traverse`                        | `switch` arms ahead of the traversal                        |
-|  [07]   | Lookup by reference of a record copied through `with`            | Property holding the original, passed to each copy          |
+| [INDEX] | [SMELL]                                                                  | [REBUILD]                                                   |
+| :-----: | :----------------------------------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Static class holding unrelated members                                   | Each member on the type it reads                            |
+|  [02]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind         | Query `let` and `guard` clauses                             |
+|  [03]   | Declared `out`, sentinel, `object?`, `ValueUnsafe`, `Match` per overload | `Option` or tuple, typed subject, host sentinel at lowering |
+|  [04]   | Lambda mutating captured state, `ConcurrentDictionary` as a set          | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`             |
+|  [05]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`          | `Sum(selector)`, `IO.lift(fin)`                             |
+|  [06]   | `Filter` discarding a finished `Traverse`                                | `switch` arms ahead of the traversal                        |
+|  [07]   | Lookup by reference of a record copied through `with`                    | Property holding the original, passed to each copy          |

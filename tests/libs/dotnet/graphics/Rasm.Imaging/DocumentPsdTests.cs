@@ -39,16 +39,10 @@ public sealed class DocumentPsdTests : IDisposable {
             ]),
         ];
 
-        PixelPass? flattened = null;
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImageFile.Document document = await ImageFile.Document.From(
             depth, Some(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Srgb)), layers,
-            (pass, size) => IO.lift(() => {
-                flattened = pass;
-                return SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f));
-            })).RunAsync(cancellation);
-
-        Assert.NotNull(flattened);
+            static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
 
         string path = Path.Combine(_folder.FullName, $"doc-{depthKey}.tif");
         await using (FileStream stream = File.Create(path))

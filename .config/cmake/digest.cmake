@@ -1,12 +1,16 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(interface_digest output)
+    set(root "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(DEFINED interface_root)
+        set(root "${interface_root}")
+    endif()
     set(headers ${ARGN})
     list(SORT headers)
     set(manifest "")
     foreach(header IN LISTS headers)
         cmake_path(ABSOLUTE_PATH header NORMALIZE OUTPUT_VARIABLE absolute)
-        cmake_path(RELATIVE_PATH absolute OUTPUT_VARIABLE relative)
+        cmake_path(RELATIVE_PATH absolute BASE_DIRECTORY "${root}" OUTPUT_VARIABLE relative)
         file(SHA256 "${absolute}" hash)
         string(APPEND manifest "${hash}  ${relative}\n")
     endforeach()

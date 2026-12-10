@@ -1,10 +1,9 @@
 use core::fmt::Display;
-use core::hash::Hasher as _;
 use core::hint::black_box;
 
 use kurbo::{Point, Rect};
 use nonempty_collections::NEVec;
-use rasm_bench::{Xxh3Default, assert_digest, must};
+use rasm_bench::{assert_digest, digest_chunks, must};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,7 +52,11 @@ where E: Display {
 
 fn tolerance() -> StrictlyPositiveFinite { must(StrictlyPositiveFinite::new(0.001)) }
 
-fn coordinate(value: f64) -> u64 { ((value * 16.0).round() + 0.0).to_bits() }
+fn coordinate(value: f64) -> u64 {
+    let grid = (value * 16.0).round() + 0.0;
+    assert!((value - grid / 16.0).abs() <= 2.0 * tolerance().get(), "fixture coordinate {value} is outside the geometry snapping tolerance");
+    grid.to_bits()
+}
 
 fn segment_key([start, end]: [Point; 2]) -> [u64; 4] {
     let mut ends = [start, end].map(|point| [coordinate(point.x), coordinate(point.y)]);
@@ -68,11 +71,7 @@ fn checked_keys<const WIDTH: usize>(expected: impl IntoIterator<Item = [u64; WID
     let digest = |keys: Vec<[u64; WIDTH]>| {
         let mut sorted = keys;
         sorted.sort_unstable();
-        let mut hash = Xxh3Default::new();
-        for word in sorted.into_iter().flatten() {
-            hash.write(&word.to_le_bytes());
-        }
-        hash.finish()
+        digest_chunks(sorted.into_iter().flatten().map(u64::to_le_bytes))
     };
     let expected = digest(expected.into_iter().collect());
     let actual = digest(actual.into_iter().collect());

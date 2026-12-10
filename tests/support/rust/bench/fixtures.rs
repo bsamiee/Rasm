@@ -1,3 +1,5 @@
+use xxhash_rust::xxh3::Xxh3;
+
 use crate::BenchError;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,5 +26,14 @@ impl Iterator for SeededRng {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[must_use]
+pub fn digest_chunks(chunks: impl IntoIterator<Item = impl AsRef<[u8]>>) -> u64 {
+    let mut hash = Xxh3::new();
+    for chunk in chunks {
+        hash.update(chunk.as_ref());
+    }
+    hash.digest()
+}
 
 pub fn assert_digest(expected: u64, actual: u64) -> Result<(), BenchError> { (actual == expected).then_some(()).ok_or(BenchError::DigestMismatch { expected, actual }) }

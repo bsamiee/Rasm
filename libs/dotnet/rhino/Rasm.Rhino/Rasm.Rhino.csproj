@@ -12,7 +12,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-rhino</_NativeLibrary>
-        <NativeMember>libs/cpp/rhino/</NativeMember>
+        <NativeMember>libs/cpp/rhino/session/</NativeMember>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -107,7 +107,7 @@
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(NativeMember)', '..'))" />
+        <BindingHeader Include="$(RepositoryRoot)libs/cpp/rhino/*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(RepositoryRoot)libs/cpp" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" />
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
         <BindingRemap Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />

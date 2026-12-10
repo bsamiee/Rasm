@@ -35,7 +35,7 @@ auto keyed(const Mask_parameters mask, const float4 stored) -> float {
     const float2 levels = float2(metal::dot(float3(mask.luminance), stored.rgb), metal::dot(float3(mask.luminance), straight));
     const float lightness = levels.x * metal::select(stored.a, 1.0F, stored.a > 0.0F && stored.a < 1.0F);
     const bool within = levels.y >= mask.levels.x && levels.y <= mask.levels.y;
-    const bool clipped = metal::min3(straight.r, straight.g, straight.b) < mask.levels.x || metal::max3(straight.r, straight.g, straight.b) >= mask.levels.y;
+    const bool clipped = metal::any(bool2(metal::min3(straight.r, straight.g, straight.b) < mask.levels.x, metal::max3(straight.r, straight.g, straight.b) >= mask.levels.y));
     return metal::saturate(float4(stored.a, lightness, float2(within, clipped) * float(stored.a > 0.0F))[mask.key]);
 }
 
@@ -69,12 +69,14 @@ auto weight(const device uchar* const steps, const float4 backdrop, const uint2 
     const float4 over = texel(layer, int2(position), rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black);
     const auto scaled = [](const float factor, const auto value) { return factor != 0.0F ? factor * value : decltype(factor * value)(0.0F); };
     const float coverage = over.a != 0.0F && parameters.opacity != 0.0F ? parameters.opacity * weight(steps, under, position) : 0.0F;
-    const float amount = parameters.mode == blending_mode_code_dissolve ? metal::select(0.0F, 1.0F / over.a, uniforms(int4(int2(position), 0, 0), 0U).x < coverage * over.a) : coverage;
+    const float amount = parameters.mode == blending_mode_code_dissolve ? metal::select(0.0F, 1.0F / over.a, unit_draws(hashed(int4(int2(position), 0, 0), 0U)).x < coverage * over.a) : coverage;
     const float2 factors = shares(parameters.alpha, scaled(amount, over.a), under.a);
     const float source_factor = scaled(amount, factors.x);
+    const auto blended = [&] {
+        const float3 mixed = over.a * blend(parameters.mode, unassociated(under).rgb, unassociated(over).rgb);
+        return metal::select((1.0F - under.a) * over.rgb + under.a * mixed, mixed, bool3(under.a == 1.0F));
+    };
     const bool overlap = source_factor != 0.0F && under.a != 0.0F && parameters.mode != blending_mode_code_normal && parameters.mode != blending_mode_code_dissolve;
-    const float3 mixed = overlap ? over.a * blend(parameters.mode, unassociated(under).rgb, unassociated(over).rgb) : over.rgb;
-    const float3 source = metal::select((1.0F - under.a) * over.rgb + under.a * mixed, mixed, bool3(!overlap || under.a == 1.0F));
-    const float4 total = scaled(source_factor, float4(source, over.a)) + scaled(metal::select(0.0F, factors.y, under.a != 0.0F), under);
+    const float4 total = scaled(source_factor, float4(overlap ? blended() : over.rgb, over.a)) + scaled(metal::select(0.0F, factors.y, under.a != 0.0F), under);
     output.write(float4(total.rgb, metal::min(total.a, 1.0F)), position);
 }

@@ -467,7 +467,7 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
 
 def called(
     operator: Operation,
-    properties: Mapping[str, Setting | Option[Setting]],
+    properties: Mapping[str, Setting | set[str] | Option[Setting]],
     /,
     *,
     context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",

@@ -8,7 +8,7 @@ use nalgebra::DMatrix;
 use nonempty_collections::NEVec;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::UnGraph;
-use rasm_bench::must;
+use rasm_bench::{digest_chunks, must};
 use rasm_dynamic_simulation::ode::{self, Method};
 use rasm_dynamic_simulation::{Connection, DynamicsError, Endpoint, Grid, Network, Node, Options, Stop, Trajectory, instance, master, problem};
 use uom::si::f64::{HeatCapacity, Power, TemperatureInterval, ThermalConductance, ThermodynamicTemperature, Time};
@@ -19,7 +19,7 @@ use uom::si::thermal_conductance::watt_per_kelvin;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -150,7 +150,7 @@ fn annual_problem(regime: Regime) -> OdeSolverProblem<impl OdeEquationsImplicit<
     };
     let models = pairs(regime).collect::<Vec<_>>();
     let initial = iter::once(ambient(0.0)).chain(models.iter().copied().flat_map(ThermalPair::initial)).map(ThermodynamicTemperature::new::<kelvin>).collect::<Vec<_>>();
-    must(problem(
+    let mut configured = must(problem(
         network,
         &initial,
         Time::new::<second>(0.0),
@@ -162,7 +162,9 @@ fn annual_problem(regime: Regime) -> OdeSolverProblem<impl OdeEquationsImplicit<
             }
         },
         precise(),
-    ))
+    ));
+    configured.ode_options.max_number_timesteps = must(usize::try_from(YEAR)) * 64;
+    configured
 }
 
 fn annual_trajectory(regime: Regime) -> Case {
@@ -190,12 +192,12 @@ fn annual_trajectory(regime: Regime) -> Case {
             require(stop.is_none() && times == grid.as_ref(), "annual ODE did not reach the complete hourly grid")?;
             require(values.shape() == (usize::from(PAIRS) * 2 + 1, times.len()), "annual ODE returned the wrong state shape")?;
             require(values.iter().zip(expected).all(|(&actual, &exact)| (actual - exact).abs() < 2.0e-3), "annual ODE disagrees with the analytical thermal modes")?;
-            Ok(digest_values(values.iter().copied()))
+            Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
 
-pub(crate) fn rhs_samples(hours: u32) -> Case {
+fn rhs_samples(hours: u32) -> Case {
     let regime = Regime::Stiff;
     let problem = annual_problem(regime);
     let context = *problem.context();
@@ -226,7 +228,7 @@ pub(crate) fn rhs_samples(hours: u32) -> Case {
                 }),
                 "lumped RHS disagrees with an independent node-by-node heat balance",
             )?;
-            Ok(digest_values(samples.iter().flat_map(|(_, _, output)| output.inner().col_as_slice(0).iter().copied())))
+            Ok(digest_chunks(samples.iter().flat_map(|(_, _, output)| output.inner().col_as_slice(0).iter().copied()).map(f64::to_le_bytes)))
         },
     )
     .zero_alloc()
@@ -267,11 +269,13 @@ fn cosimulation(hours: u32) -> Case {
                 Some(if first == 0 { [earlier, later] } else { [later, earlier] })
             });
             require(values.iter().zip(exact.flatten()).all(|(&actual, expected)| (actual - expected).abs() < 2.0e-3), "thermal master disagrees with the analytical staggered RC exchange")?;
-            Ok(digest_values(values.iter().copied()))
+            Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> { vec![annual_trajectory(Regime::Nonstiff), annual_trajectory(Regime::Stiff), rhs_samples(168), rhs_samples(YEAR), cosimulation(24), cosimulation(168)] }
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    [Regime::Nonstiff, Regime::Stiff].into_iter().map(annual_trajectory).chain([168, YEAR].into_iter().map(rhs_samples)).chain([24, 168].into_iter().map(cosimulation))
+}

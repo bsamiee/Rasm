@@ -230,7 +230,7 @@ public sealed class PassEncoder : IDisposable {
 
     private static Fin<int> Nodes(int size) =>
         size < 2 ? Fault.Of(ImagingReason.Range, size)
-        : (long)size * size * size is var count && count <= (long)TexturePool.MaximumExtent * TexturePool.MaximumExtent ? (int)count
+        : (Int128)size * size * size is var count && count <= (long)TexturePool.MaximumExtent * TexturePool.MaximumExtent ? (int)count
         : Fault.Of(MetalReason.Oversize, (size, count));
 
     private static IO<ColorTransform> Shaper(LutSpace space) =>

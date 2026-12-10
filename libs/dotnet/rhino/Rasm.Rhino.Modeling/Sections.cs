@@ -71,13 +71,13 @@ public static class Sections {
     // --- [LEVELS]
 
     public static IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, MeshField field, Seq<double> levels) =>
-        from lifted in Products.Of(field.Mesh.DuplicateMesh)
-        from written in IO.lift(Products.Each(field.Values, (value, vertex) => Fault.Unless(
-            lifted.Vertices.SetVertex(vertex, field.Mesh.TextureCoordinates[vertex].X, field.Mesh.TextureCoordinates[vertex].Y, value), RhinoReason.Declined, value, vertex)))
-        from normals in IO.lift(lifted.RebuildNormals)
-        from cache in use(static () => new MeshIntersectionCache())
-        from sections in Products.Each(levels.Map((level, index) => Level(tolerances, field.Mesh, lifted, cache, level, index)))
-        select sections;
+        (from lifted in use(Products.Of(field.Mesh.DuplicateMesh))
+         from written in IO.lift(Products.Each(field.Values, (value, vertex) => Fault.Unless(
+             lifted.Vertices.SetVertex(vertex, field.Mesh.TextureCoordinates[vertex].X, field.Mesh.TextureCoordinates[vertex].Y, value), RhinoReason.Declined, value, vertex)))
+         from normals in IO.lift(lifted.RebuildNormals)
+         from cache in use(static () => new MeshIntersectionCache())
+         from sections in Products.Each(levels.Map((level, index) => Level(tolerances, field.Mesh, lifted, cache, level, index)))
+         select sections).Bracket();
 
     private static IO<(double Level, Seq<Curve> Curves)> Level(Tolerances tolerances, Mesh source, Mesh lifted, MeshIntersectionCache cache, double level, int index) =>
         from loops in IO.lift(() => Products.Each(

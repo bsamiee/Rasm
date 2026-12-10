@@ -4,6 +4,7 @@ import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
+import Errors
 import Foundation
 import Processes
 import System

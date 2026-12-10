@@ -1,0 +1,140 @@
+use core::error::Error;
+use core::hash::{Hash, Hasher as _};
+use core::hint::black_box;
+use std::io;
+
+use criterion::Throughput;
+use rasm_bench::{Xxh3, assert_digest};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(crate) type Outcome<T> = Result<T, Box<dyn Error>>;
+pub(crate) type Prepare = Box<dyn FnOnce() -> Outcome<Prepared>>;
+type Execution = dyn Fn(Validation) -> Outcome<u64>;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Suite {
+    Telemetry,
+    Process,
+    Cli,
+}
+
+impl Suite {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Telemetry => "telemetry",
+            Self::Process => "process",
+            Self::Cli => "cli",
+        }
+    }
+
+    fn cases(self, peer: &'static str) -> Vec<Case> {
+        match self {
+            Self::Telemetry => telemetry::cases(),
+            Self::Process => process::cases(peer),
+            Self::Cli => cli::cases(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Validation {
+    Measure,
+    Verify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Regime {
+    Easy,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AllocationGate {
+    Balanced,
+    Zero,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Id {
+    suite: Suite,
+    name: &'static str,
+    scale: &'static str,
+    throughput: Throughput,
+    allocation: AllocationGate,
+}
+
+impl Id {
+    fn full(&self) -> String { format!("{}/{}/{}", self.suite.name(), self.name, self.scale) }
+}
+
+struct Case {
+    id: Id,
+    prepare: Prepare,
+}
+
+impl Case {
+    fn new<F, O>(id: Id, setup: impl FnOnce() -> Outcome<(F, u64)> + 'static, run: impl Fn(&F) -> Outcome<O> + 'static, oracle: impl Fn(&O) -> Outcome<u64> + 'static) -> Self
+    where
+        F: 'static,
+        O: 'static,
+    {
+        Self {
+            id,
+            prepare: Box::new(move || {
+                let (fixture, expected) = setup()?;
+                Ok(Prepared {
+                    expected,
+                    execute: Box::new(move |validation| {
+                        let output = black_box(run(black_box(&fixture))?);
+                        match validation {
+                            Validation::Measure => Ok(0),
+                            Validation::Verify => oracle(&output),
+                        }
+                    }),
+                })
+            }),
+        }
+    }
+}
+
+pub(crate) struct Prepared {
+    expected: u64,
+    execute: Box<Execution>,
+}
+
+impl Prepared {
+    pub(crate) fn verify(&self) -> Outcome<u64> {
+        let actual = (self.execute)(Validation::Verify)?;
+        assert_digest(self.expected, actual)?;
+        Ok(actual)
+    }
+
+    pub(crate) fn measure(&self) -> Outcome<()> { (self.execute)(Validation::Measure).map(drop) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn fingerprint(value: &impl Hash) -> u64 {
+    let mut hasher = Xxh3::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn invariant(message: &'static str) -> io::Error { io::Error::other(message) }
+
+pub(crate) fn visit(suite: Suite, peer: &'static str, mut run: impl FnMut(String, &'static str, &'static str, Throughput, AllocationGate, Prepare) -> Outcome<()>) -> Outcome<()> {
+    for Case { id, prepare } in suite.cases(peer) {
+        let full = id.full();
+        run(full, id.name, id.scale, id.throughput, id.allocation, prepare)?;
+    }
+    Ok(())
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod cli;
+mod process;
+mod telemetry;

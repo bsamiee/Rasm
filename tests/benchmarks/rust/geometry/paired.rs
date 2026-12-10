@@ -18,7 +18,7 @@ impl workloads::Runner for Paired {
     {
         self.0.push(benchmark_fn(name, move |bencher| {
             let (work, verify) = prepare();
-            let _digest = verify(&work());
+            _ = verify(&work());
             bencher.iter(move || black_box(work()))
         }));
     }

@@ -256,21 +256,19 @@ internal static class ShaderCalls {
                 hue_adjust = curve.HueAdjust.Flag,
             }).Called(Named(curve))],
             affine: static (_, affine) => [Parameters.Of(ParameterMaps.Map(affine)).Called(Named(affine))],
-            range: static (_, range) => [Parameters.Of(new Range_parameters {
-                has_minimum = range.Minimum.IsSome.Flag, minimum = range.Minimum.Map(static bound => new Vector2(bound.In, bound.Out)).IfNone(Vector2.Zero),
-                has_maximum = range.Maximum.IsSome.Flag, maximum = range.Maximum.Map(static bound => new Vector2(bound.In, bound.Out)).IfNone(Vector2.Zero), clamps = range.Clamps.Flag,
-            }).Called(Named(range))],
+            range: static (_, range) => [Parameters.Of(Ranged(range)).Called(Named(range))],
             log: static (_, log) => [Parameters.Of(new Log_parameters { curve = log.Curve.Parameters, inverted = log.Inverted.Flag }).Called(Named(log))],
             exponent: static (_, exponent) => [Parameters.Of(new Exponent_parameters {
                 mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, pass_thru = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
                 power = exponent.Power, offset = exponent.Offset,
             }).Called(Named(exponent))],
             cdl: static (_, cdl) => [Parameters.Of(new Cdl_parameters {
-                forward = cdl.Style.Forward.Flag, clamps = cdl.Style.Clamps.Flag, slope = cdl.Slope, offset = cdl.Offset, power = cdl.Power, saturation = cdl.Saturation, luma = CdlStyle.Luma,
+                forward = cdl.Style.Forward.Flag, clamps = cdl.Style.Clamps.Flag, slope = Directed(cdl.Style, cdl.Slope), offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
+                saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
             }).Called(Named(cdl))],
             transfer: static (_, transfer) => transfer.Function is Transfer.Linear ? [] : [Transferred(transfer.Function, transfer.Inverted).Called(Named(transfer, transfer.Function))],
             gamutCompression: static (_, compression) => [Parameters.Of(new Gamut_compression_parameters {
-                threshold = compression.Compression.Threshold, limit = compression.Compression.Limit, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
+                threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             }).Called(Named(compression))],
             primary: static (_, primary) => [Parameters.Of(ParameterMaps.Map(primary.Correction) with { luminance = primary.Working.Luminance }).Called(Named(primary))],
             tone: static (_, tone) => [Parameters.Of(bind => new Tone_parameters { zones = bind(Zones(tone.Zones)), style = tone.Style.Parameters, zone_count = (uint)tone.Zones.Count }).Called(Named(tone))],
@@ -286,7 +284,8 @@ internal static class ShaderCalls {
             }).Called(Named(range))],
             wheels: static (_, wheels) => [Parameters.Of(new Wheels_parameters {
                 global = Wheel(wheels.Controls.Global), shadows = Wheel(wheels.Controls.Shadows), midtones = Wheel(wheels.Controls.Midtones), highlights = Wheel(wheels.Controls.Highlights),
-                shadows_end = wheels.Controls.ShadowsEnd, highlights_start = wheels.Controls.HighlightsStart, highlights_width = wheels.Controls.HighlightsWidth, luminance = wheels.Working.Luminance,
+                shadows_end = wheels.Controls.ShadowsEnd, highlights_start = wheels.Controls.HighlightsStart, highlights_end = wheels.Controls.HighlightsStart + wheels.Controls.HighlightsWidth,
+                luminance = wheels.Working.Luminance,
             }).Called(Named(wheels))],
             ramp: static (_, ramp) => [Parameters.Of(bind => new Ramp_parameters {
                 luminance = ramp.Working.Luminance, offset = ramp.Colors.Sampling.Offset, colors = bind(new TextureBinding.Pass(new PixelPass.Point(Colors(ramp.Colors), ramp.TableEncoding))),
@@ -345,9 +344,11 @@ internal static class ShaderCalls {
             photonNoise: static noise => Parameters.Of(new Photon_noise_parameters {
                 shot = noise.Shot, read = noise.Read, mix = noise.Mix, luminance = noise.Working.Luminance, seed = noise.Seed.Parameters,
             }).Called(Named(noise)),
-            grain: static grain => Parameters.Of(bind => new Grain_parameters {
-                draws = bind(new TextureBinding.Pass(grain.Draws)), mix = grain.Mix, bias = grain.Bias, luminance = grain.Working.Luminance, shadows = grain.Bands.Shadows, midtones = grain.Bands.Midtones,
-                highlights = grain.Bands.Highlights, edge = grain.Bands.Edge, span = grain.Bands.Span, width = grain.Bands.Width, exposure = grain.Bands.Exposure,
+            grain: static grain => Parameters.Of(bind => float.Exp2(grain.Bands.Exposure) switch {
+                var gain => new Grain_parameters {
+                    draws = bind(new TextureBinding.Pass(grain.Draws)), mix = grain.Mix, bias = grain.Bias, luminance = grain.Working.Luminance, shadows = grain.Bands.Shadows, midtones = grain.Bands.Midtones,
+                    highlights = grain.Bands.Highlights, slopes = new Vector2(gain) / new Vector2(grain.Bands.Edge, grain.Bands.Width), onset = (grain.Bands.Edge + grain.Bands.Span) / gain,
+                },
             }).Called(Named(grain)),
             sharpen: static sharpen => Parameters.Of(bind => new Sharpen_parameters {
                 laplacian = bind(new TextureBinding.Pass(sharpen.Laplacian)), rise = bind(new TextureBinding.Pass(sharpen.Rise)), amount = sharpen.Amount, scale = sharpen.Scale,
@@ -517,15 +518,15 @@ internal static class ShaderCalls {
             fog: static (_, fog) => Kernel(
                 new PixelKernel<Fog_layer>(new Fog_layer {
                     lens = fog.Lens.Parameters, noise = fog.Variation is 0f ? default : fog.Source.Parameters(fog.Time).ThrowIfFail(), frame = fog.Frame, seed = fog.Seed.Parameters,
-                    start = fog.Extinction.Start, attenuation = fog.Extinction.AttenuationLength, cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
+                    start = fog.Extinction.Start, extinction = 1f / fog.Extinction.AttenuationLength, cutoff = fog.Extinction.Cutoff.IfNone(float.PositiveInfinity), variation = fog.Variation,
                 }),
                 [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
             starfield: static (_, starfield) => Kernel(
                 new PixelKernel<Starfield_layer>(new Starfield_layer {
                     stars = starfield.Stars.Parameters, glint = s_glint, nebula = starfield.NebulaDensity <= 0f ? default : starfield.Nebula.Parameters(starfield.Time).ThrowIfFail(),
-                    frame = starfield.Frame, seed = starfield.Seed.Parameters, star_colors = (uint)starfield.StarColors.Samples.Length, star_scale = starfield.StarScale,
-                    star_radius = starfield.StarRadius, star_exposure = starfield.StarExposure, twinkle = starfield.Twinkle, twinkle_phase = starfield.TwinkleRate * (float)starfield.Time,
-                    nebula_density = starfield.NebulaDensity, nebula_exposure = starfield.NebulaExposure,
+                    frame = starfield.Frame, seed = starfield.Seed.Parameters, star_colors = (uint)starfield.StarColors.Samples.Length, star_frequency = 1f / starfield.StarScale,
+                    star_falloff = starfield.StarScale / starfield.StarRadius, star_gain = float.Exp2(starfield.StarExposure), twinkle = starfield.Twinkle, twinkle_phase = starfield.TwinkleRate * (float)starfield.Time,
+                    nebula_density = starfield.NebulaDensity, nebula_gain = float.Exp2(starfield.NebulaExposure),
                 }),
                 [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
             cellMeans: static (_, means) => new Work.Kernel(Parameters.Empty.Called(Named(means)), [means.Input]),
@@ -543,7 +544,7 @@ internal static class ShaderCalls {
                 var rows => new PixelPass.Generated(PixelExtent.Validated(tiles.Atlas.Columns * tiles.Atlas.Side, rows * tiles.Atlas.Side).ThrowIfFail(), tiles.Atlas) switch {
                     var atlas => Kernel(
                         new PixelKernel<Glyph_tiles>(new Glyph_tiles {
-                            luminance = tiles.Encoding.Gamut.Luminance, coloring = tiles.Coloring.Code, saturation = tiles.Saturation, jitter = tiles.Jitter, columns = (uint)tiles.Atlas.Columns,
+                            luminance = tiles.Encoding.Gamut.Luminance, coloring = tiles.Coloring.Code, saturation = tiles.Saturation, jitter = tiles.Jitter, side = (uint)tiles.Atlas.Side,
                             seed = tiles.Seed.Parameters,
                         }),
                         [
@@ -558,7 +559,7 @@ internal static class ShaderCalls {
             depthMeters: static (_, depth) => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
             unitNormals: static (_, normals) => new Work.Kernel(Parameters.Empty.Called(Named(normals)), [normals.Sums]),
             referenceScene: static (_, scene) => scene.Highlights switch {
-                var highlights => Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting) with { highlights = (uint)highlights.Count }) {
+                var highlights => Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting)) {
                     Taps = 1L + (2L * highlights.Count),
                     Tables = [PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])],
                 }, []),
@@ -569,10 +570,10 @@ internal static class ShaderCalls {
                     frame = flare.Frame, hotspot_gain = Gain(flare.Hotspot.Exposure), hotspot_size = flare.Hotspot.Size, hotspot_band = flare.Hotspot.Band,
                     starburst_gain = Gain(flare.Starburst.Exposure), starburst_length = flare.Starburst.Length, starburst_density = flare.Starburst.Density,
                     starburst_sharpness = flare.Starburst.Sharpness, shimmer = flare.Starburst.Shimmer, bar_gain = Gain(flare.Bar.Exposure), bar_length = flare.Bar.Length,
-                    bar_thickness = flare.Bar.Thickness, bar_angle = (float)flare.Bar.Angle.Radians, ring_gain = Gain(flare.Ring.Exposure), ring_radius = flare.Ring.Radius,
-                    ring_width = flare.Ring.Width, ring_band = flare.Ring.Band, ring_magnification = flare.Ring.Magnification, ghost_gain = Gain(flare.Ghosts.Exposure),
-                    ghost_size = flare.Ghosts.Size, ghost_first = flare.Ghosts.First, ghost_last = flare.Ghosts.Last, ghost_variation = flare.Ghosts.Variation,
-                    ghost_softness = flare.Ghosts.Softness, ghost_count = flare.Ghosts.Count, fringe = flare.Fringe,
+                    bar_thickness = flare.Bar.Thickness, bar_turn = double.SinCos(flare.Bar.Angle.Radians) switch { var (sine, cosine) => new Vector2((float)sine, (float)cosine) },
+                    ring_gain = Gain(flare.Ring.Exposure), ring_radius = flare.Ring.Radius, ring_width = flare.Ring.Width, ring_band = flare.Ring.Band,
+                    ring_magnification = flare.Ring.Magnification, ghost_gain = Gain(flare.Ghosts.Exposure), ghost_size = flare.Ghosts.Size, ghost_first = flare.Ghosts.First,
+                    ghost_last = flare.Ghosts.Last, ghost_variation = flare.Ghosts.Variation, ghost_softness = flare.Ghosts.Softness, ghost_count = flare.Ghosts.Count, fringe = flare.Fringe,
                 }) { Taps = flare.Ghosts.Exposure.IsSome ? 1L + int.Max(flare.Ghosts.Count, 0) : 1L },
                 [
                     Table([.. flare.Hotspot.Colors.Samples, .. flare.Starburst.Colors.Samples, .. flare.Bar.Colors.Samples, .. flare.Ring.Colors.Samples, .. flare.Ghosts.Colors.Samples],
@@ -617,15 +618,15 @@ internal static class ShaderCalls {
                 Parameters.Of(new rasm_metal_noise_parameters { source = noise.Source.Parameters(noise.Time).ThrowIfFail(), frame = noise.Frame, seed = noise.Seed.Parameters }).Called(Named(noise))),
             stMap: static (_, stMap) => new Work.Kernel(Parameters.Of(new St_map_parameters { width = (uint)stMap.Source.Width, height = (uint)stMap.Source.Height }).Record(Mapped(Parameters.Empty, stMap.Map))
                 .Called(Named(stMap)) with { WorkUnits = WorkUnitsOf(stMap.Map) }),
-            noiseLayer: static (_, layer) => (Vortex: layer.Vortex.IfNone(VortexField.Default), Envelope: layer.Envelope.IfNone(FieldEnvelope.Default)) switch {
-                var (vortex, envelope) => Kernel(
+            noiseLayer: static (_, layer) => layer.Vortex.IfNone(VortexField.Default) switch {
+                var vortex => Kernel(
                     new PixelKernel<Noise_layer>(new Noise_layer {
                         noise = layer.Source.Parameters(layer.Time).ThrowIfFail(),
                         warp_basis = layer.Warp is 0f ? default : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time).ThrowIfFail(),
                         frame = layer.Frame, seed = layer.Seed.Parameters, colors = (uint)layer.Colors.Samples.Length, warp = layer.Warp, has_vortex_shape = layer.Vortex.IsSome.Flag,
-                        arms = vortex.Arms, twist = (float)vortex.Twist.Radians, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = vortex.Turns(layer.Time),
-                        has_envelope = layer.Envelope.IsSome.Flag, envelope = new Vector2(envelope.Width, envelope.Height), has_extinction = layer.Extinction.IsSome.Flag,
-                        extinction = layer.Extinction.IfNone(0f),
+                        arms = vortex.Arms, twist = (float)vortex.Twist.Revolutions, radius = vortex.Radius, tunnel = vortex.Tunnel, turns = vortex.Turns(layer.Time),
+                        envelope_reciprocal = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
+                        has_extinction = layer.Extinction.IsSome.Flag, extinction = layer.Extinction.IfNone(0f),
                     }),
                     [Table([.. layer.Colors.Samples, .. layer.Glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], layer.Encoding.Transfer)]),
             },
@@ -646,10 +647,13 @@ internal static class ShaderCalls {
                 }),
                 [flicker.Input]),
             rampGradient: static (_, gradient) => Kernel(
-                new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, None)),
+                new PixelKernel<Ramp_gradient>(new Ramp_gradient { frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Code }), Summed(gradient.Colors, gradient.Encoding, WaveProfile.Saw)),
             stripes: static (_, stripes) => Kernel(
-                new PixelKernel<Stripe_layer>(new Stripe_layer { frame = stripes.Frame, bend = (float)stripes.Bend.Radians, wavelength = stripes.Wavelength, start = stripes.Start }),
-                Summed(stripes.Colors, stripes.Encoding, Some(stripes.Profile))),
+                new PixelKernel<Stripe_layer>(new Stripe_layer {
+                    frame = stripes.Frame, bend = double.SinCos(stripes.Bend.Radians) switch { var (sine, cosine) => new Vector2((float)cosine, (float)sine) },
+                    wavelength = stripes.Wavelength, start = stripes.Start,
+                }),
+                Summed(stripes.Colors, stripes.Encoding, stripes.Profile)),
             cornerColors: static (_, corners) => new Work.Kernel(
                 Parameters.Empty.Called(Named(corners)), [Table(corners.Encoding, corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft)]),
             grid: static (_, grid) => Kernel(
@@ -679,8 +683,8 @@ internal static class ShaderCalls {
         PixelTable lattice = PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan());
         PixelExtent motes = PixelExtent.Validated(
             int.CreateSaturating(lattices.Fold(0d, static (width, held) => width + ((double)held.Window.Z * held.Window.W))), ((extent.Height - 1) / ProceduralField.Particles.Band) + 1).ThrowIfFail();
-        Particle_parameters parameters = new() {
-            wind = particles.Wind.Parameters, glint = s_glint, cells = Celled(particles.Cells), iris = particles.Aperture.Parameters, seed = particles.Seed.Parameters,
+        Particle_layer parameters = new() {
+            wind = particles.Wind.Parameters, glint = s_glint, cells = Celled(particles.Cells) with { disc = particles.Aperture.Parameters }, seed = particles.Seed.Parameters,
             velocity = particles.Velocity, time = (float)particles.Time, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
             turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
             incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
@@ -688,7 +692,7 @@ internal static class ShaderCalls {
             colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
         };
         return Kernel(
-            new PixelKernel<Particle_layer>(new Particle_layer { particles = parameters }) {
+            new PixelKernel<Particle_layer>(parameters) {
                 Taps = (long)motes.Width * (particles.Nodes.Count + 1), Tables = [lattice, PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))]), s_quadrature],
             },
             [
@@ -779,9 +783,9 @@ internal static class ShaderCalls {
     private static PixelPass Table(ColorEncoding encoding, params ReadOnlySpan<Unicolour> colors) =>
         Table([.. toSeq(colors.ToArray()).Map(encoding.Gamut.Linear)], encoding.Transfer);
 
-    private static Seq<PixelPass> Summed(ColorRamp ramp, ColorEncoding encoding, Option<WaveProfile> profile) {
+    private static Seq<PixelPass> Summed(ColorRamp ramp, ColorEncoding encoding, WaveProfile profile) {
         PixelPass bins = new PixelPass.Kernel(
-            new PixelKernel<Ramp_bins>(new Ramp_bins { has_profile = profile.IsSome.Flag, profile = profile.Map(static wave => wave.Code).IfNone(default(rasm_metal_wave_profile_code)), offset = ramp.Sampling.Offset }),
+            new PixelKernel<Ramp_bins>(new Ramp_bins { profile = profile.Code, offset = ramp.Sampling.Offset }),
             [Table(ramp.Samples.AsSpan(), encoding.Transfer)], s_rampBins);
         PixelPass within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
         PixelPass totals = new PixelPass.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "ramp_totals"), [bins, within], s_rampBlocks);
@@ -906,52 +910,33 @@ internal static class ShaderCalls {
 
         float HueOf(Matrix4x4 toCone, Vector3 rgb) {
             Vector3 aab = TransformVec(aabMatrix, CompressedVec(TransformVec(toCone, rgb)));
-            if (aab.X <= 0f)
-                return 0f;
-            float hue = float.Atan2(aab.Z, aab.Y) * (180f / MathF.PI);
-            return hue < 0f ? hue + Hues : hue;
+            return aab.X <= 0f ? 0f : (float.Atan2(aab.Z, aab.Y) * (180f / MathF.PI)) switch {
+                < 0f and var hue => hue + Hues,
+                var hue => hue,
+            };
         }
 
         float achromatic = float.Pow(limitJ / ReferenceLuminance, 1f / gamma);
         Vector3[] corners = [
             new(1f, 0f, 0f), new(1f, 1f, 0f), new(0f, 1f, 0f), new(0f, 1f, 1f), new(0f, 0f, 1f), new(1f, 0f, 1f),
         ];
-        float[] found = new float[12];
-        for (int corner = 0; corner < 6; ++corner) {
-            float lo = 0f;
-            float hi = forwardLimit;
-            for (int iter = 0; iter < 40 && hi - lo > 1e-3f; ++iter) {
-                float mid = 0.5f * (lo + hi);
-                float aabX = TransformVec(aabMatrix, CompressedVec(TransformVec(reachToCone, corners[corner] * mid))).X;
-                if (aabX < achromatic)
-                    lo = mid;
-                else
-                    hi = mid;
-            }
-            float s = 0.5f * (lo + hi);
-            found[2 * corner] = HueOf(reachToCone, corners[corner] * s);
-            found[(2 * corner) + 1] = HueOf(limitToCone, corners[corner] * ceiling);
-        }
-
-        float[] sorted = [.. found.Distinct().Order()];
-        int[] counts = new int[sorted.Length];
-        int last = -1;
-        int floor = sorted[0] is 0f ? 0 : 1;
-        for (int at = 0; at < sorted.Length; ++at) {
-            int nearest = int.Min(int.Max((int)float.Round(sorted[at], MidpointRounding.AwayFromZero), floor), Hues - 1);
-            if (nearest != last) {
-                counts[at] = nearest;
-                last = nearest;
-            } else if (at >= 2 && counts[at - 2] != counts[at - 1] - 1) {
-                counts[at - 1]--;
-                counts[at] = nearest;
-                last = nearest;
-            } else {
-                counts[at] = int.Min(nearest + 1, Hues - 1);
-                last = nearest + 1;
-            }
-            floor = last;
-        }
+        float Reach(Vector3 corner, float lo, float hi, int remaining) =>
+            (0.5f * (lo + hi), remaining > 0 && hi - lo > 1e-3f) switch {
+                (var mid, false) => mid,
+                (var mid, true) when TransformVec(aabMatrix, CompressedVec(TransformVec(reachToCone, corner * mid))).X < achromatic => Reach(corner, mid, hi, remaining - 1),
+                (var mid, true) => Reach(corner, lo, mid, remaining - 1),
+            };
+        float[] sorted = [.. corners.SelectMany(corner => new[] {
+            HueOf(reachToCone, corner * Reach(corner, 0f, forwardLimit, 40)),
+            HueOf(limitToCone, corner * ceiling),
+        }).Distinct().Order()];
+        int first = sorted[0] is 0f ? 0 : 1;
+        Seq<int> counts = toSeq(sorted).Fold((Counts: Seq<int>(), Last: -1), (held, hue) =>
+            int.Min(int.Max((int)float.Round(hue, MidpointRounding.AwayFromZero), held.Last is -1 ? first : held.Last), Hues - 1) switch {
+                var nearest when nearest != held.Last => (held.Counts.Add(nearest), nearest),
+                var nearest when held.Counts.Count >= 2 && held.Counts[^2] != held.Counts[^1] - 1 => (held.Counts.Init.Add(held.Counts[^1] - 1).Add(nearest), nearest),
+                var nearest => (held.Counts.Add(int.Min(nearest + 1, Hues - 1)), nearest + 1),
+            }).Counts;
 
         Aces_rendering result = new() {
             aab_from_cone = Matrix3(col0, col1, col2),
@@ -988,7 +973,23 @@ internal static class ShaderCalls {
     private static Monotonic_span_parameters Spanned(Option<CurveInversion> inversion, int channel) =>
         inversion.Map(held => held.Channels[channel]).Map(static span => new Monotonic_span_parameters { rising = span.Rising.Flag, start = span.Start, end = span.End }).IfNone(new Monotonic_span_parameters());
 
-    private static Vector4 Wheel(GradingRgbm wheel) => new(wheel.Red, wheel.Green, wheel.Blue, wheel.Master);
+    private static Range_parameters Ranged(ColorTransform.Range range) =>
+        range.Minimum.Match(
+            Some: bottom => range.Maximum.Match(
+                Some: top => (top.In - bottom.In) switch { 0f => 0f, var span => (top.Out - bottom.Out) / span } switch {
+                    var gain => new Range_parameters {
+                        gain = gain, offset = bottom.Out - (bottom.In * gain), low = range.Clamps ? float.MinNumber(bottom.Out, top.Out) : float.NegativeInfinity,
+                        high = range.Clamps ? float.MaxNumber(bottom.Out, top.Out) : float.PositiveInfinity,
+                    },
+                },
+                None: () => new Range_parameters { gain = 1f, offset = bottom.Out - bottom.In, low = bottom.Out, high = float.PositiveInfinity }),
+            None: () => range.Maximum.Match(
+                Some: static top => new Range_parameters { gain = 1f, offset = top.Out - top.In, low = float.NegativeInfinity, high = top.Out },
+                None: static () => new Range_parameters { gain = 1f, low = float.NegativeInfinity, high = float.PositiveInfinity }));
+
+    private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
+
+    private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
     private static Dither_parameters Thresholded(ThresholdMap thresholds, Func<TextureBinding, rasm_metal_table_texture> bind) =>
         new() {

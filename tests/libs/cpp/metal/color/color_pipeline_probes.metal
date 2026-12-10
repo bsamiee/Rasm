@@ -38,8 +38,7 @@ template [[host_name("hlg_signal")]] [[kernel]] void hlg_system_probe<false>(con
 
 [[kernel]] void camera_log_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
     constexpr Log_curve_parameters curve{
-        .base = 2.0F,
-        .log_side_slope = packed_float3(0.5F),
+        .log2_slope = packed_float3(0.5F),
         .log_side_offset = packed_float3(0.25F),
         .lin_side_slope = packed_float3(2.0F),
         .lin_side_offset = packed_float3(1.0F),
@@ -54,7 +53,10 @@ template [[host_name("hlg_signal")]] [[kernel]] void hlg_system_probe<false>(con
 
 template <bool MonCurve, bool Mirror, bool PassThrough>
 [[kernel]] void exponent_probe(const device float4* input [[buffer(0)]], device float2* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    const auto evaluated = [](const float3 x, const bool forward) { return exponent_curve(x, float3(2.0F), float3(0.25F), MonCurve, Mirror, PassThrough, forward); };
+    const auto evaluated = [](const float3 x, const bool forward) {
+        return exponent_applied(
+            x, Exponent_parameters{.mon_curve = MonCurve, .mirror = Mirror, .pass_thru = PassThrough, .forward = forward, .power = packed_float3(2.0F), .offset = packed_float3(0.25F)});
+    };
     const float3 encoded = evaluated(float3(input[i].x), true);
     const float3 decoded = evaluated(float3(input[i].y), false);
     output[i] = float2(encoded.x, decoded.x);
@@ -68,10 +70,12 @@ template [[host_name("exponent_mon_mirror")]] [[kernel]] void exponent_probe<tru
 
 template <bool Inverted>
 [[kernel]] void gamut_probe(const device float4* input [[buffer(0)]], device float4* output [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    constexpr Gamut_compression_parameters parameters{
-        .threshold = packed_float3(0.815F, 0.803F, 0.880F),
-        .limit = packed_float3(1.147F, 1.264F, 1.312F),
-        .power = 1.2F,
+    constexpr float3 threshold = float3(0.815F, 0.803F, 0.880F);
+    constexpr float power = 1.2F;
+    const Gamut_compression_parameters parameters{
+        .threshold = packed_float3(threshold),
+        .scale = packed_float3((1.0F - threshold) / powr(1.0F - powr((1.0F - threshold) / (float3(1.147F, 1.264F, 1.312F) - threshold), power), 1.0F / power)),
+        .power = power,
         .inverted = uint(Inverted),
     };
     output[i] = float4(gamut_compression_applied(input[i].rgb, parameters), input[i].a);

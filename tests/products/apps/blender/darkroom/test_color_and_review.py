@@ -1,6 +1,5 @@
 """Darkroom color tools (`looks`, `luts`, `response`) and review tools (`calibration`, `metering`, `results`)."""
 
-from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,10 +11,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
+from rasm.blender_host.plugin import CallOp, PreviewSampler
 from rasm.testing import raised, refused, settled
 from rasm.testing.arrays import uniform_rgba
-from rasm_records import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -165,9 +163,7 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
 # --- [METERING]
 
 
-def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing_exposure(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, call_op: Callable[..., Outcome[frozenset[str]]]
-) -> None:
+def test_auto_exposure_meters_exact_stops_enforces_dead_band_and_refuses_missing_exposure(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, call_op: CallOp) -> None:
     """`AutoExposure.consumed` recovers exact `-log2(L / GRAY) + bias` stops; `stepped` respects dead band & speed; `meter_exposure` refuses `ABSENT` with no `Exposure` entry."""
     exposure_mod = darkroom.module("effects.grade.exposure")
     tone_mod = darkroom.module("effects.formation.tone")

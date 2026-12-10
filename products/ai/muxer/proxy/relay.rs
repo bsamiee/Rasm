@@ -51,12 +51,14 @@ impl Relay {
                 taken = take(held);
                 taken.is_some()
             });
-            match (taken, &self.state.borrow().server) {
-                (Some(taken), _) => return Ok(taken),
-                (None, Server::Down { cause }) => return Err(ToolError(ProxyError::Down { cause: cause.clone(), sent: false }).into()),
-                (None, Server::Stopped) => return Err(McpError::Stopping.into()),
-                (None, Server::Idle { .. }) => self.demand.notify_one(),
-                (None, Server::Starting | Server::Up { .. }) => {}
+            match taken {
+                Some(taken) => return Ok(taken),
+                None => match &self.state.borrow().server {
+                    Server::Down { cause } => return Err(ToolError(ProxyError::Down { cause: cause.clone(), sent: false }).into()),
+                    Server::Stopped => return Err(McpError::Stopping.into()),
+                    Server::Idle { .. } => self.demand.notify_one(),
+                    Server::Starting | Server::Up { .. } => {}
+                },
             }
             state.changed().await.map_err(|watch::error::RecvError { .. }| McpError::Stopping)?;
         }
@@ -83,7 +85,7 @@ impl Relay {
         let notifier = self.notifier.clone();
         let uplinks = stream::unfold((self.state.subscribe(), None), async |(mut state, kept)| {
             let served = state.wait_for(|held| held.serving().map(|uplink| uplink.start) > kept).await;
-            let uplink = served.map_or_else(|watch::error::RecvError { .. }| None, |held| held.serving().cloned())?;
+            let uplink = served.ok()?.serving().cloned()?;
             let start = uplink.start;
             Some((uplink, (state, Some(start))))
         });

@@ -32,6 +32,16 @@ class StudioScene(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _set_socket(socket: bpy.types.NodeSocket, value: float | tuple[float, float, float, float], /) -> None:
+    match socket, value:
+        case bpy.types.NodeSocketColor(), tuple():
+            socket.default_value = value
+        case bpy.types.NodeSocketFloat() | bpy.types.NodeSocketFloatFactor(), float():
+            socket.default_value = value
+        case _:
+            raise TypeError(f"Unsupported socket assignment {type(socket).__name__} = {value!r}")
+
+
 def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, roughness: float = 0.35, transmission: float = 0.0, metallic: float = 0.0) -> bpy.types.Material:
     material = bpy.data.materials.new(name)
     tree = material.node_tree
@@ -39,10 +49,10 @@ def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, r
     tree.nodes.clear()
     output = tree.nodes.new("ShaderNodeOutputMaterial")
     bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Base Color"].default_value = base_color
-    bsdf.inputs["Roughness"].default_value = roughness
-    bsdf.inputs["Metallic"].default_value = metallic
-    bsdf.inputs["Transmission Weight"].default_value = transmission
+    _set_socket(bsdf.inputs["Base Color"], base_color)
+    _set_socket(bsdf.inputs["Roughness"], roughness)
+    _set_socket(bsdf.inputs["Metallic"], metallic)
+    _set_socket(bsdf.inputs["Transmission Weight"], transmission)
     tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     return material
 
@@ -127,14 +137,14 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     world_tree.nodes.clear()
     bg = world_tree.nodes.new("ShaderNodeBackground")
     output = world_tree.nodes.new("ShaderNodeOutputWorld")
-    bg.inputs["Color"].default_value = (0.06, 0.07, 0.09, 1.0)
-    bg.inputs["Strength"].default_value = 0.8
+    _set_socket(bg.inputs["Color"], (0.06, 0.07, 0.09, 1.0))
+    _set_socket(bg.inputs["Strength"], 0.8)
     world_tree.links.new(bg.outputs["Background"], output.inputs["Surface"])
     if volumetric:
         scatter = world_tree.nodes.new("ShaderNodeVolumeScatter")
-        scatter.inputs["Color"].default_value = (0.88, 0.92, 0.98, 1.0)
-        scatter.inputs["Density"].default_value = 0.012
-        scatter.inputs["Anisotropy"].default_value = 0.45
+        _set_socket(scatter.inputs["Color"], (0.88, 0.92, 0.98, 1.0))
+        _set_socket(scatter.inputs["Density"], 0.012)
+        _set_socket(scatter.inputs["Anisotropy"], 0.45)
         world_tree.links.new(scatter.outputs["Volume"], output.inputs["Volume"])
 
     triangles = sum(len(obj.data.polygons) for obj in created if isinstance(obj.data, bpy.types.Mesh))
@@ -173,6 +183,7 @@ def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame
         obj.parent = pivot
 
     light_data = bpy.data.lights.new("BenchTurnSun", type="SUN")
+    assert isinstance(light_data, bpy.types.SunLight)
     light_data.energy = 3.5
     _link_object(scene, "BenchTurnSun", light_data, rotation=(math.radians(45.0), 0.0, math.radians(35.0)))
 

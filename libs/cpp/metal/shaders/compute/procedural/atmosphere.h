@@ -13,7 +13,7 @@ typedef struct Fog_layer {
     rasm_metal_packed_float3x2 frame;
     rasm_metal_seed_parameters seed;
     float start;
-    float attenuation;
+    float extinction;
     float cutoff;
     float variation;
 } Fog_layer;
@@ -25,11 +25,11 @@ typedef struct Starfield_layer {
     rasm_metal_packed_float3x2 frame;
     rasm_metal_seed_parameters seed;
     uint32_t star_colors;
-    float star_scale;
-    float star_radius;
-    float star_exposure;
+    float star_frequency;
+    float star_falloff;
+    float star_gain;
     float twinkle;
     float twinkle_phase;
     float nebula_density;
-    float nebula_exposure;
+    float nebula_gain;
 } Starfield_layer;

@@ -177,13 +177,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && (matches!(expr.kind, ExprKind::Index(..)) || method_owner().and_then(Ty::ty_adt_def) == Some(*keyed))
             && is_text(cx, args.type_at(0))
             && let Some(held) = place(cx, peel_hir_expr_while(collection, operand))
-            && let Some(literals) = tag(cx, key).map(|literal| vec![literal]).or_else(|| match cx.tcx.hir_parent_iter(peel_hir_expr_while(key, operand).res_local_id()?).next_chunk() {
+            && let Some(keys) = tag(cx, key).map(|literal| vec![literal]).or_else(|| match cx.tcx.hir_parent_iter(peel_hir_expr_while(key, operand).res_local_id()?).next_chunk() {
                 Ok([(_, Node::Param(_)), (_, Node::Expr(_)), (_, Node::Expr(Expr { kind: ExprKind::MethodCall(_, list, ..), .. }))]) => listed(list),
                 _ => None,
             })
             && authored()
         {
-            record(self.keyed.entry(held).or_default(), key.span, literals);
+            record(self.keyed.entry(held).or_default(), key.span, keys);
         }
 
         let built = constructed(typeck, expr)

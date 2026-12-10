@@ -295,7 +295,7 @@ pub(super) fn frame_row(index: u64, ResolvedFrame { frame, class, source }: &Res
         (None, path) => path.map(|path| format!("{path}:{}", frame.line)),
     };
     let library = (*class == FrameClass::External && source.as_ref().is_some_and(Either::is_left)).then(|| "library".to_owned());
-    let module = modules.iter().find(|module| Some(&module.id) == frame.module_id.as_ref()).map(|module| format!("module {}", module.name));
+    let module = frame.module_id.as_ref().and_then(|id| modules.iter().find(|module| &module.id == id)).map(|module| format!("module {}", module.name));
     Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(iter::chain(at, library).chain(module))
 }
 

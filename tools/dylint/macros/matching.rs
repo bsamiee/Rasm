@@ -119,10 +119,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .then_some((subject, pat, bindings))
         };
         let (rest, last) = split(expr);
-        let Some((value, pattern, expected)) = tested(last) else { return };
+        let Some((value, pattern, expected)) = (!expanded_externally(cx, expr.span)).then_some(last).and_then(tested) else { return };
         let same = |operand| tested(operand).and_then(|(subject, pat, bindings)| (bindings == expected && eq_expr_value(cx, expr.span.ctxt(), value, subject)).then_some(pat));
-        if !expanded_externally(cx, expr.span)
-            && get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none()
+        if get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none()
             && let Some(patterns) = iter::successors(rest.map(split), |&(rest, _)| rest.map(split)).map(|(_, operand)| same(operand)).collect::<Option<Vec<_>>>()
         {
             span_lint_hir_and_then(cx, CHAINED_MATCHES, expr.hir_id, expr.span, "native pattern tests repeat the same stable subject", |diag| {

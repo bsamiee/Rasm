@@ -26,11 +26,9 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     public void NamePartRejectsBlankAndAllDotsNames(string raw) =>
         _ = Expect.FailedReason(NamePart.Validated(raw), RhinoReason.Unqualified);
 
-    [Theory]
-    [InlineData(".png")]
-    [InlineData(".exr")]
-    public void FileExtensionAcceptsLeadingDotSingleExtension(string raw) =>
-        Assert.Equal(raw, (string)FileExtension.Validated(raw).ThrowIfFail());
+    [Fact]
+    public void FileExtensionAcceptsLeadingDotSingleExtension() =>
+        Assert.Equal(".png", (string)FileExtension.Validated(".png").ThrowIfFail());
 
     [Theory]
     [InlineData("")]

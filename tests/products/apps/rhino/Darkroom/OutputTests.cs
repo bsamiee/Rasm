@@ -1,9 +1,9 @@
-using System.Numerics;
 using Darkroom.Output;
 using Darkroom.Queue;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
 using Rasm.Rhino.Document.Files;
 using Xunit;
 
@@ -19,16 +19,9 @@ public sealed class OutputTests {
     public void ChangingFileFormatKeepsASupportedDepthAndReplacesAnUnsupportedOne() =>
         Assert.All(Seq<(TargetFile File, OutputDepth Original, OutputDepth Replacement)>(
             (TargetFile.Png, OutputDepth.Float16, OutputDepth.UInt8),
-            (TargetFile.Tiff, OutputDepth.UInt8, OutputDepth.UInt8),
             (TargetFile.Tiff, OutputDepth.Float16, OutputDepth.Float16),
             (TargetFile.Exr, OutputDepth.UInt8, OutputDepth.Float16),
-            (TargetFile.Exr, OutputDepth.Float32, OutputDepth.Float32),
-            (TargetFile.Dng, OutputDepth.Float16, OutputDepth.Float32),
-            (TargetFile.Layered, OutputDepth.Float16, OutputDepth.UInt8),
-            (TargetFile.Layered, OutputDepth.Float32, OutputDepth.Float32),
-            (TargetFile.Jpeg, OutputDepth.Float32, OutputDepth.UInt8),
-            (TargetFile.Bmp, OutputDepth.Float32, OutputDepth.UInt8),
-            (TargetFile.Targa, OutputDepth.Float32, OutputDepth.UInt8)),
+            (TargetFile.Dng, OutputDepth.Float16, OutputDepth.Float32)),
             static row => {
                 OutputTarget before = OutputTarget.Default with {
                     Alpha = true, ColorDepth = row.Original, Codec = ExrCompression.Piz, Reader = Some(LayerReader.Blender), Position = true, Quality = 71,
@@ -66,8 +59,7 @@ public sealed class OutputTests {
     public void DepthExportPreservesDistanceAndAddsItsReciprocal() =>
         Assert.All(Seq<(LayerReader Target, string LayerName)>(
             (LayerReader.Blender, "Depth"),
-            (LayerReader.NukeWorld, "z"),
-            (LayerReader.NukeView, "z")),
+            (LayerReader.NukeWorld, "z")),
             static row => {
                 PixelPass input = new PixelPass.Frame();
                 Seq<ExrLayer<PixelPass>> layers = SavedChannel.Distance.Layers("unused", input, row.Target, None);

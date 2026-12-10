@@ -3,13 +3,13 @@ use core::range::RangeInclusive;
 use nalgebra::{DMatrix, DVector, DVectorView, convert};
 use nonempty_collections::{NEBTreeMap, nebtm};
 use num_dual::DualNum;
-use rasm_bench::{SeededRng, must};
+use rasm_bench::{SeededRng, digest_chunks, must};
 use rasm_numerical_analysis::Observations;
 use rasm_regression::{Estimator, Loss, Model, Options, Separable, evaluate, fit, least_squares, separable, total_degree, uncertainty};
 use rasm_stats::Bounds;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -109,7 +109,7 @@ fn polynomial_fit(points: usize, regime: Regime) -> Case {
                 prediction.shape() == clean.shape() && prediction.iter().zip(clean.iter()).all(|(actual, target)| (actual - target).abs() < limit),
                 "polynomial fit differs from uncontaminated analytical response",
             )?;
-            Ok(digest_values(prediction.iter().copied()))
+            Ok(digest_chunks(prediction.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
@@ -155,17 +155,16 @@ fn nonlinear(points: usize, starts: usize, profiled: bool) -> Case {
             )?;
             require(solved.estimate.residuals().norm() < 1.0e-4 && solved.active.is_empty(), "exponential fit has unexplained residuals or artificial active bounds")?;
             require(covariance.len() == 1 && covariance.iter().all(|row| row.covariance.iter().all(|value| value.is_finite())), "HC3 covariance is not finite")?;
-            Ok(digest_values(estimate.iter().chain(covariance.iter().flat_map(|row| row.covariance.iter())).copied()))
+            Ok(digest_chunks(estimate.iter().chain(covariance.iter().flat_map(|row| row.covariance.iter())).copied().map(f64::to_le_bytes)))
         },
     )
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
     [1024, 20000]
         .into_iter()
-        .flat_map(|points| [Regime::Weighted, Regime::Contaminated, Regime::RankDeficient].map(|regime| polynomial_fit(points, regime)))
-        .chain([(256, 2), (2048, 8)].into_iter().flat_map(|(points, starts)| [false, true].map(|profiled| nonlinear(points, starts, profiled))))
-        .collect()
+        .flat_map(|points| [Regime::Weighted, Regime::Contaminated, Regime::RankDeficient].into_iter().map(move |regime| polynomial_fit(points, regime)))
+        .chain([(256, 2), (2048, 8)].into_iter().flat_map(|(points, starts)| [false, true].into_iter().map(move |profiled| nonlinear(points, starts, profiled))))
 }

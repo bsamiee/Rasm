@@ -38,35 +38,7 @@ public enum FocusBorderRenderStrategy: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct FocusBorderCapabilities: Equatable, Sendable {
-    public let hasLayerRim: Bool
-    public let hasCAContext: Bool
-    public let hasGlassVariant: Bool
-    public let hasCASDFLayer: Bool
-
-    public static var live: Self {
-        Self(OverlaySurface.capabilities)
-    }
-
-    public init(_ surface: OverlaySurfaceCapabilities) {
-        self.hasLayerRim = surface.hasLayerRim
-        self.hasCAContext = surface.hasCAContext
-        self.hasGlassVariant = surface.hasGlassVariant
-        self.hasCASDFLayer = surface.hasCASDFLayer
-    }
-
-    public init(
-        hasLayerRim: Bool,
-        hasCAContext: Bool,
-        hasGlassVariant: Bool = false,
-        hasCASDFLayer: Bool = false,
-    ) {
-        self.hasLayerRim = hasLayerRim
-        self.hasCAContext = hasCAContext
-        self.hasGlassVariant = hasGlassVariant
-        self.hasCASDFLayer = hasCASDFLayer
-    }
-}
+public typealias FocusBorderCapabilities = OverlaySurfaceCapabilities
 
 public struct FocusBorderConfiguration: Equatable, Sendable {
     public static let `default` = Self()

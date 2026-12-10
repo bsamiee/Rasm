@@ -1,9 +1,15 @@
+#![feature(nonpoison_mutex, sync_nonpoison)]
+
 use criterion::{Criterion, criterion_group, criterion_main};
-use rasm_bench_runtime::{Suite, configuration, timing};
+
+use crate::workloads::Suite;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn run(criterion: &mut Criterion) { timing(criterion, Suite::Telemetry, env!("CARGO_BIN_EXE_runtime-bench-peer")); }
+mod timing;
+mod workloads;
 
-criterion_group! { name = benches; config = configuration(); targets = run }
+fn run(criterion: &mut Criterion) { timing::run(criterion, Suite::Telemetry, env!("CARGO_BIN_EXE_runtime-bench-peer")); }
+
+criterion_group! { name = benches; config = timing::configuration(); targets = run }
 criterion_main!(benches);

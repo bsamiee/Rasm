@@ -1,7 +1,5 @@
 use core::hint::black_box;
 
-use rasm_bench::digest;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) type Prepared = (u64, Option<(usize, usize)>, Box<dyn Fn()>);
@@ -19,17 +17,12 @@ impl Case {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn fingerprint(values: impl IntoIterator<Item = u64>) -> u64 { digest(&values.into_iter().flat_map(u64::to_le_bytes).collect::<Vec<_>>()) }
-
-pub(super) fn prepared<T>(checksum: u64, limits: Option<(usize, usize)>, run: impl Fn() -> T + 'static) -> Prepared { (checksum, limits, Box::new(move || drop(black_box(run())))) }
+pub(super) fn prepared<T>(digest: u64, limit: Option<(usize, usize)>, run: impl Fn() -> T + 'static) -> Prepared { (digest, limit, Box::new(move || drop(black_box(run())))) }
 
 pub(super) fn matrix() -> impl Iterator<Item = Case> { dependency::cases().chain(network::cases()).chain(layout::cases()) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-#[path = "dependency.rs"]
 mod dependency;
-#[path = "layout.rs"]
 mod layout;
-#[path = "network.rs"]
 mod network;

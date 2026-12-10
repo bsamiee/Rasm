@@ -10,11 +10,11 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/core/callbacks.hpp"
+#include "rhino/core/decoding.hpp"
+#include "rhino/core/main_thread.hpp"
+#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
-#include "rhino/runtime/callbacks.hpp"
-#include "rhino/runtime/decoding.hpp"
-#include "rhino/runtime/main_thread.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
 
@@ -60,6 +60,7 @@ struct Event {
             .previous = previous,
             .index = index,
             .flag = flag,
+            .reserved = {},
         };
     }
 };
@@ -73,9 +74,7 @@ public:
     explicit Watcher(const Watch& watch)
         : watch_{watch} {}
 
-    Watcher(const Watcher&) = delete("Rhino calls each watcher at its registered address while attached");
     Watcher(Watcher&&) = delete("Rhino calls each watcher at its registered address while attached");
-    auto operator=(const Watcher&) -> Watcher& = delete("Rhino calls each watcher at its registered address while attached");
     auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls each watcher at its registered address while attached");
 
     virtual ~Watcher();
@@ -88,13 +87,13 @@ public:
         Registration<rasm_rhino_event_watcher_callbacks> staged{callbacks};
         return enable(subject).transform([this, &staged] noexcept {
             registration_.emplace(std::move(staged));
-            epoch_.fetch_add(1U, std::memory_order_relaxed);
             registration_->adopt();
+            epoch_.fetch_add(1U, std::memory_order_release);
         });
     }
 
     auto detach() -> void {
-        epoch_.fetch_add(1U, std::memory_order_relaxed);
+        epoch_.fetch_add(1U, std::memory_order_acq_rel);
         disable();
         registration_.reset();
     }
@@ -121,7 +120,7 @@ protected:
     auto ask(rasm_rhino_event_kind event_kind, std::span<std::int32_t> layers, Event event) const -> std::expected<void, Refusal> {
         const std::optional<std::uint64_t> current = epoch_for(event_kind);
         return require(current && ::RhinoIsMainThread(), Refusal::missing).and_then([&] { return registration_->ask(event.encode(layers)); }).and_then([&] {
-            return require(epoch_.load(std::memory_order_relaxed) == *current, Refusal::missing);
+            return require(epoch_.load(std::memory_order_acquire) == *current, Refusal::missing);
         });
     }
 
@@ -131,7 +130,7 @@ protected:
             return;
         }
         post([weak = weak_from_this(), posted = *current, held = std::move(event)] {
-            if (const std::shared_ptr<Watcher> self = weak.lock(); self != nullptr && self->epoch_.load(std::memory_order_relaxed) == posted) {
+            if (const std::shared_ptr<Watcher> self = weak.lock(); self != nullptr && self->epoch_.load(std::memory_order_acquire) == posted) {
                 self->registration_->notify(held.encode({}));
             }
         });
@@ -139,7 +138,7 @@ protected:
 
 private:
     auto epoch_for(rasm_rhino_event_kind event_kind) const noexcept -> std::optional<std::uint64_t> {
-        const std::uint64_t current = epoch_.load(std::memory_order_relaxed);
+        const std::uint64_t current = epoch_.load(std::memory_order_acquire);
         return event_kind == watch_.kind && current % 2U == 1U ? std::optional{current} : std::nullopt;
     }
 };

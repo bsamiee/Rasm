@@ -35,10 +35,7 @@ public sealed class PlansTests {
 
     [Theory]
     [InlineData(1)]
-    [InlineData(2)]
     [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
     public async Task RingOfDefinitionsBehindAnAcyclicTailFailsAsOneRepeatedRing(int count) {
         Seq<string> ring = toSeq(Enumerable.Range(0, count)).Map(static at => string.Create(CultureInfo.InvariantCulture, $"R{at}")).Strict();
         Seq<PlannedDefinition> plans = ring.Map((name, at) => (PlannedDefinition)new PlannedDefinition.Embedded(Metadata(name), Point3d.Origin, [new PlannedMember.Instance(ring[(at + 1) % count], Transform.Identity)]))

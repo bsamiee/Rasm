@@ -6,13 +6,14 @@ from pathlib import Path
 import subprocess
 from tempfile import mkdtemp
 from time import perf_counter
+from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
+from expression.extra.result import catch
 import msgspec
 import numpy as np
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device, resolve_backend
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink, build_architectural_studio
@@ -95,7 +96,7 @@ def _smoke_emission(scene: bpy.types.Scene, emission_ramp: tuple[float, ...], /)
 
 
 def _prepare_queue_scene(
-    darkroom: DarkroomHost, scene: bpy.types.Scene, backend: ComputeBackend, *, width: int, height: int, samples: int, frame_count: int, smoke: bool
+    darkroom: SimpleNamespace, scene: bpy.types.Scene, backend: ComputeBackend, *, width: int, height: int, samples: int, frame_count: int, smoke: bool
 ) -> tuple[bpy.types.CompositorNodeOutputFile, tuple[float, ...]]:
     scene.compositor_effects.clear()
     scene.frame_start, scene.frame_end, scene.frame_step = 1, frame_count, 1
@@ -149,7 +150,7 @@ def _sent(dispatcher: Dispatcher, /) -> Sent:
 def test_bench_darkroom_queue_pipeline(
     benchmark: BenchmarkFixture,
     request: pytest.FixtureRequest,
-    darkroom: DarkroomHost,
+    darkroom: SimpleNamespace,
     camera_scene: bpy.types.Scene,
     blender_artifacts: Path,
     width: int,
@@ -190,7 +191,7 @@ def test_bench_darkroom_queue_pipeline(
         blender_prefs.filepaths.render_output_directory = str(trial_dir)
         assert bpy.ops.wm.save_userpref() == {"FINISHED"}
         assert bpy.ops.wm.save_as_mainfile(filepath=str(trial_dir / "BenchQueue.blend")) == {"FINISHED"}
-        active_trial = _Trial(folder=trial_dir, render_log_offset=render_log.stat().st_size if render_log.exists() else 0)
+        active_trial = _Trial(folder=trial_dir, render_log_offset=catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0))
         return (active_trial,), {}
 
     def supervisor_command(sent: Sent) -> tuple[Run, tuple[str, ...]]:

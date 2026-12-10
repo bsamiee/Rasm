@@ -30,7 +30,8 @@
                 "testSupport": "tests/support/python/blender-host",
                 "suites": {
                     "tests/benchmarks/python/blender/darkroom": "products/apps/blender/darkroom/blender_manifest.toml",
-                    "tests/benchmarks/python/blender/extension": "tests/support/python/blender-host/probe_extension/blender_manifest.toml"
+                    "tests/benchmarks/python/blender/extension": "tests/support/python/blender-host/probe_extension/blender_manifest.toml",
+                    "tests/libs/python/blender/extension": "tests/support/python/blender-host/probe_extension/blender_manifest.toml"
                 }
             }
         },

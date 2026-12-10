@@ -5,7 +5,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[stitchable]] auto uniform_rounding(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return uniform_coded(color, parameters_of<Uniform_parameters>(step).max_code, float3(0.0F));
+    return uniform_coded(color, parameters_of<Uniform_parameters>(step).max_code, float3(-0.0F));
 }
 
 [[stitchable]] auto uniform_ordered(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
@@ -25,7 +25,7 @@
 
 [[stitchable]] auto posterized(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Posterized_parameters parameters = parameters_of<Posterized_parameters>(step);
-    const uint2 cell = uint2(metal::floor((float2(position) + 0.5F) / metal::max(parameters.cell, 1.0F)));
+    const uint2 cell = uint2((float2(position) + 0.5F) / metal::max(parameters.cell, 1.0F));
     const float4 coded = uniform_coded(color, parameters.max_code, float3(parameters.amount * ordered_threshold(parameters.thresholds, cell)));
     return parameters.preserve_hue > 0.0F ? float4(preserve_hue(color.rgb, coded.rgb, parameters.preserve_hue), color.a) : coded;
 }

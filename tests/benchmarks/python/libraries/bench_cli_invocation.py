@@ -1,28 +1,26 @@
 """Real Rasm invocation dispatch, JSON/fault output and cold process startup."""
 
+import io
+import logging
 import os
 from pathlib import Path
+import shlex
+import subprocess
 import sys
 from typing import Annotated
-lazy import io
-lazy import logging
-lazy import shlex
-lazy import subprocess
 
 import anyio
 from cyclopts import App, Parameter
 from expression import Error, Ok
 import msgspec
-lazy from opentelemetry.trace import NoOpTracerProvider
+from opentelemetry.trace import NoOpTracerProvider
+import pytest
 
-from rasm_cli import EXITS, Invocation, invoked, Settings
+from rasm.testing.bench import BenchmarkFixture, digest_bytes
+from rasm.testing.telemetry import QUIET_OTEL_ENV
+from rasm_cli import EXITS, Invocation, Settings
 from rasm_records import Fault, Outcome, Reason
-lazy from rasm.testing.bench import BenchmarkFixture, digest_bytes
-lazy from rasm.testing.telemetry import QUIET_OTEL_ENV
-lazy from rasm_telemetry import logger
-
-if __name__ != "__main__":
-    import pytest
+from rasm_telemetry import logger
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -60,18 +58,37 @@ async def _dispatch(invocation: Invocation, /) -> object:
         return exited.code
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+_COLD_SCRIPT = """from pathlib import Path
+import sys
+from typing import Annotated
+
+import anyio
+from cyclopts import App, Parameter
+from expression import Ok
+import msgspec
+
+from rasm_cli import invoked, Settings
+from rasm_records import Outcome
 
 
-def _main() -> None:
-    """Runs the complete production CLI entry lifecycle in a fresh process."""
-    cache = Path(sys.argv[1])
-    with invoked(_app_built(), tuple(sys.argv[2:]), Settings(cache_dir=cache, output_dir=cache)) as invocation:
-        anyio.run(invocation.run)
+class Payload(msgspec.Struct, frozen=True, kw_only=True):
+    label: str
+    count: int
+    folder: str
 
 
-if __name__ == "__main__":
-    _main()
+app = App(name="bench-tool")
+
+
+@app.command
+def emit(label: str, count: int = 1, *, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Payload, ...]]:
+    return Ok(tuple(Payload(label=label, count=idx, folder=str(cache)) for idx in range(count)))
+
+
+cache = Path(sys.argv[1])
+with invoked(app, tuple(sys.argv[2:]), Settings(cache_dir=cache, output_dir=cache)) as invocation:
+    anyio.run(invocation.run)
+"""
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -127,8 +144,10 @@ def test_bench_cli_parse_dispatch_and_exited(benchmark: BenchmarkFixture, tmp_pa
 
 def test_bench_cli_cold_startup(benchmark: BenchmarkFixture, tmp_path: Path, pytestconfig: pytest.Config) -> None:
     """Measures independent processes executing the real invocation scope, supplementing latency with Hyperfine counters."""
-    command = (sys.executable, str(Path(__file__).resolve()), str(tmp_path), "emit", "cold", "--count", "4")
-    cwd = Path(__file__).resolve().parent
+    entry = tmp_path / "entry.py"
+    entry.write_text(_COLD_SCRIPT, encoding="utf-8")
+    command = (sys.executable, str(entry), str(tmp_path), "emit", "cold", "--count", "4")
+    cwd = tmp_path
     environment = {**os.environ, **QUIET_OTEL_ENV, "OTEL_SDK_DISABLED": "true"}
 
     def run() -> subprocess.CompletedProcess[bytes]:

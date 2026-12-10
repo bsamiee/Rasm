@@ -19,8 +19,7 @@ typedef struct Noise_layer {
     float radius;
     float tunnel;
     float turns;
-    uint32_t has_envelope;
-    packed_float2 envelope;
+    packed_float2 envelope_reciprocal;
     uint32_t has_extinction;
     float extinction;
 } Noise_layer;

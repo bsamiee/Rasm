@@ -210,7 +210,7 @@ public struct GraphEdge<Label: View>: View {
             }
         }
         .contentShape(edgePath.strokedPath(StrokeStyle(lineWidth: max(12, strokeWidth * 4))))
-        .onAdmittedHover { admitted in
+        .onHoverIntent { admitted in
             isHovered = admitted
         }
         .cursorStyle(action != nil ? .link : nil)

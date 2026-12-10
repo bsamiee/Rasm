@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/runtime/runtime.h"
+#include "rhino/core/runtime.h"
 
 RASM_RHINO_BEGIN
 
@@ -116,6 +116,7 @@ typedef struct rasm_rhino_event {
     uint32_t previous;
     int32_t index;
     bool flag;
+    uint8_t reserved[3];
 } rasm_rhino_event;
 
 typedef struct rasm_rhino_event_watcher_callbacks {

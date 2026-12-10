@@ -101,7 +101,7 @@ CheckOptions:
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
     # A name LLVM's symbol table lacks resolves to the private libc++ header defining it, which no unit includes
-    misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
+    misc-include-cleaner.IgnoreHeaders: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true

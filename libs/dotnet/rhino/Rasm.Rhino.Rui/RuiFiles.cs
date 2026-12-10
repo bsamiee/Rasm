@@ -29,7 +29,7 @@ internal sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal,
 
     public XElement Of(string name, string english) =>
         new(name, new XElement(Locale(English), english),
-            Tables.AsEnumerable().Choose(table => table.Value.Find(english).Map(local => new XElement(Locale(table.Key), local))));
+            Tables.Remove(English).AsEnumerable().Choose(table => table.Value.Find(english).Map(local => new XElement(Locale(table.Key), local))));
 
     private static string Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
@@ -64,25 +64,24 @@ internal static class RuiFiles {
     // --- [FILES]
 
     public static IO<Unit> Write(string plugIn, string rui, Seq<string> references) =>
-        references.Fold(HashMap<EqStringOrdinal, string, string>(), static (held, path) => held.TryAdd(Path.GetFileNameWithoutExtension(path), path)) switch {
-            var located => IO.lift(() => {
-                Func<AssemblyLoadContext, AssemblyName, Assembly?> handler = (context, name) => Optional(name.Name).Bind(located.Find).Map(context.LoadFromAssemblyPath).ValueUnsafe();
-                AssemblyLoadContext.Default.Resolving += handler;
-                return handler;
-            }).Bracket(
-                Use: _ =>
-                    from loaded in IO.lift(() => AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(plugIn)))
-                    from document in IO.lift(Declared(loaded).Traverse(declared => Document(loaded, declared)).As())
-                    from written in document.Match(
-                        Some: held => IO.lift(OutputPath.Of(rui)).Bind(path => FilePublication.Write(path, overwrite: true, stream => IO.lift(() => {
-                            using XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true });
-                            held.Save(writer);
-                        }))),
-                        None: () => IO.lift(() => File.Delete(rui))
-                            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
-                    select written,
-                Fin: static handler => IO.lift(() => AssemblyLoadContext.Default.Resolving -= handler)),
-        };
+        IO.lift(() => {
+            HashMap<EqStringOrdinal, string, string> located = HashMap<EqStringOrdinal, string, string>().TryAddRange(references.Map(static path => (Path.GetFileNameWithoutExtension(path), path)));
+            Func<AssemblyLoadContext, AssemblyName, Assembly?> handler = (context, name) => Optional(name.Name).Bind(located.Find).Map(context.LoadFromAssemblyPath).ValueUnsafe();
+            AssemblyLoadContext.Default.Resolving += handler;
+            return handler;
+        }).Bracket(
+            Use: _ =>
+                from loaded in IO.lift(() => AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(plugIn)))
+                from document in IO.lift(Declared(loaded).Traverse(declared => Document(loaded, declared)).As())
+                from written in document.Match(
+                    Some: held => IO.lift(OutputPath.Of(rui)).Bind(path => FilePublication.Write(path, overwrite: true, stream => IO.lift(() => {
+                        using XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true });
+                        held.Save(writer);
+                    }))),
+                    None: () => IO.lift(() => File.Delete(rui))
+                        .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
+                select written,
+            Fin: static handler => IO.lift(() => AssemblyLoadContext.Default.Resolving -= handler));
 
     // --- [DOCUMENTS]
 

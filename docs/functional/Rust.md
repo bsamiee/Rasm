@@ -72,7 +72,7 @@ impl Order {
 ```
 
 - Arms over an owned enum list each refused pair (`command @` binds the error), `_` a foreign enum's rest, and `read => read?` follows `Err(Absent)`
-- Facts a value in scope proves are read from it in place of a second query, and an arm an earlier test rules out goes with each value it reads
+- Facts a value in scope proves are read from it in place of a second query, and arms a prior test or narrowed type (`NonEmptyIterator`) excludes go
 - Tests on a binding move into its arm (`X(v) => test(v).then_some(v)`) when failure yields `None`, and a flag adjusting a value is a guard arm
 - Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`), and a threshold an `Ord` rank (`None < Some(n)`)
 - Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_array` an iterator, and guards derive the rest by `&& let`
@@ -130,7 +130,7 @@ pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
 ```
 
 - `map3` and `collect::<Validated<(Vec<_>, Vec<_>), _>>` over `Result` pairs join every failure, `try_collect` stops at one, and `ok()?` feeds a step
-- Checks finish before any copy or allocation, in an order callers rely on, and a factory returns the work as `Result<impl FnOnce(A) -> B, E>`
+- Checks finish before any copy or allocation, cheapest first unless callers rely on order, and factories return `Result<impl FnOnce(A) -> B, E>`
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
 - Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, `then_some(v).map_or_else(f, Ok)` a fallback, `if` an effect
 
@@ -194,6 +194,6 @@ Each smell rebuilds into the form its section states, and adapters swapped insid
 |  [07]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
 |  [08]   | `if a > b { a } else { b }`, `else if` chain over one value        | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
 |  [09]   | `while` over a kept stack or accumulator, `fold` into `last_mut()` | `find_map`, `stacksafe` fold, `become`, `try_fold`, `coalesce`     |
-|  [10]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `map_init`, a struct literal or `with()` chain    |
+|  [10]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `map_init`, `with()` chain   |
 |  [11]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
 |  [12]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `for` mutating the owned buffer, `out.iter_mut().set_from(values)` |

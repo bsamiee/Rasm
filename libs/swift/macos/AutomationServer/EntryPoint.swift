@@ -178,13 +178,17 @@ package enum AutomationServer {
                 serviceName: identity.identifier,
                 logsDirectory: identity.logs,
                 serviceVersion: identity.version,
-                preferences: identity.preferences,
                 settings: identity.settings,
-                registerAccepted: { key, values in identity.unrecognized.key(key, accepting: values) },
-                reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
-                logUnrecognized: { logger in identity.unrecognized.log(to: logger) },
-                preferencesFile: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
-                syncPreferences: { previous in identity.syncPreferences(previous: previous) },
+                diagnostics: Telemetry.SettingsDiagnostics(
+                    registerAccepted: { key, values in identity.unrecognized.key(key, accepting: values) },
+                    reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
+                    logUnrecognized: { logger in identity.unrecognized.log(to: logger) },
+                ),
+                preferences: Telemetry.PreferenceSync(
+                    initial: identity.preferences,
+                    file: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
+                    sync: { previous in identity.syncPreferences(previous: previous) },
+                ),
             ),
         )
         let logger = Logger(label: String(reflecting: AutomationRequest.self))

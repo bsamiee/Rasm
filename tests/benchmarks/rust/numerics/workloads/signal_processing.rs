@@ -7,13 +7,13 @@ use nalgebra::convert;
 use ndarray::{Array1, Axis};
 use ndarray_conv::ConvMode;
 use num_complex::Complex;
-use rasm_bench::{SeededRng, must};
-use rasm_signal_processing::{Boundary, Direction, Lagged, Pass, Product, Rate, Samples, Series, Stage, convolve, filter, spectrum};
+use rasm_bench::{SeededRng, digest_chunks, must};
+use rasm_signal_processing::{Average, Boundary, Direction, Lagged, Pass, Product, Rate, Samples, Scaling, Series, Stage, Taper, Welch, convolve, estimate, filter, spectrum};
 use uom::si::f64::Frequency;
 use uom::si::frequency::hertz;
 use uom::si::time::second;
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,14 +21,14 @@ const SAMPLE_RATE: f64 = 48_000.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
     [("radix-2", 1024), ("radix-2", 65_536), ("mixed", 15_000), ("prime", 65_537)]
         .into_iter()
         .map(|(regime, length)| fft_case(regime, length))
+        .chain([(1024, 63), (4096, 255)].into_iter().flat_map(|(segment, frames)| [Average::Mean, Average::Median].into_iter().map(move |average| welch_case(segment, frames, average))))
         .chain([(4096, 33), (65_536, 129)].into_iter().map(|(length, taps)| fir_case(length, taps)))
         .chain([(4096, 2), (65_536, 8)].into_iter().map(|(length, order)| iir_case(length, order)))
         .chain([(16_384, 1024, 4096), (262_144, 4096, 16_384)].into_iter().flat_map(|(length, taps, block)| convolution_cases(length, taps, block)))
-        .collect()
 }
 
 // --- [FIXTURES]
@@ -52,7 +52,7 @@ fn verified_samples(expected: &[f64], actual: &Array1<f64>) -> Result<u64, Box<d
         expected.iter().zip(actual).all(|(&reference, &sample)| sample.is_finite() && relative_eq!(sample, reference, epsilon = 1.0e-9, max_relative = 1.0e-8)),
         "signal output differs from the independent numerical oracle",
     )?;
-    Ok(digest_values(actual.iter().copied()))
+    Ok(digest_chunks(actual.iter().copied().map(f64::to_le_bytes)))
 }
 
 fn verified_convolution(data: &Series, expected: &[f64], lag: f64, output: &Lagged) -> Result<u64, Box<dyn Error>> {
@@ -62,7 +62,7 @@ fn verified_convolution(data: &Series, expected: &[f64], lag: f64, output: &Lagg
 
 // --- [FOURIER]
 
-pub(crate) fn fft_case(regime: &str, length: usize) -> Case {
+fn fourier_fixture(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
     let count = convert::<usize, f64>(length);
     let tones = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
     let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
@@ -77,6 +77,12 @@ pub(crate) fn fft_case(regime: &str, length: usize) -> Case {
         let broadband: Complex<f64> = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum();
         Complex::from(dc) + harmonic + broadband
     });
+    (input, expected)
+}
+
+fn fft_case(regime: &str, length: usize) -> Case {
+    let (input, expected) = fourier_fixture(length);
+    let count = convert::<usize, f64>(length);
     let time_energy = input.iter().map(|sample| sample * sample).sum::<f64>();
     Case::new(
         format!("fft/{regime}/{length}"),
@@ -93,7 +99,52 @@ pub(crate) fn fft_case(regime: &str, length: usize) -> Case {
             )?;
             let spectral_energy = actual.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * if bin == 0 || 2 * bin == input.len() { 1.0 } else { 2.0 }).sum::<f64>() / count;
             require(relative_eq!(spectral_energy, time_energy, epsilon = 1.0e-8, max_relative = 1.0e-10), "FFT violates Parseval energy conservation")?;
-            Ok(digest_values(actual.iter().flat_map(|coefficient| [coefficient.re, coefficient.im])))
+            Ok(digest_chunks(actual.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
+        },
+    )
+}
+
+// --- [POWER]
+
+fn welch_case(segment: usize, frames: usize, average: Average) -> Case {
+    let (waveform, spectrum) = fourier_fixture(segment);
+    let mut rng = SeededRng::new(0x7765_6C63_6821);
+    let gains = (0..frames).map(|frame| 0.6 + rng.next_f64() + if frame.is_multiple_of(17) { 4.0 } else { 0.0 }).collect::<Vec<_>>();
+    let data = series(Array1::from_iter(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample))));
+    let name = match average {
+        Average::Mean => "mean",
+        Average::Median => "bias-corrected-median",
+    };
+    let mean_square = match average {
+        Average::Mean => gains.iter().map(|gain| gain.powi(2)).sum::<f64>() / convert::<usize, f64>(frames),
+        Average::Median => {
+            let mut squares = gains.into_iter().map(|gain| gain.powi(2)).collect::<Vec<_>>();
+            squares.sort_unstable_by(f64::total_cmp);
+            let order = frames.div_ceil(2);
+            let bias = (order..=frames).map(|rank| convert::<usize, f64>(rank).recip()).sum::<f64>();
+            squares[order - 1] / bias
+        }
+    };
+    let width = SAMPLE_RATE / convert::<usize, f64>(segment);
+    let normalization = SAMPLE_RATE * convert::<usize, f64>(segment);
+    let expected = spectrum
+        .iter()
+        .enumerate()
+        .map(|(bin, coefficient)| {
+            let sides = if bin == 0 || 2 * bin == segment { 1.0 } else { 2.0 };
+            sides * mean_square * coefficient.norm_sqr() / normalization
+        })
+        .collect::<Vec<_>>();
+    let welch = Welch { segment: must(NonZero::new(segment).ok_or("nonempty Welch segment")), taper: Taper::Rectangular, detrend: None, average, .. };
+    Case::new(
+        format!("power/welch/{name}/{segment}-{frames}-frames"),
+        convert(segment * frames),
+        (data, welch),
+        |(data, welch)| Ok(estimate(data, *welch)?),
+        move |_, result| {
+            require(matches!(result.scaling, Scaling::Density) && result.frequencies.len() == expected.len(), "Welch scaling or frequency shape differs from the requested power density")?;
+            require(result.frequencies.iter().enumerate().all(|(bin, frequency)| convert::<usize, f64>(bin).mul_add(-width, frequency.get::<hertz>()).abs() < 1.0e-9), "Welch frequency calibration")?;
+            verified_samples(&expected, &result.powers)
         },
     )
 }

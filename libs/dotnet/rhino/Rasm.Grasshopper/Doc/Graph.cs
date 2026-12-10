@@ -87,24 +87,24 @@ public sealed class WireGraph {
 
     // --- [LAYERS]
 
-    public Seq<Seq<Guid>> Layers() {
-        if (Components.IsEdgesEmpty)
-            return Graph.IsVerticesEmpty ? [] : Seq(toSeq(Graph.Vertices));
-        HashMap<Guid, int> order = toHashMap(Graph.Vertices.Select(static (vertex, index) => (vertex, index)));
-        return Ordered(Components);
+    public Seq<Seq<Guid>> Layers() => (Components.IsEdgesEmpty, Graph.IsVerticesEmpty) switch {
+        (true, true) => [],
+        (true, false) => Seq(toSeq(Graph.Vertices)),
+        (false, _) => Ordered(Components),
+    };
 
-        Seq<Seq<Guid>> Ordered<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
-            where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {
-            SugiyamaLayoutAlgorithm<TVertex, TEdge, IVertexAndEdgeListGraph<TVertex, TEdge>> layout = new(graph, new SugiyamaLayoutParameters { MinimizeEdgeLength = false }) { Rand = new Random(0) };
-            layout.Compute();
-            return toSeq(graph.Vertices
-                .GroupBy(component => Ranks[component.Vertices.First()])
-                .OrderBy(static layer => layer.Key)
-                .Select(layer => toSeq(layer
-                    .OrderBy(component => layout.VerticesPositions[component].X)
-                    .ThenBy(component => component.Vertices.Min(vertex => order[vertex]))
-                    .SelectMany(component => component.Vertices.OrderBy(vertex => order[vertex])))));
-        }
+    private Seq<Seq<Guid>> Ordered<TVertex, TEdge>(IVertexAndEdgeListGraph<TVertex, TEdge> graph)
+        where TVertex : class, IVertexSet<Guid> where TEdge : IEdge<TVertex> {
+        HashMap<Guid, int> order = toHashMap(Graph.Vertices.Select(static (vertex, index) => (vertex, index)));
+        SugiyamaLayoutAlgorithm<TVertex, TEdge, IVertexAndEdgeListGraph<TVertex, TEdge>> layout = new(graph, new SugiyamaLayoutParameters { MinimizeEdgeLength = false }) { Rand = new Random(0) };
+        layout.Compute();
+        return toSeq(graph.Vertices
+            .GroupBy(component => Ranks[component.Vertices.First()])
+            .OrderBy(static layer => layer.Key)
+            .Select(layer => toSeq(layer
+                .OrderBy(component => layout.VerticesPositions[component].X)
+                .ThenBy(component => component.Vertices.Min(vertex => order[vertex]))
+                .SelectMany(component => component.Vertices.OrderBy(vertex => order[vertex])))));
     }
 }
 

@@ -27,9 +27,9 @@ package actor ForegroundGrant {
         }
 
         mutating func sync(_ journal: FileDescriptor) throws(AutomationError) {
-            let holders: [ProcessSerial] = try AutomationError.mapping {
-                [try ProcessSerial.front(), try ProcessSerial.keyFocus()].compactMap(\.self)
-            }
+            let holders: [ProcessSerial] = try AutomationError.mapping(
+                [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self)
+            )
             let apps: [RunningApplication] =
                 switch Result(catching: { () throws(ApplicationError) in
                     try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
@@ -92,9 +92,9 @@ package actor ForegroundGrant {
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
     ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let (front, keyFocus): (pid_t?, pid_t?) = try AutomationError.mapping {
-            (try ProcessSerial.frontProcess(), try ProcessSerial.keyFocusProcess())
-        }
+        let (front, keyFocus): (pid_t?, pid_t?) = try AutomationError.mapping(
+            (ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess())
+        )
         let holders: [NSRunningApplication] = [front, keyFocus].compactMap { process in process.flatMap(NSRunningApplication.init(processIdentifier:)) }
         guard !holders.contains(where: target) else {
             return (await Result { () async throws(Failure) -> Value in try await body() }, nil)
@@ -245,7 +245,7 @@ package actor ForegroundGrant {
     // --- [JOURNAL]
 
     private static func entries() throws(AutomationError) -> Int {
-        try AutomationError.mapping { try ProcessSerial.permittedFrontCount() }
+        try AutomationError.mapping(ProcessSerial.permittedFrontCount())
     }
 
     private static func open(_ options: FileDescriptor.OpenOptions) throws(AutomationError) -> FileDescriptor {

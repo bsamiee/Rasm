@@ -1,6 +1,6 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -14,8 +14,8 @@ import pytest
 
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.plugin import CallOp
 from rasm.testing import settled
-from rasm_records import Outcome
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ class _CaptureRecord(msgspec.Struct, frozen=True, kw_only=True):
 @pytest.mark.enable_socket
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: Callable[..., Outcome[frozenset[str]]]
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: CallOp
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer

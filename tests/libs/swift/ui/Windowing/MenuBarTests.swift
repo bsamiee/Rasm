@@ -103,10 +103,12 @@ struct MenuBarTests {
         let customSpec = StatusItemGlyphSpec(badge: .pill("3"), hasStatusDot: true)
         let firstComposite = renderer.image(baseImage: baseImage, spec: customSpec)
         let secondComposite = renderer.image(baseImage: baseImage, spec: customSpec)
+        let sizeMatches = firstComposite.size == customSpec.pointSize
+        let customUncached = renderer.cache[customSpec] == nil
         #expect(firstComposite.isTemplate)
-        #expect(firstComposite.size == customSpec.pointSize)
+        #expect(sizeMatches)
         #expect(firstComposite !== secondComposite)
-        #expect(renderer.cache[customSpec] == nil)
+        #expect(customUncached)
     }
 
     @MainActor

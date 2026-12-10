@@ -497,7 +497,7 @@ package actor ApplicationSession {
 
     private func reorder() {
         let process: pid_t = instance.process.pid
-        let frontResult = Result { () throws(AutomationError) in try AutomationError.mapping { try ProcessSerial.frontProcess() } }
+        let frontResult = Result { () throws(AutomationError) in try AutomationError.mapping(ProcessSerial.frontProcess()) }
         guard case .success(let front) = frontResult else {
             if case .failure(let error) = frontResult { send(.failure(error)) }
             return
@@ -542,7 +542,7 @@ package actor ApplicationSession {
                     case .success(let thread): thread
                     case .failure(let error): throw AutomationError(subject: subject, reason: .system(error))
                 }
-            let pending: Duration? = try AutomationError.mapping { try serial?.pendingEventAge() }
+            let pending: Duration? = try AutomationError.mapping(serial?.pendingEventAge())
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let running: InstanceState.Activity? = state[case: \.running]
             let standing: Bool = running?.status.is(\.unresponsive) == true

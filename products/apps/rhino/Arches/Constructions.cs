@@ -236,8 +236,10 @@ internal sealed partial class ArchChoice {
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes) {
         (ArchCrown shape, int count) = (crown, lobes);
-        validationError = !toSeq(type.Crowns).Exists(held => held == shape) ? Fault.Of(ArchReason.CrownOutside, (type, shape))
-            : !toSeq(type.Lobes).Exists(held => held == count) ? Fault.Of(ArchReason.LobesOutside, (type, count))
-            : null;
+        validationError = (toSeq(type.Crowns).Exists(held => held == shape), toSeq(type.Lobes).Exists(held => held == count)) switch {
+            (false, _) => Fault.Of(ArchReason.CrownOutside, (type, shape)),
+            (_, false) => Fault.Of(ArchReason.LobesOutside, (type, count)),
+            _ => null,
+        };
     }
 }

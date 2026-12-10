@@ -1,10 +1,13 @@
 use core::hint::black_box;
 
 use rasm_bench::must;
-use rasm_bench_data::{Scenario, Workload};
 use tango_bench::{Benchmark, benchmark_fn, tango_benchmarks};
 
+use crate::workloads::{Scenario, Workload};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod workloads;
 
 fn benchmarks() -> Vec<Benchmark> {
     #[cfg(target_os = "macos")]
@@ -12,7 +15,8 @@ fn benchmarks() -> Vec<Benchmark> {
     Scenario::all()
         .filter(|scenario| matches!(scenario.workload, Workload::ParquetLookup))
         .map(|scenario| {
-            benchmark_fn(scenario.name(), move |bencher| {
+            let name = format!("arrow/{}/{}", scenario.workload.name(), scenario.parameter());
+            benchmark_fn(name, move |bencher| {
                 let prepared = must(scenario.prepare());
                 bencher.iter(move || black_box(must(prepared.run())))
             })

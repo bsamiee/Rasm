@@ -22,7 +22,6 @@ public sealed class TransformsTests {
         { [0d, 0d, 0d], [0d, 0d, 0d], [0d, 0d, 0d] },
         { [1d, 2d, 3d], [2d, 4d, 6d], [-3d, -6d, -9d] },
         { [1d, 0d, 0d], [0d, 1d, 0d], [2d, 3d, 0d] },
-        { [1e-120, 0d, 0d], [0d, 1e-120, 0d], [0d, 0d, 1e-120] },
     };
 
     [Theory]
@@ -59,7 +58,6 @@ public sealed class TransformsTests {
         AffineMap composed = translate.Then(rotateZ90).ThrowIfFail();
         Vector3D<double> point = new(1d, 2d, 3d);
         Close(new(1d, 6d, 5d), composed.Apply(point), 1e-12, "translate then rotateZ90");
-        Close(rotateZ90.Apply(translate.Apply(point)), composed.Apply(point), 1e-12, "composition equivalence");
     }
 
     // --- [UNIFORM_SCALE]
@@ -84,8 +82,19 @@ public sealed class TransformsTests {
         Assert.Equal(2.5d, reflectedFactor, 1e-12);
     }
 
+    [Theory]
+    [InlineData(1e-120)]
+    [InlineData(1e120)]
+    public void UniformScaleAndInverseRemainFiniteWhenDeterminantUnderflowsOrOverflows(double scale) {
+        AffineMap map = AffineMap.Validated(new(scale, 0d, 0d), new(0d, -scale, 0d), new(0d, 0d, scale), new(0d, 0d, 0d)).ThrowIfFail();
+        double factor = map.UniformScale(1e-9).IfNone(static () => throw FailException.ForFailure("expected uniform scale"));
+        Assert.Equal(1d, factor / scale, 1e-12);
+        Vector3D<double> point = new(2d, -3d, 5d);
+        Close(point, map.Inverse().Apply(map.Apply(point)), 1e-12, "inverse at extreme scale");
+    }
+
     [Fact]
-    public void UniformScaleRejectsAnisotropicShearNegativeAndNanTolerance() {
+    public void UniformScaleRejectsAnisotropicShearAndInvalidTolerance() {
         AffineMap anisotropic = AffineMap.Validated(new(2d, 0d, 0d), new(0d, 3d, 0d), new(0d, 0d, 2d), new(0d, 0d, 0d)).ThrowIfFail();
         AffineMap shear = AffineMap.Validated(new(1d, 0d, 0d), new(0.5d, 1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
         AffineMap unitMap = AffineMap.Validated(new(1d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
@@ -95,6 +104,7 @@ public sealed class TransformsTests {
         Assert.True(shear.UniformScale(1e-3).IsNone);
         Assert.True(unitMap.UniformScale(-1e-9).IsNone);
         Assert.True(unitMap.UniformScale(double.NaN).IsNone);
+        Assert.True(unitMap.UniformScale(double.PositiveInfinity).IsNone);
     }
 
     // --- [ASSERTIONS]

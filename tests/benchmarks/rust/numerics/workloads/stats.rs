@@ -4,11 +4,11 @@ use average::{Merge as _, Variance};
 use datasketches::tdigest::TDigest;
 use nalgebra::DMatrix;
 use nonempty_collections::nebtm;
-use rasm_bench::must;
+use rasm_bench::{digest_chunks, must};
 use rasm_stats::{Bounds, Indices, Saltelli, StatsError, Summary, Window, fit};
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,8 +22,12 @@ const RESPONSES: [(f64, [f64; 3], [f64; 3]); 4] = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> {
-    [(10_000, 1), (50_000, 4)].into_iter().map(|(samples, batches)| sensitivity(samples, batches)).chain([10_000, 200_000].map(quantiles)).chain([8760, 175_200].map(calibration)).collect()
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    [(10_000, 1), (50_000, 4)]
+        .into_iter()
+        .map(|(samples, batches)| sensitivity(samples, batches))
+        .chain([10_000, 200_000].into_iter().map(quantiles))
+        .chain([8760, 175_200].into_iter().map(calibration))
 }
 
 // --- [SENSITIVITY]
@@ -77,12 +81,17 @@ fn sensitivity(batch_size: u16, batch_count: u32) -> Case {
                     require((indices.total.mean() / observed - total).abs() <= 0.025, "Saltelli analytic total-order sensitivity")
                 })
             })?;
-            Ok(digest_values(outputs.iter().flat_map(|(_, dimensions)| {
-                dimensions.iter().flat_map(|indices| {
-                    let variance = indices.variance.population_variance();
-                    [variance, indices.first.population_covariance() / variance, indices.total.mean() / variance]
-                })
-            })))
+            Ok(digest_chunks(
+                outputs
+                    .iter()
+                    .flat_map(|(_, dimensions)| {
+                        dimensions.iter().flat_map(|indices| {
+                            let variance = indices.variance.population_variance();
+                            [variance, indices.first.population_covariance() / variance, indices.total.mean() / variance]
+                        })
+                    })
+                    .map(f64::to_le_bytes),
+            ))
         },
     )
 }
@@ -147,7 +156,7 @@ fn quantiles(count: u32) -> Case {
                 let empirical = nalgebra::convert::<usize, f64>(ordered.partition_point(|value| value <= estimate)) / f64::from(count);
                 require(estimate.is_finite() && (empirical - rank).abs() <= 0.003, "t-digest empirical quantile rank")
             })?;
-            Ok(digest_values(estimates.iter().copied().chain([*observed_mean, *observed_variance])))
+            Ok(digest_chunks(estimates.iter().copied().chain([*observed_mean, *observed_variance]).map(f64::to_le_bytes)))
         },
     )
 }
@@ -173,7 +182,7 @@ fn calibration(count: u32) -> Case {
             require(result.non_finite == 2, "calibration skipped observation count")?;
             require((result.nmbe - correction * 4.0 / 120.0).abs() < 1.0e-10, "calibration analytical NMBE")?;
             require((result.cv_rmse - correction.sqrt() * 5.0 / 120.0).abs() < 1.0e-10, "calibration analytical CV-RMSE")?;
-            Ok(digest_values([result.nmbe, result.cv_rmse]))
+            Ok(digest_chunks([result.nmbe, result.cv_rmse].into_iter().map(f64::to_le_bytes)))
         },
     )
 }

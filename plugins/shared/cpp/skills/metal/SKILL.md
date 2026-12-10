@@ -49,6 +49,7 @@ static_assert(__builtin_offsetof(Record, image) == 88 && __builtin_offsetof(Reco
 
 - `MTLAccelerationStructureTypes.h` declares `MTLPackedFloat3` across C, C++, Swift, and MSL, and `simd/simd.h` compiles in MSL
 - `reserved` states the tail padding, so `optin.performance.Padding` passes with `AllowedPad=0`
+- `[=]` lays closure captures out in first-use order, so closures mixing capture sizes list them by descending alignment to pass the same check
 - MSL has no `offsetof` or `<stdbool.h>`, so layouts read `__builtin_offsetof` and `<stdbool.h>` sits beside `<stdint.h>`
 - Hosts write `buffer.gpuAddress` into `weights` and `texture.gpuResourceID._impl` into `image`, and keep both resident
 
@@ -69,17 +70,17 @@ Metal scalar and vector layouts map to these host types:
 
 ## [02]-[SHADING_LANGUAGE]
 
-Stitchable functions take uniform coefficients as arguments. This SDR grade applies its nonlinear curve to straight color and returns premultiplied color:
+Stitchable functions take uniform coefficients as arguments, which hosts derive once per draw, as `exp2(exposure)` would otherwise run per pixel. This SDR grade applies its nonlinear curve to straight color and returns premultiplied color:
 
 ```metal
-inline auto filmic(const float3 c) -> float3 {
+static inline auto filmic(const float3 c) -> float3 {
     return (c * (c + 0.0245786F) - 0.000090537F) / (c * (0.983729F * c + 0.4329510F) + 0.238081F);
 }
 
 [[stitchable]] auto grade(const float2, const half4 color, const float3 settings) -> half4 {
-    const auto [exposure, saturation, curve] = settings;
+    const auto [gain, saturation, curve] = settings;
     const float3 straight = color.a > 0.0h ? float3(color.rgb) / float(color.a) : float3(0.0F);
-    const float3 exposed = straight * exp2(exposure);
+    const float3 exposed = straight * gain;
     const float3 saturated = mix(float3(dot(exposed, float3(0.2126F, 0.7152F, 0.0722F))), exposed, saturation);
     return half4(half3(saturate(mix(saturated, filmic(saturated), curve)) * float(color.a)), color.a);
 }
@@ -92,7 +93,7 @@ inline auto filmic(const float3 c) -> float3 {
 Error-free transformations restore safe math inside their own body, so one library keeps fast math elsewhere:
 
 ```metal
-inline auto two_sum(const float a, const float b) -> float2 {
+static inline auto two_sum(const float a, const float b) -> float2 {
 #pragma METAL fp math_mode(safe)
     const float sum = a + b;
     const float delta = sum - a;
@@ -128,7 +129,7 @@ Neighborhoods fold over a tap index, and the sampler handles edges in place of c
 
 ```metal
 template <int... Tap>
-inline auto binomial(const texture2d<half, access::read> image, const int2 p, integer_sequence<int, Tap...>) -> half4 {
+static inline auto binomial(const texture2d<half, access::read> image, const int2 p, integer_sequence<int, Tap...>) -> half4 {
     constexpr sampler edge(coord::pixel, address::clamp_to_edge);
     return (... + (image.read(edge, p, int2(Tap % 3 - 1, Tap / 3 - 1)) * half((2 - abs(Tap % 3 - 1)) * (2 - abs(Tap / 3 - 1))))) / 16.0h;
 }
@@ -182,8 +183,19 @@ xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 -I <i
 - `metal.cfg` holds `-std=metal4.1`, the math flags, warnings, and analyzer options, `<CFGDIR>` naming its own folder
 - `--analyzer-output text` prints findings, where the default writes a `.plist` into the current folder
 - `-sdk macosx` keeps `/usr/local/include` out of system search paths, preventing `-Wpoison-system-directories` failures
-- Entry points take `[[kernel]]`, and helpers `inline`, `[[visible]]`, or `[[stitchable]]`, under `-Wmissing-prototypes`
+- Entry points take `[[kernel]]`, and helpers `static inline`, `[[visible]]`, or `[[stitchable]]`, under `-Wmissing-prototypes`
+- `inline` gives helpers and closures `linkonce_odr` linkage, which can leave them AIR calls with `alloca` captures and enlarge the `.metallib`
 - Compile run-time shader sources offline with the same flags in CI, and handle library creation warnings separately from creation failures
+
+GPU cost comparisons diff `__compute` machine code that `metal-tt` translates for the host GPU from a pipeline script:
+
+```bash
+jq -n '{libraries: {paths: [{label: "lib", path: "<name>.metallib"}]}, pipelines: {compute_pipelines: [{compute_function: "alias:lib#<kernel>"}]}}' > <kernel>.mtlp-json
+xcrun metal-tt -arch "$(xcrun metal-arch)" <kernel>.mtlp-json -o <kernel>.gpu
+xcrun metal-objdump -h -s --section=__compute <kernel>.gpu
+```
+
+- Translation can inline AIR closure calls and drops unread vector `air.*` lanes and per-iteration texture size queries, so AIR overstates GPU work
 
 Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these transformations:
 
@@ -194,9 +206,14 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 |  [03]   | `sin(x)`, `exp(x)`                 | Fast variant by default   | Fast variant by default   | Fast variant by default    |
 |  [04]   | Contraction of `a * b + c`         | Allowed across statements | Allowed across statements | Allowed within expressions |
 
-- `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise FP32 intrinsics independently of math mode
-- `#pragma METAL fp math_mode(safe)` changes local arithmetic, where functions can retain flags from their own definitions
-- `#pragma METAL fp math_mode(fast)` opens one function's color or geometry math inside a safe library
+- `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise `metal::` math bodies under every math mode
+- `#pragma METAL fp math_mode(<mode>)` flags its own function's arithmetic, while called functions keep flags and bodies from their definitions
+- Precise `metal::sin`, `exp`, and `powr` stay `air.sin`, `air.exp`, and `air.powr` inside a `math_mode(fast)` function
+- Precise `length`, `distance`, and `normalize` rescale against overflow behind magnitude branches, each branch of `length` taking its own `air.sqrt`
+- Call `metal::fast::` members where output tolerates their error, as `fast::sqrt` computes `x * rsqrt(x)` with special cases handled
+- `fast::sin` and `fast::cos` err up to 2^-13 on [-π, π], `fast::sinpi` and `fast::cospi` up to 2^-13 on [-1, 1], and more beyond
+- `fast::atan2` is undefined where either argument is 0
+- MSL has `sinpi`, `cospi`, and `tanpi` without inverse π-scaled forms, so an angle in turns is `atan2(y, x) * (0.5F * M_1_PI_F)`
 - Under forward-progress rules the compiler can remove side-effect-free infinite loops or hoist non-atomic spin loads
 
 ## [04]-[COMMAND_QUEUES]
@@ -269,3 +286,4 @@ xcrun gpudebug --oneshot -q -t <trace>.gputrace -c "go commands/cb0/ce0/disp0" -
 |  [03]   | Uniform structure declared again in Swift or C#               | Shared C header, generated binding                               |
 |  [04]   | `std::is_pod` or `Marshal.SizeOf` as proof of a GPU layout    | `sizeof`, `__builtin_offsetof`, and pipeline reflection          |
 |  [05]   | Function constants in a SwiftUI `[[stitchable]]` function     | Coefficient argument, as `Shader` sets no constant               |
+|  [06]   | Device record copied by value into a helper testing it first  | `const device T&`, which loads each field where read             |

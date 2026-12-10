@@ -20,17 +20,17 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/display/lists.hpp"
+#include "rhino/interactive/scene/model.hpp"
 
 namespace {
 
 using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
-using rasm::rhino::display::Image;
-using rasm::rhino::display::prepare_list_parts;
-using rasm::rhino::display::Rows;
-using rasm::rhino::display::text_of;
-using rasm::rhino::display::validate_list_rows;
+using rasm::rhino::scene::prepare_list_parts;
+using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::text_of;
+using rasm::rhino::scene::validate_list_rows;
+using rasm::rhino::viewport::Image;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

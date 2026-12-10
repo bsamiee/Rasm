@@ -38,14 +38,32 @@ enable_testing()
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
-file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/CMakeLists.txt" "tests/libs/cpp/*/*/CMakeLists.txt" "tests/support/cpp/*/CMakeLists.txt")
-list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
-foreach(member IN LISTS members)
-    add_subdirectory("${member}")
-endforeach()
-
-file(GLOB benchmarks CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "tests/benchmarks/cpp/*/*/CMakeLists.txt")
-list(TRANSFORM benchmarks REPLACE "/CMakeLists.txt$" "")
-foreach(benchmark IN LISTS benchmarks)
-    add_subdirectory("${benchmark}")
+set(discovered "")
+foreach(
+    layer
+    IN
+    ITEMS
+        "libs/cpp/data/*"
+        "libs/cpp/metal"
+        "libs/cpp/graphics/shading"
+        "libs/cpp/graphics/*"
+        "libs/cpp/rhino/core"
+        "libs/cpp/rhino/modeling"
+        "libs/cpp/rhino/document"
+        "libs/cpp/rhino/events"
+        "libs/cpp/rhino/viewport"
+        "libs/cpp/rhino/interactive"
+        "libs/cpp/rhino/session"
+        "tests/libs/cpp/*/*"
+        "tests/support/cpp/*"
+        "tests/benchmarks/cpp/*/*"
+)
+    file(GLOB members CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${layer}/CMakeLists.txt")
+    list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
+    foreach(member IN LISTS members)
+        if(NOT member IN_LIST discovered)
+            add_subdirectory("${member}")
+            list(APPEND discovered "${member}")
+        endif()
+    endforeach()
 endforeach()

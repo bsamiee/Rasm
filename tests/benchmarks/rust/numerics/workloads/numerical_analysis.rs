@@ -4,12 +4,12 @@ use core::range::RangeInclusive;
 
 use nalgebra::{DMatrix, DVector, convert};
 use nonempty_collections::nev;
-use rasm_bench::must;
+use rasm_bench::{digest_chunks, must};
 use rasm_numerical_analysis::{Domain, Extrapolation, Kernel, Method, Observations, Reading, Settings, curve, evaluate, integrate, krige, predict, roots};
 use rasm_stats::Bounds;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Case, digest_values, require};
+use super::{Case, require};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ fn spline(points: usize) -> Case {
         |(_, queries), values| {
             require(values.len() == queries.ncols(), "spline omitted query values")?;
             require(values.iter().zip(queries.iter()).all(|(value, site)| (value - site.exp()).abs() < 1.0e-6), "monotone interpolation differs from exponential reference")?;
-            Ok(digest_values(values.iter().copied()))
+            Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
@@ -50,7 +50,7 @@ fn brackets(count: usize) -> Case {
         move |_, values| {
             require(values.len() == count, "root count differs from the known sinusoidal zeros")?;
             require(values.iter().enumerate().all(|(index, root)| (root - convert::<usize, f64>(index + 1) * PI).abs() < 1.0e-7), "bracket search returned inaccurate or unordered roots")?;
-            Ok(digest_values(values.iter().copied()))
+            Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
@@ -83,7 +83,7 @@ fn quadrature(components: usize) -> Case {
                 }),
                 "quadrature differs from analytic separable integral",
             )?;
-            Ok(digest_values(integral.estimate.iter().copied()))
+            Ok(digest_chunks(integral.estimate.iter().copied().map(f64::to_le_bytes)))
         },
     )
 }
@@ -129,11 +129,13 @@ fn gaussian(points: usize) -> Case {
                     && prediction.variance.iter().all(|value| value.is_finite() && *value >= 0.0),
                 "scattered Gaussian interpolation differs from its known radial field",
             )?;
-            Ok(digest_values(prediction.mean.iter().chain(prediction.variance.iter()).copied()))
+            Ok(digest_chunks(prediction.mean.iter().chain(prediction.variance.iter()).copied().map(f64::to_le_bytes)))
         },
     )
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> Vec<Case> { [1024, 16384].map(spline).into_iter().chain([100, 2000].map(brackets)).chain([4, 32].map(quadrature)).chain([200, 5000].map(gaussian)).collect() }
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    [1024, 16384].into_iter().map(spline).chain([100, 2000].into_iter().map(brackets)).chain([4, 32].into_iter().map(quadrature)).chain([200, 5000].into_iter().map(gaussian))
+}

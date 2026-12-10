@@ -24,7 +24,7 @@
             "inherits": "tree",
             "cacheVariables": {
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
-                "VCPKG_MANIFEST_FEATURES": "benchmark;catch2;magic-enum",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum",
                 "VCPKG_TARGET_TRIPLET": "llvm",
                 "VCPKG_HOST_TRIPLET": "llvm",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake"
@@ -101,7 +101,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
-                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
@@ -114,6 +114,16 @@
                 "RASM_SANITIZERS": "address;undefined;nullability;local-bounds",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-asan/vcpkg_installed",
                 "VCPKG_TARGET_TRIPLET": "xcode-asan"
+            }
+        },
+        {
+            "name": "xcode-tsan",
+            "inherits": "xcode",
+            "cacheVariables": {
+                "RASM_SANITIZERS": "thread",
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-tsan/vcpkg_installed",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense",
+                "VCPKG_TARGET_TRIPLET": "xcode-tsan"
             }
         },
         { "name": "xcode-bench", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
@@ -131,6 +141,7 @@
         { "name": "unreal", "inherits": "report", "configurePreset": "unreal" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
         { "name": "xcode-asan", "inherits": "report", "configurePreset": "xcode-asan" },
+        { "name": "xcode-tsan", "inherits": "report", "configurePreset": "xcode-tsan" },
         { "name": "xcode-bench", "inherits": "report", "configurePreset": "xcode-bench" },
         { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" },
         { "name": "xcode-fix", "inherits": "report", "configurePreset": "xcode-fix" }
@@ -151,7 +162,8 @@
         { "name": "asan", "inherits": "sanitizers", "configurePreset": "asan", "environment": { "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}" } },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
-        { "name": "xcode-asan", "inherits": "sanitizers", "configurePreset": "xcode-asan" }
+        { "name": "xcode-asan", "inherits": "sanitizers", "configurePreset": "xcode-asan" },
+        { "name": "xcode-tsan", "inherits": "tsan", "configurePreset": "xcode-tsan" }
     ],
     "packagePresets": [{ "name": "xcode", "configurePreset": "xcode" }]
 }

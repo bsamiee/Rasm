@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use std::sync::Arc;
 
 use color::OpaqueColor;
@@ -14,7 +15,7 @@ use pdf_oxide::editor::SaveOptions;
 use pdf_oxide::layout::TextSpan;
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
-use rasm_bench::{assert_digest, digest, must};
+use rasm_bench::{assert_digest, digest, digest_chunks, must};
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::{Color, Element, PositiveLength, Region, Resolution};
 use rasm_pdf::{Document, Fields, Options, Part, Raster, Standard, Standards, Verdict, assemble, author, claims, extract, fields, overlay, render, save, set_fields, validate};
@@ -23,7 +24,8 @@ use uom::si::f64::{Length, LinearNumberDensity};
 use uom::si::length::point_computer;
 use uom::si::linear_number_density::per_inch;
 
-use crate::{Profile, Regime, Result};
+use crate::regime::Regime;
+use crate::workloads::{Result, Runner};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,21 +35,22 @@ const STANDARD: Standard = Standard::Archival(PdfALevel::A2b);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn benchmarks(profile: &mut Profile<'_>) {
+pub(crate) fn benchmarks(profile: &mut impl Runner) {
     for (detail, pages) in [Regime::Easy, Regime::Hard].into_iter().cartesian_product([10_u32, 200]) {
         let regime = format!("{}-{pages}p", detail.name());
         let count = u64::from(pages);
         let indices = 0..must(usize::try_from(pages));
         let words = (0..pages).map(specification).collect::<Vec<_>>();
-        let document = must(specification_pdf(detail, &words));
-        let expected = digest(words.concat().as_bytes());
+        let document = OnceCell::new();
+        let document = || document.get_or_init(|| must(specification_pdf(detail, &words)));
+        let expected = digest_chunks(words.iter().map(String::as_bytes));
 
         profile.case(
             "pdf/extract-text-bbox",
             &regime,
             count,
             || (),
-            |()| must(extract(&document, indices.clone(), PdfDocument::extract_spans)),
+            |()| must(extract(document(), indices.clone(), PdfDocument::extract_spans)),
             |spans| {
                 let actual = must(extracted(spans));
                 must(assert_digest(expected, actual));
@@ -56,13 +59,13 @@ pub fn benchmarks(profile: &mut Profile<'_>) {
         );
 
         let reversed = must(NEVec::try_from_vec(indices.clone().rev().collect()).ok_or("page selection"));
-        let reversed_digest = digest(words.iter().rev().flat_map(String::as_bytes).copied().collect::<Vec<_>>().as_slice());
+        let reversed_digest = digest_chunks(words.iter().rev().map(String::as_bytes));
         profile.case(
             "pdf/assemble-reversed",
             &regime,
             count,
             || (),
-            |()| must(assemble(nev![Part { document: document.clone(), pages: Some(reversed.clone()) }], APPLICATION)),
+            |()| must(assemble(nev![Part { document: document().clone(), pages: Some(reversed.clone()) }], APPLICATION)),
             |assembled| {
                 assert_eq!(assembled.pages().len(), indices.len(), "assembled page count");
                 let spans = must(extract(assembled, indices.clone(), PdfDocument::extract_spans));
@@ -80,42 +83,57 @@ pub fn benchmarks(profile: &mut Profile<'_>) {
             count,
             || StdRng::seed_from_u64(7),
             |mut generator| {
-                let revised = must(set_fields(&document, APPLICATION, edits.iter().map(|(index, fields)| (*index, fields)), stamp));
+                let revised = must(set_fields(document(), APPLICATION, edits.iter().map(|(index, fields)| (*index, fields)), stamp));
                 must(save(&revised, SaveOptions::incremental(), &mut generator))
             },
             |bytes| {
-                assert!(bytes.starts_with(document.data().as_ref()) && bytes.len() > document.data().as_ref().len(), "incremental save must append to original bytes");
+                let original = document().data();
+                assert!(bytes.starts_with(original.as_ref()) && bytes.len() > original.as_ref().len(), "incremental save must append to original bytes");
                 let reopened = must(Document::new(bytes.clone(), None));
                 assert_eq!(reopened.pages().len(), indices.len(), "incremental page count");
-                assert_eq!(must(fields(&reopened, APPLICATION)), edits.iter().map(|(_, entry)| entry.clone()).collect::<Vec<_>>(), "incremental fields preserve every page edit");
-                digest(edits.iter().flat_map(|(_, entry)| entry.values().flat_map(|value| value.as_bytes())).copied().collect::<Vec<_>>().as_slice())
+                let persisted = must(fields(&reopened, APPLICATION));
+                assert!(persisted.iter().eq(edits.iter().map(|(_, entry)| entry)), "incremental fields preserve every page edit");
+                digest_chunks(persisted.iter().flat_map(|entry| entry.iter().flat_map(|(key, value)| [key.as_bytes(), b"\0", value.as_bytes(), b"\0"])))
             },
         );
 
-        let archived = must(drawing_pdf(detail, pages, 0, Some(Archival::A2_B)));
-        assert_eq!(archived.pages().len(), indices.len(), "authored survey extent");
-        assert_eq!(must(claims(&archived)), [STANDARD], "authored PDF declares the requested archival standard");
+        let archived = OnceCell::new();
+        let archived = || {
+            archived.get_or_init(|| {
+                let archival = must(drawing_pdf(detail, pages, 0, Some(Archival::A2_B)));
+                assert_eq!(archival.pages().len(), indices.len(), "authored survey extent");
+                assert_eq!(must(claims(&archival)), [STANDARD], "authored PDF declares the requested archival standard");
+                archival
+            })
+        };
         profile.case(
             "pdf/pdfa2b",
             &regime,
             count,
             || (),
-            |()| must(validate(&archived, [STANDARD])),
+            |()| must(validate(archived(), [STANDARD])),
             |verdict| {
-                assert!(matches!(verdict.as_slice(), [Verdict::Archival(result)] if result.level == PdfALevel::A2b && result.is_compliant), "PDF/A-2b conformance");
-                count
+                let result = must(match verdict.as_slice() {
+                    [Verdict::Archival(result)] => Ok(result),
+                    _ => Err("one archival verdict"),
+                });
+                assert!(result.level == PdfALevel::A2b && result.is_compliant && result.errors.is_empty(), "PDF/A-2b conformance");
+                digest(format!("{}{}:{}", result.level.xmp_part(), result.level.conformance(), result.is_compliant).as_bytes())
             },
         );
 
-        let before = must(drawing_pdf(detail, pages, 0, None));
-        let after = must(drawing_pdf(detail, pages, 1, None));
+        let revisions = OnceCell::new();
+        let revisions = || revisions.get_or_init(|| [0, 1].map(|revision| must(drawing_pdf(detail, pages, revision, None))));
         profile.case(
             "pdf/overlay",
             &regime,
             count,
             || (),
-            |()| must(overlay(&before, &after, indices.clone().map(|index| (index, index)), [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])),
-            |overlaid| must(check_overlay(overlaid, indices.len())),
+            |()| {
+                let [before, after] = revisions();
+                must(overlay(before, after, indices.clone().map(|index| (index, index)), [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])]))
+            },
+            |overlaid| must(check_overlay(overlaid, detail, indices.len())),
         );
     }
 }
@@ -177,7 +195,7 @@ fn extracted(spans: &[Vec<TextSpan>]) -> Result<u64> {
             Ok::<_, Box<dyn core::error::Error>>(page.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join("\n"))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(digest(text.concat().as_bytes()))
+    Ok(digest_chunks(text.iter().map(String::as_bytes)))
 }
 
 fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archival>) -> Result<Document> {
@@ -219,20 +237,33 @@ fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archi
     Ok(author(NEVec::try_from_vec(pages).ok_or("nonempty survey")?, &options)?)
 }
 
-fn check_overlay(document: &Document, pages: usize) -> Result<u64> {
+fn check_overlay(document: &Document, detail: Regime, pages: usize) -> Result<u64> {
     assert_eq!(document.pages().len(), pages, "overlay sheet count");
     let raster = Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(72.0)).map_err(|_| "proof resolution")?, .. };
+    let shared = (0_u32..48).filter(|&cell| cell != 1).flat_map(|cell| {
+        let (x, y) = (12 + 24 * (cell % 8), 12 + 24 * (cell / 8));
+        let extra = matches!(detail, Regime::Hard).then_some([(x + 13, y + 6), (x + 13, y + 10), (x + 13, y + 14)]);
+        core::iter::once((x + 2, y + 2)).chain(extra.into_iter().flatten()).map(|at| (at, [0, 0, 0]))
+    });
+    let moved = [((39, 14), [255, 0, 0]), ((39, 22), [0, 0, 255]), ((5, 5), [255, 255, 255])];
+    let hard = matches!(detail, Regime::Hard).then_some([((49, 18), [255, 0, 0]), ((49, 26), [0, 0, 0]), ((49, 34), [0, 0, 255])]);
+    let probes = shared.chain(moved).chain(hard.into_iter().flatten()).collect::<Vec<_>>();
     let samples = (0..pages)
         .map(|page| {
             let image = render(document, page, &raster)?;
             assert_eq!(image.dimensions(), (216, 168), "overlay page size");
-            let [shared, before, after, paper] = [(16, 14), (39, 14), (39, 22), (5, 5)].map(|(x, y)| image.get_pixel(x, y).0);
-            assert!(shared[..3].iter().all(|&channel| channel < 30), "overlapping linework multiplies to black");
-            assert!(before[0] > 200 && before[2] < 30, "earlier-only linework renders red");
-            assert!(after[2] > 200 && after[0] < 30, "later-only linework renders blue");
-            assert!(paper[..3].iter().all(|&channel| channel > 240), "unmarked paper remains white");
-            Ok::<_, rasm_pdf::PdfError>([shared, before, after, paper])
+            Ok::<_, rasm_pdf::PdfError>(
+                probes
+                    .iter()
+                    .map(|&((x, y), expected)| {
+                        let [r, g, b, alpha] = image.get_pixel(x, y).0;
+                        let actual = [r, g, b];
+                        assert!(actual.iter().zip(expected).all(|(&channel, wanted)| channel.abs_diff(wanted) < 30) && alpha == 255, "revision overlay color at page {page}, ({x}, {y})");
+                        actual.map(|channel| if channel >= 128 { 255 } else { 0 })
+                    })
+                    .collect::<Vec<_>>(),
+            )
         })
         .collect::<core::result::Result<Vec<_>, _>>()?;
-    Ok(digest(&samples.into_iter().flatten().flatten().collect::<Vec<_>>()))
+    Ok(digest_chunks(samples.into_iter().flatten()))
 }

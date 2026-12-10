@@ -9,60 +9,54 @@ autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bench]]
 name    = "numerical_analysis"
-path    = "benches/numerical_analysis.rs"
+path    = "numerical_analysis.rs"
 harness = false
 
 [[bench]]
 name    = "optimization"
-path    = "benches/optimization.rs"
+path    = "optimization.rs"
 harness = false
 
 [[bench]]
 name    = "regression"
-path    = "benches/regression.rs"
+path    = "regression.rs"
 harness = false
 
 [[bench]]
 name    = "signal_processing"
-path    = "benches/signal_processing.rs"
+path    = "signal_processing.rs"
 harness = false
 
 [[bench]]
 name    = "stats"
-path    = "benches/stats.rs"
+path    = "stats.rs"
 harness = false
 
 [[bench]]
 name    = "dynamic_simulation"
-path    = "benches/dynamic_simulation.rs"
+path    = "dynamic_simulation.rs"
 harness = false
 
 [[bench]]
 name    = "alloc"
-path    = "benches/alloc.rs"
+path    = "alloc.rs"
 harness = false
 
 [[bench]]
 name    = "counters"
-path    = "benches/counters.rs"
+path    = "counters.rs"
 harness = false
 
 [[bench]]
 name    = "paired"
-path    = "benches/paired.rs"
+path    = "paired.rs"
 harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
 approx                  = { workspace = true }
 average                 = { workspace = true }
 clap                    = { workspace = true }
@@ -79,7 +73,7 @@ nonempty-collections    = { workspace = true }
 num-complex             = { workspace = true }
 num-dual                = { workspace = true }
 petgraph                = { workspace = true }
-rasm-bench              = { path = "../../../support/rust/bench" }
+rasm-bench              = { workspace = true }
 rasm-dynamic-simulation = { workspace = true }
 rasm-numerical-analysis = { workspace = true }
 rasm-optimization       = { workspace = true, features = ["conic", "linear", "nonlinear"] }
@@ -87,16 +81,14 @@ rasm-regression         = { workspace = true }
 rasm-signal-processing  = { workspace = true }
 rasm-stats              = { workspace = true }
 rayon                   = { workspace = true }
+tango-bench             = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
 typed_floats            = { workspace = true }
 uom                     = { workspace = true }
 
-[dev-dependencies]
-tango-bench = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 clarabel = { workspace = true, features = ["sdp-netlib"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 clarabel = { workspace = true, features = ["sdp-accelerate"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------

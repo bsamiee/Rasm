@@ -24,7 +24,7 @@ fn main() {
             let (digest, run) = (case.prepare)();
             let samples = core::iter::repeat_with(|| {
                 let ((), stats) = must(ALLOCATOR.measure(&run));
-                must(stats.require_no_retained());
+                must(stats.require_no_retained().map_err(|error| format!("{}: {error}", case.name)));
                 stats
             })
             .take(5)

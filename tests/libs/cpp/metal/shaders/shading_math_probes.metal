@@ -84,11 +84,9 @@ using namespace metal;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float2 p0 = float2(curves[4U * index]);
-    const float2 p1 = float2(curves[4U * index + 1U]);
-    const float2 p2 = float2(curves[4U * index + 2U]);
+    const float3x2 curve = float3x2(float2(curves[4U * index]), float2(curves[4U * index + 1U]), float2(curves[4U * index + 2U]));
     const float2 p = float2(curves[4U * index + 3U]);
-    output[index] = packed_float2(float(sq_bezier_winding(p0 - p, p1 - p, p2 - p)), sq_bezier_distance_sq(p, p0, p1, p2));
+    output[index] = packed_float2(float(sq_bezier_winding(curve, p)), sq_bezier_distance_sq(curve, p));
 }
 
 [[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
@@ -96,9 +94,7 @@ using namespace metal;
                                 const device packed_float2* points [[buffer(2)]],
                                 uint index [[thread_position_in_grid]]) {
     const auto instruction = instructions[index];
-    Field_sample stack[rasm_metal_field_limit_stack];
-    const uint count = field_step(stack, 0U, instruction.code, float2(points[index]), float4(instruction.first), float4(instruction.second));
-    const Field_sample field = stack[count - 1U];
+    const Field_sample field = field_primitive(instruction.code, float2(points[index]), float4(instruction.first), float4(instruction.second));
     output[index] = packed_float2(field.distance, field.width);
 }
 
@@ -196,8 +192,8 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
 
 [[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const uint4 words = uint4(inputs[index]);
-    output[index * 2U] = packed_uint4(pcg3d(words.xyz), 0U);
-    output[index * 2U + 1U] = packed_uint4(pcg4d(words));
+    output[index * 2U] = packed_uint4(pcg(words.xyz), 0U);
+    output[index * 2U + 1U] = packed_uint4(pcg(words));
 }
 
 [[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {

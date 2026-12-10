@@ -6,24 +6,20 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <utility>
 #include <vector>
 
+#include "rhino/core/callbacks.hpp"
+#include "rhino/core/decoding.hpp"
+#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
 #include "rhino/events/state.hpp"
 #include "rhino/events/watcher.hpp"
-#include "rhino/runtime/boundary.hpp"
-#include "rhino/runtime/decoding.hpp"
-#include "rhino/runtime/session.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
 
@@ -32,12 +28,11 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto factory_for(rasm_rhino_event_kind kind) -> std::expected<Watcher_factory, Refusal> {
-    for (const auto lookup : {&classic_factory, &notification_factory, &rdk_factory}) {
-        if (const std::optional<Watcher_factory> found = lookup(kind)) {
-            return *found;
-        }
-    }
-    return std::unexpected{Refusal::invalid};
+    return classic_factory(kind)
+        .or_else([kind] { return notification_factory(kind); })
+        .or_else([kind] { return rdk_factory(kind); })
+        .transform([](Watcher_factory found) { return std::expected<Watcher_factory, Refusal>{found}; })
+        .value_or(std::unexpected{Refusal::invalid});
 }
 
 }
@@ -56,7 +51,7 @@ State::~State() {
 }
 
 auto State::watch(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless, const ON_UUID& subject, rasm_rhino_event_watcher_callbacks callbacks) -> std::expected<rasm_rhino_handle, Refusal> {
-    return all(enumerator_of(kind), flag_set_of(headless))
+    return all(enumerator_of(kind), flag_set_of(headless), require_callbacks(callbacks))
         .and_then([this, kind, headless] -> std::expected<std::size_t, Refusal> {
             const Watch watch{
                 .product = product_,
@@ -69,7 +64,6 @@ auto State::watch(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless
                 return static_cast<std::size_t>(idle - watchers_.begin());
             }
             return factory_for(kind).and_then([this, &watch](Watcher_factory start) {
-                watchers_.reserve(watchers_.size() + 1U);
                 return start(watch).transform([this](std::shared_ptr<Watcher> started) {
                     watchers_.push_back(std::move(started));
                     return watchers_.size() - 1U;
@@ -83,21 +77,6 @@ auto State::watch(rasm_rhino_event_kind kind, rasm_rhino_headless_flags headless
 
 auto State::release(rasm_rhino_handle handle) -> std::expected<void, Refusal> {
     return subscriptions_.take(handle).transform([this](std::size_t index) { watchers_[index]->detach(); });
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extern "C" rasm_rhino_status rasm_rhino_events_watcher_register(rasm_rhino_session* session,
-                                                                rasm_rhino_event_kind kind,
-                                                                rasm_rhino_headless_flags headless,
-                                                                rasm_rhino_uuid subject,
-                                                                rasm_rhino_event_watcher_callbacks callbacks,
-                                                                rasm_rhino_handle* handle) noexcept {
-    return boundary(borrowed(handle), [session, kind, headless, subject, callbacks] {
-        return present(session, Refusal::invalid).and_then([kind, headless, subject, callbacks](rasm_rhino_session& held) {
-            return held.events->watch(kind, headless, std::bit_cast<ON_UUID>(subject), callbacks);
-        });
-    });
 }
 
 }

@@ -78,9 +78,12 @@ impl RotatingFile {
         let named = fs_err::read_dir(directory)?
             .map(|entry| {
                 let entry = entry?;
-                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| {
-                    let index = suffix.parse::<NonZero<usize>>().ok()?;
-                    (index.to_string() == suffix).then_some(index.get())
+                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| match suffix.as_bytes() {
+                    [head @ b'1'..=b'9', tail @ ..] => tail.iter().try_fold(usize::from(head - b'0'), |total, byte| match byte {
+                        b'0'..=b'9' => total.checked_mul(10)?.checked_add(usize::from(byte - b'0')),
+                        _ => None,
+                    }),
+                    _ => None,
                 });
                 Ok::<_, io::Error>(index.map(|index| (index, entry)))
             })
@@ -89,11 +92,7 @@ impl RotatingFile {
             .map(|entry| {
                 let (index, entry) = entry?;
                 let modified = age(entry.metadata()?.modified()?, now)?;
-                if index <= count && modified < *self.rotation.age {
-                    Ok(Some(index))
-                } else {
-                    fs_err::remove_file(entry.path()).map(|()| None)
-                }
+                if index <= count && modified < *self.rotation.age { Ok(Some(index)) } else { fs_err::remove_file(entry.path()).map(|()| None) }
             })
             .filter_map(Result::transpose)
             .collect::<io::Result<Vec<_>>>()?;
@@ -128,7 +127,15 @@ impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let lock = locked(&self.path)?;
         let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast());
-        if located(&self.path)? != Some(self.identity) {
+        let located = match cfg_select! {
+            unix => fs_err::metadata(&self.path),
+            windows => File::open(&self.path).and_then(|file| file.metadata()),
+        } {
+            Ok(held) => Ok(Some(identity(&held))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }?;
+        if located != Some(self.identity) {
             self.reopened(now)?;
         }
         if self.due(&self.file.metadata()?, bytes, now)? {
@@ -150,18 +157,6 @@ fn locked(path: &Utf8Path) -> io::Result<File> {
 }
 
 fn opened(path: &Utf8Path) -> io::Result<File> { OpenOptions::new().create(true).append(true).open(path) }
-
-fn located(path: &Utf8Path) -> io::Result<Option<Identity>> {
-    let held = cfg_select! {
-        unix => fs_err::metadata(path),
-        windows => File::open(path).and_then(|file| file.metadata()),
-    };
-    match held {
-        Ok(held) => Ok(Some(identity(&held))),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
 
 fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
 

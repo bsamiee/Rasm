@@ -8,7 +8,8 @@ use rasm_bench::NeverGrowInPlaceAlloc;
 #[cfg(feature = "heap")]
 use rasm_bench::{DhatAlloc, measure_heap};
 use rasm_bench::{NativeOptions, NativeReport, assert_digest};
-use rasm_bench_data::{BenchResult, Prepared, Scenario};
+
+use crate::workloads::{BenchResult, Prepared, Scenario};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,27 +27,33 @@ static ALLOCATOR: DhatAlloc = DhatAlloc;
 fn profile(name: &str, prepared: &Prepared) -> BenchResult<NativeReport> {
     let samples = core::iter::repeat_with(|| {
         let (actual, sample) = ALLOCATOR.measure(|| black_box(prepared.run()))?;
-        assert_digest(prepared.expected(), actual?)?;
+        assert_digest(prepared.expected, actual?)?;
         sample.require_no_retained()?;
         Ok(sample)
     })
     .take(3)
     .collect::<BenchResult<Vec<_>>>()?;
-    Ok(NativeReport::allocation(name, prepared.expected(), &samples)?)
+    Ok(NativeReport::allocation(name, prepared.expected, &samples)?)
 }
 
 #[cfg(feature = "heap")]
 fn profile(name: &str, prepared: &Prepared) -> BenchResult<NativeReport> {
     let (actual, sample) = measure_heap(|| black_box(prepared.run()))?;
-    assert_digest(prepared.expected(), actual?)?;
+    assert_digest(prepared.expected, actual?)?;
     assert_eq!(sample.curr_bytes, 0, "DHAT retained bytes for {name}");
-    Ok(NativeReport::heap(name, prepared.expected(), &[sample])?)
+    Ok(NativeReport::heap(name, prepared.expected, &[sample])?)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+mod workloads;
+
 fn main() -> BenchResult<()> {
     let options = NativeOptions::parse();
-    let reports = Scenario::all().filter(|scenario| options.matches(&scenario.name())).map(|scenario| profile(&scenario.name(), &scenario.prepare()?)).collect::<BenchResult<Vec<_>>>()?;
+    let reports = Scenario::all()
+        .map(|scenario| (format!("arrow/{}/{}", scenario.workload.name(), scenario.parameter()), scenario))
+        .filter(|(name, _)| options.matches(name))
+        .map(|(name, scenario)| profile(&name, &scenario.prepare()?))
+        .collect::<BenchResult<Vec<_>>>()?;
     Ok(options.write(&reports)?)
 }

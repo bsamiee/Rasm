@@ -33,7 +33,7 @@ typedef struct Flare_layer {
     float bar_gain;
     float bar_length;
     float bar_thickness;
-    float bar_angle;
+    packed_float2 bar_turn;
     float ring_gain;
     float ring_radius;
     float ring_width;

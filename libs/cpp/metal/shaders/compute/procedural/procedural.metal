@@ -9,10 +9,8 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto glass_cell(const Surface_parameters surface, const uint2 position, const float2 extent) -> float2 {
-    return pixel_offset(position, extent) / (metal::min(extent.x, extent.y) * surface.scale);
+    return pixel_offset(position, extent) * (1.0F / (metal::min(extent.x, extent.y) * surface.scale));
 }
-
-inline auto glass_edge(const float width, const float inside) -> float { return width > 0.0F ? metal::smoothstep(0.0F, width, inside) : inside > 0.0F ? 1.0F : 0.0F; }
 
 inline auto glass_plane(const Surface_parameters surface, const float2 extent, const float4 relief) -> float4 {
     return float4(float2(metal::min(extent.x, extent.y) * surface.scale), 1.0F, 1.0F) * relief;
@@ -52,7 +50,7 @@ tiled(metal::texture2d<float, metal::access::write> output [[texture(0)]], const
                       const uint2 within [[thread_position_in_grid]]) {
     const rasm_metal_focus_parameters parameters = *reinterpret_cast<const device rasm_metal_focus_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
-    const float reach = metal::clamp(field_sample(step_after<rasm_metal_focus_parameters>(buffer), parameters.program, float2(position) + 0.5F).distance / parameters.feather, 0.0F, 1.0F);
+    const float reach = metal::saturate(field_sample(step_after<rasm_metal_focus_parameters>(buffer), parameters.program, float2(position) + 0.5F).distance / parameters.feather);
     output.write(float4(float3(parameters.cap * metal::pow(reach, float(parameters.power))), 1.0F), position);
 }
 
@@ -60,37 +58,41 @@ tiled(metal::texture2d<float, metal::access::write> output [[texture(0)]], const
                                   constant Surface_raindrops_parameters& parameters [[buffer(0)]],
                                   const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const float2 at = turned(glass_cell(parameters.surface, position, extent), parameters.direction + M_PI_F / 2.0F) - float2(0.0F, parameters.fall * parameters.surface.time);
+    float cosine = 0.0F;
+    const float sine = metal::sincos(parameters.direction + M_PI_2_F, cosine);
+    const metal::float2x2 spin = metal::float2x2(float2(cosine, -sine), float2(sine, cosine));
+    const float2 at = glass_cell(parameters.surface, position, extent) * spin - float2(0.0F, parameters.fall * parameters.surface.time);
     const float4 draw = white(2, float4(at, 0.0F, 0.0F), seeded(parameters.surface.seed));
     const float radius = 0.5F * parameters.size * (1.0F - parameters.variation * draw.w);
-    if (draw.x >= parameters.density || radius <= 0.0F) {
-        output.write(float4(0.0F), position);
-        return;
-    }
-    const float2 off = metal::fract(at) - 0.25F - 0.5F * draw.yz;
-    const float lag = off.y <= 0.0F ? parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)) : 0.0F;
-    const float drop = glass_edge(radius * parameters.softness, radius - metal::length(off));
-    const float trail = glass_edge(0.5F * radius * parameters.softness, 0.5F * radius - metal::abs(off.x));
-    const float bead = off.x / (0.5F * radius);
-    const float4 relief = float4(drop > 0.0F ? -(1.0F + parameters.lens) * turned(off, -parameters.direction - M_PI_F / 2.0F) : float2(0.0F),
-                                 lag * (1.0F - drop) * metal::sqrt(metal::max(0.0F, 1.0F - bead * bead)),
-                                 metal::max(drop, lag * trail));
-    output.write(glass_plane(parameters.surface, extent, relief), position);
+    const auto beaded = [&]() -> float4 {
+        const float2 off = metal::fract(at) - 0.25F - 0.5F * draw.yz;
+        const float2 reach = float2(1.0F, 0.5F) * radius;
+        const float2 width = reach * parameters.softness;
+        const float2 inside = reach - float2(metal::length(off), metal::abs(off.x));
+        const auto [drop, trail] = metal::select(float2(inside > 0.0F), metal::smoothstep(float2(0.0F), width, inside), width > 0.0F);
+        const float lag = metal::select(0.0F, parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)), off.y <= 0.0F);
+        const float bead = off.x / reach.y;
+        const float4 relief = float4(metal::select(float2(0.0F), -(1.0F + parameters.lens) * (off * metal::transpose(spin)), drop > 0.0F),
+                                     lag * (1.0F - drop) * metal::sqrt(metal::max(0.0F, 1.0F - bead * bead)),
+                                     metal::max(drop, lag * trail));
+        return glass_plane(parameters.surface, extent, relief);
+    };
+    output.write(draw.x >= parameters.density || radius <= 0.0F ? float4(0.0F) : beaded(), position);
 }
 
 [[kernel]] void
 surface_blocks(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const float2 edge = metal::abs(2.0F * metal::fract(glass_cell(parameters, position, extent)) - 1.0F);
-    const float2 bevel = 1.0F - edge * edge * edge * edge;
+    const float2 edge = 2.0F * metal::fract(glass_cell(parameters, position, extent)) - 1.0F;
+    const float2 bevel = 1.0F - edge * edge * (edge * edge);
     output.write(glass_height(parameters, extent, bevel.x * bevel.y), position);
 }
 
 [[kernel]] void
 surface_canvas(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const float2 cell = glass_cell(parameters, position, extent);
-    output.write(glass_height(parameters, extent, 0.5F + 0.5F * metal::sinpi(2.0F * cell.x) * metal::sinpi(2.0F * cell.y)), position);
+    const auto [across, down] = metal::sinpi(2.0F * glass_cell(parameters, position, extent));
+    output.write(glass_height(parameters, extent, 0.5F + 0.5F * across * down), position);
 }
 
 [[kernel]] void

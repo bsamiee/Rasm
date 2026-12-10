@@ -15,12 +15,6 @@ host = "ai" # Complete product subprocess lifecycles, including their local logi
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bin]]
 name  = "rasm-bench-ai-echo"
 path  = "echo.rs"
@@ -55,26 +49,28 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
+clap       = { workspace = true }
+futures    = { workspace = true }
+rasm-bench = { workspace = true }
+rasm-mcp   = { workspace = true, features = ["app", "http"] }
+rmcp       = { workspace = true, features = ["server", "macros", "transport-io"] }
+schemars   = { workspace = true }
+serde      = { workspace = true }
+tokio      = { workspace = true }
+
+[dev-dependencies]
 axum                = { workspace = true }
-clap                = { workspace = true }
 criterion           = { workspace = true }
 derang              = { workspace = true }
-futures             = { workspace = true }
 mcp-muxer           = { workspace = true }
-rasm-bench          = { path = "../../../support/rust/bench" }
-rasm-mcp            = { workspace = true, features = ["app", "http"] }
 reqwest             = { workspace = true }
-rmcp                = { workspace = true, features = ["server", "macros", "transport-io"] }
-schemars            = { workspace = true }
-serde               = { workspace = true }
 serde_json          = { workspace = true }
 serde_path_to_error = { workspace = true }
 tempfile            = { workspace = true }
-tokio               = { workspace = true }
 tokio-util          = { workspace = true }
 url                 = { workspace = true }
 
-[target."cfg(unix)".dependencies]
+[target."cfg(unix)".dev-dependencies]
 nix = { workspace = true, features = ["process", "signal"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------

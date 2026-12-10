@@ -205,7 +205,7 @@ public sealed class RenderingAndCacheTests {
         Host host = CoreStateTests.DefaultHost(size: new SKSize(160f, 120f));
         float[] curveData = [0.2f, 0.8f, 0.4f, 0.9f];
         float[] fieldData = [0.1f, 0.5f, 0.9f, 0.3f];
-        View emptyWell = new View.Plot(PlotPlane.Cartesian.Unit, []) { Role = StyleRole.Well };
+        View emptyWell = new View.Plot(PlotPlane.Cartesian.Unit, []) { Role = StyleRole.Well, Guides = [new Guide(PhysicalAxis.Horizontal)] };
         View populated = new View.Plot(PlotPlane.Cartesian.Unit, [
             new View.Mark(new Figure.Field(2, 2, new Samples(fieldData))) { Role = StyleRole.Series },
             new View.Mark(new Figure.Curve(AxisRange.Unit, new Samples(curveData)) { Fill = new Floor.Baseline(0f) }) { Role = StyleRole.Series, Series = new DataSeries(1) },

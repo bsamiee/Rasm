@@ -258,7 +258,7 @@ def _bootstrap_argv(
         "--mode",
         mode.value,
         *(token for entry in site_paths for token in ("--site-path", entry)),
-        *(("--expected-build", expected_build) if expected_build else ()),
+        *(("--expected-build", expected_build) if expected_build is not None else ()),
         *(("--archive", str(archive)) if archive is not None else ()),
         *(("--gpu-backend", gpu_backend.value) if gpu_backend is not None else ()),
         "--",

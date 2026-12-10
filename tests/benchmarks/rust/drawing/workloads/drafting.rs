@@ -1,4 +1,3 @@
-use core::hash::Hasher as _;
 use core::hint::black_box;
 use core::iter;
 use std::sync::Arc;
@@ -8,7 +7,7 @@ use kurbo::{Point, Rect, Shape};
 use linebender_resource_handle::Blob;
 use nonempty_collections::{NEVec, nev};
 use parlance::{FontFamily, GenericFamily};
-use rasm_bench::{Xxh3Default, assert_digest, must};
+use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_drafting::dimensions::{self, Arrangement, Dimension, Linear, Measure, Orientation};
 use rasm_drafting::notation::{self, Decimal, Increment, Subdivision};
 use rasm_drafting::{Annotation, Arrowhead, Cell, Column, Content, Drawing, Head, IncludedAngle, Label, Lettering, Style, Table, Terminator, Typesetter, draw, leaders};
@@ -83,14 +82,7 @@ fn verify_nonoverlap(mut boxes: Vec<Rect>) {
     }
 }
 
-fn text_digest<'texts>(texts: impl IntoIterator<Item = &'texts str>) -> u64 {
-    let mut hash = Xxh3Default::new();
-    for text in texts {
-        hash.write(text.as_bytes());
-        hash.write(&[0]);
-    }
-    hash.finish()
-}
+fn text_digest<'texts>(texts: impl IntoIterator<Item = &'texts str>) -> u64 { digest_chunks(texts.into_iter().flat_map(|text| [text.as_bytes(), &[0_u8]])) }
 
 fn labels(drawing: &Drawing) -> impl Iterator<Item = &str> {
     drawing.graphics.iter().flat_map(|graphics| &graphics.elements).filter_map(|element| match element {
@@ -109,22 +101,29 @@ fn span_width(index: u32, density: Density) -> f64 {
 fn chains(count: u32, density: Density) -> Prepared {
     let mut setter = typesetter();
     let style = style();
-    let chains = (0..count / 10)
+    let ranges = (0..count / 10)
         .map(|row| {
-            let origin = Point::new(0.0, 20.0 * f64::from(row));
-            let ends = (row * 10..row * 10 + 10)
+            (row * 10..row * 10 + 10)
                 .scan(0.0_f64, |station, index| {
+                    let left = *station;
                     *station += span_width(index, density);
-                    Some(Point::new(*station, origin.y))
+                    Some([left, *station])
                 })
-                .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let chains = (0_u32..)
+        .zip(&ranges)
+        .map(|(row, spans)| {
+            let origin = Point::new(0.0, 20.0 * f64::from(row));
+            let ends = spans.iter().map(|&[_, right]| Point::new(right, origin.y)).collect::<Vec<_>>();
             Annotation::Dimension(Dimension {
                 measure: Measure::Linear(Linear { origin, ends: must(NEVec::try_from_vec(ends).ok_or("nonempty dimension chain")), offset: 8.0, arrangement: Arrangement::Chain, .. }),
                 ..
             })
         })
         .collect::<Vec<_>>();
-    let expected = (0..count).map(|index| format!("{:.1}", span_width(index, density))).collect::<Vec<_>>();
+    let expected = ranges.iter().flatten().map(|&[left, right]| format!("{:.1}", right - left)).collect::<Vec<_>>();
     Prepared::new(
         move || value(draw(&mut setter, black_box(&style), Placement::default(), black_box(&chains))),
         |drawing| {
@@ -134,15 +133,11 @@ fn chains(count: u32, density: Density) -> Prepared {
             assert_eq!(boxes.len(), must(usize::try_from(count)), "each span has exactly one independently placed text mask");
             assert_eq!(drawing.graphics.len(), must(usize::try_from(count / 10)), "each elevation row has one dimension chain");
             let epsilon = tolerance().get();
-            for (row, graphics) in (0_u32..).zip(&drawing.graphics) {
-                let ranges = (row * 10..row * 10 + 10).scan(0.0_f64, |station, index| {
-                    let from = *station;
-                    *station += span_width(index, density);
-                    Some([from, *station])
-                });
-                let line_y = f64::from(row) * 20.0 + 8.0;
+            for (row, (graphics, spans)) in (0_u32..).zip(drawing.graphics.iter().zip(&ranges)) {
+                assert_eq!(graphics.masks.len(), spans.len(), "each row must place exactly one mask per measured span");
+                let line_y = f64::from(row).mul_add(20.0, 8.0);
                 assert!(
-                    graphics.masks.iter().zip(ranges).all(|(mask, [left, right])| {
+                    graphics.masks.iter().zip(spans).all(|(mask, &[left, right])| {
                         let bounds = mask.bounding_box();
                         bounds.x0 >= left - epsilon && bounds.x1 <= right + epsilon && (bounds.center().y - line_y).abs() < epsilon
                     }),
@@ -156,7 +151,7 @@ fn chains(count: u32, density: Density) -> Prepared {
                 must(usize::try_from(count)),
                 "unidirectional dimensions break around the text masks"
             );
-            let tight = (0..count).filter(|&index| span_width(index, density) < 8.0).count();
+            let tight = ranges.iter().flatten().filter(|&&[left, right]| right - left < 8.0).count();
             let dots = elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > 5.0)).count();
             assert_eq!(dots, tight * 2, "tight span terminators must substitute dots when arrows cannot fit");
             let digest = text_digest(actual);
@@ -193,7 +188,9 @@ fn schedule(count: u32, pagination: Pagination) -> Prepared {
             let mut pages = drawing.mask.contours().iter().map(|contour| contour.path.bounding_box()).collect::<Vec<_>>();
             pages.sort_unstable_by(|left, right| left.x0.total_cmp(&right.x0));
             match pagination {
-                Pagination::Continuous => assert_eq!(pages.len(), 1, "an unrestricted schedule stays on one page"),
+                Pagination::Continuous => {
+                    assert_eq!(pages.len(), 1, "an unrestricted schedule stays on one page");
+                }
                 Pagination::Folded => assert!(pages.len() > 1 && pages.iter().all(|page| page.height() < 40.0 + tolerance().get()), "bounded schedule must paginate inside its height limit"),
             }
             assert!(
@@ -201,9 +198,11 @@ fn schedule(count: u32, pagination: Pagination) -> Prepared {
                 "schedule pages remain disjoint with a uniform width and specified gap"
             );
             let epsilon = tolerance().get();
-            let masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(Shape::bounding_box).collect::<Vec<_>>();
-            let cells = masks
-                .into_iter()
+            let cells = drawing
+                .graphics
+                .iter()
+                .flat_map(|graphics| &graphics.masks)
+                .map(Shape::bounding_box)
                 .filter(|mask| !pages.iter().any(|page| [mask.x0 - page.x0, mask.y0 - page.y0, mask.x1 - page.x1, mask.y1 - page.y1].iter().all(|delta| delta.abs() < epsilon)))
                 .collect::<Vec<_>>();
             assert_eq!(cells.len(), (must(usize::try_from(count)) + pages.len()) * header.len(), "schedule draws all cells and a header in each page");

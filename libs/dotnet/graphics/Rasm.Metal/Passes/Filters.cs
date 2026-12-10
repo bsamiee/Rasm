@@ -264,7 +264,7 @@ internal static class Filters {
             from cells in target.Scope.Scratch(lattice.Grid)
             from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { logarithmic = true.Flag, stored = true.Flag }, levels, [target.Source])
             from bounded in Sorting.Ranked(target.Scope, [0f, 1f], target.Extent, levels, range)
-            from placed in target.Scope.Dispatch(new Tone_stops { spacing = SliceSpacing, slices = slices }, stops, [target.Source, levels, range])
+            from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], sums.Map(static image => (MPSImage)image))
             from layered in toSeq(sums.Take(slices / 2).Index()).TraverseM(pair =>
                 (from blurred in target.Scope.Scratch(lattice.Grid)
@@ -273,7 +273,7 @@ internal static class Filters {
                  select copied).Bracket()).As()
             from surrounded in Blur(new Target(target.Scope, sums[slices / 2], cells, lattice.Grid), Spread(tone.Surround, pitch), WrapMode.Black)
             from graded in target.Dispatch(
-                Parameters.Of(new Local_tone_parameters { highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail, pitch = pitch, middle_gray = Metering.MiddleGray }).Called(ShaderCalls.Named(tone)),
+                Parameters.Of(new Local_tone_parameters { highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail, scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray) }).Called(ShaderCalls.Named(tone)),
                 [target.Source, stops, slabs, cells])
             select graded).Bracket();
     }

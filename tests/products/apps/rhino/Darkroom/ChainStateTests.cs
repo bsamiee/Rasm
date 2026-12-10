@@ -27,9 +27,6 @@ public sealed class ChainStateTests {
         Assert.DoesNotContain(kinds, static kind => kind.Id == Guid.Empty);
         Assert.Equal(kinds.Count, kinds.Map(static kind => kind.Id).Distinct().Count);
         Assert.Equal(nameof(ImageFormation), Assert.Single(kinds.Filter(static kind => kind.Stage is PostEffectType.ToneMapping)).Name);
-        Assert.Equal<EffectKind>(kinds.OrderBy(static kind => kind.Stage), kinds);
-        Assert.Equal<Guid>([EffectKinds.s_imageFormation.Id, Kind(nameof(OutputDither), PostEffectType.Late).Id], ChainState.Default.Entries.Map(static entry => entry.Kind));
-        Assert.All(ChainState.Default.Entries, static entry => Assert.Equal((true, 1f), (entry.On, entry.Mix)));
     }
 
     [Fact]

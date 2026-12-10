@@ -2,14 +2,13 @@
 
 #[cfg(unix)]
 use core::ops::ControlFlow;
+#[cfg(unix)]
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::process::ExitCode;
 #[cfg(unix)]
 use std::{
     io::{self, Write as _},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
 #[cfg(unix)]
@@ -31,7 +30,7 @@ use tokio::runtime::Builder;
 
 #[cfg(unix)]
 #[derive(Parser)]
-struct Arguments {}
+struct Arguments;
 
 #[cfg(unix)]
 struct Session {

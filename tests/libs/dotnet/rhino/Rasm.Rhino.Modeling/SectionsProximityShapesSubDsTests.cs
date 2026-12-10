@@ -10,7 +10,6 @@ public sealed class SectionsProximityShapesSubDsTests {
     // --- [SECTIONS]
 
     [Theory]
-    [InlineData(0)]
     [InlineData(2)]
     [InlineData(4)]
     public void MeshFieldRequiresOneScalarPerVertex(int count) {

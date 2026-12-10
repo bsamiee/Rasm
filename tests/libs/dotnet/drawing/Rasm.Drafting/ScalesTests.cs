@@ -41,6 +41,8 @@ public sealed class ScalesTests {
         DrawingScale reduced = DrawingScale.Parse("4:200").ThrowIfFail();
         Assert.Equal((new BigInteger(1), new BigInteger(50)), reduced.Terms);
         Assert.Equal("1:50", reduced.ToString());
+        Assert.Equal(Length.FromMillimeters(25), reduced.ToPaper(Length.FromMillimeters(1250)));
+        Assert.Equal(Length.FromMillimeters(150), reduced.ToModel(Length.FromMillimeters(3)));
 
         DrawingScale enlarging = DrawingScale.Parse("10:2").ThrowIfFail();
         Assert.Equal((new BigInteger(5), new BigInteger(1)), enlarging.Terms);
@@ -95,8 +97,7 @@ public sealed class ScalesTests {
     }
 
     [Theory]
-    [InlineData(0d, double.PositiveInfinity)]
-    [InlineData(double.PositiveInfinity, double.PositiveInfinity)]
+    [InlineData(double.PositiveInfinity, 0.5d)]
     [InlineData(0d, 0.5d)]
     [InlineData(-0.02d, 0.5d)]
     [InlineData(double.NaN, 0.5d)]

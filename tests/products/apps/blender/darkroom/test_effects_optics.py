@@ -1,6 +1,5 @@
 """Outside-oracle tests for Darkroom optics effects (`bases`, `emission`, `detail`, `lens`, `warps`, `flares`, `media`, `particles`)."""
 
-from collections.abc import Callable
 from types import SimpleNamespace
 
 import bpy
@@ -11,10 +10,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
+from rasm.blender_host.plugin import CallOp, PreviewSampler
 from rasm.testing import raised, refused, settled
 from rasm.testing.arrays import uniform_rgba
-from rasm_records import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -105,9 +103,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
 # --- [LENS_AND_WARPS]
 
 
-def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, call_op: Callable[..., Outcome[frozenset[str]]]
-) -> None:
+def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, call_op: CallOp) -> None:
     """`Defocus` copies camera iris and refuses `fstop <= 0`; `Distortion` is identity at 0; `Aberration` weights sum to 1 per channel; `Vignette` applies `cos^4` center-to-corner falloff."""
     lens_mod = darkroom.module("effects.optics.lens")
 

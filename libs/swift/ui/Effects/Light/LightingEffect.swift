@@ -121,7 +121,7 @@ public struct SubjectRimLight: LayerSurfaceEffect {
         let w = Float(width) * Float(budget.sampleScale)
         let uniforms = EffectUniforms(
             primary: context.resolveRGBA(color),
-            params0: SIMD4(w, Float(angle.radians), Float(intensity), 0),
+            params0: SIMD4(w, Float(cos(angle.radians)), Float(sin(angle.radians)), Float(intensity)),
         )
         return (ShaderCatalog.subjectRimLight.shader(uniforms), CGSize(width: CGFloat(w), height: CGFloat(w)))
     }

@@ -43,13 +43,15 @@ public sealed class WidgetInput<TState> {
             },
         };
 
-    private static Tree<T> Stored<T>(Tree<T> prior, HashMap<WidgetAddress, T> written) =>
-        toSeq(Enumerable.Range(0, int.Max(prior.PathCount, written.Keys.Max(static at => at.Twig) + 1))).Strict() switch {
-            var twigs => Garden.TreeFromTwigs(
-                Paths.CreateConsecutive(twigs.Count, Paths.Zero[0], 0),
-                twigs.Map(twig => (Kept: twig < prior.PathCount ? prior.Twigs[twig].Pears.ToArray() : [], Moved: written.Filter((at, _) => at.Twig == twig)) switch {
-                    var (kept, moved) => Garden.TwigFromPears(Enumerable.Range(0, int.Max(kept.Length, moved.IsEmpty ? 0 : moved.Keys.Max(static at => at.Item) + 1))
-                        .Select(item => moved.ContainsKey((twig, item)) ? Garden.Pear(moved[(twig, item)]) : item < kept.Length ? kept[item] : null)),
-                })),
-        };
+    private static Tree<T> Stored<T>(Tree<T> prior, HashMap<WidgetAddress, T> written) {
+        int count = Enumerable.Append(written.Keys.Select(static at => at.Twig + 1), prior.PathCount).Max();
+        IEnumerable<Twig<T>> twigs =
+            from twig in Enumerable.Range(0, count)
+            let kept = twig < prior.PathCount ? prior.Twigs[twig].Pears.ToArray() : []
+            let moved = written.Filter((at, _) => at.Twig == twig)
+            let items = Enumerable.Append(moved.Keys.Select(static at => at.Item + 1), kept.Length).Max()
+            select Garden.TwigFromPears(Enumerable.Range(0, items)
+                .Select(item => moved.ContainsKey((twig, item)) ? Garden.Pear(moved[(twig, item)]) : kept.ElementAtOrDefault(item)));
+        return written.IsEmpty ? prior : Garden.TreeFromTwigs(Paths.CreateConsecutive(count, Paths.Zero[0], 0), twigs);
+    }
 }

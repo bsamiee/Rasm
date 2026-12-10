@@ -14,7 +14,7 @@ impl Measurement for InstructionMeasurement {
 
     fn start(&self) -> Self::Intermediate { must(RusageCounters::capture()) }
 
-    fn end(&self, i: Self::Intermediate) -> Self::Value { must(must(RusageCounters::capture()).delta_since(i)).instructions }
+    fn end(&self, i: Self::Intermediate) -> Self::Value { must(must(RusageCounters::capture()).delta_since(i)).instructions.get() }
 
     fn add(&self, v1: &Self::Value, v2: &Self::Value) -> Self::Value { v1 + v2 }
 

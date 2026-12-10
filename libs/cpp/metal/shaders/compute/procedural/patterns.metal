@@ -10,16 +10,22 @@
 // --- [SUMS]
 
 inline auto ramp_segment(const rasm_metal_table_texture bins, const rasm_metal_table_texture within, const rasm_metal_table_texture totals, const rasm_metal_table_texture groups) {
-    const auto entry = [](const rasm_metal_table_texture table, const uint index) { return table_entry(table, index % table_size(table)); };
-    const auto blocks = [=](const auto& next, const uint at, const uint last, const float4 sum) -> float4 {
-        const uint end = metal::min(last, (at / groups.get_width() + 1U) * groups.get_width());
-        return at < last ? next(next, end, last, sum + (entry(groups, end - 1U) - entry(groups, at)) + entry(totals, at)) : sum;
+    const auto place = [](const rasm_metal_table_texture table, const uint index) {
+        const uint row = index / table.get_width();
+        return uint2(index - row * table.get_width(), row % table.get_height());
     };
-    return [=](const float low, const float high) -> float4 {
+    const auto blocks = [=](const auto& next, const uint at, const uint last, const float4 sum) -> float4 {
+        const uint2 from = place(groups, at);
+        const uint span = metal::min(last - at, groups.get_width() - from.x);
+        return at < last ? next(next, at + span, last, sum + (groups.read(from + uint2(span - 1U, 0U)) - groups.read(from)) + totals.read(from)) : sum;
+    };
+    return [=](const float low, const float high) __attribute__((always_inline)) -> float4 {
         const uint first = uint(low);
         const uint last = uint(high);
-        return blocks(blocks, first / bins.get_width(), last / bins.get_width(), entry(within, last) - entry(within, first)) + entry(bins, last) * (high - float(last))
-               - entry(bins, first) * (low - float(first));
+        const uint2 start = place(bins, first);
+        const uint2 stop = place(bins, last);
+        return blocks(blocks, first / bins.get_width(), last / bins.get_width(), within.read(stop) - within.read(start)) + bins.read(stop) * (high - float(last))
+               - bins.read(start) * (low - float(first));
     };
 }
 
@@ -43,11 +49,11 @@ inline auto ramp_mean(const rasm_metal_table_texture bins, const F segment, cons
 
 template <typename F>
 inline auto ramp_periodic_mean(const rasm_metal_table_texture bins, const F segment, const float position, const float footprint) -> float4 {
-    const uint count = table_size(bins);
+    const int count = int(table_size(bins));
     const float total = footprint * float(count);
     const float periods = metal::floor(footprint);
     const float start = metal::fract(position - metal::rint(position) - metal::fract(footprint / 2.0F));
-    const auto entry = [=](const int index) { return table_entry(bins, (uint(index) + count) % count); };
+    const auto entry = [=](const int index) { return table_entry(bins, uint(index + metal::select(0, count, index < 0) - metal::select(0, count, index >= count))); };
     return total <= 1.0F          ? ramp_cell_mean(entry, metal::fract(position) * float(count), total)
            : footprint == periods ? segment(0.0F, float(count)) / float(count)
                                   : segment(0.0F, metal::min(periods, 1.0F) * float(count)) * (periods / total) + segment(start * float(count), (start + (footprint - periods)) * float(count)) / total;
@@ -56,18 +62,18 @@ inline auto ramp_periodic_mean(const rasm_metal_table_texture bins, const F segm
 // --- [GRADIENTS]
 
 inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point, const float2 extent) -> float2 {
-    const float2 scaled = point / extent;
     switch (kind) {
     case gradient_kind_code_linear:
         return float2(0.5F + point.x / (2.0F * extent.x), 1.0F / (2.0F * extent.x));
     case gradient_kind_code_radial: {
+        const float2 scaled = point / extent;
         const float level = metal::length(scaled);
         return float2(level, metal::select(1.0F / extent.y, metal::length(scaled / (extent * level)), level > 0.0F));
     }
     case gradient_kind_code_angular:
         return float2(metal::atan2(point.y, point.x) / (2.0F * M_PI_F) + 0.5F, 1.0F / (2.0F * M_PI_F * metal::length(point)));
     case gradient_kind_code_box: {
-        const float2 reach = metal::abs(scaled);
+        const float2 reach = metal::abs(point / extent);
         return metal::select(float2(reach.y, 1.0F / extent.y), float2(reach.x, 1.0F / extent.x), bool2(reach.x >= reach.y));
     }
     }
@@ -75,8 +81,7 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
 
 // --- [GRID]
 
-template <typename F>
-inline auto brick_cell(constant Grid_layer& parameters, const float2 point, const F shade) -> float4 {
+inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_texture colors, const float2 point) -> float4 {
     const auto course = [&](const int row) {
         const int2 frequency = int2(parameters.squash_frequency, parameters.offset_frequency);
         const bool2 altered = frequency > 0 && row % metal::max(frequency, 1) == 0;
@@ -91,18 +96,13 @@ inline auto brick_cell(constant Grid_layer& parameters, const float2 point, cons
     const float2 after = (1.0F - local) * float2(span, parameters.row_height);
     const float2 gap = metal::min(before, after);
     const int2 beside = cell + metal::select(int2(1), int2(-1), before <= after);
-    const int2 across = metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y));
+    const int4 cells = int4(cell, metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y)));
     const float side = metal::min(gap.x, gap.y);
-    return float4(metal::mix(shade(cell), shade(across), field_coverage(side, parameters.band)), side);
-}
-
-inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_texture colors, const float2 point) -> float4 {
-    const float4 brick = brick_cell(parameters, point, [&, plain = colors.read(uint2(1U, 0U)).rgb, alternate = colors.read(uint2(2U, 0U)).rgb](const int2 cell) {
-        const float drawn = uniforms(int4(cell, 0, 0), seeded(parameters.seed)).x;
-        return metal::mix(plain, alternate, metal::select(drawn, float((cell.x ^ cell.y) & 1), parameters.pattern == grid_pattern_code_checker));
-    });
+    const float2 drawn = parameters.pattern == grid_pattern_code_brick ? float2(uniforms(int4(cells.xy, 0, 0), seeded(parameters.seed)).x, uniforms(int4(cells.zw, 0, 0), seeded(parameters.seed)).x)
+                                                                       : float2((cells.xz ^ cells.yw) & 1);
+    const float3 fill = metal::mix(colors.read(uint2(1U, 0U)).rgb, colors.read(uint2(2U, 0U)).rgb, metal::mix(drawn.x, drawn.y, field_coverage(side, parameters.band)));
     return metal::mix(
-        float4(brick.rgb, 1.0F) * float(parameters.pattern != grid_pattern_code_lines), float4(colors.read(uint2(0U, 0U)).rgb, 1.0F), field_stroke(brick.w, parameters.mortar_size, parameters.band));
+        parameters.pattern == grid_pattern_code_lines ? float4(0.0F) : float4(fill, 1.0F), float4(colors.read(uint2(0U, 0U)).rgb, 1.0F), field_stroke(side, parameters.mortar_size, parameters.band));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -112,7 +112,7 @@ inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_t
                           constant Ramp_bins& parameters [[buffer(0)]],
                           const uint2 position [[thread_position_in_grid]]) {
     const float at = (float(position.y * output.get_width() + position.x) + 0.5F) / float(output.get_width() * output.get_height());
-    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, metal::select(at, wave_level(parameters.profile, at), parameters.has_profile != 0));
+    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, wave_level(parameters.profile, at));
     output.write(color * float4(color.aaa, 1.0F), position);
 }
 
@@ -145,7 +145,7 @@ inline auto grid_shade(constant Grid_layer& parameters, const rasm_metal_table_t
                              constant Stripe_layer& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
-    const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(metal::cos(parameters.bend), metal::sin(parameters.bend)));
+    const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(parameters.bend));
     const float at = metal::fmod(travel, parameters.wavelength) / parameters.wavelength + parameters.start;
     output.write(ramp_periodic_mean(bins, ramp_segment(bins, within, totals, groups), at, 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }

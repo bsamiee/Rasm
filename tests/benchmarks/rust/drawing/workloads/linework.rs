@@ -102,7 +102,7 @@ fn cycles(count: u32, accuracy: Accuracy) -> Prepared {
     Prepared::new(
         move || {
             let paths = cleanup::chain(black_box(segments.iter().copied()), tolerance());
-            let region = must(Region::new(paths.iter().flat_map(|path| path.iter()).collect::<BezPath>(), FillRule::NonZero, tolerance()));
+            let region = must(Region::new(paths.iter().flat_map(BezPath::iter).collect::<BezPath>(), FillRule::NonZero, tolerance()));
             (paths, region)
         },
         |(paths, region)| {
@@ -119,7 +119,7 @@ fn cycles(count: u32, accuracy: Accuracy) -> Prepared {
                 let area = contour.path.area().abs();
                 assert!((area - 54.0).abs() < 0.02, "two eight-by-four rooms with a five-by-two overlap have a 54-square-unit outer footprint");
                 let [x0, y0, x1, y1] = rectangle_key(contour.path.bounding_box());
-                [x0, y0, x1, y1, coordinate(area)]
+                [x0, y0, x1, y1, coordinate(area.round())]
             });
             checked_keys(expected, actual)
         },
@@ -142,13 +142,16 @@ fn hatch(count: u32) -> Prepared {
         |actual| {
             let expected = origins.iter().flat_map(|&origin| {
                 (0..16).flat_map(move |row| {
-                    let level = 0.25 + 0.5 * f64::from(row);
-                    let ranges = if row < 8 { [Some((0.0, 8.0)), None] } else { [Some((0.0, 2.0)), Some((6.0, 8.0))] };
+                    let level = 0.5_f64.mul_add(f64::from(row), 0.25);
+                    let ranges = match row {
+                        0..=7 => [Some((0.0, 8.0)), None],
+                        _ => [Some((0.0, 2.0)), Some((6.0, 8.0))],
+                    };
                     ranges.into_iter().flatten().map(move |(left, right)| segment_key([origin + Vec2::new(left, level), origin + Vec2::new(right, level)]))
                 })
             });
             assert_eq!(actual.segments().count(), must(usize::try_from(count * 24)), "the concavity splits the top eight hatch lines into two spans");
-            assert!((actual.perimeter(tolerance().get()) - f64::from(count) * 96.0).abs() < 0.01, "hatch clipping must remove all spans within the notches");
+            assert!((f64::from(count).mul_add(-96.0, actual.perimeter(tolerance().get()))).abs() < 0.01, "hatch clipping must remove all spans within the notches");
             checked_keys(expected, actual.segments().map(|segment| segment_key([segment.start(), segment.end()])))
         },
     )

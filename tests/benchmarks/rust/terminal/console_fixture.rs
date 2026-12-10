@@ -2,19 +2,13 @@
 
 use std::process::ExitCode;
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use futures::stream;
 use serde::Serialize;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum Corpus {
-    Ascii,
-    Unicode,
-}
+use crate::corpus::Corpus;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,6 +47,8 @@ impl Record {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod corpus;
 
 fn main() -> ExitCode {
     rasm_console::run(

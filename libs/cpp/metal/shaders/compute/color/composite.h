@@ -88,9 +88,10 @@ typedef struct Mask_parameters {
 
 #ifdef __METAL_VERSION__
 
-inline auto blend(const Blending_mode_code mode, const float3 backdrop, const float3 source) -> float3 {
+[[gnu::always_inline]] inline auto blend(const Blending_mode_code mode, const float3 backdrop, const float3 source) -> float3 {
     switch (mode) {
     case blending_mode_code_normal:
+    case blending_mode_code_dissolve:
         return source;
     case blending_mode_code_multiply:
         return backdrop * source;
@@ -130,8 +131,6 @@ inline auto blend(const Blending_mode_code mode, const float3 backdrop, const fl
         return metal::select(backdrop / source, backdrop, source == 0.0F);
     case blending_mode_code_linear_light:
         return backdrop + 2.0F * source - 1.0F;
-    case blending_mode_code_dissolve:
-        return source;
     case blending_mode_code_linear_burn:
         return backdrop + source - 1.0F;
     case blending_mode_code_darker_color:

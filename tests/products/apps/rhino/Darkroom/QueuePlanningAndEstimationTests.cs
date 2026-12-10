@@ -10,6 +10,7 @@ using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Render.Settings;
 using Rasm.Testing;
+using Rhino.Render;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -31,6 +32,12 @@ public sealed class QueuePlanningAndEstimationTests {
 
         Assert.Equal(Seq(0, 1, 2), animated.Numbers.Map(static number => (int)number));
         Assert.Equal(Seq(0, 1, 2), animated.Numbers.Map(number => (int)animated.Named(number).IfNone(static () => throw new InvalidOperationException("unnamed animation frame"))));
+
+        SunWindow instant = SunWindow.Day(new LocalDate(2026, 3, 21), new LocalTime(7, 15), new LocalTime(7, 15), Period.FromMinutes(20)).ThrowIfFail();
+        FrameSpan sampled = FrameSpan.Of(Some(instant)).ThrowIfFail();
+
+        Assert.Equal(Seq(0), sampled.Numbers.Map(static number => (int)number));
+        Assert.Equal(Some(SequenceNumber.MinValue), sampled.Named(sampled.Numbers[0]));
     }
 
     [Theory]

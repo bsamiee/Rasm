@@ -104,7 +104,10 @@ public abstract partial record ModeValue {
             real: static (text, _) => Number(text).Map(static value => (ModeValue)new Real((float)value)),
             colour: static (text, _) => text is NoColor
                 ? new Colour(Color.Empty)
-                : Triple(text).Map(static parts => (ModeValue)new Colour(Color.FromArgb((int)parts.X, (int)parts.Y, (int)parts.Z))),
+                : Triple(text).Filter(static parts =>
+                    parts is { X: >= byte.MinValue and <= byte.MaxValue, Y: >= byte.MinValue and <= byte.MaxValue, Z: >= byte.MinValue and <= byte.MaxValue }
+                    && double.IsInteger(parts.X) && double.IsInteger(parts.Y) && double.IsInteger(parts.Z))
+                    .Map(static parts => (ModeValue)new Colour(Color.FromArgb((int)parts.X, (int)parts.Y, (int)parts.Z))),
             id: static (text, _) => parseGuid(text).Map(static id => (ModeValue)new Id(id)),
             vector: static (text, _) => Triple(text).Map(static parts => (ModeValue)new Vector(parts)),
             text: static (text, _) => new Text(text),

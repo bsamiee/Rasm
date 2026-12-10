@@ -40,9 +40,10 @@ public sealed class SortingAndReductionsTests {
         Assert.AreEqual(10f, asc[4].Y);
         Assert.AreEqual(50f, asc[5].Y);
 
-        PixelPass spanPass = SortDirection.Right.Sorted(MetalTests.Data(input, extent).Opaque, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0f, 10f);
+        Vector4[] spanInput = [.. Seq(0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f).Select(static level => new Vector4(level, level, level, 1f))];
+        PixelPass spanPass = SortDirection.Right.Sorted(MetalTests.Data(spanInput, extent).Opaque, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f);
         PixelFrame spanned = PassEncoder.Rendered(spanPass, extent).Run();
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(spanned.View.Span[0, 0])));
+        Assert.AreSequenceEqual([spanInput[0], spanInput[2], spanInput[1], spanInput[3], spanInput[5], spanInput[4]], MemoryMarshal.Cast<float, Vector4>(spanned.Block).ToArray());
     }
 
     // --- [PREFIX_SUM_AND_SCORES]
@@ -115,12 +116,8 @@ public sealed class SortingAndReductionsTests {
         Vector4[] rows = MetalTests.Read(outputTexture, strip);
         int[] nonNearestIndices = [.. rows.Select(static r => (int)r.X)];
         int[] nearestIndices = [.. rows.Select(static r => (int)r.Y)];
-        toSeq(nonNearestIndices).Iter(static idx => Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: false) returned out-of-bounds index {idx} for total=10"));
-        toSeq(nearestIndices).Iter(static idx => Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: true) returned out-of-bounds index {idx} for total=10"));
-        Assert.AreEqual(0, nonNearestIndices[0]);
-        Assert.AreEqual(9, nonNearestIndices[4]);
-        Assert.AreEqual(0, nearestIndices[0]);
-        Assert.AreEqual(9, nearestIndices[4]);
+        Assert.AreSequenceEqual([0, 2, 5, 9, 9], nonNearestIndices);
+        Assert.AreSequenceEqual([0, 2, 4, 9, 9], nearestIndices);
     }
 
     [TestMethod]

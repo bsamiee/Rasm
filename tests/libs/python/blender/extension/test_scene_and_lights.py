@@ -1,27 +1,25 @@
 """Scene collections (`duplicated`, `grouped`, `ungrouped`, `deleted`, `instanced`), cameras (`widened`, `framed`), modifiers (`subdivision_levels`), and lights (`light_solo`, `light_bulk`, `light_groups_assign`, `light_split`/`light_unsplit`, `sun_place`/`sun_remove`)."""
 
-from collections.abc import Callable, Mapping
-
 import bpy
 from expression import NOTHING, Some
 import numpy as np
 import pytest
 
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import CallOp, Registered
 from rasm.testing import refused, settled
-from rasm_extension import scene as scene_ops
-from rasm_extension.data import Identity, written
+from rasm_extension.data import written
+import rasm_extension.scene
 from rasm_extension.scene.cameras import camera_type, framed, widened
 from rasm_extension.settings import Attachment
-from rasm_records import Outcome, Reason
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def test_collections_duplicated_remaps_pointers_preserves_order_and_rolls_back(scene: bpy.types.Scene) -> None:
     """`duplicated` deep-copies collection trees, remaps RNA and IDProperty pointers inside the copy, inserts after original, and rolls back on fault."""
-    parent = settled(scene_ops.created(Some(scene.collection), "RootCol"))
-    child = settled(scene_ops.created(Some(parent), "SubCol"))
+    parent = settled(rasm_extension.scene.created(Some(scene.collection), "RootCol"))
+    child = settled(rasm_extension.scene.created(Some(parent), "SubCol"))
     mesh = bpy.data.meshes.new("DupMesh")
     a = bpy.data.objects.new("ObjA", mesh)
     b = bpy.data.objects.new("ObjB", None)
@@ -30,7 +28,7 @@ def test_collections_duplicated_remaps_pointers_preserves_order_and_rolls_back(s
     parent.objects.link(a)
     child.objects.link(b)
 
-    copied = settled(scene_ops.duplicated(parent, scene.collection, frozenset({bpy.types.Mesh})))
+    copied = settled(rasm_extension.scene.duplicated(parent, scene.collection, frozenset({bpy.types.Mesh})))
     (copied_a,) = copied.objects
     (copied_child,) = copied.children
     (copied_b,) = copied_child.objects
@@ -39,23 +37,23 @@ def test_collections_duplicated_remaps_pointers_preserves_order_and_rolls_back(s
     assert copied_b.parent == copied_a
     assert copied_a["linked_peer"] == copied_b
 
-    detached = settled(scene_ops.created(NOTHING, "DetachedCol"))
+    detached = settled(rasm_extension.scene.created(NOTHING, "DetachedCol"))
     count_before = len(bpy.data.collections)
-    refused(scene_ops.duplicated(detached, scene.collection, frozenset()), Reason.ABSENT)
+    refused(rasm_extension.scene.duplicated(detached, scene.collection, frozenset()), Reason.ABSENT)
     assert len(bpy.data.collections) == count_before
 
-    inst = settled(scene_ops.instanced(copied, scene.collection, "CopiedInst"))
+    inst = settled(rasm_extension.scene.instanced(copied, scene.collection, "CopiedInst"))
     assert inst.instance_type == "COLLECTION"
     assert inst.instance_collection == copied
 
-    grp = settled(scene_ops.grouped(a, scene, "WrappedA"))
+    grp = settled(rasm_extension.scene.grouped(a, scene, "WrappedA"))
     assert a in grp.objects.values()
-    assert settled(scene_ops.ungrouped(grp)) == 1
-    assert settled(scene_ops.deleted(copied)) >= 2
-    assert settled(scene_ops.active_editable(scene.view_layers[0])) == scene.collection
+    assert settled(rasm_extension.scene.ungrouped(grp)) == 1
+    assert settled(rasm_extension.scene.deleted(copied)) >= 2
+    assert settled(rasm_extension.scene.active_editable(scene.view_layers[0])) == scene.collection
 
 
-def test_cameras_widened_framed_and_subdivision_levels(registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene) -> None:
+def test_cameras_widened_framed_and_subdivision_levels(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`widened` preserves center on PERSP/ORTHO and returns `NOTHING` on PANO; `framed` fits clip planes; `subdivision_levels` updates Subsurf modifiers."""
     persp = bpy.data.cameras.new("PerspCam")
     persp.sensor_width = 36.0
@@ -94,7 +92,7 @@ def test_cameras_widened_framed_and_subdivision_levels(registered: Registered, c
     refused(framed(cam_obj, np.array([[0.0, 0.0, 0.0]], dtype=np.float32), depsgraph), Reason.OUTSIDE)
     refused(framed(cam_obj, np.array([[np.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32), depsgraph), Reason.OUTSIDE)
 
-    active = registered((scene_ops.subdivision_levels,))
+    active = registered((rasm_extension.scene.subdivision_levels,))
     mesh = bpy.data.meshes.new("SubMesh")
     obj = bpy.data.objects.new("SubObj", mesh)
     scene.collection.objects.link(obj)
@@ -103,26 +101,26 @@ def test_cameras_widened_framed_and_subdivision_levels(registered: Registered, c
     mod.levels = 1
     mod.render_levels = 2
     obj.select_set(state=True)
-    settled(call_op(active, scene_ops.subdivision_levels.key, {"levels": 3, "render_levels": 4, "scope": "Selection"}))
+    settled(call_op(active, rasm_extension.scene.subdivision_levels.key, {"levels": 3, "render_levels": 4, "scope": "Selection"}))
     assert (mod.levels, mod.render_levels) == (3, 4)
 
 
-def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene) -> None:
+def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`light_solo`/`light_unsolo` restore prior visibility, `light_bulk` scales power, `light_split`/`light_unsplit` manage per-lobe children, and `sun_place`/`sun_remove` key a multi-frame study."""
-    solo_att = Attachment(key="solo", form=scene_ops.Solo, owner=bpy.types.Object)
-    sun_att = Attachment(key="sun", form=scene_ops.SunSetup, owner=bpy.types.Scene)
+    solo_att = Attachment(key="solo", form=rasm_extension.scene.Solo, owner=bpy.types.Object)
+    sun_att = Attachment(key="sun", form=rasm_extension.scene.SunSetup, owner=bpy.types.Scene)
     active = registered((
         solo_att,
         sun_att,
-        scene_ops.light_solo,
-        scene_ops.light_unsolo,
-        scene_ops.light_bulk,
-        scene_ops.light_groups_assign,
-        scene_ops.light_split,
-        scene_ops.light_split_toggle,
-        scene_ops.light_unsplit,
-        scene_ops.sun_place,
-        scene_ops.sun_remove,
+        rasm_extension.scene.light_solo,
+        rasm_extension.scene.light_unsolo,
+        rasm_extension.scene.light_bulk,
+        rasm_extension.scene.light_groups_assign,
+        rasm_extension.scene.light_split,
+        rasm_extension.scene.light_split_toggle,
+        rasm_extension.scene.light_unsplit,
+        rasm_extension.scene.sun_place,
+        rasm_extension.scene.sun_remove,
     ))
 
     settled(written(scene.render, ("engine",), "CYCLES"))
@@ -142,30 +140,30 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     view_layer.objects.active = l1
     l1.select_set(state=True)
 
-    settled(call_op(active, scene_ops.light_solo.key, {}))
+    settled(call_op(active, rasm_extension.scene.light_solo.key, {}))
     assert (l1.hide_render, l2.hide_render, l2.hide_viewport) == (False, True, True)
-    settled(call_op(active, scene_ops.light_unsolo.key, {}))
+    settled(call_op(active, rasm_extension.scene.light_unsolo.key, {}))
     assert (l2.hide_render, l2.hide_viewport) == (True, False)
 
-    settled(call_op(active, scene_ops.light_bulk.key, {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
+    settled(call_op(active, rasm_extension.scene.light_bulk.key, {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
     assert (l1_data.energy, l2_data.energy) == pytest.approx((200.0, 80.0))
     assert l1_data.use_temperature is True
     assert l1_data.temperature == pytest.approx(5500.0)
 
-    settled(call_op(active, scene_ops.light_groups_assign.key, {"lights": "PerEmitter"}))
+    settled(call_op(active, rasm_extension.scene.light_groups_assign.key, {"lights": "PerEmitter"}))
     assert l1.lightgroup == "KeyLight"
 
-    settled(call_op(active, scene_ops.light_split.key, {"lobes": {"visible_diffuse", "visible_glossy"}}))
+    settled(call_op(active, rasm_extension.scene.light_split.key, {"lobes": {"visible_diffuse", "visible_glossy"}}))
     assert l1.hide_render is True
     children = [obj for obj in scene.objects if obj.parent == l1]
     assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
 
-    settled(call_op(active, scene_ops.light_split_toggle.key, {}))
+    settled(call_op(active, rasm_extension.scene.light_split_toggle.key, {}))
     assert l1.hide_get(view_layer=view_layer) is True
     assert all(child.hide_get(view_layer=view_layer) is False for child in children)
     l1.hide_set(state=False, view_layer=view_layer)
     l1.select_set(state=True)
-    settled(call_op(active, scene_ops.light_unsplit.key, {}))
+    settled(call_op(active, rasm_extension.scene.light_unsplit.key, {}))
     assert l1.hide_render is False
     assert not any(obj.parent == l1 for obj in scene.objects)
 
@@ -175,10 +173,10 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
     sun_cfg.timing = "DAY"
     sun_cfg.frames = 3
     sun_cfg.minutes = 60
-    settled(call_op(active, scene_ops.sun_place.key, {}))
+    settled(call_op(active, rasm_extension.scene.sun_place.key, {}))
     assert scene.frame_end == scene.frame_start + 2
     sun_objs = [obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)]
     assert len(sun_objs) == 1
     assert sun_objs[0].animation_data is not None
-    settled(call_op(active, scene_ops.sun_remove.key, {}))
+    settled(call_op(active, rasm_extension.scene.sun_remove.key, {}))
     assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)

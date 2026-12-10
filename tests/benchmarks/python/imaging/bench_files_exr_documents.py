@@ -115,6 +115,7 @@ def test_bench_layered_tiff_document_write(benchmark: BenchmarkFixture, ocio_con
     assert written_path == out
     with tifffile.TiffFile(written_path) as tif:
         page = tif.pages[0]
+        assert isinstance(page, tifffile.TiffPage)
         readback = page.asarray()
         np.testing.assert_array_equal(readback, composite)
         source = psdtags.TiffImageSourceData.frombytes(page.tags["ImageSourceData"].value)

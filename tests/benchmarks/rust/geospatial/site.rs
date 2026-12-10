@@ -1,5 +1,10 @@
-use rasm_bench_geospatial::{Scenario, timing};
+#![feature(default_field_values)]
+
+use crate::workloads::Scenario;
 
 // --- [COMPOSITION] ----------------------------------------------------------------------
 
-fn main() { timing(Scenario::site()); }
+mod timing;
+mod workloads;
+
+fn main() { timing::run(Scenario::all().filter(|scenario| matches!(scenario, Scenario::Projection(..) | Scenario::Frame(..)))); }

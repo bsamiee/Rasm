@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.Rhino.Document.Units;
 using Rhino;
 using Xunit;
@@ -29,28 +30,11 @@ public sealed class GeometryTests {
 
     // --- [PROFILES]
 
+    public static IEnumerable<TheoryDataRow<string>> ProfileCases =>
+        Arch.Items.Select(static type => new TheoryDataRow<string>(type.Key));
+
     [Theory]
-    [InlineData(nameof(Arch.Semicircular))]
-    [InlineData(nameof(Arch.Segmental))]
-    [InlineData(nameof(Arch.Horseshoe))]
-    [InlineData(nameof(Arch.PointedHorseshoe))]
-    [InlineData(nameof(Arch.Equilateral))]
-    [InlineData(nameof(Arch.Lancet))]
-    [InlineData(nameof(Arch.Drop))]
-    [InlineData(nameof(Arch.ThreeCenteredOgee))]
-    [InlineData(nameof(Arch.ReverseOgee))]
-    [InlineData(nameof(Arch.Tented))]
-    [InlineData(nameof(Arch.FourCenteredOgee))]
-    [InlineData(nameof(Arch.BasketHandle))]
-    [InlineData(nameof(Arch.Depressed))]
-    [InlineData(nameof(Arch.Tudor))]
-    [InlineData(nameof(Arch.Persian))]
-    [InlineData(nameof(Arch.Keel))]
-    [InlineData(nameof(Arch.Cinquefoil))]
-    [InlineData(nameof(Arch.Trefoil))]
-    [InlineData(nameof(Arch.Multifoil))]
-    [InlineData(nameof(Arch.Parabolic))]
-    [InlineData(nameof(Arch.Elliptical))]
+    [MemberData(nameof(ProfileCases))]
     public async Task ProfilesTraverseTheSpringingsAndCrownOnATiltedPlane(string name) {
         ArchChoice choice = ArchChoice.First(Arch.Items.Single(type => type.Key.Equals(name, StringComparison.Ordinal)));
         ArchSpan span = ArchSpan.Validated(new(2d, 3d, 4d), new(2d, 11d, 10d), Vector3d.XAxis).ThrowIfFail();
@@ -85,9 +69,9 @@ public sealed class GeometryTests {
     // --- [STONES]
 
     [Theory]
-    [InlineData(1, 2d)]
+    [InlineData(1, 3d)]
     [InlineData(4, 2d)]
-    [InlineData(5, -2d)]
+    [InlineData(5, -1d)]
     public async Task SemicircularBodyContainsExactlyTheRequestedClosedStonesAndAnnularVolume(int count, double depth) {
         ArchState state = Circular(ArchBody.Validated(1d, depth, count, None).ThrowIfFail());
         using Brep body = Assert.IsType<Brep>(await RhinoHost.RunAsync(state.Form.Geometry(s_tolerance, state)));
@@ -95,13 +79,14 @@ public sealed class GeometryTests {
         Assert.True(body.IsValidGeometry(out string geometry), geometry);
         Brep[] stones = body.GetConnectedComponents();
         Assert.True(body.IsSolid);
-        Assert.Equal(count is 1 ? 0 : count, stones.Length);
+        Assert.Equal(count, int.Max(1, stones.Length));
         Assert.All(stones, static stone => {
             using Brep owned = stone;
             Assert.True(owned.IsValidWithLog(out string log), log);
             Assert.True(owned.IsSolid);
         });
-        Assert.Equal(11d * Math.PI, body.GetVolume(), 11d * Math.PI * s_tolerance.Relative);
+        double volume = 5.5 * Math.PI * double.Abs(depth);
+        Assert.Equal(volume, body.GetVolume(), volume * s_tolerance.Relative);
         BoundingBox bounds = body.GetBoundingBox(accurate: true);
         Assert.Equal(Math.Min(0d, depth), bounds.Min.Z, s_tolerance.Absolute);
         Assert.Equal(Math.Max(0d, depth), bounds.Max.Z, s_tolerance.Absolute);

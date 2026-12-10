@@ -5,10 +5,10 @@
 #include <bit>
 #include <expected>
 
+#include "rhino/core/boundary.hpp"
+#include "rhino/core/interop.hpp"
+#include "rhino/core/status.hpp"
 #include "rhino/document/document.h"
-#include "rhino/runtime/boundary.hpp"
-#include "rhino/runtime/interop.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::document {
 

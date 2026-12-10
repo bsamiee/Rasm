@@ -195,95 +195,74 @@ inline auto turned(const float2 point, const float angle) -> float2 {
     return point.x * float2(cosine, sine) + point.y * float2(-sine, cosine);
 }
 
-inline auto twirled(const Twirl_parameters twirl, const float2 offset) -> float2 {
-    const float falloff = metal::smoothstep(0.0F, 1.0F, 1.0F - metal::powr(metal::length(offset) / twirl.radius, 1.0F / twirl.falloff));
-    return turned(offset, twirl.angle * falloff * (0.5F + 0.5F * metal::cos(float(twirl.arms) * (metal::atan2(-offset.y, offset.x) - twirl.arm_offset))));
-}
-
-inline auto bulged(const Bulge_parameters bulge, const float2 offset) -> float2 {
-    const float2 scaled = offset * float2(bulge.axes);
-    const float reach = metal::length(scaled) / bulge.radius;
-    if (!(reach > 0.0F && reach < 1.0F)) {
-        return offset;
-    }
-    const float bent = bulge.amount >= 0.0F ? metal::mix(reach, 2.0F / M_PI_F * metal::asin(reach), bulge.amount) : metal::mix(reach, metal::sinpi(reach / 2.0F), -bulge.amount);
-    return offset + scaled * (bent / reach - 1.0F);
-}
-
-inline auto waved(const Wave_parameters wave, const float2 offset) -> float2 {
-    const uint field = seeded(wave.seed);
-    const bool rings = wave.has_rings != 0;
-    const float reach = rings ? metal::precise::length(offset) : 0.0F;
-    if (rings && reach >= wave.radius) {
-        return offset;
-    }
-    const float2 spoke = reach > 0.0F ? offset / reach : float2(1.0F, 0.0F);
-    const float2 radial = rings ? turned(spoke, -wave.turn) : float2(0.0F);
-    float2 sum = float2(0.0F);
-    for (int index = 0; index < wave.count; ++index) {
-        const float4 draw = uniforms(int4(0), branch(field, uint(index)));
-        float2 axis = spoke;
-        if (!rings) {
-            const float heading = wave.direction + wave.spread * (float(index) - float(wave.count - 1) / 2.0F) / float(metal::max(wave.count - 1, 1));
-            float cosine = 0.0F;
-            const float sine = metal::sincos(heading, cosine);
-            axis = float2(cosine, -sine);
-        }
-        const float length = metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x);
-        const float level = metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y);
-        sum += (rings ? radial : float2(axis.y, -axis.x)) * level * (2.0F * wave_level(wave.profile, metal::dot(offset, axis) / length + draw.z + wave.shift) - 1.0F);
-    }
-    return offset + float2(wave.amount) * sum * (rings ? 1.0F - reach / wave.radius : 1.0F) / float(wave.count);
-}
-
-inline auto turbulent(const Turbulence_parameters turbulence, const float2 offset) -> float2 {
-    const uint field = seeded(turbulence.seed);
-    const float4 point = float4(offset.x, -offset.y, 0.0F, 0.0F);
-    return offset
-           + float2(turbulence.amount)
-                 * float2(noise_sample(turbulence.source, point, branch(field, 0U)).value - noise_sample(turbulence.source, point, branch(field, 1U)).value,
-                          noise_sample(turbulence.source, point, branch(field, 2U)).value - noise_sample(turbulence.source, point, branch(field, 3U)).value);
-}
-
-inline auto mirrored(const Kaleidoscope_parameters kaleidoscope, const float2 offset) -> float2 {
-    const float axis = kaleidoscope.rotation + M_PI_F / float(kaleidoscope.count);
-    const float period = 2.0F * M_PI_F / float(kaleidoscope.count);
-    const float angle = metal::atan2(-offset.y, offset.x) - axis;
-    const float folded_angle = axis - metal::abs(angle - period * metal::rint(angle / period));
-    return float2(metal::cos(folded_angle), -metal::sin(folded_angle)) * metal::length(offset) / kaleidoscope.zoom;
-}
-
-inline auto displaced(const device uchar* const field, const Displacement_code code, const float2 offset) -> float2 {
+inline auto displaced(const device uchar* const payload, const Displacement_code code, const float2 offset) -> float2 {
     switch (code) {
-    case displacement_code_twirl:
-        return twirled(parameters_of<Twirl_parameters>(field), offset);
-    case displacement_code_bulge:
-        return bulged(parameters_of<Bulge_parameters>(field), offset);
-    case displacement_code_wave:
-        return waved(parameters_of<Wave_parameters>(field), offset);
-    case displacement_code_turbulence:
-        return turbulent(parameters_of<Turbulence_parameters>(field), offset);
-    case displacement_code_kaleidoscope:
-        return mirrored(parameters_of<Kaleidoscope_parameters>(field), offset);
+    case displacement_code_twirl: {
+        const Twirl_parameters twirl = parameters_of<Twirl_parameters>(payload);
+        const float falloff = metal::smoothstep(0.0F, 1.0F, 1.0F - metal::powr(metal::length(offset) / twirl.radius, 1.0F / twirl.falloff));
+        return turned(offset, twirl.angle * falloff * (0.5F + 0.5F * metal::cos(float(twirl.arms) * (metal::atan2(-offset.y, offset.x) - twirl.arm_offset))));
     }
-}
-
-inline auto shaken(const Shaken_map_parameters parameters, const float2 point, const float2 size) -> float2 {
-    const uint field = seeded(parameters.shake.seed);
-    const float4 time = float4(parameters.time * parameters.shake.rate, 0.0F, 0.0F, 0.0F);
-    const float4 channels = float4(fbm(1, time, parameters.shake.octaves, branch(field, 0U)),
-                                   fbm(1, time, parameters.shake.octaves, branch(field, 1U)),
-                                   fbm(1, time, parameters.shake.octaves, branch(field, 2U)),
-                                   fbm(1, time, parameters.shake.octaves, branch(field, 3U)));
-    const float2 pivot = 0.5F * size;
-    const float2 moved = transform(parameters.motion) * float3(point, 1.0F);
-    const float2 steadied =
-        turned(moved - float2(parameters.shake.amplitude) * metal::min(size.x, size.y) * channels.xy - pivot, parameters.shake.rotation * channels.z) / metal::powr(parameters.shake.zoom, channels.w);
-    return transform(parameters.placed) * float3(steadied + pivot, 1.0F);
+    case displacement_code_bulge: {
+        const Bulge_parameters bulge = parameters_of<Bulge_parameters>(payload);
+        const float2 scaled = offset * float2(bulge.axes);
+        const float reach = metal::length(scaled) / bulge.radius;
+        const auto bent = [&] {
+            const float level = bulge.amount >= 0.0F ? metal::mix(reach, M_2_PI_F * metal::asin(reach), bulge.amount) : metal::mix(reach, metal::sinpi(reach / 2.0F), -bulge.amount);
+            return offset + scaled * (level / reach - 1.0F);
+        };
+        return reach > 0.0F && reach < 1.0F ? bent() : offset;
+    }
+    case displacement_code_wave: {
+        const Wave_parameters wave = parameters_of<Wave_parameters>(payload);
+        const bool rings = wave.has_rings != 0;
+        const float reach = rings ? metal::precise::length(offset) : 0.0F;
+        const auto banded = [&](const int index) -> float4 {
+            float cosine = 0.0F;
+            const float sine = metal::sincos(wave.direction + wave.spread * (float(index) - float(wave.count - 1) / 2.0F) / float(metal::max(wave.count - 1, 1)), cosine);
+            return float4(cosine, -sine, -sine, -cosine);
+        };
+        const auto rippled = [&]() __attribute__((always_inline)) {
+            const uint field = seeded(wave.seed);
+            const float2 spoke = reach > 0.0F ? offset / reach : float2(1.0F, 0.0F);
+            const float4 ring = rings ? float4(spoke, turned(spoke, -wave.turn)) : float4(0.0F);
+            const auto summed = [&](const auto& self, const float2 sum, const int index) __attribute__((always_inline)) -> float2 {
+                const float4 draw = uniforms(int4(0), branch(field, uint(index)));
+                const float4 frame = rings ? ring : banded(index);
+                const float2 next = sum
+                                    + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)
+                                          * (2.0F * wave_level(wave.profile, metal::dot(offset, frame.xy) / metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x) + draw.z + wave.shift) - 1.0F);
+                return index + 1 < wave.count ? self(self, next, index + 1) : next;
+            };
+            return offset + float2(wave.amount) * (wave.count > 0 ? summed(summed, float2(0.0F), 0) : float2(0.0F)) * (rings ? 1.0F - reach / wave.radius : 1.0F) / float(wave.count);
+        };
+        return rings && reach >= wave.radius ? offset : rippled();
+    }
+    case displacement_code_turbulence: {
+        const Turbulence_parameters turbulence = parameters_of<Turbulence_parameters>(payload);
+        const uint field = seeded(turbulence.seed);
+        const float4 point = float4(offset.x, -offset.y, 0.0F, 0.0F);
+        const auto drawn = [&](const auto& self, const float4 held, const uint lane) __attribute__((always_inline)) -> float4 {
+            const float4 placed = metal::select(held, float4(noise_sample(turbulence.source, point, branch(field, lane)).value), uint4(0U, 1U, 2U, 3U) == lane);
+            return lane < 3U ? self(self, placed, lane + 1U) : placed;
+        };
+        const float4 levels = drawn(drawn, float4(0.0F), 0U);
+        return offset + float2(turbulence.amount) * (levels.xz - levels.yw);
+    }
+    case displacement_code_kaleidoscope: {
+        const Kaleidoscope_parameters kaleidoscope = parameters_of<Kaleidoscope_parameters>(payload);
+        const float axis = kaleidoscope.rotation + M_PI_F / float(kaleidoscope.count);
+        const float period = 2.0F * M_PI_F / float(kaleidoscope.count);
+        const float angle = metal::atan2(-offset.y, offset.x) - axis;
+        const float folded_angle = axis - metal::abs(angle - period * metal::rint(angle / period));
+        return float2(metal::cos(folded_angle), -metal::sin(folded_angle)) * metal::length(offset) / kaleidoscope.zoom;
+    }
+    }
 }
 
 inline auto traced(const device uchar* const record, const Traced at, const float2 output, const float2 source) -> Traced {
     const Map_parameters map = parameters_of<Map_parameters>(record);
+    const float side = metal::min(source.x, source.y);
+    const auto kept = [&](const float2 point, const bool valid) -> Traced { return {metal::select(at.point, point, bool2(valid)), metal::select(0.0F, at.coverage, valid), map}; };
     switch (map.kind) {
     case coordinate_map_code_st_map: {
         const St_map_map_parameters st = parameters_of<St_map_map_parameters>(record);
@@ -298,51 +277,61 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
     }
     case coordinate_map_code_gradient: {
         const Gradient_map_parameters gradient = parameters_of<Gradient_map_parameters>(record);
-        float2 sobel = float2(0.0F);
-        for (int tap = 0; tap < 9; ++tap) {
+        const auto slope = [&](const auto& self, const float2 sum, const int tap) __attribute__((always_inline)) -> float2 {
             const int2 step = int2(tap % 3 - 1, tap / 3 - 1);
             const float2 weight = float2(step) * (2.0F - float2(metal::abs(step.yx)));
-            sobel += tap == 4 ? float2(0.0F) : weight * sampled(gradient.height, at.point + float2(step), map.sampling, map.reach, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp).z;
-        }
+            return tap < 9 ? self(self,
+                                  sum + weight * sampled(gradient.height, at.point + float2(step), map.sampling, map.reach, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp).z,
+                                  tap + 1 + int(tap == 3))
+                           : sum;
+        };
         const float4 plane = metal::is_null_texture(gradient.plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F)
                                                                     : sampled(gradient.plane, at.point, map.sampling, map.reach, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp);
-        return {at.point + plane.xy + transform(gradient.gain) * float3(sobel, 1.0F), at.coverage * plane.w, map};
+        return {at.point + plane.xy + transform(gradient.gain) * float3(slope(slope, float2(0.0F), 0), 1.0F), at.coverage * plane.w, map};
     }
     case coordinate_map_code_composed:
         return {at.point, at.coverage, map};
     case coordinate_map_code_planar: {
         const float4 mapped = transform(parameters_of<Planar_map_parameters>(record).homography) * float4(at.point, 0.0F, 1.0F);
-        return {mapped.w > 0.0F ? mapped.xy / mapped.w : at.point, mapped.w > 0.0F ? at.coverage : 0.0F, map};
+        return kept(mapped.xy / mapped.w, mapped.w > 0.0F);
     }
     case coordinate_map_code_reprojection: {
         const Reprojection_map_parameters reprojection = parameters_of<Reprojection_map_parameters>(record);
         const Optional<Window> from = lens_window(reprojection.output, reprojection.output_window);
         const Optional<Window> into = lens_window(reprojection.input, reprojection.input_window);
-        if (!from.has_value || !into.has_value) {
-            return {at.point, 0.0F, map};
-        }
-        const Optional<float2> moved = reprojected(reprojection.output, from.value, reprojection.input, into.value, reprojection.turn, at.point);
-        return {moved.has_value ? moved.value : at.point, moved.has_value ? at.coverage : 0.0F, map};
+        const Optional<float2> moved =
+            from.has_value && into.has_value ? reprojected(reprojection.output, from.value, reprojection.input, into.value, reprojection.turn, at.point) : Optional<float2>{at.point, false};
+        return kept(moved.value, moved.has_value);
     }
     case coordinate_map_code_displacement: {
         const Displacement_map_parameters displacement = parameters_of<Displacement_map_parameters>(record);
         const float2 center = float2(displacement.center) * source;
-        const float side = metal::min(source.x, source.y);
         return {center + displaced(payload_after<Displacement_map_parameters>(record), displacement.field, (at.point - center) / side) * side, at.coverage, map};
     }
     case coordinate_map_code_polar: {
         const Polar_map_parameters polar = parameters_of<Polar_map_parameters>(record);
         const float2 center = float2(polar.center) * source;
-        const float side = metal::min(source.x, source.y);
         const float2 offset = (at.point - center) / side;
-        const float angle = 2.0F * M_PI_F * at.point.x / source.x;
+        const float phase = 2.0F * at.point.x / source.x;
         return {polar.inverse != 0 ? float2((M_PI_F + metal::atan2(-offset.x, offset.y)) / (2.0F * M_PI_F), 2.0F * metal::length(offset)) * source
-                                   : center + float2(metal::sin(angle), -metal::cos(angle)) * side * at.point.y / (2.0F * source.y),
+                                   : center + float2(metal::sinpi(phase), -metal::cospi(phase)) * side * at.point.y / (2.0F * source.y),
                 at.coverage,
                 map};
     }
-    case coordinate_map_code_shaken:
-        return {shaken(parameters_of<Shaken_map_parameters>(record), at.point, source), at.coverage, map};
+    case coordinate_map_code_shaken: {
+        const Shaken_map_parameters shaken = parameters_of<Shaken_map_parameters>(record);
+        const uint field = seeded(shaken.shake.seed);
+        const float4 time = float4(shaken.time * shaken.shake.rate, 0.0F, 0.0F, 0.0F);
+        const auto drawn = [&](const auto& self, const float4 held, const uint lane) __attribute__((always_inline)) -> float4 {
+            const float4 placed = metal::select(held, float4(fbm(1, time, shaken.shake.octaves, branch(field, lane))), uint4(0U, 1U, 2U, 3U) == lane);
+            return lane < 3U ? self(self, placed, lane + 1U) : placed;
+        };
+        const float4 channels = drawn(drawn, float4(0.0F), 0U);
+        const float2 pivot = 0.5F * source;
+        const float2 moved = transform(shaken.motion) * float3(at.point, 1.0F);
+        const float2 steadied = turned(moved - float2(shaken.shake.amplitude) * side * channels.xy - pivot, shaken.shake.rotation * channels.z) / metal::powr(shaken.shake.zoom, channels.w);
+        return {transform(shaken.placed) * float3(steadied + pivot, 1.0F), at.coverage, map};
+    }
     }
 }
 
@@ -355,9 +344,9 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
         if (!metal::all(metal::isfinite(moved.point)) || !metal::isfinite(moved.coverage)) {
             return {at.point, 0.0F, moved.map};
         }
-        const Folded across = bounded(moved.map.across, moved.map.sampling, moved.point.x, size.x);
-        const Folded down = bounded(moved.map.down, moved.map.sampling, moved.point.y, size.y);
-        at = {float2(across.point, down.point), moved.coverage * across.weight * down.weight, moved.map};
+        const float2 across = bounded(moved.map.across, moved.map.sampling, moved.point.x, size.x);
+        const float2 down = bounded(moved.map.down, moved.map.sampling, moved.point.y, size.y);
+        at = {float2(across.x, down.x), moved.coverage * across.y * down.y, moved.map};
         record = next;
     }
     return at;

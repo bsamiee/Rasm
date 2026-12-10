@@ -201,6 +201,7 @@ auto make_request(const Frame_buffers& scene, rasm_metal_denoise_quality quality
         .kind = rasm_metal_denoise_kind_beauty,
         .quality = quality,
         .flags = rasm_metal_denoise_flags_clean_aux,
+        .reserved = 0U,
     };
 }
 

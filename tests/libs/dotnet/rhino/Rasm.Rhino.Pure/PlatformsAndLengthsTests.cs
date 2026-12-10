@@ -35,61 +35,79 @@ public sealed class PlatformsAndLengthsTests {
 
     // --- [TOLERANCES_BOUNDARIES]
 
+    public static TheoryData<double, double, double> AcceptedToleranceLimits => new() {
+        { double.Epsilon, 0.01d, 0.1d },
+        { double.MaxValue, 0.01d, 0.1d },
+        { 0.01d, double.Epsilon, 0.1d },
+        { 0.01d, Math.BitDecrement(1d), 0.1d },
+        { 0.01d, 0.01d, double.Epsilon },
+        { 0.01d, 0.01d, Math.BitDecrement(Math.PI) },
+        { 0.01d, 0.01d, Math.PI },
+    };
+
     [Theory]
-    [InlineData(double.Epsilon, double.Epsilon, double.Epsilon)]
-    [InlineData(0.01, 0.5, Math.PI)]
-    [InlineData(1e-6, 0.99999999999999989, 1e-9)]
-    public void TolerancesAcceptsValuesStrictlyInsideValidDomain(double absolute, double relative, double angle) {
+    [MemberData(nameof(AcceptedToleranceLimits))]
+    public void TolerancesAcceptDomainLimits(double absolute, double relative, double angle) {
         Tolerances valid = Tolerances.Validated(absolute, relative, angle).ThrowIfFail();
         Assert.Equal(absolute, valid.Absolute);
         Assert.Equal(relative, valid.Relative);
         Assert.Equal(angle, valid.Angle);
     }
 
+    public static TheoryData<double, double, double> RejectedToleranceLimits => new() {
+        { 0d, 0.01d, 0.1d },
+        { -double.Epsilon, 0.01d, 0.1d },
+        { double.NaN, 0.01d, 0.1d },
+        { double.PositiveInfinity, 0.01d, 0.1d },
+        { double.NegativeInfinity, 0.01d, 0.1d },
+        { 0.01d, 0d, 0.1d },
+        { 0.01d, -double.Epsilon, 0.1d },
+        { 0.01d, 1d, 0.1d },
+        { 0.01d, Math.BitIncrement(1d), 0.1d },
+        { 0.01d, double.NaN, 0.1d },
+        { 0.01d, double.PositiveInfinity, 0.1d },
+        { 0.01d, double.NegativeInfinity, 0.1d },
+        { 0.01d, 0.01d, 0d },
+        { 0.01d, 0.01d, -double.Epsilon },
+        { 0.01d, 0.01d, Math.BitIncrement(Math.PI) },
+        { 0.01d, 0.01d, double.NaN },
+        { 0.01d, 0.01d, double.PositiveInfinity },
+        { 0.01d, 0.01d, double.NegativeInfinity },
+    };
+
     [Theory]
-    [InlineData(0d, 0.01, 0.01)]
-    [InlineData(-1e-9, 0.01, 0.01)]
-    [InlineData(double.NaN, 0.01, 0.01)]
-    [InlineData(double.PositiveInfinity, 0.01, 0.01)]
-    [InlineData(0.01, 0d, 0.01)]
-    [InlineData(0.01, 1d, 0.01)]
-    [InlineData(0.01, double.NaN, 0.01)]
-    [InlineData(0.01, 0.01, 0d)]
-    [InlineData(0.01, 0.01, 3.1415926535897936)]
-    [InlineData(0.01, 0.01, double.NaN)]
-    [InlineData(0.01, 0.01, double.PositiveInfinity)]
-    public void TolerancesRejectsBoundaryAndNonFiniteValues(double absolute, double relative, double angle) =>
+    [MemberData(nameof(RejectedToleranceLimits))]
+    public void TolerancesRejectOutOfDomainAndNonFiniteValues(double absolute, double relative, double angle) =>
         _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
 
     // --- [RESOLUTION_AND_UNITS]
 
     [Theory]
-    [InlineData(-1)]
-    [InlineData(9)]
-    public void UnitsAndTolerancesRejectsPrecisionOutsideZeroThroughEight(int precision) {
+    [InlineData(DistanceDisplayMode.Decimal, -1)]
+    [InlineData(DistanceDisplayMode.Fractional, 9)]
+    [InlineData((DistanceDisplayMode)99, 4)]
+    public void UnitsAndTolerancesRejectUnknownDisplayOrOutOfRangePrecision(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
-        _ = Expect.FailedReason(UnitsAndTolerances.Validated(default, valid, DistanceDisplayMode.Decimal, precision), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(UnitsAndTolerances.Validated(default, valid, display, precision), RhinoReason.OutOfRange);
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(4)]
-    [InlineData(8)]
-    public void UnitsAndTolerancesAcceptsPrecisionZeroThroughEight(int precision) {
+    [InlineData(DistanceDisplayMode.Decimal, 0)]
+    [InlineData(DistanceDisplayMode.Fractional, 8)]
+    public void UnitsAndTolerancesAcceptInclusivePrecisionLimits(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
-        UnitsAndTolerances accepted = UnitsAndTolerances.Validated(default, valid, DistanceDisplayMode.Decimal, precision).ThrowIfFail();
+        UnitsAndTolerances accepted = UnitsAndTolerances.Validated(default, valid, display, precision).ThrowIfFail();
         Assert.Equal(precision, accepted.Precision);
-        Assert.Equal(DistanceDisplayMode.Decimal, accepted.Display);
+        Assert.Equal(display, accepted.Display);
     }
 
-    [Fact]
-    public void ResolutionRejectsNonPositiveAndNonFiniteLengthsAndAcceptsPositiveLengths() {
-        Assert.Equal(Length.FromMillimeters(0.5), Resolution.Validated(Length.FromMillimeters(0.5)).ThrowIfFail().Length);
-        _ = Expect.FailedReason(Resolution.Validated(Length.Zero), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(-0.1)), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(double.NaN)), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(double.PositiveInfinity)), RhinoReason.OutOfRange);
-    }
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(-0.1d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters) =>
+        _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
 
     // --- [LOADER]
 

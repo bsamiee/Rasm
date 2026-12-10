@@ -155,7 +155,7 @@ internal static class Fourier {
          from normals in IO.lift(ShaderCalls.Generated(new PixelPass.Generated(grid, new ProceduralField.Normals(spectral.Seed, None))).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
          from drawn in scope.Dispatch(normals.Dispatch, draws, [])
          from shaped in scope.Dispatch(
-             new Spectral_gain { width = grid.Width, height = grid.Height, exponent = (float)spectral.Exponent, scale = (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
+             new Spectral_gain { width = grid.Width, exponent = (float)spectral.Exponent, knee = 1f / (float)spectral.Scale, coverage = (float)spectral.Density }, gains, [])
          from speckled in scope.Execute(new SpectralNoise(extent, grid), [draws, gains], [destination])
          select speckled).Bracket();
 
@@ -170,8 +170,8 @@ internal static class Fourier {
         };
         Parameters Lines(Spread_block block) =>
             Parameters.Of(bind => new Diffraction_lines {
-                scale = (float)scale, block = block,
-                matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
+                block = block,
+                matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count)),
             });
         return (
             from grid in IO.lift(PixelExtent.Validated(side, side))
@@ -184,7 +184,7 @@ internal static class Fourier {
             from sums in scope.Scratch(row, 1)
             from opened in scope.Dispatch(
                 Parameters.Of(bind => new Diffraction_iris_parameters {
-                    iris = diffraction.Pupil.Parameters, side = side, rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
+                    iris = diffraction.Pupil.Parameters, rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
                 }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
@@ -215,12 +215,15 @@ internal static class Fourier {
                  select placed).Bracket()).As().Map(static _ => unit);
     }
 
-    internal static int Length(int required) =>
-        Enumerable.InfiniteSequence(required, 1).First(static length => Seq(2, 3, 5).Fold(length, static (rest, prime) => {
-            while (rest % prime is 0)
-                rest /= prime;
-            return rest;
-        }) is 1);
+    internal static int Length(int required) => Enumerable.InfiniteSequence(int.Max(1, required), 1).First(IsSmooth);
+
+    private static bool IsSmooth(int length) => length switch {
+        1 => true,
+        _ when length % 2 is 0 => IsSmooth(length / 2),
+        _ when length % 3 is 0 => IsSmooth(length / 3),
+        _ when length % 5 is 0 => IsSmooth(length / 5),
+        _ => false,
+    };
 
     // --- [TENSORS]
 

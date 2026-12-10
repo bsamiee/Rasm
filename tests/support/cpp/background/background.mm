@@ -12,32 +12,34 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowScripting.h>
+#include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFPreferences.h>
 #include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
-#import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSFileHandle.h>
 #import <Foundation/NSProcessInfo.h>
-#import <Foundation/NSStream.h>
 #import <Foundation/NSString.h>
-#import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
+#include <boost/scope/scope_exit.hpp>
+#include <fcntl.h>
 #import <objc/runtime.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <span>
+#include <ranges>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -54,18 +56,6 @@ __attribute__((objc_runtime_visible))
 @interface NSBundle (MRAdditions)
 + (NSBundle*)rhinoApplicationBundle;
 @end
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-namespace {
-
-constexpr char domain_key{};
-constexpr char application_key{};
-constexpr char suite_key{};
-constexpr char alerts_key{};
-constexpr char license_progress_key{};
-
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -88,11 +78,57 @@ struct Resolved_exchange {
     Method replacement;
 };
 
+struct Config {
+    CFStringRef domain;
+    CFStringRef application;
+    NSUserDefaults* suite;
+    std::string alerts_path;
+};
+
+class Background {
+public:
+    static auto install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool;
+
+    static auto configuration() noexcept -> std::optional<const Config&> {
+        const Config* const current = config.load(std::memory_order_acquire);
+        return current != nullptr ? std::optional<const Config&>{*current} : std::nullopt;
+    }
+
+    static auto rhino_bundle() -> CFStringRef _Nullable;
+
+    static inline constinit thread_local bool license_progress{false};
+
+private:
+    static inline constinit std::once_flag installed{};
+    static inline constinit std::atomic<const Config* _Nullable> config{nullptr};
+    static inline constinit std::atomic<CFStringRef _Nullable> rhino_bundle_id{nullptr};
+};
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
+
+// --- [BOUNDARIES]
+
+template <typename Fallback, std::invocable Operation>
+auto contain_in_pool(Fallback fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> try {
+    return std::invoke(std::forward<Operation>(operation));
+} catch (...) {
+    return fallback;
+}
+
+template <std::invocable Operation>
+auto contain(Operation&& operation) noexcept -> void {
+    @autoreleasepool {
+        try {
+            std::invoke(std::forward<Operation>(operation));
+        } catch (...) {
+            return;
+        }
+    }
+}
 
 // --- [HOST]
 
@@ -100,17 +136,29 @@ auto rhino() -> NSBundle* { return MRDocumentWindow.class == Nil ? nil : NSBundl
 
 // --- [PREFERENCES]
 
+auto Background::rhino_bundle() -> CFStringRef _Nullable {
+    CFStringRef cached = rhino_bundle_id.load(std::memory_order_acquire);
+    if (cached != nullptr || MRDocumentWindow.class == Nil) {
+        return cached;
+    }
+    @autoreleasepool {
+        const auto bundle = rhino().bundleIdentifier;
+        auto retained = std::unique_ptr<std::remove_pointer_t<CFStringRef>, decltype([](CFStringRef value) noexcept { CFRelease(value); })>{(__bridge_retained CFStringRef)bundle};
+        return retained && rhino_bundle_id.compare_exchange_strong(cached, retained.get(), std::memory_order_acq_rel, std::memory_order_acquire) ? retained.release() : cached;
+    }
+}
+
 template <auto Function, std::size_t Application>
 constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
     .replacement =
         [](auto... arguments) {
-            NSString* const domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
-            NSString* const application = objc_getAssociatedObject(NSUserDefaults.class, &application_key);
             auto values = std::tuple{arguments...};
             CFStringRef& app = std::get<Application>(values);
-            const auto named = (__bridge NSString*)app;
-            if (domain != nil && (app == kCFPreferencesCurrentApplication || [application isEqualToString:named] || [rhino().bundleIdentifier isEqualToString:named])) {
-                app = (__bridge CFStringRef)domain;
+            if (const auto cfg = Background::configuration(); cfg && app != nullptr) {
+                const CFStringRef bundle = Background::rhino_bundle();
+                if (app == kCFPreferencesCurrentApplication || CFEqual(app, cfg->application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U)) {
+                    app = cfg->domain;
+                }
             }
             return std::apply(Function, values);
         },
@@ -119,24 +167,37 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
 
 // --- [REFUSALS]
 
-auto report(NSString* const line) -> void {
-    NSData* const record = [[NSString stringWithFormat:@"[background] %@\n", line] dataUsingEncoding:NSUTF8StringEncoding];
-    if (record != nil) {
-        [NSFileHandle.fileHandleWithStandardError writeData:record error:nil];
+auto write_record(int file, std::string_view record) noexcept -> void {
+    while (::write(file, record.data(), record.size()) < 0 && errno == EINTR) {
+    }
+}
+
+auto write_stderr(std::string_view line) -> void { write_record(STDERR_FILENO, std::format("[background] {}\n", line)); }
+
+auto append_alert(const Config& cfg, std::string_view line) -> void {
+    const std::unique_ptr<std::remove_pointer_t<filesec_t>, decltype(&filesec_free)> permissions{filesec_init(), &filesec_free};
+    const mode_t mode = 0644;
+    if (!permissions || filesec_set_property(permissions.get(), FILESEC_MODE, &mode) != 0) {
+        return;
+    }
+    const int file = ::openx_np(cfg.alerts_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, permissions.get());
+    if (file >= 0) {
+        const boost::scope::scope_exit closed{[file] noexcept { const auto _ = ::close(file); }};
+        auto record = std::string{line};
+        std::ranges::replace(record, '\n', ' ');
+        record += '\n';
+        write_record(file, record);
     }
 }
 
 auto refuse(NSString* const line) -> void {
-    report(line);
-    NSString* const alerts = objc_getAssociatedObject(NSApplication.class, &alerts_key);
-    NSData* const record = [[[line stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
-    if (alerts == nil || record == nil) {
-        return;
+    if (const char* const text = line.UTF8String; text != nullptr) {
+        const std::string_view record{text, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding]};
+        write_stderr(record);
+        if (const auto cfg = Background::configuration(); cfg) {
+            append_alert(*cfg, record);
+        }
     }
-    NSOutputStream* const log = [NSOutputStream outputStreamToFileAtPath:alerts append:YES];
-    [log open];
-    [log write:static_cast<const std::uint8_t*>(record.bytes) maxLength:record.length];
-    [log close];
 }
 
 auto texts_of(NSView* const view) -> NSString* {
@@ -152,8 +213,6 @@ auto refuse_window(NSString* const kind, NSWindow* const window) -> void {
     refuse([NSString stringWithFormat:@"%@ refused: %@ '%@' %@", kind, NSStringFromClass(window.class), window.title, texts_of(window.contentView)]);
 }
 
-auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThread, &license_progress_key) != nil; }
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -161,8 +220,8 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
 @implementation NSUserDefaults (RASMBackground)
 
 + (NSUserDefaults*)rasm_standardUserDefaults {
-    NSUserDefaults* const suite = objc_getAssociatedObject(NSUserDefaults.class, &suite_key);
-    return suite == nil ? [self rasm_standardUserDefaults] : suite;
+    const auto cfg = Background::configuration();
+    return cfg ? cfg->suite : [self rasm_standardUserDefaults];
 }
 
 @end
@@ -222,18 +281,18 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
 }
 
 - (NSModalResponse)rasm_runModalForWindow:(NSWindow*)window {
-    refuse_window(@"modal window", window);
+    contain([window] { refuse_window(@"modal window", window); });
     return NSModalResponseAbort;
 }
 
 - (void)rasm_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(NSWindow*)relative {
-    if (!licensing()) {
-        refuse_window(@"modal session", window);
+    if (!Background::license_progress) {
+        contain([window] { refuse_window(@"modal session", window); });
     }
 }
 
 - (NSModalResponse)rasm_runModalSession:(NSModalSession)session {
-    return licensing() ? [self rasm_runModalSession:session] : NSModalResponseAbort;
+    return Background::license_progress ? [self rasm_runModalSession:session] : NSModalResponseAbort;
 }
 
 @end
@@ -249,7 +308,7 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
 @implementation NSAlert (RASMBackground)
 
 - (NSModalResponse)rasm_runModal {
-    refuse([NSString stringWithFormat:@"alert refused: %@ | %@", self.messageText, self.informativeText]);
+    contain([self] { refuse([NSString stringWithFormat:@"alert refused: %@ | %@", self.messageText, self.informativeText]); });
     return NSModalResponseAbort;
 }
 
@@ -272,21 +331,7 @@ auto licensing() -> bool { return objc_getAssociatedObject(NSThread.currentThrea
 
 namespace {
 
-auto resolve_modal_exchange() -> std::optional<Resolved_exchange> {
-    unsigned int count = 0U;
-    const std::unique_ptr<Method, decltype(&std::free)> methods{class_copyMethodList(NSApplication.class, &count), &std::free};
-#pragma clang unsafe_buffer_usage begin
-    const std::span<Method> list{methods.get(), count};
-#pragma clang unsafe_buffer_usage end
-    const auto found = std::ranges::find_if(list, [](Method method) { return std::string_view{sel_getName(method_getName(method))} == "_orderFrontModalWindow:relativeToWindow:"; });
-    auto* const replacement = class_getInstanceMethod(NSApplication.class, @selector(rasm_orderFrontModalWindow:relativeToWindow:));
-    if (found == list.end() || replacement == nullptr) {
-        return std::nullopt;
-    }
-    return Resolved_exchange{.original = *found, .replacement = replacement};
-}
-
-auto install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
+auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
     if (preferences.empty() || alerts.empty()) {
         return false;
     }
@@ -294,15 +339,6 @@ auto install(std::string_view preferences, std::string_view alerts, NSString* ap
     NSString* const alert_path = [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
     if (domain == nil || alert_path == nil || application == nil) {
         return false;
-    }
-    static std::atomic<bool> active{false};
-    const auto matches_active = [domain, alert_path] {
-        NSString* const configured_domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
-        NSString* const configured_alerts = objc_getAssociatedObject(NSApplication.class, &alerts_key);
-        return [configured_domain isEqualToString:domain] && [configured_alerts isEqualToString:alert_path];
-    };
-    if (active.load(std::memory_order_acquire)) {
-        return matches_active();
     }
     NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
     if (suite == nil) {
@@ -325,34 +361,27 @@ auto install(std::string_view preferences, std::string_view alerts, NSString* ap
         Exchange{.owner = NSRunningApplication.class, .original = @selector(activateWithOptions:), .replacement = @selector(rasm_activateWithOptions:)},
         Exchange{.owner = NSAlert.class, .original = @selector(runModal), .replacement = @selector(rasm_runModal)},
         Exchange{.owner = NSDocumentController.class, .original = @selector(documentClassForType:), .replacement = @selector(rasm_documentClassForType:)},
+        Exchange{.owner = NSApplication.class, .original = @selector(_orderFrontModalWindow:relativeToWindow:), .replacement = @selector(rasm_orderFrontModalWindow:relativeToWindow:)},
     };
-    std::array<Resolved_exchange, exchanges.size() + 1U> resolved{};
-    for (std::size_t index = 0U; index < exchanges.size(); ++index) {
-        auto* const original = class_getInstanceMethod(exchanges[index].owner, exchanges[index].original);
-        auto* const replacement = class_getInstanceMethod(exchanges[index].owner, exchanges[index].replacement);
-        if (original == nullptr || replacement == nullptr) {
-            return false;
-        }
-        resolved[index] = {.original = original, .replacement = replacement};
+    std::array<Resolved_exchange, exchanges.size()> resolved{};
+    for (auto [entry, result] : std::views::zip(exchanges, resolved)) {
+        result = Resolved_exchange{.original = class_getInstanceMethod(entry.owner, entry.original), .replacement = class_getInstanceMethod(entry.owner, entry.replacement)};
     }
-    const std::optional<Resolved_exchange> modal = resolve_modal_exchange();
-    if (!modal) {
+    if (!std::ranges::all_of(resolved, [](const Resolved_exchange& entry) { return entry.original != nullptr && entry.replacement != nullptr; })) {
         return false;
     }
-    resolved[exchanges.size()] = *modal;
 
-    static std::once_flag installed;
     std::call_once(installed, [&] {
-        objc_setAssociatedObject(NSUserDefaults.class, &domain_key, domain, OBJC_ASSOCIATION_RETAIN);
-        objc_setAssociatedObject(NSUserDefaults.class, &application_key, application, OBJC_ASSOCIATION_RETAIN);
-        objc_setAssociatedObject(NSUserDefaults.class, &suite_key, suite, OBJC_ASSOCIATION_RETAIN);
-        objc_setAssociatedObject(NSApplication.class, &alerts_key, alert_path, OBJC_ASSOCIATION_RETAIN);
+        auto cfg = std::make_unique<Config>(Config{.domain = nullptr, .application = nullptr, .suite = suite, .alerts_path = std::string{alerts}});
+        cfg->domain = (__bridge_retained CFStringRef)domain;
+        cfg->application = (__bridge_retained CFStringRef)application;
+        config.store(cfg.release(), std::memory_order_release);
         for (const Resolved_exchange& entry : resolved) {
             method_exchangeImplementations(entry.original, entry.replacement);
         }
-        active.store(true, std::memory_order_release);
     });
-    return matches_active();
+    const Config& cfg = *config.load(std::memory_order_acquire);
+    return CFEqual(cfg.domain, (__bridge CFStringRef)domain) != 0U && cfg.alerts_path == alerts;
 }
 
 }
@@ -372,48 +401,22 @@ auto install(std::string_view preferences, std::string_view alerts, NSString* ap
             if (state == kProcessTransformToBackgroundApplication) {
                 return TransformProcessType(process, state);
             }
-            report([NSString stringWithFormat:@"refused TransformProcessType(%u)", state]);
-            return noErr;
+            return contain_in_pool<OSStatus>(noErr, [state] {
+                write_stderr(std::format("refused TransformProcessType({})", static_cast<unsigned int>(state)));
+                return static_cast<OSStatus>(noErr);
+            });
         },
         .original = TransformProcessType,
     };
 } interposed{};
 
-namespace {
-
-template <std::invocable Operation>
-auto contain(Operation&& operation) noexcept -> void {
-    @autoreleasepool {
-        try {
-            std::invoke(std::forward<Operation>(operation));
-        } catch (...) {
-            return;
-        }
-    }
-}
-
-template <typename Fallback, std::invocable Operation>
-auto contain(Fallback&& fallback, Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
-    @autoreleasepool {
-        try {
-            return std::invoke(std::forward<Operation>(operation));
-        } catch (...) {
-            return std::forward<Fallback>(fallback);
-        }
-    }
-}
-
-}
-
 extern "C" bool rasm_background_install(const char* const preferences, const char* const alerts) noexcept {
     @autoreleasepool {
         NSString* const application = NSProcessInfo.processInfo.processName;
-        return contain(false, [preferences, alerts, application] {
-            return preferences != nullptr && alerts != nullptr && install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
+        return contain_in_pool(false, [preferences, alerts, application] {
+            return preferences != nullptr && alerts != nullptr && Background::install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
         });
     }
 }
 
-extern "C" void rasm_background_license_progress_set(const std::int32_t active) noexcept {
-    contain([active] { objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active == 0 ? nil : @YES, OBJC_ASSOCIATION_RETAIN); });
-}
+extern "C" void rasm_background_license_progress_set(const std::int32_t active) noexcept { Background::license_progress = active != 0; }

@@ -71,7 +71,7 @@ public sealed partial class MetalTests {
             encoder.Dispose();
             command.WaitUntilCompleted();
             Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
-            Vector4 center = Read(output, extent)[(256 * 512) + 256];
+            Vector4 center = Read(output, extent)[(extent.Height / 2 * extent.Width) + (extent.Width / 2)];
             Assert.AreEqual(0.5f, center.X, 1e-3f);
             Assert.AreEqual(0.25f, center.Y, 1e-3f);
             Assert.AreEqual(0.75f, center.Z, 1e-3f);
@@ -119,10 +119,7 @@ public sealed partial class MetalTests {
 
         Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
         MeasuredValue.Counts counts = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(input, new Measurement.Scope(histogram)).Run());
-        float totalRed = 0f;
-        foreach (float bin in counts.Planes[0].Span)
-            totalRed += bin;
-        Assert.AreEqual(16f, totalRed, 1e-4f);
+        Assert.AreSequenceEqual([0f, 0f, 16f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[0].Span.GetRowSpan(0).ToArray());
     }
 
     [TestMethod]
@@ -132,6 +129,7 @@ public sealed partial class MetalTests {
         LutSpace unitSpace = new(linear, passthrough, passthrough);
 
         AssertFailedReason(PassEncoder.Bake(unitSpace, 2049, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
+        AssertFailedReason(PassEncoder.Bake(unitSpace, 1 << 21, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
         AssertFailedReason(PassEncoder.Bake(unitSpace, 1, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), ImagingReason.Range);
 
         ColorTransform baked = PassEncoder.Bake(unitSpace, 5, static pass => new PixelPass.Point(pass, new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f, 0.25f, 0.75f))), Gamut.StandardRgb, linear).Run();

@@ -15,11 +15,18 @@ namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record FrameSpan(Seq<SequenceNumber> Numbers) {
-    public Option<SequenceNumber> Named(SequenceNumber frame) => Numbers.Count > 1 ? Some(frame) : None;
+internal sealed record FrameSpan {
+    private FrameSpan(Option<Seq<SequenceNumber>> animation) => Animation = animation;
+
+    private Option<Seq<SequenceNumber>> Animation { get; }
+
+    public Seq<SequenceNumber> Numbers => Animation.IfNone(Seq(SequenceNumber.MinValue));
+
+    public Option<SequenceNumber> Named(SequenceNumber frame) => Animation.Map(_ => frame);
 
     public static Fin<FrameSpan> Of(Option<SunWindow> sun) =>
-        toSeq(Enumerable.Range(0, sun.Map(static window => window.Frames.Count).IfNone(1))).Traverse(SequenceNumber.Validated).As().Map(static numbers => new FrameSpan(numbers));
+        sun.Traverse(static window => toSeq(Enumerable.Range(0, window.Frames.Count)).Traverse(SequenceNumber.Validated).As()).As()
+            .Map(static animation => new FrameSpan(animation));
 }
 
 internal sealed record QueuedEntry(bool Renders, RenderSettings.RenderingSources Source, Option<string> View, Size Extent) {

@@ -43,8 +43,13 @@ def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, 
     queues = darkroom.plans.QUEUES[darkroom.identity]
     match queues.preparing:
         case Some((held_stem, process)) if held_stem == stem:
-            assert process.wait(timeout=timeout) == 0
-            queues.preparing = NOTHING
+            try:
+                assert process.wait(timeout=timeout) == 0
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                queues.preparing = NOTHING
     refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.rendering.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
     refused_record = settled(refused_file.found())
     assert refused_record.is_none(), refused_record

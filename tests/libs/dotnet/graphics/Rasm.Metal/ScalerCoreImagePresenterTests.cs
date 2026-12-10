@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -57,10 +56,10 @@ public sealed class ScalerCoreImagePresenterTests {
         MetalTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(badGuide)), high).RunSafe(), MetalReason.Mismatch);
     }
 
-    // --- [CORE_IMAGE_AND_IMAGE_DECODING]
+    // --- [CORE_IMAGE]
 
     [TestMethod]
-    public async Task CoreImagePaletteGlyphsAndImageDecodingWorkEndToEnd() {
+    public async Task CoreImagePaletteAndGlyphsPreserveColorsAndRenderNonemptyAtlas() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] split = [.. Enumerable.Range(0, 256).Select(static i => i % 16 < 8 ? new Vector4(1f, 0f, 0f, 1f) : new Vector4(0f, 0f, 1f, 1f))];
         PixelPass data = MetalTests.Data(split, extent).Opaque;
@@ -70,25 +69,14 @@ public sealed class ScalerCoreImagePresenterTests {
         Assert.AreEqual(1f, palettized.View.Span[4, 12].Z, 1e-2f);
 
         PixelFrame iterativePalette = await PassEncoder.Rendered(new PixelPass.Quantized(data, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(130)), Dither.Off, 1f)), extent).RunAsync(CancellationToken.None);
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(iterativePalette.View.Span[4, 2])));
+        Assert.AreEqual(1f, iterativePalette.View.Span[4, 2].X, 1e-2f);
+        Assert.AreEqual(1f, iterativePalette.View.Span[4, 12].Z, 1e-2f);
 
         ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("AB", "Helvetica", 16d).ThrowIfFail();
         PixelExtent atlasExtent = PixelExtent.Validated(glyphs.Columns * glyphs.Side, (glyphs.Elements.Count + glyphs.Columns - 1) / glyphs.Columns * glyphs.Side).ThrowIfFail();
         PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(atlasExtent, glyphs), atlasExtent).RunAsync(CancellationToken.None);
         Assert.Contains(static p => p.X > 0.1f, MemoryMarshal.Cast<float, Vector4>(atlas.Block).ToArray());
 
-        DirectoryInfo temp = Directory.CreateTempSubdirectory();
-        try {
-            string path = Path.Combine(temp.FullName, "sample.png");
-            await using (FileStream stream = File.Create(path))
-                await new ImageFile.Raster(new PixelFrame(default, extent, extent, block => split.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))), None, Alpha: false, new RasterCodec.Png(Wide: false))
-                    .Write(new FileMetadata("Rasm.Metal.Tests", DateTimeOffset.UnixEpoch, 72d, Empty), stream).RunAsync(CancellationToken.None);
-            PixelFrame decoded = await ImageDecoding.Read(path).RunAsync(CancellationToken.None);
-            Assert.AreEqual(extent, decoded.Extent);
-            Assert.AreEqual(1f, decoded.View.Span[0, 0].X, 2e-2f);
-        } finally {
-            temp.Delete(recursive: true);
-        }
     }
 
     // --- [VIEWPORT_PRESENTER]

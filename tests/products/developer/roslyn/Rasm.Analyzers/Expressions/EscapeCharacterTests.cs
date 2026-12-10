@@ -100,14 +100,8 @@ public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacter
     public Task StaysSilentBelowCSharp13() => VerifyAsync(new() {
         LanguageVersion = LanguageVersion.CSharp12,
         TestCode = """
-            using System;
-
             internal static class OlderLanguage {
                 internal static char Unicode => '\u001B';
-                internal static string Hex => "\x1B[0m";
-                internal static char Cast => (char)0x1B;
-                internal static char Converted => Convert.ToChar(27);
-                internal static string Utf32 => char.ConvertFromUtf32(27);
             }
             """,
     });

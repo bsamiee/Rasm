@@ -23,7 +23,7 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
     // --- [COLOR_TRANSFORMS]
 
     [TestMethod]
-    public void StitchedColorTransformsMatchExactAnalyticOraclesAndRoundTripInverses() {
+    public void StitchedColorTransformsRoundTripInversesAndLutsMatchAnalyticOracles() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] input = [
             new(0.18f, 0.36f, 0.72f, 1f),
@@ -62,13 +62,16 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
         PixelFrame curveRt = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, ColorTransform.Of([forwardCurve, forwardCurve.Inverse().ThrowIfFail()])), extent).Run();
         Assert.AreEqual(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
 
-        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { i & 1, (i >> 1) & 1, (i >> 2) & 1 })];
+        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { 0.1f + (0.5f * (i & 1)), 0.2f + (0.25f * ((i >> 1) & 1)), 0.05f + (0.75f * ((i >> 2) & 1)) })];
         Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
         Seq(LutInterpolation.Trilinear, LutInterpolation.Tetrahedral).Iter(interp => {
             PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
-            Assert.AreEqual(input[0].X, lutOut.View.Span[0, 0].X, 1e-4f);
-            Assert.AreEqual(input[0].Y, lutOut.View.Span[0, 0].Y, 1e-4f);
-            Assert.AreEqual(input[0].Z, lutOut.View.Span[0, 0].Z, 1e-4f);
+            Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(lutOut.Block).ToArray();
+            toSeq(input.Zip(actual)).Iter(static pair => {
+                Assert.AreEqual(0.1f + (0.5f * pair.First.X), pair.Second.X, 1e-4f);
+                Assert.AreEqual(0.2f + (0.25f * pair.First.Y), pair.Second.Y, 1e-4f);
+                Assert.AreEqual(0.05f + (0.75f * pair.First.Z), pair.Second.Z, 1e-4f);
+            });
         });
     }
 

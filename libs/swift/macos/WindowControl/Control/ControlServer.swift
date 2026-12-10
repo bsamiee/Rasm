@@ -2,6 +2,7 @@ internal import Concurrency
 public import CoreGraphics
 internal import Darwin
 internal import Encoding
+internal import Errors
 public import Foundation
 internal import Processes
 internal import RPC

@@ -358,7 +358,7 @@ public struct StripEdgePeekOverlayView<WindowID: Hashable & Sendable>: View {
                     .frame(width: visualWidth, height: max(localRect.height, 24))
                     .contentShape(Rectangle().inset(by: -6))
                     .position(x: localRect.midX, y: localRect.midY)
-                    .onAdmittedHover(dwell: .immediate) { admitted in
+                    .onHoverIntent(dwell: .immediate) { admitted in
                         controller.hoveredIndicatorID =
                             switch (admitted, controller.hoveredIndicatorID == indicator.id) {
                                 case (true, _): indicator.id

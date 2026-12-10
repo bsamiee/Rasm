@@ -58,17 +58,6 @@
         "glaze"
       ]
     },
-    "highway": {
-      "description": "Portable multi-ISA SIMD kernels with runtime dispatch, aligned storage, and vectorized math and sort",
-      "dependencies": [
-        {
-          "name": "highway",
-          "features": [
-            "contrib"
-          ]
-        }
-      ]
-    },
     "magic-enum": {
       "description": "Enumerators and flag bits of each enumeration, read from its declaration",
       "dependencies": [
@@ -85,12 +74,6 @@
       "description": "Ray tracing denoise on a Metal device, as Apple ships no single-frame denoiser of that operation",
       "dependencies": [
         "oidn"
-      ]
-    },
-    "stdexec": {
-      "description": "Sender and receiver structured concurrency runtime with schedulers, scopes, and tasks",
-      "dependencies": [
-        "stdexec"
       ]
     },
     "unordered-dense": {

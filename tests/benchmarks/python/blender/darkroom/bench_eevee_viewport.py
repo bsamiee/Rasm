@@ -3,13 +3,13 @@
 from collections.abc import Generator
 from pathlib import Path
 from time import perf_counter
+from types import SimpleNamespace
 
 import bpy
 import gpu
 import numpy as np
 import numpy.typing as npt
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
 from rasm.blender_host.bench.cycles_log import merge_metrics
 from rasm.blender_host.bench.scenes import build_turntable_scene
@@ -28,7 +28,7 @@ _DROP_THRESHOLD_MS = 16.67
 
 
 @pytest.mark.blender_ui
-def test_bench_eevee_viewport_turntable(darkroom: DarkroomHost, camera_scene: bpy.types.Scene, ui_pump: UiPump, blender_artifacts: Path) -> Generator[float]:
+def test_bench_eevee_viewport_turntable(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, ui_pump: UiPump, blender_artifacts: Path) -> Generator[float]:
     """Measures displayed animation frame intervals, never timing an outstanding shader job."""
     build_turntable_scene(camera_scene, object_count=200, frame_count=_WARMUP_FRAMES + _MEASURED_FRAMES)
     camera_scene.render.engine = "BLENDER_EEVEE"

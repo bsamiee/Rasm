@@ -259,7 +259,7 @@ extension ApplicationSession {
         let subject = "activating \(instance.displayName)"
         let ahead: Bool = instance.isActive
         let activations: AsyncStream<Message> = messages()
-        let frontPID: pid_t = try AutomationError.mapping { try ProcessSerial.frontProcess() } ?? instance.process.pid
+        let frontPID: pid_t = try AutomationError.mapping(ProcessSerial.frontProcess()) ?? instance.process.pid
         let front: RunningApplication? =
             switch Result(catching: { () throws(ApplicationError) in try RunningApplication.all { app in app.processIdentifier == frontPID }.first }) {
                 case .success(let app): app

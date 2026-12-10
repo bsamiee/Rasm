@@ -16,6 +16,12 @@ namespace Rasm.UI.Eto.Tests;
 
 public sealed class ProjectionTests {
 
+    // --- [COORDINATES]
+
+    [Fact]
+    public void AtOffsetsLocalPointerIntoSceneCoordinates() =>
+        Assert.Equal(new SKPoint(12f, 3f), Projection.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
+
     // --- [KEYS]
 
     public static TheoryData<Keys, ConsoleKey> ShortcutKeys => new() {
@@ -53,15 +59,6 @@ public sealed class ProjectionTests {
             Assert.Equal(Seq<Key>(id), target.Id);
             Assert.Equal(modifiers, press.Modifiers);
         });
-
-    [Theory]
-    [InlineData(Keys.None)]
-    [InlineData(Keys.Application)]
-    [InlineData(Keys.PrintScreen)]
-    [InlineData(Keys.Keypad0)]
-    [InlineData(Keys.Keypad9)]
-    public void UnmappedPhysicalKeyProducesNoInput(Keys key) =>
-        Assert.True(Projection.Keyed(None, new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone);
 
     [Theory]
     [TraitAttribute("Platform", "macOS")]

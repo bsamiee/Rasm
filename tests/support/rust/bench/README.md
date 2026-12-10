@@ -30,6 +30,6 @@ Use `InstructionMeasurement` in dedicated Criterion counter measurements, never 
 - Use `core::hint::black_box` on measured inputs and outputs when needed to keep work observable
 - Use Criterion's standard raw timing output, Nx sets `CRITERION_HOME` automatically
 - Parse `NativeOptions` with `clap::Parser` in allocation and counter binaries, Nx sets `RASM_BENCH_OUTPUT` to the destination file
-- Use `NativeReport::allocation`, `NativeReport::heap`, or `NativeReport::counters` with nonempty sample series and verified digest
+- Use `NativeReport::allocation`, `NativeReport::heap`, or `NativeReport::counters` with nonempty sample series and verified digest. Allocation reports reject retained bytes; counter samples require nonzero retired instructions and cycles.
 - Finish with `NativeOptions::write` to serialize one profile's report rows
 - Use `must` at infallible benchmark entry points to turn rejected checks into process failures

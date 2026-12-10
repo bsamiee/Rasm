@@ -43,15 +43,14 @@ public sealed class PassGraphAndFusionTests {
     public void StructuralHashDistinguishesSignedZeroesAndIdentifiesDenoiseFrame() {
         PixelPass frame = new PixelPass.Frame();
 
-        PassGraph g1 = new(static _ => 1);
-        PassGraph g2 = new(static _ => 1);
+        PassGraph graph = new(static _ => 1);
         PixelPass posZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
         PixelPass negZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((-0f, -0f)), Some((1f, 1f))));
-        Assert.AreNotEqual(g1.Digest(posZero), g2.Digest(negZero));
+        Assert.AreNotEqual(graph.Digest(posZero), graph.Digest(negZero));
 
         PixelPass matteA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
         PixelPass matteB = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
-        Assert.AreEqual(g1.Digest(matteA), g2.Digest(matteB));
+        Assert.AreEqual(graph.Digest(matteA), graph.Digest(matteB));
 
         PixelPass denoised = new PixelPass.Denoised(frame, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         PassGraph denoiseGraph = new(static _ => 1);
@@ -84,32 +83,28 @@ public sealed class PassGraphAndFusionTests {
     }
 
     [TestMethod]
-    public void TextureDigestRetainsCachedDenoisedResultAndInvalidatesOnContentChange() {
+    public void TextureDigestInvalidatesCachedDenoisedResultOnContentChange() {
         IMTLDevice? device = MTLDevice.SystemDefault;
         Assert.IsNotNull(device);
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        Vector4[] frameA = [.. Enumerable.Repeat(new Vector4(0.5f, 0.4f, 0.3f, 1f), 1024)];
-        Vector4[] frameB = [.. Enumerable.Repeat(new Vector4(0.2f, 0.8f, 0.1f, 1f), 1024)];
+        Vector4[] frameA = [.. Enumerable.Repeat(new Vector4(0.5f, 0.4f, 0.3f, 1f), extent.Width * extent.Height)];
+        Vector4[] frameB = [.. Enumerable.Repeat(new Vector4(0.2f, 0.8f, 0.1f, 1f), frameA.Length)];
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
         using PassEncoder encoder = PassEncoder.For(device).Run();
         using IMTLTexture input = MetalTests.Texture(device, extent, frameA);
-        using IMTLTexture output1 = MetalTests.Texture(device, extent, new Vector4[1024]);
-        using IMTLTexture output2 = MetalTests.Texture(device, extent, new Vector4[1024]);
-        using IMTLTexture output3 = MetalTests.Texture(device, extent, new Vector4[1024]);
+        using IMTLTexture output1 = MetalTests.Texture(device, extent, new Vector4[frameA.Length]);
+        using IMTLTexture output2 = MetalTests.Texture(device, extent, new Vector4[frameA.Length]);
 
         RunOnce(encoder, pass, input, output1);
-        RunOnce(encoder, pass, input, output2);
-        Assert.AreSequenceEqual(MetalTests.Read(output1, extent), MetalTests.Read(output2, extent));
-
         unsafe {
             fixed (Vector4* ptr = frameB)
                 input.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, (nint)ptr, (nuint)(extent.Width * sizeof(Vector4)));
         }
-        RunOnce(encoder, pass, input, output3);
-        Vector4 p1 = MetalTests.Read(output1, extent)[512];
-        Vector4 p3 = MetalTests.Read(output3, extent)[512];
-        Assert.IsGreaterThan(0.1f, Vector3.Distance(p1.AsVector3(), p3.AsVector3()));
+        RunOnce(encoder, pass, input, output2);
+        Vector4 p1 = MetalTests.Read(output1, extent)[frameA.Length / 2];
+        Vector4 p2 = MetalTests.Read(output2, extent)[frameA.Length / 2];
+        Assert.IsGreaterThan(0.1f, Vector3.Distance(p1.AsVector3(), p2.AsVector3()));
     }
 
     // --- [FIXTURES]

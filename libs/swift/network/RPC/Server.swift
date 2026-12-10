@@ -33,13 +33,13 @@ package enum RPCServer {
         case chunks(any AsyncSequence<[any Encodable & Sendable], Never> & Sendable)
     }
 
-    package static func serve<Request: Decodable & Sendable>(
-        reading lines: sending some AsyncSequence<Data, any Error>,
+    package static func serve<Request: Decodable & Sendable, Lines: AsyncSequence<Data, any Error> & Sendable>(
+        reading lines: Lines,
         writing write: @escaping @Sendable (Data) async throws -> Void,
         maxConcurrentCalls: Int? = nil,
         onDrop: @escaping @Sendable (RPCError) -> Void,
         _ perform: @escaping @Sendable (Request) async throws -> Response,
-    ) async throws(RPCError) {
+    ) async throws(RPCError) where Lines.AsyncIterator: SendableMetatype {
         let runner = Runner(maxConcurrentCalls: maxConcurrentCalls, perform: perform, onDrop: onDrop)
         let ended: RPCError? = await withTaskGroup(of: RPCError?.self) { group in
             group.addTask {

@@ -337,7 +337,7 @@ extension ActionStep {
                     return (nextTimeline, acc.partials + nextPartial)
                 }
                 let listed: Set<CGWindowID> = try hosted()
-                let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+                let fronted: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
                 let ahead: Bool = summoning && fronted == process
                 if summoning { try await ForegroundGrant.shared.permit(process).get() }
                 let fronts: AsyncStream<ApplicationSession.Message>? = if ahead { await session.messages() } else { nil }
@@ -408,7 +408,7 @@ extension ActionStep {
                 if let fronts, shown.isStrictSubset(of: listed) {
                     _ = try await session.next({ change in change[case: \.frontmost] == false ? () : nil }, in: fronts, clock: clock)
                 }
-                let raised: Bool = try AutomationError.mapping { try ProcessSerial.frontProcess() } == process
+                let raised: Bool = try AutomationError.mapping(ProcessSerial.frontProcess()) == process
                 let activation: ApplicationSession.ActivationState? =
                     switch (shown == listed, raised, ahead) {
                         case (false, true, _): .foreground
@@ -556,7 +556,7 @@ extension ActionStep {
         let position: [Double] = scrolled?.position ?? []
         let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
         let served: Bool = landing.map { landing in landing.owner != process && landing.element != nil } == true
-        let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+        let fronted: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
         let plain: Bool =
             (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
             && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero

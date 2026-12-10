@@ -66,7 +66,7 @@ lint! {
 
 impl Pass {
     pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
-        let methods: [(&[&str], Option<(Discard, Gate)>); 8] = [
+        let methods: [(&[&str], _); _] = [
             (
                 &[
                     "core::result::Result::unwrap_or",

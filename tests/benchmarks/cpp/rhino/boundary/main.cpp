@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iterator>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -19,9 +18,9 @@
 #include "bench/oracle.hpp"
 #include "bench/pmu_counters.hpp"
 #include "bench/runner.hpp"
-#include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/runtime.h"
-#include "rhino/runtime/status.hpp"
+#include "rhino/core/handles.hpp"
+#include "rhino/core/runtime.h"
+#include "rhino/core/status.hpp"
 
 namespace {
 
@@ -63,12 +62,12 @@ auto populate_pool(Pool<std::uint64_t>& pool, std::size_t count) -> std::vector<
            | std::ranges::to<std::vector>();
 }
 
-template <Access_order order>
+template <Access_order Order>
 auto pool_find_hit_order(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Pool<std::uint64_t> pool{1U};
     std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
-    if constexpr (order == Access_order::shuffled) {
+    if constexpr (Order == Access_order::shuffled) {
         Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
         rasm::bench::shuffle(handles, lcg);
     }
@@ -178,7 +177,7 @@ auto churn_round(Pool<std::uint64_t>& pool, std::span<rasm_rhino_handle> batch, 
     });
 }
 
-template <Access_order order>
+template <Access_order Order>
 auto pool_add_remove_churn(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Pool<std::uint64_t> pool{5U};
@@ -189,7 +188,7 @@ auto pool_add_remove_churn(benchmark::State& state) -> void {
     });
     std::vector<rasm_rhino_handle> batch(count);
     const auto take_order = [&] {
-        if constexpr (order == Access_order::shuffled) {
+        if constexpr (Order == Access_order::shuffled) {
             Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
             return shuffled_indices(count, lcg);
         } else {

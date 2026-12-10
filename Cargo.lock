@@ -10661,7 +10661,6 @@ dependencies = [
  "criterion",
  "futures",
  "newtype-uuid",
- "newtype-uuid-macros",
  "parquet",
  "rasm-arrow",
  "rasm-bench",

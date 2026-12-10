@@ -7,9 +7,7 @@ using Microsoft.Extensions.Diagnostics.Metrics;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using OpenTelemetry;
-using OpenTelemetry.Logs;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Trace;
+using OpenTelemetry.Context.Propagation;
 using Rasm.Telemetry;
 using Rasm.Testing;
 using Xunit;
@@ -53,6 +51,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string outputKey = $"{prefix}OUTPUT_DIR";
         string? priorOutput = Environment.GetEnvironmentVariable(outputKey);
         Baggage priorBaggage = Baggage.Current;
+        TextMapPropagator priorPropagator = Propagators.DefaultTextMapPropagator;
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
 
@@ -86,6 +85,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Assert.Contains("expected refusal", content, StringComparison.Ordinal);
         } finally {
             Baggage.Current = priorBaggage;
+            Sdk.SetDefaultTextMapPropagator(priorPropagator);
             Environment.SetEnvironmentVariable(outputKey, priorOutput);
         }
     }
@@ -97,6 +97,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string outputKey = $"{prefix}OUTPUT_DIR";
         string? priorOutput = Environment.GetEnvironmentVariable(outputKey);
         Baggage priorBaggage = Baggage.Current;
+        TextMapPropagator priorPropagator = Propagators.DefaultTextMapPropagator;
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
             WeakReference leaked = RunThrowingDelegate();
@@ -107,6 +108,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Assert.False(leaked.IsAlive);
         } finally {
             Baggage.Current = priorBaggage;
+            Sdk.SetDefaultTextMapPropagator(priorPropagator);
             Environment.SetEnvironmentVariable(outputKey, priorOutput);
         }
     }
@@ -126,28 +128,37 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     // --- [ADD_TELEMETRY]
 
     [Fact]
-    public async Task AddTelemetryWiresJsonLinesTerminationsAndPrefixedEnvOverrides() {
+    public async Task AddTelemetryLogsToPrefixedEnvironmentOverride() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         const string EnvKey = "PROBE_HOST_OUTPUT_DIR";
         string? priorEnv = Environment.GetEnvironmentVariable(EnvKey);
+        TextMapPropagator priorPropagator = Propagators.DefaultTextMapPropagator;
         try {
             Environment.SetEnvironmentVariable(EnvKey, folder.FullName);
 
             ProbeHostApplicationBuilder builder = new("probe-host");
+            _ = builder.Configuration.AddInMemoryCollection([new KeyValuePair<string, string?>("OUTPUT_DIR", Path.Join(folder.FullName, "default"))]);
             _ = builder.AddTelemetry();
 
             Assert.Equal(folder.FullName, builder.Configuration["OUTPUT_DIR"]);
 
-            await using ServiceProvider services = builder.Services.BuildServiceProvider();
-            Assert.Contains(services.GetServices<ILoggerProvider>(), static p => p is JsonLinesLoggerProvider);
-            IHostedService terminations = Assert.Single(services.GetServices<IHostedService>(), static s => s.GetType().Name is "Terminations");
-            await terminations.StartAsync(TestContext.Current.CancellationToken);
-            await terminations.StopAsync(TestContext.Current.CancellationToken);
+            await using (ServiceProvider services = builder.Services.BuildServiceProvider()) {
+                IHostedService[] hosted = [.. services.GetServices<IHostedService>()];
+                foreach (IHostedService service in hosted)
+                    await service.StartAsync(TestContext.Current.CancellationToken);
+                try {
+                    services.GetRequiredService<ILoggerFactory>().CreateLogger("probe-host.work").Failed(Error.New("hosted failure"));
+                } finally {
+                    foreach (IHostedService service in hosted.Reverse())
+                        await service.StopAsync(CancellationToken.None);
+                }
+            }
 
-            Assert.NotNull(services.GetService<TracerProvider>());
-            Assert.Null(services.GetService<MeterProvider>());
-            Assert.Null(services.GetService<LoggerProvider>());
+            string content = await File.ReadAllTextAsync(Path.Join(folder.FullName, "log", "probe-host.log"), TestContext.Current.CancellationToken);
+            Assert.Contains("hosted failure", content, StringComparison.Ordinal);
+            Assert.False(Directory.Exists(Path.Join(folder.FullName, "default")));
         } finally {
+            Sdk.SetDefaultTextMapPropagator(priorPropagator);
             Environment.SetEnvironmentVariable(EnvKey, priorEnv);
         }
     }

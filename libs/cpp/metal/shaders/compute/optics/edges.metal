@@ -32,7 +32,7 @@ edge_fold(Write output [[texture(0)]], Read response [[texture(1)]], Read total 
                       Read under [[texture(3)]],
                       constant Lines_parameters& parameters [[buffer(0)]],
                       const uint2 position [[thread_position_in_grid]]) {
-    const float coverage = metal::clamp(parameters.width / 2.0F - distances.read(position).r, 0.0F, 1.0F);
+    const float coverage = metal::saturate(parameters.width / 2.0F - distances.read(position).r);
     const float alpha = metal::max(coverage, parameters.floor);
     output.write(float4(metal::mix(under.read(uint2(0, 0)).rgb, line.read(uint2(0, 0)).rgb, coverage) * alpha, alpha), position);
 }

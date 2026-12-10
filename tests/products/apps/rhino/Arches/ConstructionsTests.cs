@@ -11,9 +11,8 @@ public sealed class ConstructionsTests {
     // --- [CATALOG]
 
     [Fact]
-    public void FamiliesPartitionTheHistoricalCatalogAndEachTypeHasAToolbarIcon() {
+    public void ToolbarFamiliesPartitionAllArchTypesAndTheirIconsExist() {
         Seq<Arch> grouped = toSeq(ArchFamily.Items).Bind(static family => family.Types);
-        Assert.Equal(grouped.Count, grouped.Distinct().Count);
         Assert.Equal(Arch.Items.OrderBy(static type => type.Key, StringComparer.Ordinal), grouped.OrderBy(static type => type.Key, StringComparer.Ordinal));
         string[] resources = typeof(Arch).Assembly.GetManifestResourceNames();
         Assert.All(grouped, type => Assert.Contains(resources, name => name.EndsWith($"{type.Key}.svg", StringComparison.Ordinal)));

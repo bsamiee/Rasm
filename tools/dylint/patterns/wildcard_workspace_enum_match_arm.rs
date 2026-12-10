@@ -1,6 +1,6 @@
 use core::convert::identity;
+use core::iter;
 use core::ops::ControlFlow;
-use core::{iter, slice};
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::matching_root_macro_call;
@@ -94,7 +94,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let unnamed = |adt: AdtDef<'tcx>, patterns: Vec<&'tcx Pat<'tcx>>| {
             let covered = patterns
                 .into_iter()
-                .flat_map(|pat| if let PatKind::Or(alternatives) = pat.kind { alternatives } else { slice::from_ref(pat) })
+                .flat_map(|root| gen move {
+                    let mut pending = vec![root];
+                    while let Some(pat) = pending.pop() {
+                        match pat.kind {
+                            PatKind::Or(alternatives) => pending.extend(alternatives),
+                            _ => yield pat,
+                        }
+                    }
+                })
                 .filter_map(|alternative| {
                     let pat = peel_hir_pat_refs(alternative).0;
                     let res = match pat.kind {

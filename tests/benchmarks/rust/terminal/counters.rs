@@ -1,31 +1,43 @@
 use core::hint::black_box;
 
 use clap::Parser as _;
-use rasm_bench::{BenchError, NativeOptions, NativeReport, RusageCounters, assert_digest, must, request_interactive_qos};
-use rasm_bench_terminal::{NATIVE_SAMPLES, cases};
+use rasm_bench::{BenchError, NativeOptions, NativeReport, RusageCounters, must};
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-fn report(options: NativeOptions) -> Result<(), BenchError> {
-    let reports = cases()?
-        .into_iter()
-        .filter(|case| options.matches(&format!("{}/batch", case.name)))
-        .map(|mut case| {
-            case.verify()?;
-            let samples = (0..NATIVE_SAMPLES)
-                .map(|_| {
-                    let (measured, sample) = RusageCounters::measure(|| black_box(black_box(&mut case).measure()))?;
-                    assert_digest(case.expected, measured?)?;
-                    Ok(sample)
-                })
-                .collect::<Result<Vec<_>, BenchError>>()?;
-            NativeReport::counters(&format!("{}/batch", case.name), case.expected, &samples)
+const NATIVE_SAMPLES: usize = 10;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn report(options: &NativeOptions) -> Result<(), BenchError> {
+    let mut reports = Vec::new();
+    workloads::visit(|name, _, expected, mut case| {
+        let full = format!("{name}/batch");
+        if !options.matches(&full) {
+            return Ok(());
+        }
+        case.verify()?;
+        let samples = core::iter::repeat_with(|| {
+            let (measured, sample) = RusageCounters::measure(|| black_box(&mut case).measure())?;
+            measured?;
+            case.verify_output()?;
+            Ok(sample)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .take(NATIVE_SAMPLES)
+        .collect::<Result<Vec<_>, BenchError>>()?;
+        reports.push(NativeReport::counters(&full, expected, &samples)?);
+        Ok(())
+    })?;
     options.write(&reports)
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod corpus;
+mod workloads;
+
 fn main() {
-    must(request_interactive_qos());
-    must(report(NativeOptions::parse()));
+    #[cfg(target_os = "macos")]
+    must(rasm_bench::request_interactive_qos());
+    must(report(&NativeOptions::parse()));
 }

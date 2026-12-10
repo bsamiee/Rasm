@@ -64,17 +64,14 @@ inline auto swiftui_rect_half_size(const float4 bounds) -> float2 { return metal
 
 inline auto swiftui_normalized_uv(const float2 position, const float4 bounds) -> float2 { return (position - bounds.xy) / metal::max(bounds.zw, float2(1e-4F)); }
 
-inline auto swiftui_clamp_position(const float2 position, const float4 bounds) -> float2 {
+inline auto swiftui_unpremul(const half4 color) -> half4 { return metal::select(half4(0.0H), half4(color.rgb / color.a, color.a), color.a > 1e-4H); }
+
+inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
+
+inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {
     const float2 low = bounds.xy + 0.5F;
-    const float2 high = metal::max(low, bounds.xy + bounds.zw - 0.5F);
-    return metal::clamp(position, low, high);
+    return layer.sample(metal::clamp(position, low, metal::max(low, bounds.xy + bounds.zw - 0.5F)));
 }
-
-inline auto swiftui_unpremul(const half4 color) -> half4 { return color.a > 1e-4H ? half4(color.rgb / color.a, color.a) : half4(0.0H); }
-
-inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
-
-inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 { return layer.sample(swiftui_clamp_position(position, bounds)); }
 
 inline auto swiftui_luma(const half3 rgb) -> half { return metal::dot(rgb, half3(color_rec709_luma)); }
 

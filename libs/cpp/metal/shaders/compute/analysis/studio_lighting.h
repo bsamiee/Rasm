@@ -11,5 +11,4 @@ typedef struct Reference_scene {
     float rim;
     float vignette;
     float blinds;
-    uint32_t highlights;
 } Reference_scene;

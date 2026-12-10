@@ -1,13 +1,14 @@
 """Darkroom compositor preview tile batches sampled across catalog phases."""
 
 from itertools import zip_longest
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
 import numpy.typing as npt
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
+from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_non_black
 from rasm.blender_host.plugin import no_datablock_leaks, PreviewSampler
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
@@ -21,9 +22,9 @@ pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
 
 @pytest.mark.parametrize("effect_count,tile_size", [pytest.param(4, 256, id="easy-4-tiles-256"), pytest.param(16, 512, id="hard-16-tiles-512")])
-def test_bench_darkroom_preview_tiles_batch(benchmark: BenchmarkFixture, darkroom: DarkroomHost, camera_scene: bpy.types.Scene, sampler: PreviewSampler, effect_count: int, tile_size: int) -> None:
+def test_bench_darkroom_preview_tiles_batch(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, effect_count: int, tile_size: int) -> None:
     """Measures sequential catalog previews across the optics, grade, formation, and finish phases."""
-    camera_scene.render.engine = "CYCLES"
+    configure_cycles_cpu(camera_scene)
     sampler.device("CPU")
     ranks = zip_longest(*(phase.ranked for phase in darkroom.catalog.chain.phases))
     effects = tuple(rank[0] for row in ranks for rank in row if rank)[:effect_count]

@@ -42,18 +42,24 @@ struct ScrollMotionTests {
         let numericalDerivative =
             (canvasBand.offset(for: distance + epsilon, dimension: 200)
                 - canvasBand.offset(for: distance - epsilon, dimension: 200)) / (2 * epsilon)
-        #expect(abs(canvasBand.derivative(at: distance, dimension: 200) - numericalDerivative) < 1e-5)
-        #expect(canvasBand.derivative(at: -distance, dimension: 200) == canvasBand.derivative(at: distance, dimension: 200))
-        #expect(canvasBand.derivative(at: 0, dimension: 200) == 0.55)
+        let derivativeMatches = abs(canvasBand.derivative(at: distance, dimension: 200) - numericalDerivative) < 1e-5
+        let derivativeEven = canvasBand.derivative(at: -distance, dimension: 200) == canvasBand.derivative(at: distance, dimension: 200)
+        let derivativeAtOrigin = canvasBand.derivative(at: 0, dimension: 200) == 0.55
+        #expect(derivativeMatches)
+        #expect(derivativeEven)
+        #expect(derivativeAtOrigin)
     }
 
     @Test
     func rubberBandClampsEachAxisUsingItsOwnExtent() {
         let band = RubberBand(resistance: 1)
         let limits = CGRect(x: 10, y: 20, width: 200, height: 80)
-        #expect(band.clampedPoint(CGPoint(x: 110, y: 60), within: limits) == CGPoint(x: 110, y: 60))
-        #expect(band.clampedPoint(CGPoint(x: 410, y: -60), within: limits) == CGPoint(x: 310, y: -20))
-        #expect(band.clampedPoint(CGPoint(x: -190, y: 180), within: limits) == CGPoint(x: -90, y: 140))
+        let interior = band.clampedPoint(CGPoint(x: 110, y: 60), within: limits) == CGPoint(x: 110, y: 60)
+        let topRight = band.clampedPoint(CGPoint(x: 410, y: -60), within: limits) == CGPoint(x: 310, y: -20)
+        let bottomLeft = band.clampedPoint(CGPoint(x: -190, y: 180), within: limits) == CGPoint(x: -90, y: 140)
+        #expect(interior)
+        #expect(topRight)
+        #expect(bottomLeft)
     }
 
     @Test
@@ -126,35 +132,40 @@ struct ScrollMotionTests {
     func framePacerUsesPolicyCadenceAndPreferredRangeOverride() throws {
         var state = FramePacerState()
         let active = try #require(state.frameRateRange)
-        #expect(active.minimum == 60)
-        #expect(active.maximum == 120)
-        #expect(active.preferred == 120)
+        let activeMatches = active.minimum == 60 && active.maximum == 120 && active.preferred == 120
+        #expect(activeMatches)
 
-        let firstTick = try #require(state.recordFrame(timestamp: 10, targetTimestamp: 10.125))
-        #expect(firstTick.timestamp == 10)
-        #expect(firstTick.targetTimestamp == 10.125)
-        #expect(firstTick.duration == 0.125)
-        #expect(firstTick.targetHz == 120)
-        #expect(state.frameRateRange == active)
+        let rawFirstTick = state.recordFrame(timestamp: 10, targetTimestamp: 10.125)
+        let firstTick = try #require(rawFirstTick)
+        let firstMatches = firstTick.timestamp == 10 && firstTick.targetTimestamp == 10.125 && firstTick.duration == 0.125 && firstTick.targetHz == 120
+        let rangeUnchanged = state.frameRateRange == active
+        #expect(firstMatches)
+        #expect(rangeUnchanged)
 
         let customRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 96)
         state.updatePreferredFrameRateRange(customRange)
-        #expect(state.frameRateRange == customRange)
-        let customTick = try #require(state.recordFrame(timestamp: 10.125, targetTimestamp: 10.25))
-        #expect(customTick.targetHz == 96)
+        let customRangeApplied = state.frameRateRange == customRange
+        #expect(customRangeApplied)
+        let rawCustomTick = state.recordFrame(timestamp: 10.125, targetTimestamp: 10.25)
+        let customTick = try #require(rawCustomTick)
+        let customHzMatches = customTick.targetHz == 96
+        #expect(customHzMatches)
 
         state.updateActivity(.throttled(hz: 47))
         let throttled = try #require(state.frameRateRange)
-        #expect(throttled.minimum == 47)
-        #expect(throttled.maximum == 47)
-        #expect(throttled.preferred == 47)
-        let throttledTick = try #require(state.recordFrame(timestamp: 10.25, targetTimestamp: 10.375))
-        #expect(throttledTick.targetHz == 47)
+        let throttledMatches = throttled.minimum == 47 && throttled.maximum == 47 && throttled.preferred == 47
+        #expect(throttledMatches)
+        let rawThrottledTick = state.recordFrame(timestamp: 10.25, targetTimestamp: 10.375)
+        let throttledTick = try #require(rawThrottledTick)
+        let throttledHzMatches = throttledTick.targetHz == 47
+        #expect(throttledHzMatches)
 
         state.updateActivity(.paused)
-        #expect(state.frameRateRange == nil)
+        let pausedRangeNil = state.frameRateRange == nil
+        #expect(pausedRangeNil)
         state.updateActivity(.active)
-        #expect(state.frameRateRange == customRange)
+        let restoredRange = state.frameRateRange == customRange
+        #expect(restoredRange)
     }
 
     @Test
@@ -162,45 +173,43 @@ struct ScrollMotionTests {
         var state = FramePacerState()
         let firstFrame = state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)
         let first = try #require(firstFrame)
-        #expect(first.timestamp == 16)
-        #expect(first.elapsed == 0.015625)
-        #expect(first.duration == 0.015625)
-        #expect(first.targetTimestamp == 16.015625)
-        #expect(first.targetHz == 120)
+        let firstMatches =
+            first.timestamp == 16 && first.elapsed == 0.015625 && first.duration == 0.015625 && first.targetTimestamp == 16.015625 && first.targetHz == 120
+        #expect(firstMatches)
 
         let skippedFrame = state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875)
         let skipped = try #require(skippedFrame)
-        #expect(skipped.elapsed == 0.046875)
-        #expect(skipped.duration == 0.03125)
+        let skippedMatches = skipped.elapsed == 0.046875 && skipped.duration == 0.03125
+        #expect(skippedMatches)
 
         let reversed = state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.04)
-        #expect(reversed == nil)
-        #expect(state.elapsed == skipped.elapsed)
+        let reversedIgnored = reversed == nil && state.elapsed == skipped.elapsed
+        #expect(reversedIgnored)
 
         state.setPaused(true)
-        #expect(state.isEffectivelyPaused)
-        #expect(state.activity == .active)
-        #expect(state.recordFrame(timestamp: 20, targetTimestamp: 20.015625) == nil)
+        let pausedWhileActive = state.isEffectivelyPaused && state.activity == .active
+        let ignoredWhilePaused = state.recordFrame(timestamp: 20, targetTimestamp: 20.015625) == nil
+        #expect(pausedWhileActive)
+        #expect(ignoredWhilePaused)
         state.setPaused(false)
         #expect(!state.isEffectivelyPaused)
 
         state.updateActivity(.paused)
         let paused = state.recordFrame(timestamp: 24, targetTimestamp: 24.015625)
-        #expect(paused == nil)
-        #expect(state.elapsed == skipped.elapsed)
+        let pausedIgnored = paused == nil && state.elapsed == skipped.elapsed
+        #expect(pausedIgnored)
 
         state.updateActivity(.throttled(hz: 64))
         let resumedFrame = state.recordFrame(timestamp: 32, targetTimestamp: 32.015625)
         let resumed = try #require(resumedFrame)
-        #expect(resumed.elapsed == 0.0625)
-        #expect(resumed.duration == 0.015625)
-        #expect(resumed.targetHz == 64)
+        let resumedMatches = resumed.elapsed == 0.0625 && resumed.duration == 0.015625 && resumed.targetHz == 64
+        #expect(resumedMatches)
 
         state.reset()
         let restartedFrame = state.recordFrame(timestamp: 40, targetTimestamp: 40.015625)
         let restarted = try #require(restartedFrame)
-        #expect(restarted.elapsed == 0.015625)
-        #expect(state.activity == .throttled(hz: 64))
+        let restartedMatches = restarted.elapsed == 0.015625 && state.activity == .throttled(hz: 64)
+        #expect(restartedMatches)
     }
 
     @MainActor

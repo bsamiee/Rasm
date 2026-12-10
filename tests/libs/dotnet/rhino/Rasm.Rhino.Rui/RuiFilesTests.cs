@@ -52,7 +52,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Translations translations = Translations.Read(typeof(FixturePlugIn).Assembly);
         XElement text = translations.Of("text", english);
 
-        Assert.Equal(english, text.Element("locale_1033")?.Value);
+        Assert.Equal(english, Assert.Single(text.Elements("locale_1033")).Value);
         Assert.Equal(german, text.Element("locale_1031")?.Value);
         Assert.Equal(french, text.Element("locale_1036")?.Value);
     }
@@ -118,8 +118,11 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
 
         XElement mainGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Main Group");
         Assert.Equal("true", mainGroupXml.Attribute("hide_single_tab")?.Value);
-        Assert.False(string.IsNullOrEmpty(mainGroupXml.Attribute("active_tool_bar_group")?.Value));
-        Assert.Single(mainGroupXml.Elements("tool_bar_group_item").Elements("sidebar"));
+        XElement mainTabXml = Assert.Single(mainGroupXml.Elements("tool_bar_group_item"));
+        Assert.Equal(mainTabXml.Attribute("guid")?.Value, mainGroupXml.Attribute("active_tool_bar_group")?.Value);
+        Assert.Equal(ExpectedBarId, mainTabXml.Element("tool_bar_id")?.Value);
+        XElement sideGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Side Group");
+        Assert.Equal(sideGroupXml.Attribute("guid")?.Value, mainTabXml.Element("sidebar")?.Value);
         XElement dockInfo = Assert.IsType<XElement>(mainGroupXml.Element("dock_bar_info"));
         Assert.Equal("true", dockInfo.Attribute("floating")?.Value);
         Assert.Equal("12,24", dockInfo.Attribute("float_point")?.Value);
@@ -213,7 +216,6 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
 
             int ok = Program.Main([typeof(FixturePlugIn).Assembly.Location, ruiPath, $"@{refsPath}"]);
             Assert.Equal(0, ok);
-            Assert.True(File.Exists(ruiPath));
 
             XDocument written = XDocument.Load(ruiPath);
             XElement root = Assert.IsType<XElement>(written.Root);

@@ -183,11 +183,16 @@ internal sealed record Scene {
     private static WalkState Walk(LayoutNode before, LayoutNode after, Place was, Place now, WalkState state) {
         bool same = ReferenceEquals(before, after);
         bool moved = state.Restyled || was != now || before.View.Plotted != after.View.Plotted || before.View.Opacity != after.View.Opacity;
-        if (same && !moved) return state;
-        if (moved) return Added(after, now, Removed(before, was, state));
-        bool own = before.Frame != after.Frame || before.Corners != after.Corners || !before.Style.Equals(after.Style) || (before.Children.IsEmpty && after.Children.IsEmpty && !before.View.Equals(after.View));
-        return Matched(before.Children, after.Children, child => was.Within(before, child, state.Was), child => now.Within(after, child, state.Now),
-            state with { Index = state.Index.AddOrUpdate(after.Path, after), Damage = own ? state.Damage.Add(Painted(before, was)).Add(Painted(after, now)) : state.Damage });
+        return (same, moved) switch {
+            (true, false) => state,
+            (_, true) => Added(after, now, Removed(before, was, state)),
+            (false, false) => Matched(before.Children, after.Children, child => was.Within(before, child, state.Was), child => now.Within(after, child, state.Now),
+                state with {
+                    Index = state.Index.AddOrUpdate(after.Path, after),
+                    Damage = before.Frame != after.Frame || before.Corners != after.Corners || !before.Style.Equals(after.Style) || (before.Children.IsEmpty && after.Children.IsEmpty && !before.View.Equals(after.View))
+                        ? state.Damage.Add(Painted(before, was)).Add(Painted(after, now)) : state.Damage,
+                }),
+        };
     }
 
     private static WalkState Matched(Seq<LayoutNode> before, Seq<LayoutNode> after, Func<LayoutNode, Place> was, Func<LayoutNode, Place> now, WalkState state) {

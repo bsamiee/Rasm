@@ -19,16 +19,20 @@ public sealed class WidgetMathAndGraphsTests {
     // --- [NUMBER_SCALE_AND_RANGE]
 
     [Fact]
-    public void NumberScaleLinearAndLogarithmicInvertExactlyAcrossDomain() =>
-        Gen.Double[0.0, 1.0].Sample(static fraction => {
-            NumberRange linear = new(-50d, 150d);
+    public void NumberScaleLinearAndLogarithmicInvertExactlyAcrossDomain() {
+        NumberRange linear = new(-50d, 150d);
+        NumberRange log = new(0.1d, 1000d) { Scale = NumberScale.Logarithmic };
+        Assert.Equal(50d, NumberScale.Linear.Value(linear, 0.5d), precision: 12);
+        Assert.Equal(10d, NumberScale.Logarithmic.Value(log, 0.5d), precision: 12);
+
+        Gen.Double[0.0, 1.0].Sample(fraction => {
             double linValue = NumberScale.Linear.Value(linear, fraction);
             Assert.Equal(fraction, NumberScale.Linear.Fraction(linear, linValue), precision: 12);
 
-            NumberRange log = new(0.1d, 1000d) { Scale = NumberScale.Logarithmic };
             double logValue = NumberScale.Logarithmic.Value(log, fraction);
             Assert.Equal(fraction, NumberScale.Logarithmic.Fraction(log, logValue), precision: 12);
         });
+    }
 
     [Fact]
     public void NumberRangeClampsStepsAndSnapsWithOriginAndDefaultDivisions() {

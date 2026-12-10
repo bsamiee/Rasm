@@ -7,6 +7,7 @@ use image::{ImageFormat, RgbaImage};
 use krilla::Data;
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use kurbo::Size;
+use nonempty_collections::NonEmptyIterator;
 use rasm_drawing::Resolution;
 use tiff::decoder::ifd::Value;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
@@ -58,21 +59,21 @@ pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
         read(shared.into(), false).map(|image| Raster::Encoded { image, bytes: Arc::clone(bytes) }).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
     };
     match image::guess_format(bytes)? {
-        ImageFormat::Tiff => frames(bytes)?.next().ok_or(TiffError::FormatError(TiffFormatError::ImageFileDirectoryNotFound))?.map(|(_, raster)| raster),
+        ImageFormat::Tiff => frames(bytes)?.next().0.map(|(_, raster)| raster),
         ImageFormat::Png => encoded(Image::from_png),
         ImageFormat::Jpeg => encoded(Image::from_jpeg),
         format => Ok(Raster::Pixels(image::load_from_memory_with_format(bytes, format)?.into_rgba8())),
     }
 }
 
-pub(crate) fn frames(tiff: &[u8]) -> Result<impl Iterator<Item = Result<(Size, Raster), PdfError>>, PdfError> {
+pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<(Size, Raster), PdfError>>, PdfError> {
     let mut reader = Decoder::new(Cursor::new(tiff))?.with_limits(Limits::unlimited());
-    Ok(gen move {
-        yield decoded(&mut reader).map_err(PdfError::from);
+    let first = decoded(&mut reader).map_err(PdfError::from);
+    Ok(nonempty_collections::iter::once(first).chain(gen move {
         while reader.more_images() {
             yield reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from);
         }
-    })
+    }))
 }
 
 #[must_use]

@@ -5,6 +5,7 @@ name              = "rasm-bench"
 edition.workspace = true
 description       = "Deterministic fixtures, allocation gates and process counters for benchmarks"
 publish           = false
+autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

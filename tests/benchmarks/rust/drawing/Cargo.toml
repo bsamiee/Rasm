@@ -43,7 +43,7 @@ nalgebra                   = { workspace = true }
 nonempty-collections       = { workspace = true }
 parlance                   = { workspace = true }
 parry3d-f64                = { workspace = true }
-rasm-bench                 = { path = "../../../support/rust/bench" }
+rasm-bench                 = { workspace = true }
 rasm-drafting              = { workspace = true }
 rasm-drawing               = { workspace = true }
 rasm-drawing-views         = { workspace = true }

@@ -12,21 +12,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/pmu_counters.hpp"
 #include "bench/runner.hpp"
-#include "rhino/display/lists.h"
-#include "rhino/display/lists.hpp"
-#include "rhino/display/state.hpp"
-#include "rhino/runtime/runtime.h"
-#include "rhino/runtime/status.hpp"
+#include "rhino/core/handles.hpp"
+#include "rhino/core/runtime.h"
+#include "rhino/core/status.hpp"
+#include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/viewport/state.hpp"
 
 namespace {
 
@@ -36,20 +40,20 @@ using rasm::bench::mix_f64;
 using rasm::bench::Pmu_scope;
 using rasm::bench::verify_oracle;
 using rasm::rhino::Refusal;
-using rasm::rhino::display::Change;
-using rasm::rhino::display::Clock;
-using rasm::rhino::display::evaluate;
-using rasm::rhino::display::Evaluation;
-using rasm::rhino::display::List;
-using rasm::rhino::display::look_with;
-using rasm::rhino::display::Placement;
-using rasm::rhino::display::prepare_list_parts;
-using rasm::rhino::display::program_key;
-using rasm::rhino::display::Program_slot;
-using rasm::rhino::display::Reader;
-using rasm::rhino::display::Rows;
-using rasm::rhino::display::validate_list_rows;
-using rasm::rhino::display::Value;
+using rasm::rhino::scene::Change;
+using rasm::rhino::scene::Clock;
+using rasm::rhino::scene::evaluate;
+using rasm::rhino::scene::Evaluation;
+using rasm::rhino::scene::List_snapshot;
+using rasm::rhino::scene::look_with;
+using rasm::rhino::scene::Placement;
+using rasm::rhino::scene::prepare_list_parts;
+using rasm::rhino::scene::program_key;
+using rasm::rhino::scene::Program_slot;
+using rasm::rhino::scene::Reader;
+using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::validate_list_rows;
+using rasm::rhino::scene::Value;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,8 +70,8 @@ constexpr std::uint32_t coord_axes = 3U;
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Eval_context {
-    rasm::rhino::display::List list;
-    rasm::rhino::display::Evaluation evaluation{};
+    List_snapshot list;
+    Evaluation evaluation{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,7 +79,8 @@ struct Eval_context {
 template <Program program>
 auto make_eval_context(std::size_t expr_count) -> Eval_context {
     Deterministic_lcg lcg{display_eval_seed ^ (program == Program::trig_placed ? 0x7216'0000U : 0xA217'0000U) ^ static_cast<std::uint32_t>(expr_count)};
-    Eval_context ctx{.list = List{.registration = rasm::rhino::Registration{rasm_rhino_display_callbacks{}}}};
+    Eval_context ctx{};
+    Rows rows{};
     constexpr std::size_t comp_count = 64U;
     constexpr std::size_t part_count = 32U;
     ctx.list.values = std::views::indices(comp_count)
@@ -102,49 +107,50 @@ auto make_eval_context(std::size_t expr_count) -> Eval_context {
                                   })
                                 | std::ranges::to<std::vector>();
     ctx.evaluation.cell_inverses.assign(part_count, ON_Xform::DiagonalTransformation(0.5, 0.5, 1.0));
-    ctx.list.rows.parts.resize(part_count);
-    ctx.list.rows.parts[0].frame_kind = rasm_rhino_frame_kind_screen;
+    rows.parts.resize(part_count);
+    rows.parts[0].frame_kind = rasm_rhino_frame_kind_screen;
     ctx.evaluation.screen = ON_Xform::TranslationTransformation(960.0, 540.0, 0.0) * ON_Xform::DiagonalTransformation(48.0, -48.0, 1.0);
     ctx.evaluation.stack.assign(16U, 0.0);
-    ctx.list.rows.scalars.reserve(expr_count);
+    rows.scalars.reserve(expr_count);
     for (const std::size_t index : std::views::indices(expr_count)) {
         const auto c0 = static_cast<std::uint32_t>(index % comp_count);
         const auto c1 = static_cast<std::uint32_t>(((index * 7U) + 3U) % comp_count);
         const auto p0 = static_cast<std::uint32_t>(1U + (index % (part_count - 1U)));
-        const auto first = static_cast<std::uint32_t>(ctx.list.rows.operations.size());
+        const auto first = static_cast<std::uint32_t>(rows.operations.size());
         if constexpr (program == Program::arithmetic) {
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U});
-            ctx.list.rows.operations.push_back(
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U});
+            rows.operations.push_back(
                 rasm_rhino_operation{.constant = 0.75 + (0.01 * static_cast<double>(index % 19U)), .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_constant, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_multiply, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_requested, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_minimum, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_multiply, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_requested, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_minimum, .reserved = 0U});
         } else {
-            ctx.list.rows.operations.push_back(
+            rows.operations.push_back(
                 rasm_rhino_operation{.constant = 0.0, .component = p0, .axis = static_cast<std::uint32_t>(index % coord_axes), .kind = rasm_rhino_operation_kind_placed, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_cosine, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_requested, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_sine, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_arctangent, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 2.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_constant, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_logarithm, .reserved = 0U});
-            ctx.list.rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_cosine, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_requested, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_sine, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_arctangent, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 2.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_constant, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_logarithm, .reserved = 0U});
+            rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U});
         }
-        const auto count = static_cast<std::uint32_t>(ctx.list.rows.operations.size() - first);
-        ctx.list.rows.scalars.push_back(rasm_rhino_scalar{.constant = 0.0, .program = rasm_rhino_range{.first = first, .count = count}});
+        const auto count = static_cast<std::uint32_t>(rows.operations.size() - first);
+        rows.scalars.push_back(rasm_rhino_scalar{.constant = 0.0, .program = rasm_rhino_range{.first = first, .count = count}});
     }
     ctx.evaluation.results.resize(expr_count);
     ctx.evaluation.stamps.resize(expr_count);
     ctx.evaluation.revision = 1U;
-    std::ranges::for_each(std::views::zip(std::views::indices(expr_count), ctx.list.rows.scalars), [&](auto entry) {
+    std::ranges::for_each(std::views::zip(std::views::indices(expr_count), rows.scalars), [&](auto entry) {
         const auto [index, scalar] = entry;
-        ctx.list.rows.programs.emplace(program_key(scalar.program), Program_slot{.slot = static_cast<std::uint32_t>(index), .relative = program == Program::trig_placed});
+        rows.programs.emplace(program_key(scalar.program), Program_slot{.slot = static_cast<std::uint32_t>(index), .relative = program == Program::trig_placed});
     });
+    ctx.list.rows = std::make_shared<const Rows>(std::move(rows));
     return ctx;
 }
 
@@ -152,7 +158,7 @@ template <Program program>
 auto reference_eval_sum(const Eval_context& ctx) noexcept -> double {
     const std::size_t comp_count = ctx.list.values.size();
     const std::size_t part_count = ctx.evaluation.placements.size();
-    return std::ranges::fold_left(std::views::indices(ctx.list.rows.scalars.size()), 0.0, [&](double acc, std::size_t index) noexcept {
+    return std::ranges::fold_left(std::views::indices(ctx.list.rows->scalars.size()), 0.0, [&](double acc, std::size_t index) noexcept {
         const std::size_t c0 = index % comp_count;
         const std::size_t c1 = ((index * 7U) + 3U) % comp_count;
         if constexpr (program == Program::arithmetic) {
@@ -180,7 +186,7 @@ auto bytecode_eval_bench(benchmark::State& state) -> void {
         const Pmu_scope pmu{state};
         while (state.KeepRunning()) {
             ++ctx.evaluation.revision;
-            double total = std::ranges::fold_left(ctx.list.rows.scalars, 0.0, [&reader](double acc, const rasm_rhino_scalar& scalar) noexcept { return acc + evaluate(reader, scalar); });
+            double total = std::ranges::fold_left(ctx.list.rows->scalars, 0.0, [&reader](double acc, const rasm_rhino_scalar& scalar) noexcept { return acc + evaluate(reader, scalar); });
             benchmark::DoNotOptimize(total);
             benchmark::ClobberMemory();
             last_sum = total;
@@ -217,23 +223,25 @@ auto bezier_transition_bench(benchmark::State& state) -> void {
                                                        };
                                                    })
                                                  | std::ranges::to<std::vector>();
-    List list{.registration = rasm::rhino::Registration{rasm_rhino_display_callbacks{}}};
-    list.rows.parts.resize(count);
-    list.rows.styles.resize(count);
-    list.rows.facts.resize(count);
+    List_snapshot list{};
+    Rows rows{};
+    rows.parts.resize(count);
+    rows.styles.resize(count);
+    rows.facts.resize(count);
     list.changes.resize(count);
     Evaluation evaluation{};
     evaluation.placements.resize(count);
     const auto since = Clock::time_point{} + std::chrono::seconds{1};
     std::ranges::for_each(std::views::zip(std::views::indices(items.size()), items), [&](auto entry) {
         const auto [index, item] = entry;
-        auto& style = list.rows.styles[static_cast<std::size_t>(index)];
+        auto& style = rows.styles[static_cast<std::size_t>(index)];
         style.states[rasm_rhino_style_state_idle].width.constant = 0.0;
         style.states[rasm_rhino_style_state_hover].width.constant = 1.0;
         style.states[rasm_rhino_style_state_hover].transition = item.curve;
         list.changes[static_cast<std::size_t>(index)] = Change{.at = since, .from = rasm_rhino_style_state_idle, .to = rasm_rhino_style_state_hover};
         evaluation.placements[static_cast<std::size_t>(index)].shown = 1.0;
     });
+    list.rows = std::make_shared<const Rows>(std::move(rows));
     const auto eval_all = [&] {
         return std::ranges::fold_left(std::views::zip(std::views::indices(items.size()), items), digest_seed, [&](std::uint64_t acc, auto entry) {
             const auto [index, item] = entry;
@@ -312,7 +320,7 @@ auto display_list_dag_validate(benchmark::State& state) -> void {
     bind(rasm_rhino_display_pool_styles, styles);
     bind(rasm_rhino_display_pool_fonts, fonts);
     bind(rasm_rhino_display_pool_characters, characters);
-    const rasm::rhino::Pool<rasm::rhino::display::Image> images{3U};
+    const rasm::rhino::Pool<rasm::rhino::viewport::Image> images{3U};
     const auto run = [&] { return validate_list_rows(images, spec, std::nullopt).and_then(prepare_list_parts); };
     const auto valid = run();
     if (!valid || valid->order.size() != count || valid->stack != 2U) {

@@ -65,10 +65,10 @@ public sealed class CoreStateTests {
         Assert.Equal(0.5f, (float)quarter.Toward(threeQuarters, 0.5f).IfNone(Fraction.MinValue), precision: 6);
         Assert.Equal(1f, (float)quarter.Toward(threeQuarters, 5f).IfNone(Fraction.MinValue), precision: 6);
         Assert.Equal(0f, (float)quarter.Toward(threeQuarters, -5f).IfNone(Fraction.MaxValue), precision: 6);
+        Assert.True(quarter.Toward(threeQuarters, float.NaN).IsNone);
     }
 
     [Theory]
-    [InlineData(-5, new float[0])]
     [InlineData(-1, new float[0])]
     [InlineData(0, new float[0])]
     [InlineData(1, new[] { 0f })]

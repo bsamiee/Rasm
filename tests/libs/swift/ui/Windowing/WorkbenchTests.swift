@@ -90,7 +90,8 @@ struct WorkbenchTests {
             .inserting("origin", relativeTo: "topLeft", placement: .bottom, ratio: 0.4)
             .inserting("bottomLeft", relativeTo: "origin", placement: .bottom, ratio: 0.1)
             .inserting("overlapping", relativeTo: "diagonal", placement: .bottom, ratio: 0.4)
-        #expect(offsetTree.neighbor(of: "origin", direction: .right) == "overlapping")
+        let rightNeighborMatches = offsetTree.neighbor(of: "origin", direction: .right) == "overlapping"
+        #expect(rightNeighborMatches)
     }
 
     @Test

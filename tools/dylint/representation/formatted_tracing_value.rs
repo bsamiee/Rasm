@@ -45,9 +45,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let Some((field, call)) = self.recorded.field(cx, expr) else { return };
         let typeck = cx.typeck_results();
         let value = expr_or_init(cx, field);
-        let held = typeck.expr_ty(value);
+        let value_type = typeck.expr_ty(value);
         let rendering = match value.kind {
-            _ if held.is_lang_item(cx, LangItem::FormatArguments)
+            _ if value_type.is_lang_item(cx, LangItem::FormatArguments)
                 && for_each_expr_without_closures(value, |part| if typeck.expr_ty(part).is_lang_item(cx, LangItem::FormatArgument) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
                     .is_some() =>
                 if macro_backtrace(value.span).next().is_some_and(|format| format.span.ctxt() == call.ctxt()) {
@@ -55,7 +55,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 } else {
                     Rendering::Interpolated
                 },
-            _ if !is_text(cx, held) => return,
+            _ if !is_text(cx, value_type) => return,
             _ if matching_root_macro_call(cx, value.span, sym::format_macro).is_some() => Rendering::Formatted,
             ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])
                 if fn_def_id(cx, value).and_then(|method| associated_trait(cx.tcx, method)).is_diag_item(cx, sym::ToString)
@@ -72,7 +72,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             Rendering::Formatted | Rendering::Converted { .. } => "tracing field records a value rendered to text",
         };
         span_lint_hir_and_then(cx, FORMATTED_TRACING_VALUE, expr.hir_id, span, message, |diag| {
-            record_rendering(cx, &self.renderings, value.hir_id);
+            if matches!(rendering, Rendering::Formatted) {
+                record_rendering(cx, &self.renderings, value.hir_id);
+            }
             match rendering {
                 Rendering::Interpolated => {
                     diag.help("move each value out of the message into a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`");

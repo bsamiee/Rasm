@@ -37,7 +37,7 @@ impl Panel {
     fn boundary(self) -> impl Iterator<Item = [Point; 2]> {
         let Rect { x0, y0, x1, y1 } = self.bounds;
         let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from);
-        corners.into_iter().zip(corners.into_iter().cycle().skip(1)).map(|(start, end)| [start, end])
+        corners.into_iter().zip(corners.into_iter().cycle().skip(1)).map(<[Point; 2]>::from)
     }
 }
 
@@ -75,7 +75,7 @@ fn elevation_view(count: u32, elevation: Elevation) -> Prepared {
             let origin = bay(index);
             (0..copies).map(move |layer| {
                 let inset = f64::from(layer);
-                Panel { bounds: Rect::new(origin.x + inset, origin.y + inset, origin.x + 12.0 - inset, origin.y + 12.0 - inset), depth: -2.0 - 2.0 * inset }
+                Panel { bounds: Rect::new(origin.x + inset, origin.y + inset, origin.x + 12.0 - inset, origin.y + 12.0 - inset), depth: 2.0_f64.mul_add(-inset, -2.0) }
             })
         })
         .collect::<Vec<_>>();

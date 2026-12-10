@@ -36,7 +36,7 @@ public sealed partial class Fraction : IInterpolated<Fraction> {
 
     public Fraction Midpoint(Fraction other) => new((_value + other._value) / 2f);
 
-    public Option<Fraction> Toward(Fraction to, float progress) => new Fraction(float.Clamp(float.Lerp(_value, to._value, progress), 0f, 1f));
+    public Option<Fraction> Toward(Fraction to, float progress) => Validated(float.Clamp(float.Lerp(_value, to._value, progress), 0f, 1f)).ToOption();
 
     public static Seq<Fraction> Partition(int count) => count > 0 ? toSeq(Range(0, count)).Map(index => new Fraction(index / float.Max(count - 1, 1))) : [];
 

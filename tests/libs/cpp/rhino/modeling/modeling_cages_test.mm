@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/cages/cages.h"
+#include "rhino/modeling/cages.h"
 #include "rhino/modeling/modeling.h"
 
 namespace {
@@ -714,7 +714,8 @@ TEST_CASE("cage reader refuses wrong morph variants and morph control refuses in
         CHECK(rasm_rhino_cages_cage_read(&control, &received, &points, &weights) == rasm_rhino_status_mismatched);
     }
     SECTION("unknown or missing localizer rows") {
-        const rasm_rhino_localizer invalid{.kind = static_cast<rasm_rhino_localizer_kind>(std::numeric_limits<std::uint32_t>::max()), .support_distance = 1.0, .falloff_distance = 2.0, .shape = {}};
+        const rasm_rhino_localizer invalid{
+            .kind = static_cast<rasm_rhino_localizer_kind>(std::numeric_limits<std::uint32_t>::max()), .reserved = 0U, .support_distance = 1.0, .falloff_distance = 2.0, .shape = {}};
         const bool missing = GENERATE(false, true);
         void* result{};
         const auto status = rasm_rhino_cages_morph_control_create(box, missing ? nullptr : &invalid, 1U, &result);
@@ -736,7 +737,7 @@ TEST_CASE("morph localizers restrict deformation using their specified geometry"
                                    rasm_rhino_localizer_shape{.axis = axis},
                                    rasm_rhino_localizer_shape{.box = bounds},
                                    rasm_rhino_localizer_shape{.plane = plane}};
-    const rasm_rhino_localizer localizer{.kind = kind, .support_distance = 1.0, .falloff_distance = 2.0, .shape = shapes.at(std::to_underlying(kind))};
+    const rasm_rhino_localizer localizer{.kind = kind, .reserved = 0U, .support_distance = 1.0, .falloff_distance = 2.0, .shape = shapes.at(std::to_underlying(kind))};
     void* result{};
     const auto status = rasm_rhino_cages_morph_control_create(box, &localizer, 1U, &result);
     const std::unique_ptr<ON_Geometry> owned{static_cast<ON_Geometry*>(result)};

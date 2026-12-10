@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -20,8 +21,10 @@
 #include "bench/oracle.hpp"
 #include "bench/pmu_counters.hpp"
 #include "bench/runner.hpp"
-#include "rhino/display/lists.hpp"
-#include "rhino/display/state.hpp"
+#include "rhino/core/callbacks.hpp"
+#include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
 
 namespace {
 
@@ -32,17 +35,19 @@ using rasm::bench::mix_u64;
 using rasm::bench::Pmu_scope;
 using rasm::bench::Scoped_measurement_pause;
 using rasm::bench::verify_oracle;
-using rasm::rhino::display::build;
-using rasm::rhino::display::device_of;
-using rasm::rhino::display::Evaluation;
-using rasm::rhino::display::List;
-using rasm::rhino::display::pick;
-using rasm::rhino::display::Placement;
-using rasm::rhino::display::Primitive;
-using rasm::rhino::display::Primitive_cache;
-using rasm::rhino::display::projection_of;
-using rasm::rhino::display::Reader;
-using rasm::rhino::display::Selection;
+using rasm::rhino::scene::build;
+using rasm::rhino::scene::device_of;
+using rasm::rhino::scene::Evaluation;
+using rasm::rhino::scene::List;
+using rasm::rhino::scene::List_snapshot;
+using rasm::rhino::scene::pick;
+using rasm::rhino::scene::Placement;
+using rasm::rhino::scene::Primitive;
+using rasm::rhino::scene::Primitive_cache;
+using rasm::rhino::scene::projection_of;
+using rasm::rhino::scene::Reader;
+using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::Selection;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -78,10 +83,10 @@ auto primitive_digest(std::span<const Primitive_cache> caches) -> std::uint64_t 
 auto primitive_builds_bench(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{sdk_pipeline_seed ^ count};
-    List list{.registration = rasm::rhino::Registration{rasm_rhino_display_callbacks{}}};
-    list.rows.parts.resize(1U);
-    list.rows.parts.front().primitives.count = count;
-    list.rows.primitives =
+    Rows rows{};
+    rows.parts.resize(1U);
+    rows.parts.front().primitives.count = count;
+    rows.primitives =
         std::views::iota(0U, count)
         | std::views::transform([&](std::uint32_t index) {
               const auto origin = place(ON_3dPoint{lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
@@ -103,6 +108,7 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
                                }};
           })
         | std::ranges::to<std::vector>();
+    const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     evaluation.built.resize(count);
     const Reader reader{list, evaluation, 0U};
@@ -151,19 +157,20 @@ auto hit_testing_bench(benchmark::State& state) -> void {
         state.SkipWithError("Rhino viewport screen transform unavailable");
         return;
     }
-    List list{.registration = rasm::rhino::Registration{rasm_rhino_display_callbacks{}}};
-    list.rows.styles.resize(1U);
-    list.rows.styles.front().pickbox_radius = 16.0;
-    list.rows.parts.resize(count);
-    std::ranges::for_each(std::views::zip(std::views::iota(0U, count), list.rows.parts), [](auto entry) {
+    Rows rows{};
+    rows.styles.resize(1U);
+    rows.styles.front().pickbox_radius = 16.0;
+    rows.parts.resize(count);
+    std::ranges::for_each(std::views::zip(std::views::iota(0U, count), rows.parts), [](auto entry) {
         auto [part, row] = entry;
         row.primitives = {.first = part, .count = 1U};
         row.group = part;
         row.frame_kind = rasm_rhino_frame_kind_model;
     });
-    list.rows.facts.resize(count);
+    rows.facts.resize(count);
+    rows.primitives.assign(count, Primitive{.shape = rasm_rhino_place{}});
+    List list{rasm::rhino::Registration{rasm_rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
     list.marked.resize(count);
-    list.rows.primitives.assign(count, Primitive{.shape = rasm_rhino_place{}});
     list.evaluations.resize(1U);
     Evaluation& evaluation = list.evaluations.front();
     evaluation.dpi = 1.0;
@@ -210,10 +217,11 @@ auto hit_testing_bench(benchmark::State& state) -> void {
 auto projection_bench(benchmark::State& state) -> void {
     const auto width = static_cast<int>(state.range(0));
     const auto height = static_cast<int>(state.range(1));
-    List list{.registration = rasm::rhino::Registration{rasm_rhino_display_callbacks{}}};
-    list.rows.parts.resize(1U);
-    list.rows.parts.front().frame_kind = rasm_rhino_frame_kind_screen;
-    list.rows.facts.resize(1U);
+    Rows rows{};
+    rows.parts.resize(1U);
+    rows.parts.front().frame_kind = rasm_rhino_frame_kind_screen;
+    rows.facts.resize(1U);
+    const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     const Reader reader{list, evaluation, 0U};
     const ON_4iRect rect{0, 0, width, height};

@@ -43,7 +43,7 @@ meshopt                = { workspace = true }
 nalgebra               = { workspace = true }
 nonempty-collections   = { workspace = true }
 parry3d-f64            = { workspace = true }
-rasm-bench             = { path = "../../../support/rust/bench" }
+rasm-bench             = { workspace = true }
 rasm-form-finding      = { workspace = true }
 rasm-implicit-modeling = { workspace = true }
 rasm-mesh              = { workspace = true }

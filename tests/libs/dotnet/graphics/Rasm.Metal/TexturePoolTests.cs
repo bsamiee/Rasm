@@ -26,6 +26,7 @@ public sealed class TexturePoolTests {
 
         PixelExtent oversize = PixelExtent.Validated(TexturePool.MaximumExtent + 1, 1).ThrowIfFail();
         MetalTests.AssertFailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
+        MetalTests.AssertFailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
     }
 
     // --- [LEASE_LIFECYCLE]
@@ -43,11 +44,12 @@ public sealed class TexturePoolTests {
         IMTLTexture created = first.Made(key, pool.Persistent(extent, 4).ThrowIfFail());
         _ = first.Began();
         _ = first.Completed(succeeded: true);
-        Assert.AreEqual(MTLPurgeableState.Volatile, created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
+        using IMTLTexture reference = pool.Persistent(extent, 4).ThrowIfFail();
+        _ = reference.SetPurgeableState(MTLPurgeableState.Volatile);
+        Assert.AreEqual(reference.SetPurgeableState(MTLPurgeableState.KeepCurrent), created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
 
         TextureLease second = new(pool);
         Option<IMTLTexture> hit = second.Found(key);
-        Assert.IsTrue(hit.IsSome);
         Assert.AreSame(created, hit.Match(Some: identity, None: static () => throw new InvalidOperationException()));
         Assert.AreEqual(MTLPurgeableState.NonVolatile, created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
         Assert.IsTrue(second.Dropped(joined: true));

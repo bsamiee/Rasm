@@ -5,7 +5,7 @@
 [workspace]
 resolver = "3"
 exclude  = [".cache"]                                                                                                                                                                # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
-members  = ["libs/rust/*/*", "products/ai/*", "tests/benchmarks/rust/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/support/rust", "tests/support/rust/bench", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
+members  = ["libs/rust/*/*", "products/ai/*", "tests/benchmarks/rust/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/support/rust/*", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
 
 # --- [IDENTITY]
 
@@ -735,7 +735,8 @@ rasm-weather            = { path = "libs/rust/geospatial/weather", version = "0.
 rasm-dynamic-simulation = { path = "libs/rust/numerics/dynamic-simulation", version = "0.1.0" }
 rasm-form-finding       = { path = "libs/rust/geometry/form-finding", version = "0.1.0" }
 rasm-lints-auxiliary    = { path = "tests/tools/dylint/auxiliary" }
-rasm-testing            = { path = "tests/support/rust" }
+rasm-bench              = { path = "tests/support/rust/bench" }
+rasm-testing            = { path = "tests/support/rust/testing" }
 mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
 derang                  = { path = "products/ai/derang", artifact = "bin" }
 

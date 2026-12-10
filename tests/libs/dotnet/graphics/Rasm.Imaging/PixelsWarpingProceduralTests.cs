@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CsCheck;
@@ -36,9 +35,6 @@ public sealed class PixelsWarpingProceduralTests {
         Assert.Equal(540d, ShortSideLength.Create(0.5f).Pixels(hd), 1e-6d);
         Assert.False(ShortSideLength.TryCreate(0f, out _, out _));
 
-        PixelFrame row = PixelFrame.Row([new(1f, 0.5f, 0.25f, 1f)]).ThrowIfFail();
-        Assert.Equal(1, row.Size.Width);
-
         VerifyLayout(PixelLayout.Bgra32, [64, 128, 255, 255], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
         VerifyLayout(PixelLayout.Rgba32, [255, 128, 64, 255], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
         VerifyLayout(PixelLayout.Argb32, [255, 255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
@@ -53,31 +49,28 @@ public sealed class PixelsWarpingProceduralTests {
     // --- [CAMERAS_AND_PROJECTIONS]
 
     [Fact]
-    public void LensDistortionFoldFindsRealPositiveRootForCubicRadialPolynomials() {
-        LensDistortion barrel = LensDistortion.Validated(-0.2d, 0d, 0d, 0d, 0d).ThrowIfFail();
-        Assert.Equal(1d / 0.6d, barrel.Fold, 1e-6d);
+    public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials() =>
+        Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static sample => {
+            (int first, int separation, int negative) = sample;
+            double a = 1d / first;
+            double b = 1d / (first + separation);
+            double c = 1d / negative;
+            LensDistortion lens = LensDistortion.Validated((c - a - b) / 3d, ((a * b) - (a * c) - (b * c)) / 5d, 0d, 0d, a * b * c / 7d).ThrowIfFail();
 
-        Gen.Double[-2d, 2d].Select(Gen.Double[-2d, 2d], Gen.Double[-2d, 2d]).Sample(static sample => {
-            (double k1, double k2, double k3) = sample;
-            LensDistortion lens = LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail();
-            double fold = lens.Fold;
-            double minGridNegative = double.PositiveInfinity;
-            for (int step = 1; step <= 200; step++) {
-                double r2 = step * 0.05d;
-                double derivative = 1d + (3d * k1 * r2) + (5d * k2 * r2 * r2) + (7d * k3 * r2 * r2 * r2);
-                if (derivative < -1e-6d) {
-                    minGridNegative = r2;
-                    break;
-                }
-            }
-            if (!double.IsFinite(minGridNegative))
-                return;
-            Assert.True(double.IsFinite(fold) && fold > 0d && fold < minGridNegative,
-                string.Create(CultureInfo.InvariantCulture, $"Missed fold root before r²={minGridNegative} for ({k1}, {k2}, {k3}): got {fold}"));
-            double atFold = 1d + (3d * k1 * fold) + (5d * k2 * fold * fold) + (7d * k3 * fold * fold * fold);
-            Assert.Equal(0d, atFold, 1e-4d);
+            Assert.Equal(first, lens.Fold, 1e-6d);
         });
-    }
+
+    [Theory]
+    [InlineData(-0.2d, 0d, 0d, 1d / 0.6d)]
+    [InlineData(-2d / 9d, -1d / 60d, 1d / 84d, 2d)]
+    public void LensDistortionFoldDetectsLinearAndRepeatedPositiveRoots(double k1, double k2, double k3, double expected) =>
+        Assert.Equal(expected, LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold, 1e-6d);
+
+    [Theory]
+    [InlineData(0d, 0d, 0d)]
+    [InlineData(1d / 3d, 1d / 5d, 1d / 7d)]
+    public void LensDistortionWithNoPositiveRealRootDoesNotFold(double k1, double k2, double k3) =>
+        Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
 
     [Fact]
     public void CameraFrameQuadAndProjectionsValidateGeometryAndInverses() {
@@ -115,7 +108,14 @@ public sealed class PixelsWarpingProceduralTests {
         Assert.Equal(point.Y, roundTripped.Y, 1e-3f);
         _ = Expect.FailedReason(Pose.Validated(Vector2.Zero, 0f, new(-1f, 1f), Vector2.Zero, Vector2.Zero), ImagingReason.Range);
 
-        Assert.Equal(8, CoordinateMap.Dispersed(new GaussLegendreRule(-1d, 1d, 4), LensDistortion.Validated(-0.1d, 0d, 0d, 0d, 0d).ThrowIfFail(), 0.2d, static _ => new CoordinateMap.Polar(Inverse: false, Vector2.Zero, Sampling.Linear, (WrapMode.Black, WrapMode.Black))).ThrowIfFail().Count);
+        Seq<WarpSample> dispersed = CoordinateMap.Dispersed(new GaussLegendreRule(-1d, 1d, 4), LensDistortion.Validated(-0.1d, 0d, 0d, 0d, 0d).ThrowIfFail(), 0.2d, static lens => new CoordinateMap.Polar(Inverse: false, new((float)lens.K1, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))).ThrowIfFail();
+        Vector4 gains = dispersed.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
+        Assert.Equal(0.5f, gains.X, 1e-5f);
+        Assert.Equal(1f, gains.Y, 1e-5f);
+        Assert.Equal(0.5f, gains.Z, 1e-5f);
+        Assert.Equal(2f, gains.W, 1e-5f);
+        Assert.InRange(Assert.IsType<CoordinateMap.Polar>(dispersed[0].Map).Center.X, -0.15f, -0.1f);
+        Assert.InRange(Assert.IsType<CoordinateMap.Polar>(dispersed[^1].Map).Center.X, -0.1f, -0.05f);
 
         Assert.False(PerlinNoise.TryCreate(NoiseDimensions.Three, Octaves.Create(15f, 1f, 2f), float.MaxValue, Fractal.Fbm, 0f, 1f, out _, out _));
         Assert.False(VoronoiNoise.TryCreate(NoiseDimensions.Two, Octaves.Create(2f, 0.5f, 2f), VoronoiFeature.F1, 0f, 0.5f, 0f, out _, out _));
@@ -140,7 +140,12 @@ public sealed class PixelsWarpingProceduralTests {
             Iris.Create(6, 0d, 1d, 0d, 1d), 0f, 0.04d, 0.1f, Covering: false, ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
             ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(), ColorRamp.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
             0f, 0f, 0f, 0f, 0.1f, None, 1d, new HashSeed(1, 0, 0), new GaussLegendreRule(-1d, 1d, 4), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
-        Assert.Equal(8, particles.Lattices(extent).Count);
+        Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> strata = particles.Lattices(extent);
+        Assert.NotEmpty(strata);
+        Assert.All(strata, static lattice => {
+            Assert.True(lattice.Window.X > 0f && lattice.Window.Z > 0f && lattice.Window.W > 0f);
+            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(lattice.Window)));
+        });
 
         _ = Expect.FailedReason(DistanceField.Ellipse.Validated(new(0f, 1f), 2f), ImagingReason.Degenerate);
         _ = Expect.FailedReason(DistanceField.Polygon.Validated(Vector2.One, 2, 0f, 0f), ImagingReason.Degenerate);

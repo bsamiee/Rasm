@@ -257,7 +257,7 @@ private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
         .padding(8)
         .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onAdmittedHover(dwell: .asymmetric, onHover)
+        .onHoverIntent(dwell: .asymmetric, onHover)
         .onTapGesture(perform: onSelect)
         .accessibilityAddTraits(.isButton)
         .contextMenu {

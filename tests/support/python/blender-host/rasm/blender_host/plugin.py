@@ -11,9 +11,10 @@ import re
 import sys
 from time import monotonic
 from types import MappingProxyType, ModuleType, TracebackType
-from typing import Literal
+from typing import Literal, Protocol
 
 import bpy
+from expression import Option
 import msgspec
 import numpy as np
 import numpy.typing as npt
@@ -23,17 +24,23 @@ import pytest
 from rasm.blender_host.archive import read_manifest
 from rasm.testing import settled
 from rasm.testing.bench import darwin_counters
-from rasm_extension.commands.operators import called
+from rasm_extension.commands.operators import called, Setting
 from rasm_extension.data import Declarations, Identity, Registration, Snapshot
 from rasm_extension.render import CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm_records import Outcome
 
-if sys.platform != "win32":
-    import resource
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Registered = Callable[[Declarations], Identity]
+
+
+class CallOp(Protocol):
+    """Typed callable invoking a registered extension operator by identity, key, and parameters."""
+
+    def __call__(self, active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = ..., /) -> Outcome[frozenset[str]]:
+        """Calls operator `key` registered under `active` with `params`."""
+        ...
+
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -155,12 +162,15 @@ class PreviewSampler:
 
 
 def peak_rss_bytes() -> int:
-    """Returns process peak resident set size in bytes via `resource.getrusage` (Darwin/Linux) or `psutil` fallback."""
+    """Returns process peak resident or physical memory in bytes across Darwin, Linux, and Windows."""
     match sys.platform:
         case "darwin":
-            return max(int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), int(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))
+            counters = darwin_counters()
+            return counters.lifetime_max_phys_footprint if counters is not None else int(psutil.Process().memory_info().rss)
         case "linux":
-            return max(int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss), int(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)) * 1024
+            status = Path("/proc/self/status").read_text(encoding="utf-8")
+            hwm = next((int(line.split()[1]) * 1024 for line in status.splitlines() if line.startswith("VmHWM:")), None)
+            return int(psutil.Process().memory_info().rss) if hwm is None else hwm
         case _:
             return int(psutil.Process().memory_info().rss)
 
@@ -496,10 +506,10 @@ def render_output_dir(tmp_path: Path) -> Iterator[Path]:
 
 
 @pytest.fixture
-def call_op() -> Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]]:
+def call_op() -> CallOp:
     """Invokes a registered extension operator by identity, key, and parameters."""
 
-    def invoke(active: Identity, key: str, params: Mapping[str, object] = MappingProxyType({})) -> Outcome[frozenset[str]]:
+    def invoke(active: Identity, key: str, params: Mapping[str, Setting | set[str] | Option[Setting]] = MappingProxyType({}), /) -> Outcome[frozenset[str]]:
         operator = getattr(getattr(bpy.ops, active.manifest.id), key)
         return called(operator, params)
 
@@ -551,6 +561,7 @@ def ui_pump() -> UiPump:
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
+    "CallOp",
     "PeakTelemetry",
     "PreviewSampler",
     "Registered",

@@ -21,7 +21,7 @@ pub(crate) struct Pass {
     test_target: bool,
 }
 
-lint!(Pass; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test code, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
+lint!(Pass; ASSERTIONS_OUTSIDE_TESTS: "assertion macros outside test and benchmark targets, `const` contexts, `const fn` constructors over `'static` data, and libraries other packages read as a development dependency alone");
 
 impl Pass {
     pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { assertions: assertions(tcx), test_target: cargo_test_target(tcx) } }
@@ -42,9 +42,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             Ok(metadata) => metadata,
             Err(error) => return failed(&error),
         };
+        let bench = metadata.packages.iter().any(|package| package.targets.iter().any(|target| target.is_bench() && rooted.as_deref() == Some(target.src_path.as_std_path())));
         let library = metadata.packages.iter().find(|package| package.targets.iter().any(|target| target.is_lib() && rooted.as_deref() == Some(target.src_path.as_std_path())));
         let edges = library.map(|package| metadata.packages.iter().flat_map(|dependent| &dependent.dependencies).filter(|dependency| dependency.name == package.name.as_str()).collect::<Vec<_>>());
-        self.test_target |= edges.is_some_and(|edges| !edges.is_empty() && edges.iter().all(|edge| edge.kind == DependencyKind::Development));
+        self.test_target |= bench || edges.is_some_and(|edges| !edges.is_empty() && edges.iter().all(|edge| edge.kind == DependencyKind::Development));
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

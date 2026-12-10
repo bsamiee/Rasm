@@ -25,6 +25,7 @@ from rasm_records import accumulated, content_hash, ContentHash, Fault, Outcome,
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type _Elements[T] = bpy.types.bpy_prop_collection[T]
 type _Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -101,7 +102,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
     def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
         return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
 
-    def buffers[T](members: Iterable[bpy.types.Property], *collections: bpy.types.bpy_prop_collection[T]) -> Iterator[npt.NDArray[np.bool | np.int32 | np.float32]]:
+    def buffers[T](members: Iterable[bpy.types.Property], *collections: _Elements[T]) -> Iterator[npt.NDArray[np.bool | np.int32 | np.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
         for values, (name, size, dtype) in product(collections, fields):
             buffer: npt.NDArray[np.bool | np.int32 | np.float32] = np.empty(len(values) * size, dtype)

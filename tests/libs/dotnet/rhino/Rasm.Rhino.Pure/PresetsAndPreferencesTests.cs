@@ -13,13 +13,11 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
 
     // --- [PRESET_NAME]
 
-    [Theory]
-    [InlineData("Studio Warm", "Studio Warm")]
-    [InlineData("  Draft 01  ", "Draft 01")]
-    public void PresetNameTrimsValidNamesAndComparesCaseInsensitively(string raw, string expected) {
-        PresetName parsed = PresetName.Validated(raw).ThrowIfFail();
-        Assert.Equal(expected, (string)parsed);
-        Assert.Equal(parsed, PresetName.Validated(expected.ToUpperInvariant()).ThrowIfFail());
+    [Fact]
+    public void PresetNameTrimsValidNamesAndComparesCaseInsensitively() {
+        PresetName parsed = PresetName.Validated("  Draft 01  ").ThrowIfFail();
+        Assert.Equal("Draft 01", (string)parsed);
+        Assert.Equal(parsed, PresetName.Validated("DRAFT 01").ThrowIfFail());
     }
 
     [Theory]

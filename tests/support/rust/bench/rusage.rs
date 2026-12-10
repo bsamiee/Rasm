@@ -1,3 +1,5 @@
+use core::num::NonZero;
+
 use crate::BenchError;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,8 +14,8 @@ pub struct RusageCounters {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CounterSample {
-    pub instructions: u64,
-    pub cycles: u64,
+    pub instructions: NonZero<u64>,
+    pub cycles: NonZero<u64>,
     pub phys_footprint: u64,
     pub resident_size: u64,
 }
@@ -33,13 +35,14 @@ impl RusageCounters {
     pub const fn capture() -> Result<Self, BenchError> { Err(BenchError::UnsupportedCounters) }
 
     pub fn delta_since(self, before: Self) -> Result<CounterSample, BenchError> {
-        let sample = CounterSample {
-            instructions: self.instructions.checked_sub(before.instructions).ok_or(BenchError::CounterRegression)?,
-            cycles: self.cycles.checked_sub(before.cycles).ok_or(BenchError::CounterRegression)?,
+        let instructions = self.instructions.checked_sub(before.instructions).ok_or(BenchError::CounterRegression)?;
+        let cycles = self.cycles.checked_sub(before.cycles).ok_or(BenchError::CounterRegression)?;
+        Ok(CounterSample {
+            instructions: NonZero::new(instructions).ok_or(BenchError::CounterUnavailable)?,
+            cycles: NonZero::new(cycles).ok_or(BenchError::CounterUnavailable)?,
             phys_footprint: self.phys_footprint,
             resident_size: self.resident_size,
-        };
-        (sample.instructions > 0 && sample.cycles > 0).then_some(sample).ok_or(BenchError::CounterUnavailable)
+        })
     }
 
     pub fn measure<T>(operation: impl FnOnce() -> T) -> Result<(T, CounterSample), BenchError> {

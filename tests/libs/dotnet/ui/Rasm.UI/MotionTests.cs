@@ -1,3 +1,4 @@
+using System.Numerics;
 using CsCheck;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.Testing;
@@ -24,7 +25,8 @@ public sealed class MotionTests {
         Expect.FailedReason(Easing.Validated(0.5d, 0d, 0.5d, double.PositiveInfinity), UIReason.Range);
 
         Easing overshoot = Easing.Validated(0.34d, 1.56d, 0.64d, 1d).ThrowIfFail();
-        Assert.Equal(1.56d, overshoot.Y1);
+        (double progress, _) = overshoot.At(Fraction.Validated(0.4925f).ThrowIfFail()).IfNone(static () => throw new InvalidOperationException());
+        Assert.Equal(1.085d, progress, precision: 5);
     }
 
     [Fact]
@@ -119,16 +121,24 @@ public sealed class MotionTests {
     [Fact]
     public void AnimationsSuppressGeometricMorphsUnderReduceMotion() {
         using Shaping shaping = new();
-        Host reducedHost = CoreStateTests.DefaultHost(theme: CoreStateTests.DefaultTheme(states: [StyleState.ReduceMotion]));
-        View boxA = new View.Box { Key = new Key.Named("box"), Role = StyleRole.Button, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) };
-        View boxB = boxA with { Width = new Sizing.Fixed(120f) };
+        View first = new View.Box { Key = new Key.Named("box"), Role = StyleRole.Button, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) };
+        View second = first with { Width = new Sizing.Fixed(120f), Transform = Matrix4x4.CreateTranslation(10f, 0f, 0f) };
+        StyleSheet sheet = new(HashMap((StyleRole.Button, new ViewStyle { Transition = new TimingCurve.Eased(Duration.FromMilliseconds(100), Easing.Linear) })));
 
-        Scene sceneA = Scene.Of(Cascade.Root(reducedHost.Theme, StyleSheet.Base, reducedHost.Root), boxA, reducedHost, shaping).ThrowIfFail();
-        Scene sceneB = Scene.Of(Cascade.Root(reducedHost.Theme, StyleSheet.Base, reducedHost.Root), boxB, reducedHost, shaping).ThrowIfFail();
+        Animations ordinary = Animated(CoreStateTests.DefaultHost());
+        Assert.Single(ordinary.Transitions);
+        Assert.Single(ordinary.Transforms);
 
-        Animations animated = Animations.Idle.Started(sceneA, sceneB, Duration.FromMilliseconds(50));
-        Assert.Empty(animated.Transitions);
-        Assert.Empty(animated.Transforms);
+        Animations reduced = Animated(CoreStateTests.DefaultHost(theme: CoreStateTests.DefaultTheme(states: [StyleState.ReduceMotion])));
+        Assert.Empty(reduced.Transitions);
+        Assert.Empty(reduced.Transforms);
+
+        Animations Animated(Host host) {
+            Cascade cascade = Cascade.Root(host.Theme, sheet, host.Root);
+            Scene prior = Scene.Of(cascade, new View.Flex(PhysicalAxis.Horizontal, [first]), host, shaping).ThrowIfFail();
+            Scene next = Scene.Of(cascade, new View.Flex(PhysicalAxis.Horizontal, [second]), host, shaping).ThrowIfFail();
+            return Animations.Idle.Started(prior, next, Duration.FromMilliseconds(50));
+        }
     }
 
     // --- [TIMERS_WITH_FAKE_TIME_PROVIDER]

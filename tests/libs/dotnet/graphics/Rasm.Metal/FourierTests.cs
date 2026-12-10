@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -16,13 +17,13 @@ public sealed class FourierTests {
     // --- [SMOOTH_LENGTHS]
 
     [TestMethod]
-    public void FourierLengthReturnsSmallestTwoThreeFiveSmoothNumber() =>
-        toSeq(Enumerable.Range(1, 128)).Iter(static n => {
-            int length = Fourier.Length(n);
-            Assert.IsGreaterThanOrEqualTo(n, length);
-            Assert.IsTrue(IsSmooth(length), $"Expected 2-3-5 smooth length for {n}, got {length}");
-            Assert.IsTrue(Enumerable.Range(n, length - n).All(static candidate => !IsSmooth(candidate)), $"Found smaller smooth length than {length} for {n}");
-        });
+    public void FourierLengthReturnsSmallestTwoThreeFiveSmoothNumber() {
+        int[] smooth = [.. (from two in Enumerable.Range(0, 8)
+                            from three in Enumerable.Range(0, 6)
+                            from five in Enumerable.Range(0, 4)
+                            select (1 << two) * (int)Math.Pow(3, three) * (int)Math.Pow(5, five)).Order()];
+        toSeq(Enumerable.Range(1, 128)).Iter(n => Assert.AreEqual(smooth.First(candidate => candidate >= n), Fourier.Length(n), $"Required length {n}"));
+    }
 
     // --- [RFFT_CONVOLUTION]
 
@@ -61,7 +62,10 @@ public sealed class FourierTests {
     public void SpectralNoiseVeilingAndDiffractionSpreadProduceFiniteNormalizedOutputs() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         PixelFrame spectral = PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, 1d, 0.5d, new HashSeed(7, 0, 0))), extent).Run();
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(spectral.View.Span[8, 8])));
+        Vector4[] noise = MemoryMarshal.Cast<float, Vector4>(spectral.Block).ToArray();
+        Assert.IsTrue(noise.All(static pixel => pixel.X is >= 0f and <= 1f));
+        Assert.AreEqual(0f, noise.Min(static pixel => pixel.X), 1e-5f);
+        Assert.AreEqual(1f, noise.Max(static pixel => pixel.X), 1e-5f);
 
         PixelFrame input = new(default, extent, extent, static block => block.Fill(1f));
         PixelPass veiling = new PointSpread.Veiling(0.05d).Convolved(new PixelPass.Data(new ImageSource.Frame(input)).Opaque, extent, WrapMode.Clamp).ThrowIfFail();
@@ -81,14 +85,6 @@ public sealed class FourierTests {
         Vector4[] norm = [.. kernel.Select(k => new Vector4(k.X / sum.X, k.Y / sum.Y, k.Z / sum.Z, k.W / sum.W))];
         return [.. Enumerable.Range(0, width * height).Select(i => ConvolvePixel(image, width, height, norm, kw, kh, border, i % width, i / width))];
     }
-
-    private static bool IsSmooth(int value) => value switch {
-        1 => true,
-        _ when value % 2 is 0 => IsSmooth(value / 2),
-        _ when value % 3 is 0 => IsSmooth(value / 3),
-        _ when value % 5 is 0 => IsSmooth(value / 5),
-        _ => false,
-    };
 
     private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y) =>
         (from ky in Enumerable.Range(0, kh)

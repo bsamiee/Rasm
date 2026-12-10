@@ -9,12 +9,6 @@ autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bench]]
 name    = "telemetry"
 path    = "telemetry_bench.rs"
@@ -48,7 +42,7 @@ bench = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
 camino              = { workspace = true }
 clap                = { workspace = true }
 criterion           = { workspace = true }
@@ -59,7 +53,7 @@ opentelemetry-otlp  = { workspace = true }
 opentelemetry-proto = { workspace = true }
 opentelemetry_sdk   = { workspace = true }
 prost               = { workspace = true }
-rasm-bench          = { path = "../../../support/rust/bench" }
+rasm-bench          = { workspace = true }
 rasm-cli            = { workspace = true }
 rasm-process        = { workspace = true }
 rasm-telemetry      = { workspace = true, features = ["export", "logs"] }

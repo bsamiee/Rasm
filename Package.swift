@@ -140,7 +140,11 @@ let modules: [Target] = [
 
     // --- [SYSTEM]
 
-    .target(name: "Concurrency", path: "libs/swift/system/Concurrency"),
+    .target(
+        name: "Concurrency",
+        dependencies: [.product(name: "DequeModule", package: "swift-collections")],
+        path: "libs/swift/system/Concurrency",
+    ),
     .target(
         name: "Files",
         dependencies: [

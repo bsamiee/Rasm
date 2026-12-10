@@ -9,12 +9,6 @@ autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bin]]
 name  = "terminal-console-fixture"
 path  = "console_fixture.rs"
@@ -53,7 +47,7 @@ harness = false
 clap               = { workspace = true }
 crossterm          = { workspace = true }
 futures            = { workspace = true }
-rasm-bench         = { path = "../../../support/rust/bench" }
+rasm-bench         = { workspace = true }
 rasm-console       = { workspace = true }
 rasm-telemetry     = { workspace = true, features = ["process"] }
 rasm-tui           = { workspace = true }

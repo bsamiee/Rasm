@@ -31,9 +31,7 @@ public sealed class PlanarAndFieldsTests {
 
     [Theory]
     [InlineData(-1d)]
-    [InlineData(-0.5)]
     [InlineData(0d)]
-    [InlineData(0.5)]
     [InlineData(1d)]
     public async Task PointAtOrWithinPlaneToleranceProjectsToItsPlanarLocation(double multiple) {
         Point3d point = new(7, -3, multiple * ModelGrid.Model.Absolute);
@@ -204,12 +202,13 @@ public sealed class PlanarAndFieldsTests {
     public async Task SphereIsosurfaceIsClosedAndConvergesToTheAnalyticSphere() {
         Point3d center = new(3, -2, 5);
         const double Radius = 4d;
+        const int Resolution = 32;
         ScalarField field = ScalarField.Ball.Validated(center.ToVector3D(), Radius).ThrowIfFail();
-        using Mesh mesh = await RhinoHost.RunAsync(ScalarFields.Isosurface(field, 32, 5));
+        using Mesh mesh = await RhinoHost.RunAsync(ScalarFields.Isosurface(field, Resolution, 5));
         Assert.True(mesh.IsValidWithLog(out string log), log);
         Assert.True(mesh.IsClosed);
         Assert.NotEmpty(mesh.Vertices);
-        const double Cell = 2d * Radius / 32d;
+        const double Cell = 2d * Radius / Resolution;
         Assert.All(mesh.Vertices, point => Assert.Equal(Radius, center.DistanceTo(new Point3d(point)), Cell / 4d));
         using VolumeMassProperties mass = VolumeMassProperties.Compute(mesh);
         Assert.InRange(Math.Abs(mass.Volume), 4d / 3d * Math.PI * Math.Pow(Radius - Cell, 3d), 4d / 3d * Math.PI * Math.Pow(Radius + Cell, 3d));

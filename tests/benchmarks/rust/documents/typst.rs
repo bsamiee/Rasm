@@ -1,3 +1,4 @@
+use core::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -8,15 +9,15 @@ use ::typst::model::PagedFormat;
 use ::typst::syntax::{FileId, RootedPath, VirtualPath, VirtualRoot};
 use indexmap::IndexMap;
 use itertools::Itertools as _;
-use rasm_bench::{assert_digest, digest, must};
+use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_pdf::Document;
-use rasm_typst::{Files, Project, Raster, compile, paged, query, selector};
+use rasm_typst::{File, Files, Project, Raster, compile, paged, query, selector};
 use rayon::iter::ParallelIterator as _;
 use typst_bundle::BundleOptions;
 use typst_kit::fonts::FontStore;
 use typst_layout::PagedDocument;
 
-use crate::{Profile, Result};
+use crate::workloads::{Result, Runner};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,40 +85,64 @@ impl Report {
         );
         Ok(records_digest(&records))
     }
+
+    fn verify_pdf(&self, files: &[File]) -> Result<u64> {
+        assert_eq!(files.len(), 1, "one PDF artifact");
+        let file = files.first().ok_or("report PDF")?;
+        let parsed = Document::new(file.bytes.as_slice().to_vec(), None)?;
+        assert_eq!(parsed.pages().len(), usize::try_from(self.pages)?, "exported report page count");
+        let extracted = rasm_pdf::extract(&parsed, 0..parsed.pages().len(), pdf_oxide::PdfDocument::extract_text)?;
+        let records = extracted
+            .iter()
+            .map(|text| -> Result<_> {
+                let number =
+                    |label: &str| -> Result<u32> { Ok(text.split_whitespace().tuple_windows().find_map(|(word, amount)| (word == label).then_some(amount)).ok_or("visible record label")?.parse()?) };
+                let section = number("Section")?;
+                assert!((1..=18).all(|row| text.contains(&format!("W-{section:02}-{row:02}"))), "PDF must retain every opening schedule row");
+                Ok((section, number("Revision")?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let actual = records_digest(&records);
+        assert_digest(records_digest(&self.records()), actual)?;
+        Ok(actual)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn benchmarks(profile: &mut Profile<'_>) {
+pub(crate) fn benchmarks(profile: &mut impl Runner, include_compilation: bool) {
     for pages in [4_u32, 40] {
         let regime = format!("{pages}p");
-        let report = must(Report::new(pages));
-        let expected = records_digest(&report.records());
+        let report = OnceCell::new();
+        let report = || report.get_or_init(|| must(Report::new(pages)));
 
-        let compilation_cases = match profile {
-            Profile::Allocation { .. } => None,
-            Profile::Timing(_) | Profile::Counters { .. } => Some([("typst/report-cold", false), ("typst/report-incremental", true)]),
-        };
+        let compilation_cases = include_compilation.then_some([("typst/report-cold", false), ("typst/report-incremental", true)]);
         for (operation, warm) in compilation_cases.into_iter().flatten() {
             profile.case(
                 operation,
                 &regime,
                 u64::from(pages),
-                || report.prepared(warm),
+                || report().prepared(warm),
                 |project| {
                     let result = must(compile::<PagedDocument>(&project));
                     (project, result.output)
                 },
                 |pair| {
-                    let actual = must(report.verify(pair));
-                    must(assert_digest(expected, actual));
+                    let actual = must(report().verify(pair));
+                    must(assert_digest(records_digest(&report().records()), actual));
                     actual
                 },
             );
         }
 
-        let project = report.prepared(false);
-        let output = must(compile::<PagedDocument>(&project)).output;
+        let export = OnceCell::new();
+        let export = || {
+            export.get_or_init(|| {
+                let project = report().prepared(false);
+                let output = must(compile::<PagedDocument>(&project)).output;
+                (project, output)
+            })
+        };
         let options = BundleOptions::default();
         let raster = Raster::default();
         let cache = IndexMap::new();
@@ -127,20 +152,11 @@ pub fn benchmarks(profile: &mut Profile<'_>) {
             u64::from(pages),
             || (),
             |()| {
-                let generated = must(paged(&project, &output, PagedFormat::Pdf, &options, &raster, &cache).ok().map_err(|errors| errors.first().to_string()));
+                let (project, output) = export();
+                let generated = must(paged(project, output, PagedFormat::Pdf, &options, &raster, &cache).ok().map_err(|errors| errors.first().to_string()));
                 must(generated.files.collect::<core::result::Result<Vec<_>, _>>())
             },
-            |files| {
-                assert_eq!(files.len(), 1, "one PDF artifact");
-                let file = must(files.first().ok_or("report PDF"));
-                let parsed = must(Document::new(file.bytes.as_slice().to_vec(), None));
-                assert_eq!(parsed.pages().len(), must(usize::try_from(pages)), "exported report page count");
-                let extracted = must(rasm_pdf::extract(&parsed, 0..parsed.pages().len(), pdf_oxide::PdfDocument::extract_text));
-                for ((section, revision), text) in report.records().into_iter().zip(&extracted) {
-                    assert!(text.contains(&format!("Section {section}")) && text.contains(&format!("Revision {revision}")), "PDF must contain updated visible heading and revision");
-                }
-                expected
-            },
+            |files| must(report().verify_pdf(files)),
         );
     }
 }
@@ -193,4 +209,4 @@ fn frame_content(frame: &Frame) -> (usize, usize) {
         .fold((0, 0), |(left_text, left_shapes), (right_text, right_shapes)| (left_text + right_text, left_shapes + right_shapes))
 }
 
-fn records_digest(records: &[(u32, u32)]) -> u64 { digest(&records.iter().flat_map(|&record| <[u32; 2]>::from(record).into_iter().flat_map(u32::to_le_bytes)).collect::<Vec<_>>()) }
+fn records_digest(records: &[(u32, u32)]) -> u64 { digest_chunks(records.iter().flat_map(|&record| <[u32; 2]>::from(record).map(u32::to_le_bytes))) }

@@ -98,7 +98,7 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
             .hairlineBorder(borderColor, in: Circle(), widthMultiplier: active ? 2 : 1)
             .scaleEffect(isHovered && isEnabled ? 1.2 : 1.0)
             .contentShape(Circle().inset(by: -4))
-            .onAdmittedHover { admitted in
+            .onHoverIntent { admitted in
                 isHovered = admitted
             }
             .cursorStyle(onAction != nil ? .link : nil)

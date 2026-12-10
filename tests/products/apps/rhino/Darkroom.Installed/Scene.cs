@@ -448,14 +448,13 @@ public static partial class Scene {
         error is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException
             or ApplicationException or TypeLoadException or MissingMemberException or TypeInitializationException;
 
-    internal static (string Device, string Output) ReadDeviceReceipt(string output) {
-        if (output.Split(CyclesDevicePrefix, StringSplitOptions.None) is not [_, var selected])
-            throw new InvalidDataException("Expected one Cycles device marker.");
-        int lineEnd = selected.IndexOf('\n', StringComparison.Ordinal);
-        return lineEnd >= 0 && selected[..lineEnd].Trim() is { Length: > 0 } device
-            ? (device, selected[lineEnd..])
-            : throw new InvalidDataException("Missing device name in the Cycles device marker.");
-    }
+    internal static (string Device, string Output) ReadDeviceReceipt(string output) =>
+        output.Split(CyclesDevicePrefix, StringSplitOptions.None) switch {
+            [_, var selected] when selected.IndexOf('\n', StringComparison.Ordinal) is var lineEnd && lineEnd >= 0
+                && selected[..lineEnd].Trim() is { Length: > 0 } device => (device, selected[lineEnd..]),
+            [_, _] => throw new InvalidDataException("Missing device name in the Cycles device marker."),
+            _ => throw new InvalidDataException("Expected one Cycles device marker."),
+        };
 
     private static void ProfileLine(string message) {
         _ = PutLine(message);

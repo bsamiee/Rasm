@@ -27,10 +27,10 @@ auto create_descriptor(const std::string_view name) -> std::expected<void* _Null
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error) noexcept {
+extern "C" void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return rasm::metal::boundary(rasm::metal::borrowed(error), [] { return create_descriptor<MTLFXSpatialScalerDescriptor>("MTLFXSpatialScalerDescriptor"); });
 }
 
-extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error) noexcept {
+extern "C" void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return rasm::metal::boundary(rasm::metal::borrowed(error), [] { return create_descriptor<MTLFXTemporalScalerDescriptor>("MTLFXTemporalScalerDescriptor"); });
 }

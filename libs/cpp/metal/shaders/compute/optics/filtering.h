@@ -22,7 +22,7 @@ typedef struct Ghost_copies {
 } Ghost_copies;
 
 typedef struct Tone_stops {
-    float spacing;
+    float density;
     int32_t slices;
 } Tone_stops;
 
@@ -51,8 +51,8 @@ typedef struct Local_tone_parameters {
     float highlights;
     float shadows;
     float detail;
-    int32_t pitch;
-    float middle_gray;
+    float scale;
+    float pivot;
 } Local_tone_parameters;
 
 typedef struct Kuwahara_quadrants_parameters {
@@ -114,20 +114,17 @@ typedef struct Spread_veiling_parameters {
 
 typedef struct Diffraction_iris_parameters {
     rasm_metal_iris_parameters iris;
-    int32_t side;
     rasm_metal_table_texture rule;
 } Diffraction_iris_parameters;
 
 typedef struct Diffraction_lines {
-    float scale;
     Spread_block block;
     rasm_metal_table_texture matching;
 } Diffraction_lines;
 
 typedef struct Spectral_gain {
     int32_t width;
-    int32_t height;
     float exponent;
-    float scale;
+    float knee;
     float coverage;
 } Spectral_gain;

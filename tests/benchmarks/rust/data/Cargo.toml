@@ -9,12 +9,6 @@ autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bench]]
 name    = "arrow"
 path    = "arrow.rs"
@@ -37,22 +31,19 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
 arrow               = { workspace = true }
 bytes               = { workspace = true }
+clap                = { workspace = true }
+criterion           = { workspace = true }
 futures             = { workspace = true }
 newtype-uuid        = { workspace = true }
-newtype-uuid-macros = { workspace = true }
 parquet             = { workspace = true }
 rasm-arrow          = { workspace = true }
-rasm-bench          = { path = "../../../support/rust/bench" }
+rasm-bench          = { workspace = true }
 serde               = { workspace = true }
 serde_with          = { workspace = true }
-
-[dev-dependencies]
-clap      = { workspace = true }
-criterion = { workspace = true }
-tango-bench = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+tango-bench         = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

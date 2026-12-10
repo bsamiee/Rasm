@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/runtime/runtime.h"
+#include "rhino/core/runtime.h"
 
 RASM_RHINO_BEGIN
 
@@ -56,7 +56,7 @@ rasm_rhino_modeling_cylindrical_faces_merge(const void* brep, int32_t face0, int
                                                                           double minimum_edge_length,
                                                                           rasm_rhino_edge_slider* _Nullable* _Nonnull slider);
 
-[[gnu::nothrow]] void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* slider);
+[[gnu::nothrow]] void rasm_rhino_modeling_edge_slider_destroy(rasm_rhino_edge_slider* _Nullable slider);
 
 [[gnu::nothrow]] rasm_rhino_status
 rasm_rhino_modeling_edge_slider_pick_read(const rasm_rhino_edge_slider* slider, rasm_rhino_point point, bool across, bool absolute, rasm_rhino_edge_slider_pick* pick);

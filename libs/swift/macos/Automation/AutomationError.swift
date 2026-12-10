@@ -103,7 +103,7 @@ package struct AutomationError: ModuleError, Equatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationError {
-    static func mapping<Value>(_ body: () throws(WindowServerError) -> Value) throws(Self) -> Value {
+    static func mapping<Value>(_ body: @autoclosure () throws(WindowServerError) -> Value) throws(Self) -> Value {
         do throws(WindowServerError) {
             return try body()
         } catch {
@@ -160,8 +160,8 @@ extension AutomationError {
                 case .exportFailed(nil): .noEncoder(extensions: [])
                 case .exportFailed(let cause?): .foundation(cause)
                 case .renderFailed(let cause?): .foundation(cause)
-                case .unreadableImage, .invalidDimension, .renderFailed(nil): .absent
-                case .metalPipeline, .colorSpaceUnavailable, .invalidByteStride, .invalidTilePayload, .textureAllocationFailed, .stagingBufferAllocationFailed, .processorValidationFailed:
+                case .unreadableImage, .renderFailed(nil): .absent
+                case .metalPipeline, .colorSpaceUnavailable, .invalidInput, .allocationFailed:
                     .foundation(error as NSError)
             }
         self.init(subject: error.subject, reason: reason)

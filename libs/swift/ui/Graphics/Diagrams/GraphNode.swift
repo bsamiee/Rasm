@@ -84,7 +84,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
     private var interactiveCard: some View {
         let interactive =
             card
-            .onAdmittedHover { admitted in
+            .onHoverIntent { admitted in
                 isHovered = admitted
             }
             .cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (action != nil ? .link : nil))

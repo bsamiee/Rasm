@@ -45,7 +45,7 @@ public static class MeshTopology {
     // --- [SPLITS]
 
     public static IO<(Seq<Mesh> Meshes, Option<Seq<Point3d>> OpenCutEnds)> Split(Tolerances tolerances, Mesh mesh, MeshSplit method, Option<IProgress<double>> progress) =>
-        from options in Configured(tolerances, method.SwitchPartially<Func<MeshSplitOptions>>(
+        from options in Configured(tolerances, method.SwitchPartially(
             @default: static _ => static () => new(),
             byMeshes: static of => of.Options,
             self: static of => of.Options), progress)

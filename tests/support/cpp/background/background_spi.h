@@ -7,8 +7,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@interface NSApplication (SPI)
+@protocol RASMBackgroundSpi
+@optional
 - (void)_orderFrontModalWindow:(NSWindow*)window relativeToWindow:(nullable NSWindow*)relative;
+@end
+
+@interface NSApplication (SPI) <RASMBackgroundSpi>
 @end
 
 NS_ASSUME_NONNULL_END

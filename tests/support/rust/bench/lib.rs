@@ -26,7 +26,7 @@ where E: Display {
 pub use allocation::{AllocationStats, CountingAlloc, NeverGrowInPlaceAlloc};
 pub use dhat::{Alloc as DhatAlloc, HeapStats};
 pub use error::BenchError;
-pub use fixtures::{SeededRng, assert_digest};
+pub use fixtures::{SeededRng, assert_digest, digest_chunks};
 pub use heap::measure_heap;
 pub use measurement::InstructionMeasurement;
 pub use qos::request_interactive_qos;

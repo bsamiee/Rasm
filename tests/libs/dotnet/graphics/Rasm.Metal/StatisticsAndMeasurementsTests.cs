@@ -29,9 +29,16 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.AreEqual(0.3f, meanColor.Value.Y, 1e-4f);
         Assert.AreEqual(0.4f, meanColor.Value.Z, 1e-4f);
 
-        toSeq(FrameStatistic.Items).Iter(stat => {
-            MeasuredValue.Statistic measured = Assert.IsInstanceOfType<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(stat, Gamut.StandardRgb)).Run());
-            Assert.IsTrue(float.IsFinite(measured.Value.X));
+        float[] luminance = [.. pixels.Select(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance))];
+        Seq<(FrameStatistic Statistic, float Expected)> levels = [
+            (FrameStatistic.White, luminance.Max()),
+            (FrameStatistic.LogMean, luminance.Average(float.Log2)),
+            (FrameStatistic.LogMaximum, float.Log2(luminance.Max())),
+            (FrameStatistic.LogMinimum, float.Log2(luminance.Min())),
+        ];
+        levels.Iter(level => {
+            MeasuredValue.Statistic measured = Assert.IsInstanceOfType<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(level.Statistic, Gamut.StandardRgb)).Run());
+            Assert.AreEqual(level.Expected, measured.Value.X, 1e-4f);
         });
 
         PixelPass gray = MetalTests.Data([.. Enumerable.Repeat(new Vector4(0.36f, 0.36f, 0.36f, 1f), 64)], extent).Opaque;
@@ -58,21 +65,25 @@ public sealed class StatisticsAndMeasurementsTests {
     // --- [SCOPES_PALETTE_LIGHTING_PATCHES]
 
     [TestMethod]
-    public void ScopesPaletteLightingAndChartPatchesExecuteAndMatchGroundTruth() {
+    public void ScopesPaletteLightingAndChartPatchesMatchGroundTruth() {
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        Vector4[] split = [.. Enumerable.Range(0, 1024).Select(static i => i % 32 < 16 ? new Vector4(0.8f, 0.2f, 0.1f, 1f) : new Vector4(0.1f, 0.2f, 0.9f, 1f))];
+        Vector4[] split = [.. Enumerable.Range(0, 1024).Select(static i => i % 32 < 16 ? new Vector4(0.8f, 0.2f, 0.1f, 1f) : new Vector4(0.1f, 0.2f, 0.65f, 1f))];
         PixelPass data = MetalTests.Data(split, extent).Opaque;
-        PixelExtent plot = PixelExtent.Validated(32, 32).ThrowIfFail();
+        Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
+        MeasuredValue.Counts counts = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(histogram)).Run());
+        Assert.AreSequenceEqual([512f, 0f, 0f, 512f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[0].Span.GetRowSpan(0).ToArray());
+        Assert.AreSequenceEqual([1024f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[1].Span.GetRowSpan(0).ToArray());
+        Assert.AreSequenceEqual([512f, 0f, 512f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[2].Span.GetRowSpan(0).ToArray());
 
-        Scope[] scopes = [
-            Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail(),
-            new Scope.Waveform(plot, Gamut.StandardRgb),
-            Scope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail(),
-            new Scope.Chromaticity(plot, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())),
+        Seq<(Scope Plot, int Planes)> plots = [
+            (new Scope.Waveform(extent, Gamut.StandardRgb), 4),
+            (Scope.Vectorscope.Validated(extent, YbrConfiguration.Rec709, 1f).ThrowIfFail(), 1),
+            (new Scope.Chromaticity(extent, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())), 1),
         ];
-        toSeq(scopes).Iter(scope => {
-            MeasuredValue.Counts counts = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(scope)).Run());
-            Assert.AreEqual(scope.Planes, counts.Planes.Count);
+        plots.Iter(plot => {
+            MeasuredValue.Counts plotted = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(plot.Plot)).Run());
+            Assert.HasCount(plot.Planes, plotted.Planes);
+            plotted.Planes.Iter(plane => Assert.AreEqual(split.Length, Enumerable.Range(0, plane.Height).Sum(row => plane.Span.GetRowSpan(row).ToArray().Sum()), 1e-4f));
         });
 
         MeasuredValue.Palette palette = Assert.IsInstanceOfType<MeasuredValue.Palette>(PassEncoder.Measure(data, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
@@ -80,7 +91,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.AreEqual(1f, palette.Entries.Fold(0f, static (sum, entry) => sum + entry.Share), 1e-3f);
 
         MeasuredValue.Lighting lighting = Assert.IsInstanceOfType<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 2)).Run());
-        Assert.IsTrue(float.IsFinite(lighting.MeanLuminance) && lighting.MeanLuminance > 0f);
+        Assert.AreEqual(split.Average(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance)), lighting.MeanLuminance, 1e-4f);
 
         ChartPlacement.Flat placement = ChartPlacement.Flat.Centered(ColorChart.ColorCheckerClassic, new RectangleF(0f, 0f, 32f, 32f), 0.8f, 0.5f).ThrowIfFail();
         MeasuredValue.Patches patches = Assert.IsInstanceOfType<MeasuredValue.Patches>(PassEncoder.Measure(MetalTests.Data([.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 1024)], extent).Opaque, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());

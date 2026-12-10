@@ -306,7 +306,7 @@ extension ApplicationSession {
         let front: String? = {
             guard !instance.isActive else { return nil }
             do throws(AutomationError) {
-                return try AutomationError.mapping { try ProcessSerial.frontProcess() }.flatMap { pid in ServerConnection.processDisplayName(of: pid) }
+                return try AutomationError.mapping(ProcessSerial.frontProcess()).flatMap { pid in ServerConnection.processDisplayName(of: pid) }
             } catch {
                 send(.failure(error))
                 return nil

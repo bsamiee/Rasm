@@ -31,7 +31,7 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
 acadrust             = { workspace = true }
 clap                 = { workspace = true }
 criterion            = { workspace = true }
@@ -40,7 +40,7 @@ kurbo                = { workspace = true }
 nalgebra             = { workspace = true }
 nonempty-collections = { workspace = true }
 rasm-bcf             = { workspace = true }
-rasm-bench           = { path = "../../../support/rust/bench" }
+rasm-bench           = { workspace = true }
 rasm-drawing         = { workspace = true }
 rasm-dwg             = { workspace = true }
 rasm-ifc             = { workspace = true }

@@ -42,6 +42,6 @@ typedef struct Glyph_tiles {
     Glyph_coloring_code coloring;
     float saturation;
     float jitter;
-    uint32_t columns;
+    uint32_t side;
     rasm_metal_seed_parameters seed;
 } Glyph_tiles;

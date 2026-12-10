@@ -5,11 +5,9 @@ use futures::stream;
 use rasm_mcp::{Hub, McpError, ResourceRouter, Router, Routers, Server, Settings};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, Resource};
-use rmcp::{ServiceExt as _, tool, tool_router};
+use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-
-use crate::Outcome;
 
 // --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -54,12 +52,4 @@ pub(crate) async fn hub(payload: Arc<str>, tag: Option<Arc<str>>) -> Result<Arc<
         Ok(Asset { payload, tag })
     })
     .await
-}
-
-pub async fn serve_echo(tag: String) -> Outcome<()> {
-    let hub = hub(Arc::from(""), Some(Arc::from(tag))).await?;
-    let running = hub.connection().serve(rmcp::transport::stdio()).await?;
-    running.waiting().await?;
-    hub.drain().await;
-    Ok(())
 }

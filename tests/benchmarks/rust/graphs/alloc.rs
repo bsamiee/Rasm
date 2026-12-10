@@ -20,24 +20,24 @@ fn main() {
     let reports = matrix()
         .filter(|case| options.matches(&case.name))
         .map(|case| {
-            let (checksum, limits, run) = (case.prepare)();
-            let samples = (0..3)
-                .map(|_| {
-                    let ((), sample) = must(ALLOCATOR.measure(&run));
-                    must(sample.require_no_retained());
-                    if let Some((allocations, bytes)) = limits {
-                        assert!(
-                            sample.allocs <= allocations && sample.bytes_allocated <= bytes,
-                            "invalidation allocation budget exceeded for {}: {} requests and {} bytes",
-                            case.name,
-                            sample.allocs,
-                            sample.bytes_allocated
-                        );
-                    }
-                    sample
-                })
-                .collect::<Vec<_>>();
-            must(NativeReport::allocation(&case.name, checksum, &samples))
+            let (digest, limit, run) = (case.prepare)();
+            let samples = core::iter::repeat_with(|| {
+                let ((), sample) = must(ALLOCATOR.measure(&run));
+                must(sample.require_no_retained());
+                if let Some((requests, bytes)) = limit {
+                    assert!(
+                        sample.allocs <= requests && sample.bytes_allocated <= bytes,
+                        "invalidation allocation budget exceeded for {}: {} requests and {} bytes",
+                        case.name,
+                        sample.allocs,
+                        sample.bytes_allocated
+                    );
+                }
+                sample
+            })
+            .take(3)
+            .collect::<Vec<_>>();
+            must(NativeReport::allocation(&case.name, digest, &samples))
         })
         .collect::<Vec<_>>();
     must(options.write(&reports));

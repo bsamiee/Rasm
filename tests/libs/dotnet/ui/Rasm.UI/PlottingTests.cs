@@ -100,10 +100,12 @@ public sealed class PlottingTests {
         Axis.Linear axis = new(largeOffset);
 
         Seq<Tick> ticks = axis.Ticks(0.001f);
-        Assert.True(ticks.ForAll(static tick => float.IsFinite(tick.Value)));
+        Assert.NotEmpty(ticks);
+        Assert.Contains(ticks, static tick => tick.Major);
+        Assert.All(ticks, tick => Assert.InRange(tick.Value, largeOffset.Low, largeOffset.High));
 
         Seq<Tick> tinyStep = new Axis.Linear(AxisRange.Unit).Ticks(1e-11f);
-        Assert.True(tinyStep.ForAll(static tick => float.IsFinite(tick.Value)));
+        Assert.Empty(tinyStep);
     }
 
     [Theory]

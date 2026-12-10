@@ -57,65 +57,6 @@ public sealed class LengthsTests {
             Assert.InRange(placed.DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
         });
 
-    // --- [LIMITS]
-
-    public static TheoryData<double, double, double, bool> ToleranceLimits => new() {
-        { 0d, 0.01d, 0.1d, false },
-        { -0d, 0.01d, 0.1d, false },
-        { -double.Epsilon, 0.01d, 0.1d, false },
-        { double.Epsilon, 0.01d, 0.1d, true },
-        { double.MaxValue, 0.01d, 0.1d, true },
-        { double.NaN, 0.01d, 0.1d, false },
-        { double.PositiveInfinity, 0.01d, 0.1d, false },
-        { double.NegativeInfinity, 0.01d, 0.1d, false },
-        { 0.01d, 0d, 0.1d, false },
-        { 0.01d, -0d, 0.1d, false },
-        { 0.01d, -double.Epsilon, 0.1d, false },
-        { 0.01d, double.Epsilon, 0.1d, true },
-        { 0.01d, Math.BitDecrement(1d), 0.1d, true },
-        { 0.01d, 1d, 0.1d, false },
-        { 0.01d, Math.BitIncrement(1d), 0.1d, false },
-        { 0.01d, double.NaN, 0.1d, false },
-        { 0.01d, double.PositiveInfinity, 0.1d, false },
-        { 0.01d, double.NegativeInfinity, 0.1d, false },
-        { 0.01d, 0.01d, 0d, false },
-        { 0.01d, 0.01d, -0d, false },
-        { 0.01d, 0.01d, -double.Epsilon, false },
-        { 0.01d, 0.01d, double.Epsilon, true },
-        { 0.01d, 0.01d, Math.BitDecrement(Math.PI), true },
-        { 0.01d, 0.01d, Math.PI, true },
-        { 0.01d, 0.01d, Math.BitIncrement(Math.PI), false },
-        { 0.01d, 0.01d, double.NaN, false },
-        { 0.01d, 0.01d, double.PositiveInfinity, false },
-        { 0.01d, 0.01d, double.NegativeInfinity, false },
-    };
-
-    [Theory]
-    [MemberData(nameof(ToleranceLimits))]
-    public void ToleranceLimitsAreInclusiveOnlyWhereSpecified(double absolute, double relative, double angle, bool accepted) {
-        Fin<Tolerances> result = Tolerances.Validated(absolute, relative, angle);
-        Assert.Equal(
-            accepted ? Right<Option<RhinoReason>, (double, double, double)>((absolute, relative, angle)) : Left<Option<RhinoReason>, (double, double, double)>(RhinoReason.OutOfRange),
-            result.Match(
-                Succ: static held => Right<Option<RhinoReason>, (double, double, double)>((held.Absolute, held.Relative, held.Angle)),
-                Fail: _ => Left<Option<RhinoReason>, (double, double, double)>(Expect<Fault<RhinoReason>>.Failed(result).Reason)));
-    }
-
-    [Theory]
-    [InlineData(DistanceDisplayMode.Decimal, -1, false)]
-    [InlineData(DistanceDisplayMode.Decimal, 0, true)]
-    [InlineData(DistanceDisplayMode.Fractional, 8, true)]
-    [InlineData(DistanceDisplayMode.Fractional, 9, false)]
-    [InlineData((DistanceDisplayMode)99, 4, false)]
-    public void DisplayRequiresAKnownModeAndPrecisionFromZeroToEight(DistanceDisplayMode display, int precision, bool accepted) {
-        Fin<UnitsAndTolerances> result = UnitsAndTolerances.Validated(LengthUnit.Millimeters, ModelGrid.Model, display, precision);
-        Assert.Equal(
-            accepted ? Right<Option<RhinoReason>, (DistanceDisplayMode, int)>((display, precision)) : Left<Option<RhinoReason>, (DistanceDisplayMode, int)>(RhinoReason.OutOfRange),
-            result.Match(
-                Succ: static held => Right<Option<RhinoReason>, (DistanceDisplayMode, int)>((held.Display, held.Precision)),
-                Fail: _ => Left<Option<RhinoReason>, (DistanceDisplayMode, int)>(Expect<Fault<RhinoReason>>.Failed(result).Reason)));
-    }
-
     // --- [RESOLUTION]
 
     [Theory]
@@ -130,19 +71,12 @@ public sealed class LengthsTests {
     [InlineData(DistanceDisplayMode.Decimal, 1d, 0)]
     [InlineData(DistanceDisplayMode.Decimal, 0.1d, 1)]
     [InlineData(DistanceDisplayMode.Decimal, 0.09d, 2)]
-    [InlineData(DistanceDisplayMode.Decimal, 0.011d, 2)]
     [InlineData(DistanceDisplayMode.Fractional, 25.4d, 0)]
     [InlineData(DistanceDisplayMode.Fractional, 12.7d, 1)]
     [InlineData(DistanceDisplayMode.Fractional, 12d, 2)]
     [InlineData(DistanceDisplayMode.Fractional, 3.175d, 3)]
     public void PrecisionChoosesTheCoarsestIncrementNotGreaterThanResolution(DistanceDisplayMode display, double millimeters, int precision) =>
         Assert.Equal(precision, Resolution.Validated(Length.FromMillimeters((decimal)millimeters)).ThrowIfFail().Precision(display, LengthUnit.Millimeters));
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(-0.001d)]
-    public void NonPositiveResolutionIsOutOfRange(double millimeters) =>
-        Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(Resolution.Validated(Length.FromMillimeters((decimal)millimeters))).Reason);
 
     // --- [QUANTITIES]
 

@@ -125,7 +125,9 @@ internal sealed class TexturePool(IMTLDevice device) : IDisposable {
 
     // --- [ALLOCATION]
 
-    internal static Fin<PixelExtent> Folded(int count) => PixelExtent.Validated(int.Min(count, MaximumExtent), (count + MaximumExtent - 1) / MaximumExtent);
+    internal static Fin<PixelExtent> Folded(int count) =>
+        Fault.Unless(count <= (long)MaximumExtent * MaximumExtent, MetalReason.Oversize, count)
+            .Bind(_ => PixelExtent.Validated(int.Min(count, MaximumExtent), (int)((count + (long)MaximumExtent - 1) / MaximumExtent)));
 
     internal static Fin<PixelExtent> Bounded(PixelExtent extent) =>
         Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);

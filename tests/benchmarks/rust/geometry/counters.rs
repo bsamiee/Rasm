@@ -29,8 +29,11 @@ impl workloads::Runner for Counters {
         }
         let (work, verify) = prepare();
         let expected = verify(&work());
-        let samples = [(); SAMPLES].map(|()| must(RusageCounters::measure(|| drop(black_box(work())))).1);
-        must(rasm_bench::assert_digest(expected, verify(&work())));
+        let samples = [(); SAMPLES].map(|()| {
+            let (result, sample) = must(RusageCounters::measure(|| black_box(work())));
+            must(rasm_bench::assert_digest(expected, verify(&result)));
+            sample
+        });
         self.reports.push(must(NativeReport::counters(&name, expected, &samples)));
     }
 }

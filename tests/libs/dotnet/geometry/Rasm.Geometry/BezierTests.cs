@@ -77,16 +77,13 @@ public sealed class BezierTests {
     public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value) =>
         Expect.FailedReason(ConicRho.Validated(value), GeometryRule.Range);
 
-    [Fact]
-    public void ConicRhoAcceptsOpenUnitIntervalBoundariesAndMapsWeight() {
-        ConicRho low = ConicRho.Validated(double.BitIncrement(0d)).ThrowIfFail();
-        ConicRho mid = ConicRho.Validated(0.5d).ThrowIfFail();
-        ConicRho high = ConicRho.Validated(double.BitDecrement(1d)).ThrowIfFail();
-
-        Assert.Equal(double.BitIncrement(0d), (double)low);
-        Assert.Equal(double.BitDecrement(1d), (double)high);
-        RationalQuadratic parabola = RationalQuadratic.Rho(new(0d, 0d, 0d), new(1d, 2d, 0d), new(2d, 0d, 0d), mid);
-        Assert.Equal(1d, parabola.Weight, 1e-12);
+    [Theory]
+    [InlineData(double.Epsilon, double.Epsilon)]
+    [InlineData(0.5d, 1d)]
+    [InlineData(0.9999999999999999d, 9007199254740991d)]
+    public void ConicRhoAcceptsOpenUnitIntervalBoundariesAndMapsWeight(double rho, double weight) {
+        RationalQuadratic arc = RationalQuadratic.Rho(new(0d, 0d, 0d), new(1d, 2d, 0d), new(2d, 0d, 0d), ConicRho.Validated(rho).ThrowIfFail());
+        Assert.Equal(weight, arc.Weight);
     }
 
     [Fact]

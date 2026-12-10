@@ -194,7 +194,7 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
 
     private static bool Measured(TValue instance, Func<(ITypeAssistant Assistant, GeometryBase Shape), Option<(double Size, Point3d Center)>> measure, out double size, out Point3d center) {
         Seq<(double Size, Point3d Center)> parts = Shapes(instance).Choose(measure).Strict();
-        double total = parts.Fold(0d, static (sum, part) => sum + part.Size);
+        double total = parts.Sum(static part => part.Size);
         size = total;
         center = total is 0d ? Point3d.Origin : parts.Fold(Point3d.Origin, (held, part) => held + (part.Center * (part.Size / total)));
         return !parts.IsEmpty;

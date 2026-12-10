@@ -1,12 +1,12 @@
 # --- [COMPILE_FLAGS] --------------------------------------------------------------------
 
 If:
-    PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
+    PathMatch: [libs/cpp/data/.*, tests/libs/cpp/data/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint
 ---
 If:
-    PathMatch: [libs/cpp/(metal|rhino)/.*, tests/support/cpp/.*]
+    PathMatch: [libs/cpp/(metal|graphics|rhino)/.*, tests/libs/cpp/(metal|graphics|rhino)/.*, tests/support/cpp/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
@@ -27,7 +27,7 @@ Diagnostics:
     MissingIncludes: Strict
     Includes:
         AnalyzeAngledIncludes: true
-        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h'
+        IgnoreHeader: '/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h'
     ClangTidy:
         FastCheckFilter: None
 ---

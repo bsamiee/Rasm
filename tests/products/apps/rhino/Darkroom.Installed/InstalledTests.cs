@@ -12,8 +12,6 @@ namespace Darkroom.Installed.Tests;
 
 [Trait("Category", "E2E")]
 public sealed class InstalledTests(ITestOutputHelper output) {
-    private static readonly int[] s_expectedFrames = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
-
     // --- [QUEUE_AND_REPLAY]
 
     [Fact]
@@ -24,7 +22,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         string[] phases = ["0.125", "0.375", "0.625", "0.875", "0.125"];
 
         output.WriteLine(await desktop.RenderAsync("animated", job: null, cancellation));
-        (string job, string copy) = VerifyExport(desktop.Root);
+        (string job, string copy) = VerifyExport(desktop.Root, phases.Length);
         string before = Digest(copy);
         await VerifyFramesAsync(desktop.Root, "animated", "animated", phases, cancellation);
 
@@ -69,7 +67,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         return deadline;
     }
 
-    private static (string Job, string Copy) VerifyExport(string root) {
+    private static (string Job, string Copy) VerifyExport(string root, int count) {
         string job = Assert.Single(Directory.GetFiles(Path.Combine(root, "jobs"), "*.json", SearchOption.AllDirectories),
             static path => !Path.GetFileNameWithoutExtension(path).Contains("schema", StringComparison.OrdinalIgnoreCase));
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(job));
@@ -81,7 +79,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         Assert.Equal(Path.GetDirectoryName(canonical), Path.GetDirectoryName(model));
         JsonElement entry = Assert.Single(record.GetProperty("Entries").EnumerateArray());
         int[] frames = [.. entry.GetProperty("Outputs").EnumerateArray().Select(static row => row.GetProperty("Frame").GetInt32()).Order()];
-        Assert.Equal(s_expectedFrames, frames);
+        Assert.Equal(Enumerable.Range(0, count).SelectMany(static frame => new[] { frame, frame }), frames);
         return (canonical, model);
     }
 

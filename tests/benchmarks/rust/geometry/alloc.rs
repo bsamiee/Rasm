@@ -31,7 +31,7 @@ impl workloads::Runner for Allocations {
         }
         let (work, verify) = prepare();
         let expected = verify(&work());
-        let (_, heap) = must(measure_heap(|| drop(black_box(work()))));
+        let ((), heap) = must(measure_heap(|| drop(black_box(work()))));
         assert_eq!(heap.curr_bytes, 0, "{name} retained heap blocks");
         let samples = [(); SAMPLES].map(|()| {
             let ((), stats) = must(ALLOCATOR.measure(|| drop(black_box(work()))));
@@ -52,7 +52,7 @@ mod workloads;
 
 fn main() {
     let mut runner = Allocations { options: NativeOptions::parse(), reports: Vec::new() };
-    drop(must(measure_heap(|| drop(rayon::broadcast(|_| drop(black_box(Box::new(0_u8))))))));
+    _ = must(measure_heap(|| drop(rayon::broadcast(|_| drop(black_box(Box::new(0_u8)))))));
     workloads::register(&mut runner);
     must(runner.options.write(&runner.reports));
 }

@@ -53,7 +53,7 @@ public sealed class InputAndDispatchTests {
     [Fact]
     public void InputEventKeyedResolvesElementShortcutBeforeDefaultKeyBindings() {
         using Shaping shaping = new();
-        Shortcut shortcut = new(ConsoleKey.S, KeyModifiers.Empty with { Primary = true });
+        Shortcut shortcut = new(ConsoleKey.Tab, KeyModifiers.Empty with { Shift = true });
         View save = new Part.Press(static _ => IO.pure(unit)).Drawn(new View.Box {
             Key = new Key.Named("save"),
             Width = new Sizing.Fixed(60f),
@@ -65,8 +65,9 @@ public sealed class InputAndDispatchTests {
         InputEvent.Perform matched = Assert.IsType<InputEvent.Perform>(InputEvent.Keyed(Some(mounted), shortcut).IfNone(static () => throw new InvalidOperationException()));
         Assert.Equal(Act.Press, matched.Act);
         Assert.IsType<Input.Target.Element>(matched.Target);
+        Assert.Equal(shortcut.Modifiers, matched.Modifiers);
 
-        InputEvent.Perform shiftTab = Assert.IsType<InputEvent.Perform>(InputEvent.Keyed(None, new Shortcut(ConsoleKey.Tab, KeyModifiers.Empty with { Shift = true })).IfNone(static () => throw new InvalidOperationException()));
+        InputEvent.Perform shiftTab = Assert.IsType<InputEvent.Perform>(InputEvent.Keyed(None, shortcut).IfNone(static () => throw new InvalidOperationException()));
         Assert.Equal(Act.Previous, shiftTab.Act);
         Assert.IsType<Input.Target.Focused>(shiftTab.Target);
     }

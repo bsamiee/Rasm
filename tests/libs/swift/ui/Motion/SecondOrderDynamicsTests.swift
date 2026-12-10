@@ -33,7 +33,8 @@ struct SecondOrderDynamicsTests {
             let isFinite = state.position.isFinite && state.velocity.isFinite
             #expect(isFinite)
         }
-        #expect(abs(finalState.position - 1.0) < 0.01)
+        let positionConverged = abs(finalState.position - 1.0) < 0.01
+        #expect(positionConverged)
     }
 
     @Test
@@ -120,10 +121,12 @@ struct SecondOrderDynamicsTests {
         let animation = BallisticSpringAnimation(spring: .smooth, initialVelocity: -2, initialVelocityScale: 0.5)
         var state = BallisticSpringAnimation.State<Double>()
         _ = try #require(animation.evaluate(value: 80, time: 0, state: &state))
-        #expect(abs(state.lastVelocity - (-160)) < 1e-6)
+        let initialVelocityMatched = abs(state.lastVelocity - (-160)) < 1e-6
+        #expect(initialVelocityMatched)
         #expect(animation.handoff(previousVelocity: 48, state: &state))
         _ = try #require(animation.evaluate(value: -20, time: 0, state: &state))
-        #expect(abs(state.lastVelocity - 24) < 1e-6)
+        let handoffVelocityMatched = abs(state.lastVelocity - 24) < 1e-6
+        #expect(handoffVelocityMatched)
     }
 
     @Test

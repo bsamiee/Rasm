@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Metal;
+using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -16,7 +18,7 @@ public sealed class FiltersAndConvolutionTests {
     // --- [CONVOLUTION_AND_SEPARABILITY]
 
     [TestMethod]
-    public void SeparableConvolutionMatchesExplicit2DAndTiledMatchesUntiled() {
+    public void SeparableAndWideConvolutionMatchIndependentOracles() {
         PixelExtent extent = PixelExtent.Validated(24, 20).ThrowIfFail();
         Vector4[] input = [.. Enumerable.Range(0, extent.Width * extent.Height).Select(static i => new Vector4(i % 7 * 0.2f, i * 3 % 5 * 0.25f, 0.5f, 1f))];
         PixelPass data = MetalTests.Data(input, extent).Opaque;
@@ -29,19 +31,18 @@ public sealed class FiltersAndConvolutionTests {
         PixelFrame fullOut = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Convolution(3, 3, [.. outer], WrapMode.Clamp)), extent).Run();
         AssertFramesClose(sepOut, fullOut, 1e-4f);
 
-        float[] wideWeights = [.. Enumerable.Repeat(1f / 35f, 35)];
-        PixelFrame untiled = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Convolution(35, 1, [.. wideWeights], WrapMode.Clamp)), extent).Run();
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(untiled.View.Span[10, 12])));
-        float expectedMean = 0f;
-        for (int dx = -17; dx <= 17; dx++)
-            expectedMean += input[(10 * extent.Width) + int.Clamp(12 + dx, 0, extent.Width - 1)].X / 35f;
+        const int WideSide = 131;
+        float[] wideWeights = [.. Enumerable.Repeat(1f / WideSide, WideSide)];
+        PixelFrame untiled = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Convolution(WideSide, 1, [.. wideWeights], WrapMode.Clamp)), extent).Run();
+        float expectedMean = Enumerable.Range(-(WideSide / 2), WideSide)
+            .Average(dx => input[(10 * extent.Width) + int.Clamp(12 + dx, 0, extent.Width - 1)].X);
         Assert.AreEqual(expectedMean, untiled.View.Span[10, 12].X, 1e-4f);
     }
 
     // --- [CLASSIC_FILTERS]
 
     [TestMethod]
-    public void BoxIntegralTransposeLaplacianDilateAndAllScaleModesMatchExactOracles() {
+    public void BoxIntegralTransposeDilateAndWarpScaleModesMatchOracles() {
         PixelExtent extent = PixelExtent.Validated(8, 6).ThrowIfFail();
         Vector4[] input = [.. Enumerable.Range(0, 48).Select(static i => new Vector4(i + 1, (i % 8) + 0.5f, 2f, 1f))];
         PixelPass data = MetalTests.Data(input, extent).Opaque;
@@ -54,22 +55,55 @@ public sealed class FiltersAndConvolutionTests {
         Assert.AreEqual(1f + 4f + 81f + 100f, integralSq.View.Span[1, 1].X, 1e-2f);
 
         PixelPass transposed = new PixelPass.Filtered(data, new ImageFilter.Transpose());
-        PixelFrame doubleTransposed = PassEncoder.Rendered(new PixelPass.Filtered(transposed, new ImageFilter.Transpose()), extent).Run();
-        AssertFramesClose(PassEncoder.Rendered(data, extent).Run(), doubleTransposed, 1e-5f);
+        PixelFrame turned = PassEncoder.Rendered(transposed, extent.Transposed).Run();
+        foreach ((int row, int column) in from row in Enumerable.Range(0, extent.Height)
+            from column in Enumerable.Range(0, extent.Width) select (row, column))
+            Assert.AreEqual(input[(row * extent.Width) + column], turned.View.Span[column, row]);
 
         PixelFrame oddBox = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Box(3, 3)), extent).Run();
         PixelFrame evenBox = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Box(2, 2)), extent).Run();
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(oddBox.View.Span[3, 4])));
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(evenBox.View.Span[3, 4])));
+        Assert.AreEqual(29f, oddBox.View.Span[3, 4].X, 1e-4f);
+        Assert.AreEqual(24.5f, evenBox.View.Span[3, 4].X, 1e-4f);
 
         PixelFrame dilated = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Dilate(3, 3, [0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f])), extent).Run();
         Assert.AreEqual(input[(3 * 8) + 4].X, dilated.View.Span[2, 3].X, 1e-4f);
 
         PixelExtent scaledExtent = PixelExtent.Validated(16, 12).ThrowIfFail();
-        foreach (Sampling sampling in Sampling.Items) {
+        foreach (Sampling sampling in Seq(Sampling.Nearest, Sampling.Cubic)) {
             PixelFrame scaled = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Scale(scaledExtent, sampling)), scaledExtent).Run();
-            Assert.AreEqual(scaledExtent, scaled.Extent);
-            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(scaled.View.Span[6, 8])));
+            Assert.AreEqual(2f, scaled.View.Span[6, 8].Z, 1e-4f);
+        }
+    }
+
+    [TestMethod]
+    public void NativeScaleModesMatchDirectMetalPerformanceShadersResampling() {
+        IMTLDevice? device = MTLDevice.SystemDefault;
+        Assert.IsNotNull(device);
+        PixelExtent extent = PixelExtent.Validated(8, 6).ThrowIfFail();
+        PixelExtent enlarged = PixelExtent.Validated(16, 12).ThrowIfFail();
+        Vector4[] input = MetalTests.Samples(extent, 0.5f);
+        Vector4[] opaque = [.. input.Select(static pixel => pixel with { W = 1f })];
+        PixelPass data = MetalTests.Data(opaque, extent).Opaque;
+        using IMTLTexture source = MetalTests.Texture(device, extent, opaque);
+        using MPSImage sourceImage = new(source, 4);
+        using IMTLCommandQueue? queue = device.CreateCommandQueue();
+        Assert.IsNotNull(queue);
+        foreach ((Sampling sampling, Func<IMTLDevice, MPSImageScale> create) in Seq<(Sampling, Func<IMTLDevice, MPSImageScale>)>(
+            (Sampling.Linear, static d => new MPSImageBilinearScale(d)),
+            (Sampling.Lanczos, static d => new MPSImageLanczosScale(d)))) {
+            using IMTLTexture output = MetalTests.Texture(device, enlarged, new Vector4[enlarged.Width * enlarged.Height]);
+            using MPSImage outputImage = new(output, 4);
+            using MPSImageScale reference = create(device);
+            reference.EdgeMode = MPSImageEdgeMode.Clamp;
+            using IMTLCommandBuffer? command = queue.CommandBuffer();
+            Assert.IsNotNull(command);
+            reference.EncodeToCommandBuffer(command, sourceImage, outputImage);
+            command.Commit();
+            command.WaitUntilCompleted();
+            Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+
+            PixelFrame actual = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Scale(enlarged, sampling)), enlarged).Run();
+            Assert.AreSequenceEqual(MetalTests.Read(output, enlarged), MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray());
         }
     }
 

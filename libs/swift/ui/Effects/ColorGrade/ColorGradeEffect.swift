@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Darwin
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -41,7 +42,7 @@ public struct PrimaryAndCDLGrade: ColorSurfaceEffect {
     ) {
         self.slope = slope
         self.offset = offset
-        self.power = power
+        self.power = pointwiseMax(power, SIMD3(repeating: 0.2))
         self.saturation = min(max(saturation, 0), 3)
     }
 
@@ -130,7 +131,7 @@ public struct HDRToneMappingSuite: ColorSurfaceEffect {
 
     public func colorShader(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> Shader {
         let uniforms = EffectUniforms(
-            params0: SIMD4(Float(exposureEV), Float(mixAmount), 0, 0),
+            params0: SIMD4(exp2(Float(exposureEV)), Float(mixAmount), 0, 0),
             mode: curve.rawValue,
         )
         return ShaderCatalog.hdrToneMap.shader(uniforms)

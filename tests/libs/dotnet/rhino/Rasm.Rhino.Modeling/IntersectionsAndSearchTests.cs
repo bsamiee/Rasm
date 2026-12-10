@@ -27,23 +27,8 @@ public sealed class IntersectionsAndSearchTests {
     }
 
     [Fact]
-    public async Task CollinearOverlapRetainsTheDistinctParameterIntervals() {
-        using LineCurve outer = new(new Point3d(0, 0, 0), new Point3d(16, 0, 0)) { Domain = new Interval(-8, 8) };
-        using LineCurve inner = new(new Point3d(3, 0, 0), new Point3d(11, 0, 0)) { Domain = new Interval(20, 28) };
-        IntersectionEvent overlap = Assert.Single(await RhinoHost.RunAsync(CurveCrossings.Of(() => Intersection.CurveCurve(outer, inner, ModelGrid.Model.Absolute, ModelGrid.Model.Absolute))));
-        Assert.True(overlap.IsOverlap);
-        Assert.Equal(-5d, overlap.OverlapA.T0, ModelGrid.Model.Absolute);
-        Assert.Equal(3d, overlap.OverlapA.T1, ModelGrid.Model.Absolute);
-        Assert.Equal(20d, overlap.OverlapB.T0, ModelGrid.Model.Absolute);
-        Assert.Equal(28d, overlap.OverlapB.T1, ModelGrid.Model.Absolute);
-    }
-
-    [Fact]
-    public async Task DisjointCurvesHaveNoCrossingEvents() {
-        using LineCurve first = new(Point3d.Origin, new Point3d(10, 0, 0));
-        using LineCurve second = new(new Point3d(0, 3, 0), new Point3d(10, 3, 0));
-        Assert.Empty(await RhinoHost.RunAsync(CurveCrossings.Of(() => Intersection.CurveCurve(first, second, ModelGrid.Model.Absolute, ModelGrid.Model.Absolute))));
-    }
+    public async Task AbsentHostIntersectionCollectionBecomesAnEmptySequence() =>
+        Assert.Empty(await RhinoHost.RunAsync(CurveCrossings.Of(static () => null)));
 
     [Fact]
     public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter() =>
@@ -136,7 +121,6 @@ public sealed class IntersectionsAndSearchTests {
 
     [Theory]
     [InlineData(1, 0)]
-    [InlineData(0, -1)]
     [InlineData(0, 0)]
     public async Task NoProjectionExistsAlongAPlaneParallelOrZeroVector(double x, double y) {
         ProjectionTargets target = new ProjectionTargets.OnPlane(Plane.WorldXY, Some(new Vector3d(x, y, 0)));

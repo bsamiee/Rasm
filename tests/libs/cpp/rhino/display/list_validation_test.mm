@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "catch2/matchers.hpp"
-#include "rhino/display/lists.hpp"
+#include "rhino/interactive/scene/model.hpp"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 
@@ -37,14 +37,14 @@ using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
 using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
-using rasm::rhino::display::Bitmap;
-using rasm::rhino::display::cast;
-using rasm::rhino::display::Image;
-using rasm::rhino::display::prepare_list_parts;
-using rasm::rhino::display::Rows;
-using rasm::rhino::display::Svg;
-using rasm::rhino::display::text_of;
-using rasm::rhino::display::validate_list_rows;
+using rasm::rhino::scene::cast;
+using rasm::rhino::scene::prepare_list_parts;
+using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::text_of;
+using rasm::rhino::scene::validate_list_rows;
+using rasm::rhino::viewport::Bitmap;
+using rasm::rhino::viewport::Image;
+using rasm::rhino::viewport::Svg;
 using rasm::test::ExpectedRefusal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -391,10 +391,12 @@ TEST_CASE("Shape sweep grid permits no lines or multiple lines but not one", "[u
     const std::array primitives{[&] {
         rasm_rhino_primitive primitive{};
         primitive.kind = rasm_rhino_primitive_kind_shape;
-        primitive.data.shape.sweep.latitudes = latitudes;
-        primitive.data.shape.sweep.longitudes = longitudes;
-        primitive.data.shape.sweep.latitude_highlight = lat_highlight;
-        primitive.data.shape.sweep.longitude_highlight = lon_highlight;
+        primitive.data.shape = {
+            .unit = {},
+            .sweep = {.horizontal = {}, .vertical = {}, .latitudes = latitudes, .longitudes = longitudes, .latitude_highlight = lat_highlight, .longitude_highlight = lon_highlight},
+            .kind = {},
+            .flags = {},
+        };
         return primitive;
     }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);
@@ -414,9 +416,7 @@ TEST_CASE("Ruler faces-plane orientation alone requires a valid plane", "[unit][
     const std::array primitives{[&] {
         rasm_rhino_primitive primitive{};
         primitive.kind = rasm_rhino_primitive_kind_ruler;
-        primitive.data.ruler.plane = plane;
-        primitive.data.ruler.spacing = 5.0;
-        primitive.data.ruler.flags = flags;
+        primitive.data.ruler = {.plane = plane, .drawn_from = {}, .drawn_to = {}, .graduations = {}, .spacing = 5.0, .major = 0.0, .medium = 0.0, .minor = 0.0, .rail = 0U, .label_style = 0U, .flags = flags, .reserved = 0U};
         return primitive;
     }()};
     bind(list, rasm_rhino_display_pool_primitives, primitives);

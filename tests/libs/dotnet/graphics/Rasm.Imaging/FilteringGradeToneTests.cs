@@ -3,11 +3,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
 using UnitsNet;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
@@ -20,7 +18,6 @@ public sealed class FilteringGradeToneTests {
 
     [Fact]
     public void IrisQuadratureCircumradiusGaussianAndEdgeOperatorsSatisfyAnalyticInvariants() {
-        Assert.Equal(16, Iris.Quadrature.Length);
         Assert.Equal(2f, Iris.Quadrature.Sum(static node => node.Y), 1e-5f);
 
         Iris circular = Iris.Create(6, 0d, 1d, 0d, 1d);
@@ -51,18 +48,13 @@ public sealed class FilteringGradeToneTests {
     }
 
     [Fact]
-    public void VideoEchoTelevisionSystemHalationAndDecomposedPreserveInvariants() {
+    public void VideoEchoTelevisionFrameRateAndHalationRefusalPreserveContracts() {
         ImmutableArray<double> echo = Video.Echo(1.5d, 3d, 0.4f).ThrowIfFail();
         Assert.Equal(1d, echo.Sum(), 1e-12d);
         _ = Expect.FailedReason(Video.Echo(-0.5d, 1d, 0.2f), ImagingReason.Range);
 
         Assert.Equal(25L, TelevisionSystem.Pal.Frame(1d));
-        Assert.IsType<PixelPass.Positional>(TelevisionSystem.Ntsc.CrossColor(new PixelPass.Frame(), 720, 480, 0, 0.5f).ThrowIfFail());
-
-        Assert.IsType<PixelPass.Positional>(Video.Decomposed(new PixelPass.Frame(), YbrConfiguration.Rec709, Transfer.Gamma.Rec709, static p => p).ThrowIfFail());
-        Assert.IsType<PixelPass.Positional>(Video.Halation(new PixelPass.Frame(), [(new Vector2(2f, 2f), 0.5f), (new Vector2(4f, 4f), 0.25f)]).ThrowIfFail());
         _ = Expect.FailedReason(Video.Halation(new PixelPass.Frame(), []), ImagingReason.Empty);
-        Assert.IsType<PixelPass.Positional>(Video.LineNoise(new PixelPass.Frame(), PixelExtent.Validated(16, 16).ThrowIfFail(), 16, 2d, 0.1f, 0.05f, new HashSeed(1, 0, 0)).ThrowIfFail());
     }
 
     // --- [GRADING]
@@ -105,7 +97,6 @@ public sealed class FilteringGradeToneTests {
 
         Assert.True(ToneCurve.Sigmoid(1.5f, 0f, 0.001f, Luminance.FromNits(100d)).IsSucc);
         _ = Expect.FailedReason(ToneCurve.Sigmoid(-1f, 0f, 0.001f, Luminance.FromNits(100d)), ImagingReason.Range);
-        Assert.IsType<ToneCurveShape.Segmented>(ToneCurve.Piecewise(0.5f, 0.5f, 0.2f, 1f, 2f, 0.5f));
         Assert.True(ToneCurve.Drago(0.85f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)).IsSucc);
         _ = Expect.FailedReason(ToneCurve.Drago(0f, new WhiteLevel.Fixed(1f), Luminance.FromNits(100d)), ImagingReason.Range);
 

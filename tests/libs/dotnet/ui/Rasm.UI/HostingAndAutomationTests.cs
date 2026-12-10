@@ -6,11 +6,13 @@ using Rasm.UI.Automation;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Motion;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Wacton.Unicolour.Datasets;
 using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
@@ -106,7 +108,8 @@ public sealed class HostingAndAutomationTests {
             Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => { expired.Swap(static n => n + 1); return unit; })),
         };
 
-        await sceneHost.Rehost(host, StyleSheet.Base).RunAsync(TestContext.Current.CancellationToken);
+        StyleSheet sheet = new(HashMap((StyleRole.Card, new ViewStyle { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))) })));
+        await sceneHost.Rehost(host, sheet).RunAsync(TestContext.Current.CancellationToken);
         await sceneHost.Show(new View.Box { Key = new Key.Named("initial"), Width = new Sizing.Fixed(120f), Height = new Sizing.Fixed(40f) }).RunAsync(TestContext.Current.CancellationToken);
         await sceneHost.Show(view).RunAsync(TestContext.Current.CancellationToken);
 
@@ -117,6 +120,10 @@ public sealed class HostingAndAutomationTests {
         SKSurface surface = (await sceneHost.Paint(1f).RunAsync(TestContext.Current.CancellationToken)).IfNone(static () => throw FailException.ForFailure("expected painted surface"));
         Assert.Equal(160, surface.Canvas.DeviceClipBounds.Width);
         Assert.Equal(100, surface.Canvas.DeviceClipBounds.Height);
+        using (SKImage image = surface.Snapshot()) {
+            using SKPixmap pixels = image.PeekPixels();
+            Assert.Equal(SKColors.Red, pixels.GetPixelColor(60, 20));
+        }
         SKSize preferred = sceneHost.Preferred(new SKSize(300f, 300f)).IfNone(static () => throw FailException.ForFailure("expected preferred size"));
         Assert.Equal(new SKSize(120f, 40f), preferred);
 
@@ -156,13 +163,11 @@ public sealed class HostingAndAutomationTests {
     [InlineData(5d, 5d, 5d)]
     [InlineData(7d, 5d, 5d)]
     [InlineData(double.NaN, 0d, 10d)]
-    public void AccessValueRangedSpokenNeverEmitsNaNOrInfinityOnDegenerateRange(double value, double min, double max) {
+    public void AccessValueRangedSpokenFallsBackToZeroPercentForInvalidRange(double value, double min, double max) {
         AccessValue.Ranged ranged = new(value, min, max);
         string spoken = ranged.Spoken(CultureInfo.InvariantCulture);
 
-        Assert.DoesNotContain("NaN", spoken, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Infinity", spoken, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("∞", spoken, StringComparison.Ordinal);
+        Assert.Equal(0d.ToString("P0", CultureInfo.InvariantCulture), spoken, StringComparer.Ordinal);
     }
 
     [Fact]

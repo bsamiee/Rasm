@@ -4,21 +4,28 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <concepts>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "metal/bridge.h"
-#include "rhino/runtime/runtime.h"
-#include "rhino/runtime/status.hpp"
+#include "rhino/core/runtime.h"
+#include "rhino/core/status.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-template <>
-struct Catch::StringMaker<rasm_rhino_handle> {
-    static auto convert(rasm_rhino_handle handle) -> std::string { return std::format("handle {}:{}:{}", handle.index, handle.generation, handle.pool); }
+template <typename Handle>
+    requires std::is_trivially_copyable_v<Handle> && requires(Handle handle) {
+        { handle.index } -> std::same_as<std::uint32_t&>;
+        { handle.generation } -> std::same_as<std::uint32_t&>;
+        { handle.pool } -> std::same_as<std::uint32_t&>;
+    }
+struct Catch::StringMaker<Handle> {
+    static auto convert(const Handle& handle) -> std::string { return std::format("handle {}:{}:{}", handle.index, handle.generation, handle.pool); }
 };
 
 template <typename Status>

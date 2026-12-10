@@ -88,13 +88,7 @@ public final class SurfaceLumaSensor: Sendable {
             encoder.setComputePipelineState(pipeline)
             encoder.setTexture(texture, index: 0)
             encoder.setBuffer(resultBuffer, offset: 0, index: 0)
-            let threadgroup = MTLSize(width: 16, height: 16, depth: 1)
-            let threadgroups = MTLSize(
-                width: (texture.width + threadgroup.width - 1) / threadgroup.width,
-                height: (texture.height + threadgroup.height - 1) / threadgroup.height,
-                depth: 1,
-            )
-            encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadgroup)
+            encoder.dispatchThreads(MTLSize(width: texture.width, height: texture.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             encoder.endEncoding()
             commandBuffer.commit()
             commandBuffer.waitUntilCompleted()

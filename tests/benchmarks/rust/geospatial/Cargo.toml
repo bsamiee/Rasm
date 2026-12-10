@@ -9,12 +9,6 @@ autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bench]]
 name    = "solar_geometry"
 path    = "solar_geometry.rs"
@@ -47,27 +41,25 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
+clap                = { workspace = true }
 criterion           = { workspace = true }
 geo-types           = { workspace = true }
 itertools           = { workspace = true }
 jiff                = { workspace = true }
 nalgebra            = { workspace = true }
 ndarray             = { workspace = true }
-parry3d-f64          = { workspace = true }
-rasm-bench          = { path = "../../../support/rust/bench" }
+parry3d-f64         = { workspace = true }
+rasm-bench          = { workspace = true }
 rasm-proximity      = { workspace = true }
 rasm-site           = { workspace = true }
 rasm-solar-geometry = { workspace = true, features = ["proximity"] }
 rasm-weather        = { workspace = true }
+tango-bench         = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
 thermalcomfort      = { workspace = true }
 thiserror           = { workspace = true }
 typed_floats        = { workspace = true }
 uom                 = { workspace = true }
-
-[dev-dependencies]
-clap        = { workspace = true }
-tango-bench = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

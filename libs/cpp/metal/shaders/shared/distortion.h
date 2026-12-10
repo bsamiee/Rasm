@@ -18,80 +18,58 @@ typedef struct rasm_metal_lens_distortion_parameters {
 #ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto radial(const rasm_metal_lens_distortion_parameters lens, const float squared) -> float { return 1.0F + squared * (lens.k1 + squared * (lens.k2 + squared * lens.k3)); }
-
-inline auto radial_slope(const rasm_metal_lens_distortion_parameters lens, const float squared) -> float { return lens.k1 + squared * (2.0F * lens.k2 + squared * 3.0F * lens.k3); }
+inline auto radial(const rasm_metal_lens_distortion_parameters lens, const float squared) -> float2 {
+    const float2 inner = metal::fma(metal::fma(float2(lens.k3, 3.0F * lens.k3), float2(squared), float2(lens.k2, 2.0F * lens.k2)), float2(squared), float2(lens.k1));
+    return float2(metal::fma(inner.x, squared, 1.0F), inner.y);
+}
 
 inline auto applied(const rasm_metal_lens_distortion_parameters lens, const float2 point) -> float2 {
     const float squared = metal::length_squared(point);
-    const float scale = radial(lens, squared);
-    return float2(point.x * scale + 2.0F * lens.p1 * point.x * point.y + lens.p2 * (squared + 2.0F * point.x * point.x),
-                  point.y * scale + lens.p1 * (squared + 2.0F * point.y * point.y) + 2.0F * lens.p2 * point.x * point.y);
+    const float2 swapped = float2(lens.p2, lens.p1);
+    return point * (radial(lens, squared).x + 2.0F * metal::dot(point, swapped)) + squared * swapped;
 }
 
 inline auto distorted(const rasm_metal_lens_distortion_parameters lens, const float2 ideal) -> Optional<float2> { return {applied(lens, ideal), metal::length_squared(ideal) <= lens.fold}; }
 
-inline auto excess(const rasm_metal_lens_distortion_parameters lens, const float radius, const float reach) -> float { return radius * radial(lens, radius * radius) - reach; }
-
-inline auto unbent(const rasm_metal_lens_distortion_parameters lens, const float reach) -> Optional<float> {
-    if (reach == 0.0F) {
-        return {0.0F, true};
-    }
-    const bool folded = metal::isfinite(lens.fold);
-    float high = folded ? metal::sqrt(lens.fold) : metal::max(2.0F * reach, FLT_MIN);
-    for (int expansion = 0; !folded && expansion < 50 && excess(lens, high, reach) < 0.0F; ++expansion) {
-        high *= 2.6F;
-    }
-    if (excess(lens, high, reach) < 0.0F) {
-        return {0.0F, false};
-    }
-    float low = 0.0F;
-    float radius = metal::min(reach, high);
-    for (int step = 0; step < 64; ++step) {
-        const float value = excess(lens, radius, reach);
-        if (value == 0.0F) {
-            break;
-        }
-        low = value < 0.0F ? radius : low;
-        high = value > 0.0F ? radius : high;
-        const float squared = radius * radius;
-        const float newton = radius - value / (radial(lens, squared) + 2.0F * squared * radial_slope(lens, squared));
-        const float next = newton > low && newton < high ? newton : 0.5F * (low + high);
-        const bool settled = metal::abs(next - radius) <= FLT_EPSILON * radius;
-        radius = next;
-        if (settled) {
-            break;
-        }
-    }
-    return {radius, true};
-}
-
-inline auto ideal(const rasm_metal_lens_distortion_parameters lens, const float2 distorted) -> Optional<float2> {
+[[gnu::flatten]] inline auto ideal(const rasm_metal_lens_distortion_parameters lens, const float2 distorted) -> Optional<float2> {
     const float reach = metal::length(distorted);
-    const Optional<float> radius = unbent(lens, reach);
-    const float2 seed = reach > 0.0F ? distorted * (radius.value / reach) : distorted;
-    if (lens.p1 == 0.0F && lens.p2 == 0.0F) {
-        return {seed, radius.has_value};
-    }
+    const float edge = metal::sqrt(lens.fold);
+    const bool folded = metal::isfinite(lens.fold);
+    const auto excess = [&](const float radius) -> float2 {
+        const float squared = radius * radius;
+        const auto [scale, slope] = radial(lens, squared);
+        return float2(radius * scale - reach, scale + 2.0F * squared * slope);
+    };
+    const auto widened = [&](const auto& self, const float high, const uint left) -> float2 {
+        const float below = excess(high).x;
+        return left > 0U && below < 0.0F ? self(self, high * 2.6F, left - 1U) : float2(high, below);
+    };
+    const auto unbent = [&](const auto& self, const float radius, const float2 bracket, const uint left) -> float {
+        const auto [value, rate] = excess(radius);
+        const float2 narrowed = metal::select(bracket, float2(radius), bool2(value < 0.0F, value > 0.0F));
+        const float newton = radius - value / rate;
+        const float next = newton > narrowed.x && newton < narrowed.y ? newton : 0.5F * (narrowed.x + narrowed.y);
+        return value == 0.0F ? radius : left == 0U || metal::abs(next - radius) <= FLT_EPSILON * radius ? next : self(self, next, narrowed, left - 1U);
+    };
+    const auto [high, below] = widened(widened, folded ? edge : metal::max(2.0F * reach, FLT_MIN), folded ? 0U : 50U);
+    const bool bent = reach == 0.0F || !(below < 0.0F);
+    const float2 seed = reach > 0.0F ? distorted * ((bent ? unbent(unbent, metal::min(reach, high), float2(0.0F, high), 63U) : 0.0F) / reach) : distorted;
     const float tolerance = 8.0F * FLT_EPSILON * metal::max(1.0F, reach);
-    float2 guess = radius.has_value ? seed : distorted * metal::min(1.0F, metal::sqrt(lens.fold) / reach);
-    float2 residual = applied(lens, guess) - distorted;
-    float error = metal::length(residual);
-    for (int step = 0; step < 32 && error > tolerance; ++step) {
+    const auto solved = [&](const auto& self, const float2 guess, const uint left) -> float3 {
         const float squared = metal::length_squared(guess);
-        const float scale = radial(lens, squared);
-        const float rise = 2.0F * radial_slope(lens, squared);
+        const auto [scale, slope] = radial(lens, squared);
+        const float rise = 2.0F * slope;
+        const float2 diagonal = scale + rise * guess * guess + float2(2.0F, 6.0F) * lens.p1 * guess.y + float2(6.0F, 2.0F) * lens.p2 * guess.x;
         const float mixed = rise * guess.x * guess.y + 2.0F * lens.p1 * guess.x + 2.0F * lens.p2 * guess.y;
-        const metal::float2x2 jacobian = metal::float2x2(float2(scale + rise * guess.x * guess.x + 2.0F * lens.p1 * guess.y + 6.0F * lens.p2 * guess.x, mixed),
-                                                         float2(mixed, scale + rise * guess.y * guess.y + 6.0F * lens.p1 * guess.y + 2.0F * lens.p2 * guess.x));
-        const float determinant = metal::determinant(jacobian);
-        if (determinant == 0.0F || !metal::isfinite(determinant)) {
-            return {guess, false};
-        }
-        guess -= (metal::float2x2(float2(jacobian[1][1], -jacobian[0][1]), float2(-jacobian[1][0], jacobian[0][0])) / determinant) * residual;
-        residual = applied(lens, guess) - distorted;
-        error = metal::length(residual);
-    }
-    return {guess, error <= tolerance && metal::length_squared(guess) <= lens.fold};
+        const float determinant = diagonal.x * diagonal.y - mixed * mixed;
+        const float2 residual = applied(lens, guess) - distorted;
+        const float error = metal::length(residual);
+        return !(error > tolerance) || left == 0U || determinant == 0.0F || !metal::isfinite(determinant)
+                   ? float3(guess, error)
+                   : self(self, guess - (diagonal.yx * residual - mixed * residual.yx) * (1.0F / determinant), left - 1U);
+    };
+    const bool centered = metal::all(float2(lens.p1, lens.p2) == 0.0F);
+    const float3 end = centered ? float3(seed, 0.0F) : solved(solved, bent ? seed : distorted * metal::min(1.0F, edge / reach), 32U);
+    return {end.xy, centered ? bent : end.z <= tolerance && metal::length_squared(end.xy) <= lens.fold};
 }
 #endif

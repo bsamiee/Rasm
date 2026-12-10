@@ -6,9 +6,9 @@
 #include <memory>
 #include <vector>
 
+#include "rhino/core/handles.hpp"
+#include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
-#include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
 
@@ -20,9 +20,7 @@ class State {
 public:
     State(const ON_UUID& product, std::uint32_t serial);
 
-    State(const State&) = delete("each subscription detaches its watcher once, at release or at the end of this state");
     State(State&&) = delete("each subscription detaches its watcher once, at release or at the end of this state");
-    auto operator=(const State&) -> State& = delete("each subscription detaches its watcher once, at release or at the end of this state");
     auto operator=(State&&) -> State& = delete("each subscription detaches its watcher once, at release or at the end of this state");
 
     ~State();

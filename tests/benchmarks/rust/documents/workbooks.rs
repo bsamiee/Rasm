@@ -1,11 +1,14 @@
+use core::cell::OnceCell;
+
 use calamine::{Data, Range, Reader as _};
 use itertools::Itertools as _;
-use rasm_bench::{assert_digest, digest, must};
+use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_workbooks::{Value, open, recalculate, value, writing};
 use rust_xlsxwriter::Workbook;
 use umya_spreadsheet::CellRawValue;
 
-use crate::{Profile, Regime, Result};
+use crate::regime::Regime;
+use crate::workloads::{Result, Runner};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,22 +16,23 @@ const COLUMNS: u32 = 10;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn benchmarks(profile: &mut Profile<'_>) {
+pub(crate) fn benchmarks(profile: &mut impl Runner) {
     for (detail, rows) in [Regime::Easy, Regime::Hard].into_iter().cartesian_product([1_000_u32, 20_000]) {
         let cells = rows * COLUMNS;
         let regime = format!("{}-{cells}-cells", detail.name());
         let elements = u64::from(cells);
-        let calculated = schedules(detail, rows).flatten().collect::<Vec<_>>();
-        let expected = checksum(calculated.iter().copied());
-        let block = range(detail, rows);
-        let bytes = must(write(&block));
+        let expected = digest_chunks(schedules(detail, rows).flatten().map(f64::to_le_bytes));
+        let block = OnceCell::new();
+        let block = || block.get_or_init(|| range(detail, rows));
+        let bytes = OnceCell::new();
+        let bytes = || bytes.get_or_init(|| must(write(block())));
 
         profile.case(
             "workbooks/read",
             &regime,
             elements,
             || (),
-            |()| must(read(&bytes)),
+            |()| must(read(bytes())),
             |range| {
                 let actual = must(check_range(range, rows));
                 must(assert_digest(expected, actual));
@@ -40,7 +44,7 @@ pub fn benchmarks(profile: &mut Profile<'_>) {
             &regime,
             elements,
             || (),
-            |()| must(write(&block)),
+            |()| must(write(block())),
             |written| {
                 let actual = must(check_range(&must(read(written)), rows));
                 must(assert_digest(expected, actual));
@@ -48,12 +52,12 @@ pub fn benchmarks(profile: &mut Profile<'_>) {
             },
         );
 
-        let book = must(formulas(detail, rows));
+        let book = OnceCell::new();
         profile.case(
             "workbooks/recalculate",
             &regime,
             elements,
-            || book.clone(),
+            || book.get_or_init(|| must(formulas(detail, rows))).clone(),
             |mut book| {
                 let uncached = must(recalculate(&mut book, "en", "UTC"));
                 assert!(uncached.is_empty(), "all dependency-ordered results must be cached");
@@ -130,8 +134,6 @@ fn formulas(detail: Regime, rows: u32) -> Result<umya_spreadsheet::Workbook> {
     Ok(book)
 }
 
-fn checksum(values: impl IntoIterator<Item = f64>) -> u64 { digest(&values.into_iter().flat_map(f64::to_le_bytes).collect::<Vec<_>>()) }
-
 fn check_range(range: &Range<Data>, rows: u32) -> Result<u64> {
     assert_eq!(range.get_size(), (usize::try_from(rows)?, usize::try_from(COLUMNS)?), "round-tripped schedule extent");
     let decoded = (0..rows).flat_map(|row| (0..COLUMNS).map(move |column| (row, column))).map(|at| -> Result<_> {
@@ -140,7 +142,7 @@ fn check_range(range: &Range<Data>, rows: u32) -> Result<u64> {
             _ => Err("schedule cell must be numeric".into()),
         }
     });
-    Ok(checksum(decoded.collect::<Result<Vec<_>>>()?))
+    Ok(digest_chunks(decoded.collect::<Result<Vec<_>>>()?.into_iter().map(f64::to_le_bytes)))
 }
 
 fn check_formulas(book: &umya_spreadsheet::Workbook, rows: u32) -> Result<u64> {
@@ -155,5 +157,5 @@ fn check_formulas(book: &umya_spreadsheet::Workbook, rows: u32) -> Result<u64> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(checksum(values))
+    Ok(digest_chunks(values.into_iter().map(f64::to_le_bytes)))
 }

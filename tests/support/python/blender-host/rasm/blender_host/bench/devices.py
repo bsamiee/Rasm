@@ -69,7 +69,7 @@ class _CyclesScene(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _has_protocol[P](shape: type[P], value: object, /) -> TypeIs[P]:
+def _has_protocol[P](value: object, shape: type[P], /) -> TypeIs[P]:
     return all(hasattr(value, member) for member in get_protocol_members(shape))
 
 
@@ -77,7 +77,7 @@ def _cycles_preferences() -> _CyclesPreferences | None:
     preferences = bpy.context.preferences
     addon = None if preferences is None else preferences.addons.get("cycles")
     cprefs = None if addon is None else addon.preferences
-    return cprefs if _has_protocol(_CyclesPreferences, cprefs) else None
+    return cprefs if _has_protocol(cprefs, _CyclesPreferences) else None
 
 
 def _hardware_support(devices: Iterable[_DeviceInfo], device_type: str, /) -> tuple[bool, ...]:
@@ -126,11 +126,11 @@ def _enable_gpu_devices(cprefs: _CyclesPreferences, backend: ComputeBackend, /) 
 
 def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, *, threads: int = 4) -> bool:
     """Configures the Cycles device and compositor, excluding CPU devices from dedicated GPU regimes."""
-    scene.render.engine = "CYCLES"
+    settled(Snapshot.of(bpy.types.Scene, {("render", "engine"): "CYCLES"}).apply(scene).outcome)
     scene.render.threads_mode = "FIXED"
     scene.render.threads = threads
     cycles = getattr(scene, "cycles", None)
-    if not _has_protocol(_CyclesScene, cycles):
+    if not _has_protocol(cycles, _CyclesScene):
         raise RuntimeError("Cycles has not registered its scene settings")
     match backend:
         case ComputeBackend.CPU:

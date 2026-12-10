@@ -1,6 +1,5 @@
 #pragma once
 
-#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -40,11 +39,7 @@ typedef struct rasm_metal_denoise_request {
     rasm_metal_denoise_kind kind;
     rasm_metal_denoise_quality quality;
     rasm_metal_denoise_flags flags;
-#ifdef __cplusplus
-    uint32_t reserved = 0;
-#else
     uint32_t reserved;
-#endif
 } rasm_metal_denoise_request;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -79,9 +74,9 @@ rasm_metal_denoiser_execute(rasm_metal_denoiser* _Nullable denoiser, const rasm_
 
 [[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error);
+[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create(rasm_metal_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

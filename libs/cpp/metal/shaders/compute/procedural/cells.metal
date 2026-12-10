@@ -12,29 +12,12 @@ inline auto cell_color(const float4 mean) -> float3 { return mean.a > 0.0F ? mea
 
 // --- [HALFTONES]
 
-inline auto halftone_levels(const Separation_code separation, const float3 color, const float3 luminance) -> float4 {
-    const float3 saturated = metal::saturate(color);
-    const float most = metal::max3(saturated.r, saturated.g, saturated.b);
-    switch (separation) {
-    case separation_code_mono:
-        return float4(0.0F, 0.0F, 0.0F, 1.0F - metal::saturate(metal::dot(luminance, color)));
-    case separation_code_process:
-        return most > 0.0F ? float4(1.0F - saturated / most, 1.0F - most) : float4(0.0F, 0.0F, 0.0F, 1.0F);
-    }
-}
-
-inline auto halftone_crossed(const rasm_metal_packed_float3x2 screen) -> rasm_metal_packed_float3x2 {
-    return rasm_metal_packed_float3x2{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};
-}
-
-inline auto halftone_clear(const Halftone_plates parameters, const float2 point, const float level, const rasm_metal_packed_float3x2 screen) -> float {
-    return level <= 0.0F ? 1.0F
-                         : (1.0F - spot_coverage(parameters.spot, point, level, screen, 0.0F))
-                               * (parameters.cross_onset < 1.0F ? 1.0F - spot_coverage(parameters.spot, point, level, halftone_crossed(screen), parameters.cross_onset) : 1.0F);
-}
-
-inline auto halftone_plate(const Halftone_plates parameters, const float2 point, const float level, const rasm_metal_packed_float3x2 screen, const float3 absorbance) -> float3 {
-    return 1.0F - (1.0F - halftone_clear(parameters, point, level, screen)) * absorbance;
+inline auto halftone_coverage(constant Halftone_plates& parameters, const float2 point, const float level, const rasm_metal_packed_float3x2 screen) -> float {
+    const rasm_metal_packed_float3x2 crossed{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};
+    return level <= 0.0F ? 0.0F
+                         : 1.0F
+                               - (1.0F - spot_coverage(parameters.spot, point, level, screen, 0.0F))
+                                     * (parameters.cross_onset < 1.0F ? 1.0F - spot_coverage(parameters.spot, point, level, crossed, parameters.cross_onset) : 1.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -45,22 +28,21 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
     const uint2 cells = uint2(output.get_width(), output.get_height());
     const uint2 low = position * pixels;
     const uint2 high = low + pixels;
-    const uint2 first = low / cells;
     const uint2 last = (high - 1U) / cells;
     const float2 inverse = 1.0F / float2(pixels);
-    float4 sum = float4(0.0F);
-    for (uint y = first.y; y <= last.y; ++y) {
-        const uint down = metal::min((y + 1U) * cells.y, high.y) - metal::max(y * cells.y, low.y);
-        float4 row = float4(0.0F);
-        for (uint x = first.x; x <= last.x; ++x) {
-            const float4 stored = input.read(uint2(x, y));
-            const float3 weighted = stored.a > 0.0F && stored.a < 1.0F ? stored.rgb : stored.rgb * stored.a;
-            const uint across = metal::min((x + 1U) * cells.x, high.x) - metal::max(x * cells.x, low.x);
-            row += float4(weighted, stored.a) * (float(across) * inverse.x);
-        }
-        sum += row * (float(down) * inverse.y);
-    }
-    output.write(sum, position);
+    const auto share = [&](const uint2 at, const uint axis) -> float {
+        return float(metal::min((at[axis] + 1U) * cells[axis], high[axis]) - metal::max(at[axis] * cells[axis], low[axis])) * inverse[axis];
+    };
+    const auto swept = [&](const auto& self, const float4 row, const uint2 at) -> float4 {
+        const float4 stored = input.read(at);
+        const float4 next = row + float4(stored.rgb * metal::select(stored.a, 1.0F, stored.a > 0.0F && stored.a < 1.0F), stored.a) * share(at, 0U);
+        return at.x < last.x ? self(self, next, at + uint2(1U, 0U)) : next;
+    };
+    const auto summed = [&](const auto& self, const float4 sum, const uint2 at) -> float4 {
+        const float4 next = sum + swept(swept, float4(0.0F), at) * share(at, 1U);
+        return at.y < last.y ? self(self, next, at + uint2(0U, 1U)) : next;
+    };
+    output.write(summed(summed, float4(0.0F), low / cells), position);
 }
 
 [[kernel]] void mosaic_cells(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -88,22 +70,28 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
                                 const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unassociated(input.read(position));
     const float2 point = pixel_offset(position, float2(output.get_width(), output.get_height()));
-    const float4 levels = halftone_levels(parameters.separation, color.rgb, float3(parameters.luminance));
-    const float3 transmitted =
-        halftone_plate(parameters, point, levels.x, parameters.cyan, float3(1.0F, 0.0F, 0.0F)) * halftone_plate(parameters, point, levels.y, parameters.magenta, float3(0.0F, 1.0F, 0.0F))
-        * halftone_plate(parameters, point, levels.z, parameters.yellow, float3(0.0F, 0.0F, 1.0F)) * halftone_plate(parameters, point, levels.w, parameters.key, 1.0F - inks.read(uint2(0U, 0U)).rgb);
+    const float3 saturated = metal::saturate(color.rgb);
+    const float most = metal::max3(saturated.r, saturated.g, saturated.b);
+    const float4 levels = parameters.separation == separation_code_mono ? float4(float3(0.0F), 1.0F - metal::saturate(metal::dot(float3(parameters.luminance), color.rgb)))
+                                                                        : float4(metal::select(float3(0.0F), 1.0F - saturated / most, most > 0.0F), 1.0F - most);
+    const float4 coverage = float4(halftone_coverage(parameters, point, levels.x, parameters.cyan),
+                                   halftone_coverage(parameters, point, levels.y, parameters.magenta),
+                                   halftone_coverage(parameters, point, levels.z, parameters.yellow),
+                                   halftone_coverage(parameters, point, levels.w, parameters.key));
+    const float3 transmitted = (1.0F - coverage.xyz) * (1.0F - coverage.w * (1.0F - inks.read(uint2(0U, 0U)).rgb));
     output.write(associated(float4((inks.get_width() > 1U ? inks.read(uint2(1U, 0U)).rgb : color.rgb) * transmitted, color.a)), position);
 }
 
 [[kernel]] void
 glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
-    const float ink = table_entry(means, position.x).a;
-    uint rank = 0U;
-    for (uint other = 0U; other < output.get_width(); ++other) {
+    const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
+    const float ink = means.read(cell).a;
+    const auto ranked = [&](const auto& self, const uint rank, const uint other) -> uint {
         const float held = table_entry(means, other).a;
-        rank += (other < position.x ? held <= ink : held < ink) ? 1U : 0U;
-    }
-    output.write(float4(float(position.x), 0.0F, 0.0F, 1.0F), uint2(rank, 0U));
+        const uint next = rank + uint(metal::select(held < ink, held <= ink, other < position.x));
+        return other + 1U < output.get_width() ? self(self, next, other + 1U) : next;
+    };
+    output.write(float4(float2(cell), 0.0F, 1.0F), uint2(ranked(ranked, 0U, 0U), 0U));
 }
 
 [[kernel]] void glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -122,21 +110,10 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const float4 gray = uniforms(key, branch(field, 0U));
     const float3 mean = cell_color(means.read(cell));
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
-    const uint glyph = uint(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).x);
-    const uint side = atlas.get_width() / parameters.columns;
-    const uint2 within = scaled % pixels * side / pixels;
-    float3 text = mean;
-    switch (parameters.coloring) {
-    case glyph_coloring_code_input:
-        break;
-    case glyph_coloring_code_text:
-        text = colors.read(uint2(0U, 0U)).rgb;
-        break;
-    case glyph_coloring_code_per_cell:
-        text = metal::mix(float3(gray.y), uniforms(key, branch(field, 1U)).xyz, parameters.saturation);
-        break;
-    }
-    output.write(
-        associated(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(uint2(glyph % parameters.columns, glyph / parameters.columns) * side + within).a), input.read(position).a)),
-        position);
+    const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
+    const uint2 within = scaled % pixels * parameters.side / pixels;
+    const float3 text = parameters.coloring == glyph_coloring_code_text       ? colors.read(uint2(0U, 0U)).rgb
+                        : parameters.coloring == glyph_coloring_code_per_cell ? metal::mix(float3(gray.y), uniforms(key, branch(field, 1U)).xyz, parameters.saturation)
+                                                                              : mean;
+    output.write(associated(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(glyph * parameters.side + within).a), input.read(position).a)), position);
 }

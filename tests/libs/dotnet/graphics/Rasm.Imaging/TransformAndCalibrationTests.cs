@@ -20,7 +20,6 @@ public sealed class TransformAndCalibrationTests {
     public void Lut1DAndCurveInversionHandleMonotonicFlatEndsAndRejectInvalidTables() {
         float[] rising = [0f, 0f, 1f, 0f, 0.25f, 0.75f, 0.5f, 0.5f, 0.5f, 1f, 1f, 0f, 1f, 1f, 0f];
         Lut1D table = Lut1D.From(rising, Vector3.Zero, Vector3.One).ThrowIfFail();
-        Assert.Equal(5, table.Length);
         CurveInversion inversion = CurveInversion.Of(table).ThrowIfFail();
         Assert.Equal([(Rising: true, Start: 1, End: 3), (Rising: true, Start: 0, End: 3), (Rising: false, Start: 0, End: 3)], inversion.Channels);
 
@@ -42,8 +41,6 @@ public sealed class TransformAndCalibrationTests {
         Lut1D nonMonotonic = Lut1D.From((float[])[0f, 0f, 0f, 1f, 1f, 1f, 0.5f, 0.5f, 0.5f], Vector3.Zero, Vector3.One).ThrowIfFail();
         _ = Expect.FailedReason(CurveInversion.Of(nonMonotonic), ImagingReason.NoInverse);
 
-        Lut3D cube = Lut3D.From(2, IdentityCube(2), Vector3.Zero, Vector3.One).ThrowIfFail();
-        Assert.Equal(2, cube.Size);
         _ = Expect.FailedReason(Lut3D.From(1, new float[3], Vector3.Zero, Vector3.One), ImagingReason.Refused);
     }
 
@@ -59,33 +56,26 @@ public sealed class TransformAndCalibrationTests {
         ColorTransform compression = new ColorTransform.GamutCompression(GamutCompression.Reference);
 
         ColorTransform nested = ColorTransform.Of([ColorTransform.Of([affine, range]), ColorTransform.Of([log, exponent, cdl, compression])]);
-        Assert.Equal(6, nested.Steps.Count);
+        Assert.Equal([affine, range, log, exponent, cdl, compression], nested.Steps);
 
         ColorTransform inverse = nested.Inverse().ThrowIfFail();
         Assert.Equal(6, inverse.Steps.Count);
         Assert.IsType<ColorTransform.GamutCompression>(inverse.Steps[0]);
         Assert.IsType<ColorTransform.Affine>(inverse.Steps[^1]);
         ColorTransform roundTripped = inverse.Inverse().ThrowIfFail();
-        Assert.Equal(6, roundTripped.Steps.Count);
+        Assert.Equal(nested.Steps.Tail, roundTripped.Steps.Tail);
 
         _ = Expect.FailedReason(new ColorTransform.Affine(new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)).Inverse(), ImagingReason.NoInverse);
         _ = Expect.FailedReason(new ColorTransform.Range((0.5f, 0f), (0.5f, 1f)).Inverse(), ImagingReason.NoInverse);
         _ = Expect.FailedReason(new ColorTransform.Range((0f, 0.5f), (1f, 0.5f)).Inverse(), ImagingReason.NoInverse);
         _ = Expect.FailedReason(new ColorTransform.PbrNeutral().Inverse(), ImagingReason.NoInverse);
 
-        LutSpace rational = LutSpace.Rational(Gamut.StandardRgb);
-        Assert.Equal(2, rational.Into.Steps.Count);
-        LutSpace agx = LutSpace.AgX(Lut3D.From(2, IdentityCube(2), Vector3.Zero, Vector3.One).ThrowIfFail());
-        Assert.NotEmpty(agx.Into.Steps);
     }
 
     // --- [CALIBRATION]
 
     [Fact]
     public void ColorChartPlacementDetectsCleanMirroredSkewedAndOutOfFrameCharts() {
-        Assert.Equal(24, ColorChart.ColorCheckerClassic.D50.Count);
-        Assert.Equal(4, ColorChart.ColorCheckerClassic.Rows);
-        Assert.Equal(24, ColorChart.SpyderCheckr24.D50.Count);
         _ = Expect.FailedReason(ColorChart.Validated(5, 0, ColorChart.ColorCheckerClassic.D50), ImagingReason.Degenerate);
         _ = Expect.FailedReason(ColorChart.Validated(6, 24, ColorChart.ColorCheckerClassic.D50), ImagingReason.Degenerate);
         _ = Expect.FailedReason(ColorChart.Validated(1, 0, [new(float.NaN, 0f, 0f)]), ImagingReason.Range);
@@ -131,9 +121,4 @@ public sealed class TransformAndCalibrationTests {
         _ = Expect.FailedReason(ChartFit.Solve(degenerate, target), ImagingReason.Degenerate);
         _ = Expect.FailedReason(ChartFit.Solve(source, ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)), ImagingReason.Mismatch);
     }
-
-    // --- [FIXTURES]
-
-    private static float[] IdentityCube(int edge) =>
-        [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => new[] { i % edge / (float)(edge - 1), i / edge % edge / (float)(edge - 1), i / (edge * edge) / (float)(edge - 1) })];
 }

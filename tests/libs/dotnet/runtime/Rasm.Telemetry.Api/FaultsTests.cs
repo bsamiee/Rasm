@@ -1,5 +1,6 @@
 using System.Globalization;
 using CsCheck;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Telemetry.Api.Tests;
@@ -40,17 +41,16 @@ public sealed class FaultsTests {
     // --- [GUARDS]
 
     [Fact]
-    public void UnlessReturnsUnitWhenTrueAndTypedFaultWhenFalse() =>
+    public void UnlessReturnsUnitWhenTrue() =>
+        Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) =>
+            Assert.True(Fault.Unless(flag: true, SampleReason.Invalid, value, index).IsSucc));
+
+    [Fact]
+    public void UnlessPreservesReasonSubjectAndIndexWhenFalse() =>
         Gen.Int[-10, 10].Select(Gen.Int[0, 5]).Sample(static (value, index) => {
-            Fin<Unit> passed = Fault.Unless(value > 0, SampleReason.Invalid, value, index);
-            Assert.Equal(value > 0, passed.IsSucc);
-            _ = passed.IfFail(error => {
-                Fault<SampleReason> fault = Assert.IsType<Fault<SampleReason>>(error);
-                Assert.Equal(Some(SampleReason.Invalid), fault.Reason);
-                Assert.Equal(value, fault.Subject);
-                Assert.Equal(Some(index), fault.Index);
-                return unit;
-            });
+            Fault<SampleReason> fault = Expect.FailedReason(Fault.Unless(flag: false, SampleReason.Invalid, value, index), SampleReason.Invalid);
+            Assert.Equal(value, fault.Subject);
+            Assert.Equal(Some(index), fault.Index);
         });
 
     // --- [VALIDATION]

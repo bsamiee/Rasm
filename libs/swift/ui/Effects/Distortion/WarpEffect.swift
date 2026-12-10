@@ -173,7 +173,7 @@ public struct EmbossRelief: LayerSurfaceEffect {
     }
 
     public func layerShader(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let uniforms = EffectUniforms(params0: SIMD4(Float(strength), Float(angle.radians), Float(grayMix), 0))
+        let uniforms = EffectUniforms(params0: SIMD4(Float(strength), Float(grayMix), Float(cos(angle.radians)), Float(sin(angle.radians))))
         return (ShaderCatalog.embossRelief.shader(uniforms), CGSize(width: 1, height: 1))
     }
 }

@@ -77,16 +77,23 @@ public final class WindowObserver {
     public private(set) var state: WindowState
 
     private let center: NotificationCenter
+    private let workspaceCenter: NotificationCenter
     private var observationTokens: [NotificationCenter.ObservationToken] = []
     private var workspaceObservationToken: NotificationCenter.ObservationToken?
     private let broadcast = EventBroadcast<WindowEvent>()
     private var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
-    private init(window: NSWindow, center: NotificationCenter = .default) {
+    package init(
+        window: NSWindow,
+        center: NotificationCenter = .default,
+        workspace: NSWorkspace = .shared,
+        workspaceCenter: NotificationCenter? = nil,
+    ) {
         self.window = window
         self.center = center
+        self.workspaceCenter = workspaceCenter ?? workspace.notificationCenter
         self.state = WindowState(window: window)
-        installObservers(on: window)
+        installObservers(on: window, workspace: workspace)
     }
 
     isolated deinit {
@@ -127,7 +134,7 @@ public final class WindowObserver {
         refreshState(emitting: nil)
     }
 
-    private func installObservers(on window: NSWindow) {
+    private func installObservers(on window: NSWindow, workspace: NSWorkspace) {
         func observeWindow<Message: NotificationCenter.MainActorMessage>(
             _ messageType: Message.Type,
             emitting event: WindowEvent,
@@ -172,8 +179,7 @@ public final class WindowObserver {
             observeApplication(NSApplication.DidChangeScreenParametersMessage.self, emitting: .screenParametersChanged),
         ]
 
-        let workspace = NSWorkspace.shared
-        workspaceObservationToken = workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { [weak self] _ in
+        workspaceObservationToken = workspaceCenter.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { [weak self] _ in
             await self?.handleNotification(.activeSpaceChanged)
         }
 
@@ -193,7 +199,7 @@ public final class WindowObserver {
         }
         observationTokens.removeAll()
         if let workspaceObservationToken {
-            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObservationToken)
+            workspaceCenter.removeObserver(workspaceObservationToken)
             self.workspaceObservationToken = nil
         }
     }

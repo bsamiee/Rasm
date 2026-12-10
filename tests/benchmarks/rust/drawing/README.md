@@ -8,4 +8,4 @@
 | Hatch clipping | 50 / 1,250 rooms | Concave boundaries |
 | Dimension chains and schedules | 50 / 2,000 spans or rows | Spacious and tight dimensions; continuous and paginated schedules |
 
-Criterion and Tango run every workload. The allocation and instruction-counter profiles measure HLR and region extraction. Correctness checks compare analytic visibility, region areas, hatch segments, label masks, and schedule content. Text fixtures use embedded fonts instead of system font selection.
+Criterion and Tango run all 24 workloads. The allocation and instruction-counter profiles cover the eight HLR and region-extraction cases, with retained bytes rejected on every allocation sample. Correctness checks compare analytic visibility, region areas, hatch segments, label masks, and schedule content. Segment and rectangle fingerprints require coordinates to be within the fixture's snapping tolerance before canonicalization. Text fixtures use embedded fonts instead of system font selection.

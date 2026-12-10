@@ -19,6 +19,7 @@ pub struct NativeReport {
 
 impl NativeReport {
     pub fn allocation(name: &str, digest: u64, samples: &[AllocationStats]) -> Result<Self, BenchError> {
+        samples.iter().try_for_each(AllocationStats::require_no_retained)?;
         (!name.is_empty() && !samples.is_empty())
             .then(|| Self {
                 name: name.to_owned(),
@@ -35,6 +36,7 @@ impl NativeReport {
     }
 
     pub fn heap(name: &str, digest: u64, samples: &[HeapStats]) -> Result<Self, BenchError> {
+        samples.iter().try_for_each(|sample| (sample.curr_bytes == 0).then_some(()).ok_or(BenchError::RetainedAllocation { bytes: sample.curr_bytes }))?;
         (!name.is_empty() && !samples.is_empty())
             .then(|| Self {
                 name: name.to_owned(),
@@ -55,8 +57,8 @@ impl NativeReport {
                 name: name.to_owned(),
                 digest: format!("{digest:016x}"),
                 metrics: Metrics::Counters {
-                    instructions: samples.iter().map(|sample| sample.instructions).collect(),
-                    cycles: samples.iter().map(|sample| sample.cycles).collect(),
+                    instructions: samples.iter().map(|sample| sample.instructions.get()).collect(),
+                    cycles: samples.iter().map(|sample| sample.cycles.get()).collect(),
                     phys_footprint: samples.iter().map(|sample| sample.phys_footprint).collect(),
                     resident_size: samples.iter().map(|sample| sample.resident_size).collect(),
                 },

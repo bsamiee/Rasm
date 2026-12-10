@@ -248,19 +248,19 @@ public sealed class MeshesAndPolyhedraTests {
 
     [Fact]
     public async Task ShrinkWrapWithOutwardOffsetYieldsAnEnclosingSolid() {
-        const double Edge = 0.5d;
+        const double EdgeLength = 0.5d;
         using Mesh box = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 6, 8, 10), 6, 8, 10);
         using Mesh wrapped = await RhinoHost.RunAsync(MeshConstruction.ShrinkWrap(box,
-            new ShrinkWrapParameters { TargetEdgeLength = Edge, Offset = 2d, SmoothingIterations = 0, PolygonOptimization = 0 }));
+            new ShrinkWrapParameters { TargetEdgeLength = EdgeLength, Offset = 2d, SmoothingIterations = 0, PolygonOptimization = 0 }));
         Assert.True(wrapped.IsValidWithLog(out string log), log);
         Assert.True(wrapped.IsClosed);
         BoundingBox bounds = wrapped.GetBoundingBox(accurate: true);
-        Assert.InRange(bounds.Min.X, -2d - Edge, -2d + Edge);
-        Assert.InRange(bounds.Max.X, 8d - Edge, 8d + Edge);
-        Assert.InRange(bounds.Min.Y, -2d - Edge, -2d + Edge);
-        Assert.InRange(bounds.Max.Y, 10d - Edge, 10d + Edge);
-        Assert.InRange(bounds.Min.Z, -2d - Edge, -2d + Edge);
-        Assert.InRange(bounds.Max.Z, 12d - Edge, 12d + Edge);
+        Assert.InRange(bounds.Min.X, -2d - EdgeLength, -2d + EdgeLength);
+        Assert.InRange(bounds.Max.X, 8d - EdgeLength, 8d + EdgeLength);
+        Assert.InRange(bounds.Min.Y, -2d - EdgeLength, -2d + EdgeLength);
+        Assert.InRange(bounds.Max.Y, 10d - EdgeLength, 10d + EdgeLength);
+        Assert.InRange(bounds.Min.Z, -2d - EdgeLength, -2d + EdgeLength);
+        Assert.InRange(bounds.Max.Z, 12d - EdgeLength, 12d + EdgeLength);
         Assert.True(wrapped.IsPointInside(new Point3d(3, 4, 5), ModelGrid.Model.Absolute, strictlyIn: true));
     }
 

@@ -846,11 +846,11 @@ require-lazy         = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["uharfbuzz.**"] }                                                                                                   # uharfbuzz re-exports its compiled `_harfbuzz` module, which ships no stub
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }                                                                                         # pyicu and uharfbuzz re-export compiled extensions (`_icu_`, `_harfbuzz`) shipping no stubs
 environment     = { python-platform = "all" }
 project-manager = { project = "uv", script = "uv" }                                                                                                                   # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
 rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                 # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
-src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender-host"] } # Blender suites and support use their own Python workspace
+src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender-host", "tests/support/python/testing/rasm/testing/ocio.py"] } # Blender suites, support, and 3.13-only OCIO plugin use the Blender Python workspace
 
 # --- [VULTURE] --------------------------------------------------------------------------
 

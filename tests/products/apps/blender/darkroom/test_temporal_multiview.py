@@ -1,6 +1,5 @@
 """Sparse-vs-dense temporal parity across two active view layers and two native stereo views."""
 
-from collections.abc import Callable
 from itertools import product
 from pathlib import Path
 import subprocess
@@ -13,15 +12,15 @@ import pytest
 
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
+from rasm.blender_host.plugin import CallOp
 from rasm.testing import settled
-from rasm_records import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @pytest.mark.timeout(180)
 def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_views(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: Callable[..., Outcome[frozenset[str]]]
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: CallOp
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
@@ -70,7 +69,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
 
         pending = receipt.dispatched
         assert isinstance(pending, Some), pending
-        sent = darkroom.wait_for_sent(host, pending.value, timeout=30.0)
+        sent = darkroom.wait_for_sent(host, pending.value)
         job = darkroom.rendering.Run(queue=sent.issued[0], target=darkroom.rendering.LocalMachine(retries=0, sampled=False))
         command = host.argv(darkroom.rendering.RunCommand.SUPERVISE, job)
         rendered = subprocess.run((command[0], "--offline-mode", *command[1:]), check=False, capture_output=True, timeout=90)

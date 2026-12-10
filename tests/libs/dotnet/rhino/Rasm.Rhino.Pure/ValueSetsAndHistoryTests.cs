@@ -71,6 +71,10 @@ public sealed class ValueSetsAndHistoryTests {
             ValueDiff bc = second.Diff(third);
             ValueDiff ac = first.Diff(third);
 
+            Assert.Equal(
+                toHashSet(first.Entries.Keys.Concat(second.Entries.Keys).Where(key => first.Entries.Find(key) != second.Entries.Find(key))),
+                toHashSet(ab.Changes.Keys));
+            Assert.Equal(second.Entries.Filter((key, text) => first.Entries.Find(key) != Some(text)), ab.After().Entries);
             Assert.Equal(ValueDiff.Empty, first.Diff(first));
             Assert.Equal(ValueDiff.Empty, ab.Then(ab.Inverse()));
             Assert.Equal(ValueDiff.Empty, ab.Inverse().Then(ab));

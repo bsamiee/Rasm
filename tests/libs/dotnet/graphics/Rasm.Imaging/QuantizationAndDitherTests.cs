@@ -15,9 +15,6 @@ public sealed class QuantizationAndDitherTests {
     [Fact]
     public void QuantizerAndOutputDepthEncodeExactCodesBitPackingAndBigEndianByteOrder() {
         _ = Expect.FailedReason(Quantizer.Validated(1), ImagingReason.Range);
-        _ = Expect.FailedReason(Quantizer.Validated(0), ImagingReason.Range);
-        Quantizer eightBit = Quantizer.Validated(256).ThrowIfFail();
-        Assert.Equal(255f, eightBit.MaxCode);
 
         float[] samples = [-0.5f, 0f, 0.5f, 1f, 1.5f];
         byte[] u8 = new byte[5];

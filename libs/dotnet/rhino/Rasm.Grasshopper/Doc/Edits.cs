@@ -22,19 +22,34 @@ public static class DocumentEdits {
 
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body) =>
         from actions in IO.lift(static () => ActionList.Empty)
-        from value in body(actions).Catch(error => Closed(document, actions, name, record => record.Undo(document)) >> IO.fail<T>(error)).As()
-        from closed in Closed(document, actions, name, record => {
+        let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
+            close(record);
+            document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
+                CreateObjectAction => AutoSaveReason.ObjectAdded,
+                DeleteObjectAction => AutoSaveReason.ObjectRemoved,
+                ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
+                ConnectAction => AutoSaveReason.WireAdded,
+                DisconnectAction => AutoSaveReason.WireRemoved,
+                PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
+                ObjectActivityAction => AutoSaveReason.ObjectEnabled,
+                ParameterModifierAction => AutoSaveReason.ModifiersChanged,
+                ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
+                _ => AutoSaveReason.ObjectChanged,
+            }));
+            AutoResponse(document.Undo, record.Response);
+        })))
+        from value in body(actions).Catch(error => closed(record => record.Undo(document)) >> IO.fail<T>(error)).As()
+        from committed in closed(record => {
             document.Undo.Do(record);
-            toSeq(actions.Actions.OfType<ObjectAction>())
-                .Fold(HashMap<Guid, Effects>(), static (held, action) => held.AddOrUpdate(action.Id, prior => prior | action.Response, action.Response))
-                .Iter((id, response) => Optional(document.Objects.Find(id)).Iter(target => {
-                    if (response.HasFlag(Effects.ExpireSolution)) target.Expire();
-                    if (response.HasFlag(Effects.ExpireLayout)) {
+            toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                    if (entry.Value.HasFlag(Effects.ExpireSolution)) target.Expire();
+                    if (entry.Value.HasFlag(Effects.ExpireLayout)) {
                         target.OnLayoutChanged();
                         target.Attributes?.InvalidateLayout();
                     }
-                    if (response.HasFlag(Effects.ExpireDisplay)) target.OnDisplayChanged();
-                    if (response is not Effects.ExpireLayout) target.SetModificationInfo();
+                    if (entry.Value.HasFlag(Effects.ExpireDisplay)) target.OnDisplayChanged();
+                    if (entry.Value is not Effects.ExpireLayout) target.SetModificationInfo();
                 }));
         })
         select value;
@@ -59,29 +74,10 @@ public static class DocumentEdits {
         });
 
     public static IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history) =>
-        IO.lift(() => Seq((Nodes: history.CentralUndoSequence, Actions: history.UndoActions), (Nodes: history.CentralRedoSequence, Actions: history.RedoActions))
-            .Bind(static side => toSeq(side.Nodes)
-                .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
-                .Zip(toSeq(side.Actions), static (node, action) => (Node: node, Action: action)))
+        IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
+            .Bind(static node => LanguageExt.Seq.repeat(node, node.Record.Count))
+            .Zip(toSeq(history.UndoActions) + toSeq(history.RedoActions), static (node, action) => (Node: node, Action: action))
             .Strict());
-
-    private static IO<Unit> Closed(Document document, ActionList actions, VerbNoun name, Action<Record> close) =>
-        IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
-            close(record);
-            document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
-                CreateObjectAction => AutoSaveReason.ObjectAdded,
-                DeleteObjectAction => AutoSaveReason.ObjectRemoved,
-                ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
-                ConnectAction => AutoSaveReason.WireAdded,
-                DisconnectAction => AutoSaveReason.WireRemoved,
-                PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
-                ObjectActivityAction => AutoSaveReason.ObjectEnabled,
-                ParameterModifierAction => AutoSaveReason.ModifiersChanged,
-                ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
-                _ => AutoSaveReason.ObjectChanged,
-            }));
-            AutoResponse(document.Undo, record.Response);
-        }));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern void AutoResponse(History history, Effects response);
@@ -96,9 +92,9 @@ public static class DocumentEdits {
 
     public static IO<Unit> Connect(IParameter source, IParameter target, ActionList actions, int atSource = int.MaxValue, int atTarget = int.MaxValue) =>
         from shared in IO.lift(() => Fault.Unless(source.Document is not null && source.Document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
-        from wired in IO.lift(() => target.Inputs.Forwards.Contains(source.InstanceId) && source.Outputs.Forwards.Contains(target.InstanceId)
-            ? unit
-            : ignore(Connections.Connect(source, target, atSource, atTarget, actions)))
+        from wired in IO.lift(() => {
+            if (target.Inputs.IndexOf(source.InstanceId) < 0 || source.Outputs.IndexOf(target.InstanceId) < 0) Connections.Connect(source, target, atSource, atTarget, actions);
+        })
         select unit;
 
     public static IO<IParameter> Intercept(IParameter parameter, Side side, IParameter inserted, ActionList actions) =>
@@ -108,11 +104,12 @@ public static class DocumentEdits {
             inserted.Attributes.Layout(Shape.Default);
             return new SizeF(SnappingSettings.Current.HorizontalGapSize + (inserted.Attributes.Bounds.Width / 2f), 0f);
         })
-        from dropped in IO.lift(Fault.Unless(
-            document.Methods.DropObject(inserted, side is Side.Input ? ends.Inlet - offset : ends.Outlet + offset, actions), RhinoReason.Declined, inserted.Nomen.Name))
-        from wired in side is Side.Input
-            ? IO.lift(() => ignore(Connections.MigrateAllInputs(parameter, inserted, actions))) >> Connect(inserted, parameter, actions)
-            : Replaced(document, parameter, inserted, actions) >> Connect(parameter, inserted, actions)
+        let placed = side switch {
+            Side.Input => (At: ends.Inlet - offset, Wired: IO.lift(() => ignore(Connections.MigrateAllInputs(parameter, inserted, actions))) >> Connect(inserted, parameter, actions)),
+            Side.Output => (At: ends.Outlet + offset, Wired: Replaced(document, parameter, inserted, actions) >> Connect(parameter, inserted, actions)),
+        }
+        from dropped in IO.lift(Fault.Unless(document.Methods.DropObject(inserted, placed.At, actions), RhinoReason.Declined, inserted.Nomen.Name))
+        from wired in placed.Wired
         select inserted;
 
     public static IO<Unit> Splice(IParameter middle, ActionList actions) =>
@@ -120,8 +117,7 @@ public static class DocumentEdits {
         from ends in IO.lift(() => (Sources: Ends(document, middle.Inputs), Targets: Ends(document, middle.Outputs)))
         from paired in IO.lift(Fault.Unless(!ends.Sources.IsEmpty && !ends.Targets.IsEmpty, RhinoReason.Invalid, middle.Nomen.Name))
         from wired in (from right in ends.Targets from left in ends.Sources select (Left: left, Right: right))
-            .TraverseM(link => IO.lift(() => (Source: link.Left.Outputs.IndexOf(middle.InstanceId), Target: link.Right.Inputs.IndexOf(middle.InstanceId)))
-                .Bind(at => Connect(link.Left, link.Right, actions, at.Source, at.Target))).As()
+            .TraverseM(link => Connect(link.Left, link.Right, actions, link.Left.Outputs.IndexOf(middle.InstanceId), link.Right.Inputs.IndexOf(middle.InstanceId))).As()
         from deleted in IO.lift(() => ignore(document.Methods.DeleteObjects([middle], wires: null, actions)))
         select unit;
 
@@ -140,7 +136,7 @@ public static class DocumentEdits {
     public static IO<Unit> Rename(IParameter start, Side side, string userName, ActionList actions) =>
         from document in Located(start)
         from members in IO.lift(() => start.Cons(Traversals.Reached(Seq(start), member =>
-            member == start || member.Kind is Kind.Floating ? Ends(document, side is Side.Input ? member.Inputs : member.Outputs) : [])).Strict())
+            member == start || member.Kind is Kind.Floating ? Ends(document, side switch { Side.Input => member.Inputs, Side.Output => member.Outputs }) : [])).Strict())
         from renamed in IO.lift(() => members.Iter(member => {
             actions.Add(new RenameAction(member));
             member.UserName = userName;
@@ -159,5 +155,5 @@ public static class DocumentEdits {
         IO.lift(() => Ends(document, source.Outputs).Iter(target => ignore(Connections.ReplaceSource(source, replacement, target, actions))));
 
     private static Seq<IParameter> Ends(Document document, Connections connections) =>
-        toSeq(connections.Forwards).Choose(id => Optional(document.Objects.FindParameter(id))).Strict();
+        Conversions.Rows(connections.Forwards.Select(document.Objects.FindParameter));
 }

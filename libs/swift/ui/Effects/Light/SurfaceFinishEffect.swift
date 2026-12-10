@@ -139,7 +139,8 @@ public struct SpecularSweepGlare: ColorSurfaceEffect {
         let resolvedProgress = progress ?? CGFloat((context.time * 0.45).truncatingRemainder(dividingBy: 1.0))
         let uniforms = EffectUniforms(
             primary: context.resolveRGBA(tint),
-            params0: SIMD4(Float(angle.radians), Float(resolvedProgress), Float(width), Float(intensity)),
+            params0: SIMD4(Float(cos(angle.radians)), Float(sin(angle.radians)), Float(resolvedProgress), Float(width)),
+            params1: SIMD4(Float(intensity), 0, 0, 0),
         )
         return ShaderCatalog.specularSweep.shader(uniforms)
     }

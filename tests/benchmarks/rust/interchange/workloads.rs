@@ -15,7 +15,7 @@ pub(crate) enum Regime {
 }
 
 impl Regime {
-    pub(crate) const fn label(self) -> &'static str {
+    const fn label(self) -> &'static str {
         match self {
             Self::Compact => "compact",
             Self::Complex => "complex",
@@ -26,7 +26,7 @@ impl Regime {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Scenario {
+struct Scenario {
     group: &'static str,
     sizes: [u32; 2],
     prepare: fn(u32, Regime) -> Prepared,
@@ -44,7 +44,8 @@ where E: Display {
     must(result.map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))
 }
 
-fn prepared<T: 'static>(run: impl Fn() -> T + 'static, verify: impl FnOnce(&T) -> u64) -> Prepared {
+fn prepared<T>(run: impl Fn() -> T + 'static, verify: impl FnOnce(&T) -> u64) -> Prepared
+where T: 'static {
     let digest = verify(&run());
     (digest, Box::new(move || drop(black_box(run()))))
 }

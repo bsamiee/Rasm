@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Channel_source_code {
+typedef enum Channel_source_code : uint32_t {
     channel_source_code_input_red,
     channel_source_code_input_green,
     channel_source_code_input_blue,
@@ -58,10 +58,8 @@ typedef struct Grain_parameters {
     float shadows;
     float midtones;
     float highlights;
-    float edge;
-    float span;
-    float width;
-    float exposure;
+    packed_float2 slopes;
+    float onset;
 } Grain_parameters;
 
 typedef struct Sharpen_parameters {

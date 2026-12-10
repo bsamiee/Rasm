@@ -4,28 +4,14 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitStatus;
 
+use clap::ValueEnum as _;
 use criterion::{BenchmarkId, Criterion, Throughput};
 use rasm_bench::{assert_digest, digest, must};
 use tokio::process::Command;
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-enum Corpus {
-    Ascii,
-    Unicode,
-}
-
-impl Corpus {
-    const fn argument(self) -> &'static str {
-        match self {
-            Self::Ascii => "ascii",
-            Self::Unicode => "unicode",
-        }
-    }
-}
+use crate::corpus::Corpus;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,7 +31,7 @@ enum Failure {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn measured(directory: &Path, count: usize, corpus: Corpus) -> Result<u64, Failure> {
+async fn measured(directory: &Path, count: usize, corpus: &str) -> Result<Vec<u8>, Failure> {
     let output = timeout(
         Duration::from_secs(60),
         Command::new(env!("CARGO_BIN_EXE_terminal-console-fixture"))
@@ -53,13 +39,13 @@ async fn measured(directory: &Path, count: usize, corpus: Corpus) -> Result<u64,
             .current_dir(directory)
             .env("HOME", directory)
             .env("TMPDIR", directory)
-            .args(["--log-target", "stderr", "--log-level", "off", "--sdk-disabled", "true", "--color", "never", "--paging", "never", "--format", "csv", "--corpus", corpus.argument(), "--count"])
+            .args(["--log-target", "stderr", "--log-level", "off", "--sdk-disabled", "true", "--color", "never", "--paging", "never", "--format", "csv", "--corpus", corpus, "--count"])
             .arg(count.to_string())
             .kill_on_drop(true)
             .output(),
     )
     .await??;
-    if output.status.success() { Ok(digest(&output.stdout)) } else { Err(Failure::Exit { status: output.status, stderr: String::from_utf8_lossy(&output.stderr).into_owned() }) }
+    if output.status.success() { Ok(output.stdout) } else { Err(Failure::Exit { status: output.status, stderr: String::from_utf8_lossy(&output.stderr).into_owned() }) }
 }
 
 fn oracle(count: usize, corpus: Corpus) -> io::Result<u64> {
@@ -76,6 +62,8 @@ fn oracle(count: usize, corpus: Corpus) -> io::Result<u64> {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+mod corpus;
+
 fn main() {
     let runtime = must(Builder::new_current_thread().enable_all().build());
     let directory = must(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")));
@@ -84,10 +72,20 @@ fn main() {
     group.sample_size(10);
     for (count, corpus) in COUNTS.into_iter().flat_map(|count| [Corpus::Ascii, Corpus::Unicode].map(move |corpus| (count, corpus))) {
         let expected = must(oracle(count, corpus));
-        let measure = || runtime.block_on(measured(directory.path(), count, corpus));
-        must(assert_digest(expected, must(measure())));
+        let argument = must(corpus.to_possible_value().ok_or_else(|| io::Error::other("benchmark corpus has no CLI spelling")));
+        let measure = || runtime.block_on(measured(directory.path(), count, argument.get_name()));
+        let mut ran = false;
         group.throughput(Throughput::Elements(count as u64));
-        group.bench_function(BenchmarkId::new(corpus.argument(), count), |bencher| bencher.iter(|| black_box(must(measure()))));
+        group.bench_function(BenchmarkId::new(argument.get_name(), count), |bencher| {
+            if !ran {
+                must(assert_digest(expected, digest(&must(measure()))));
+                ran = true;
+            }
+            bencher.iter(|| black_box(must(measure())));
+        });
+        if ran {
+            must(assert_digest(expected, digest(&must(measure()))));
+        }
     }
     group.finish();
     criterion.final_summary();

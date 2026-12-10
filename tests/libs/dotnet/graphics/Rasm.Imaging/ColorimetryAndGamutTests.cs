@@ -113,7 +113,10 @@ public sealed class ColorimetryAndGamutTests {
         Assert.NotNull(valid);
         ColorTransform wrapped = valid.Within(Gamut.Acescg, Gamut.StandardRgb);
         Assert.Equal(3, wrapped.Steps.Count);
-        Assert.IsType<ColorTransform.GamutCompression>(wrapped.Steps[1]);
+        Assert.Equal(new ColorTransform.GamutCompression(valid), wrapped.Steps[1]);
+        Matrix4x4 toTarget = Assert.IsType<ColorTransform.Affine>(wrapped.Steps[0]).Matrix;
+        Matrix4x4 toWorking = Assert.IsType<ColorTransform.Affine>(wrapped.Steps[2]).Matrix;
+        AssertMatrixClose(Matrix4x4.Identity, toTarget * toWorking, 1e-4f);
 
         Seq<(Vector3 Threshold, Vector3 Limit, float Power)> rejected = [
             (new(-0.01f, 0.8f, 0.8f), new(1.2f, 1.2f, 1.2f), 1.2f),

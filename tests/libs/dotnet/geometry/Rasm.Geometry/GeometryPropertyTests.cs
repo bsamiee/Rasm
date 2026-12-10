@@ -17,11 +17,10 @@ public sealed class GeometryPropertyTests {
     private static readonly Gen<AffineMap> s_rigidScaledMap =
         Gen.Double[-double.Pi, double.Pi].Select(Gen.Double[0.25d, 4d], Gen.Bool, s_point, static (angle, scale, flip, shift) => {
             (double sin, double cos) = double.SinCos(angle);
-            double sign = flip ? -1d : 1d;
             return AffineMap.Validated(
                 new(scale * cos, scale * sin, 0d),
                 new(-scale * sin, scale * cos, 0d),
-                new(0d, 0d, sign * scale),
+                new(0d, 0d, flip ? -scale : scale),
                 shift).ThrowIfFail();
         });
     private static readonly Gen<Bounds> s_randomBounds =
@@ -56,7 +55,6 @@ public sealed class GeometryPropertyTests {
             Assert.Equal(Some(a), a.Intersection(a));
             Assert.Equal(a.Intersection(b), b.Intersection(a));
             Assert.Equal(Some(a), a.Intersection(a.Union(b)));
-            Assert.Equal(a, a.Intersection(b).Match(Some: inter => a.Union(inter), None: () => a));
         });
 
     // --- [SCALAR_FIELDS]

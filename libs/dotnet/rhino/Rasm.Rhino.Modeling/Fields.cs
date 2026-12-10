@@ -50,11 +50,13 @@ public static class ScalarFields {
             from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
             select found)
         from failed in IO.lift(static () => Atom(value: false))
-        from mesh in Products.Of(() => Mesh.CreateFromIsosurface(point => {
+        from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => {
             double distance = field.Distance(point.ToVector3D());
             if (!double.IsFinite(distance)) _ = failed.Swap(static _ => true);
             return distance;
         }, grid.Box, grid.Resolution, rootFindingSteps))
-        from finite in IO.lift(Fault.Unless(!failed.Value, RhinoReason.Invalid, failed.Value))
+        from mesh in failed.Value
+            ? IO.lift(() => meshed?.Dispose()) >> IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, failed.Value))
+            : Products.Of(() => meshed)
         select mesh;
 }

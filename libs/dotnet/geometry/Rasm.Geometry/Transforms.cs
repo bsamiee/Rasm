@@ -1,4 +1,5 @@
 using MathNet.Numerics.LinearAlgebra;
+using MathNet.Numerics.Statistics;
 
 namespace Rasm.Geometry;
 
@@ -20,12 +21,18 @@ public sealed record AffineMap {
     public Fin<AffineMap> Then(AffineMap next) => Of(next.Linear * Linear, next.Apply(Translation)) switch { var composed => Validated(composed.X, composed.Y, composed.Z, composed.Translation) };
 
     public Option<double> UniformScale(double tolerance) =>
-        Some(Linear).Filter(linear => linear.ConditionNumber() - 1d <= tolerance).Map(static linear => double.Cbrt(double.Abs(linear.Determinant())));
+        Some(tolerance)
+            .Filter(static amount => amount is >= 0d and < double.PositiveInfinity)
+            .Map(_ => Linear.Svd(computeVectors: false))
+            .Filter(svd => svd.ConditionNumber - 1d <= tolerance)
+            .Map(static svd => svd.S.GeometricMean())
+            .Filter(static scale => scale is > 0d and < double.PositiveInfinity);
 
     public static Fin<AffineMap> Validated(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation) =>
         new AffineMap(x, y, z, translation) switch {
             var map => from finite in Fault.Unless(x.IsFinite && y.IsFinite && z.IsFinite && translation.IsFinite, GeometryRule.Range, map)
-                       from regular in Fault.Unless(map.Linear.Determinant() is not 0d && map.Inverse() is { X.IsFinite: true, Y.IsFinite: true, Z.IsFinite: true, Translation.IsFinite: true }, GeometryRule.Singular, map)
+                       from regular in Fault.Unless(map.Linear.LU().U.Diagonal().All(static pivot => double.IsFinite(pivot) && pivot is not 0d)
+                           && map.Inverse() is { X.IsFinite: true, Y.IsFinite: true, Z.IsFinite: true, Translation.IsFinite: true }, GeometryRule.Singular, map)
                        select map,
         };
 

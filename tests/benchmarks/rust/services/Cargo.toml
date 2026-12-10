@@ -9,12 +9,6 @@ description       = "Bounded localhost HTTP/2 session throughput, allocation and
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[bench]]
 name    = "http"
 path    = "http.rs"
@@ -32,23 +26,21 @@ harness = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dependencies]
+[dev-dependencies]
 axum           = { workspace = true }
 bytes          = { workspace = true }
+clap           = { workspace = true }
+criterion      = { workspace = true }
 futures        = { workspace = true }
 http           = { workspace = true }
 http-body-util = { workspace = true }
 hyper          = { workspace = true }
 hyper-util     = { workspace = true }
-rasm-bench     = { path = "../../../support/rust/bench" }
+rasm-bench     = { workspace = true }
 rasm-http      = { workspace = true }
 thiserror      = { workspace = true }
 tokio          = { workspace = true }
 tokio-util     = { workspace = true }
-
-[dev-dependencies]
-clap      = { workspace = true }
-criterion = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

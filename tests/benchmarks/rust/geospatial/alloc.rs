@@ -1,8 +1,11 @@
+#![feature(default_field_values)]
+
 use std::alloc::System;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc};
-use rasm_bench_geospatial::{Failure, Scenario};
+
+use crate::workloads::{Failure, Scenario};
 
 // --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -11,7 +14,11 @@ static ALLOCATOR: NeverGrowInPlaceAlloc<System> = NeverGrowInPlaceAlloc::new(Sys
 
 // --- [COMPOSITION] ----------------------------------------------------------------------
 
+mod workloads;
+
 fn main() -> Result<(), Failure> {
+    #[cfg(target_os = "macos")]
+    rasm_bench::request_interactive_qos()?;
     let options = NativeOptions::parse();
     let reports = Scenario::all()
         .filter(|scenario| options.matches(&scenario.name()))

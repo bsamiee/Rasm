@@ -63,7 +63,7 @@ public struct OverlayRimConfiguration: Equatable, Sendable {
 public final class OverlaySurface {
     // --- [CONSTANTS]
 
-    public static var capabilities: OverlaySurfaceCapabilities {
+    public nonisolated static var capabilities: OverlaySurfaceCapabilities {
         .live
     }
 

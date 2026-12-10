@@ -54,7 +54,8 @@ public sealed class FoldersTests {
         ]);
 
         Seq<SettingRejection> rejections = UserFolder.Rejected(relative);
-        Assert.Equal(["OUTPUT_DIR", "CACHE_DIR", "STATE_DIR"], rejections.Map(static r => r.Setting));
+        Assert.Equal(3, rejections.Count);
+        Assert.Equal(Set(("OUTPUT_DIR", "relative/output"), ("CACHE_DIR", ""), ("STATE_DIR", "   ")), toSet(rejections.Map(static r => (r.Setting, r.Value))));
         Assert.Equal(UserFolder.Log.Of(empty, "probe-app"), UserFolder.Log.Of(relative, "probe-app"));
         Assert.Equal(UserFolder.Cache.Of(empty, "probe-app"), UserFolder.Cache.Of(relative, "probe-app"));
         Assert.Equal(UserFolder.State.Of(empty, "probe-app"), UserFolder.State.Of(relative, "probe-app"));

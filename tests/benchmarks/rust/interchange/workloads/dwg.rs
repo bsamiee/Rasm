@@ -1,16 +1,18 @@
 use core::cell::RefCell;
 use core::f64::consts::FRAC_PI_2;
+use core::hint::black_box;
+use core::mem;
 use std::io::Cursor;
 use std::sync::Arc;
 
 use acadrust::entities::{Arc as CadArc, EntityType, Insert, Line, Spline, SplineFlags, Viewport};
-use acadrust::objects::{ObjectType, PlotPaperUnits};
+use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, ReadOutcome, Vector3};
-use kurbo::{PathEl, Rect, Shape as _};
+use kurbo::{PathEl, Point, Rect, Shape as _};
 use rasm_bench::{Xxh3, assert_digest, must};
 use rasm_drawing::Element;
-use rasm_drawing::pages::Layer;
+use rasm_drawing::pages::{Layer, affine};
 use rasm_dwg::linework::{Projection, layers};
 use rasm_dwg::{Format, Reading, Unit, layouts, read, write};
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -70,7 +72,7 @@ const TOLERANCE: f64 = 0.001;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn block_shapes(regime: Regime) -> &'static [Shape] {
+const fn block_shapes(regime: Regime) -> &'static [Shape] {
     match regime {
         Regime::Compact => &[Shape::Line, Shape::Arc],
         Regime::Complex => &[Shape::Line, Shape::Arc, Shape::Spline],
@@ -107,16 +109,19 @@ fn fixture(count: u32, regime: Regime) -> Arc<[u8]> {
             })
             .ok_or("paper layout"),
     );
-    layout.paper_width = 420.0;
-    layout.paper_height = 297.0;
-    layout.plot_margin_left = 0.0;
-    layout.plot_margin_bottom = 0.0;
-    layout.plot_rotation = 0;
-    layout.plot_origin_x = 0.0;
-    layout.plot_origin_y = 0.0;
-    layout.plot_scale_numerator = 1.0;
-    layout.plot_scale_denominator = 1.0;
-    layout.plot_paper_units = PlotPaperUnits::Millimeters.to_code();
+    *layout = Layout {
+        paper_width: 420.0,
+        paper_height: 297.0,
+        plot_margin_left: 0.0,
+        plot_margin_bottom: 0.0,
+        plot_rotation: 0,
+        plot_origin_x: 0.0,
+        plot_origin_y: 0.0,
+        plot_scale_numerator: 1.0,
+        plot_scale_denominator: 1.0,
+        plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
+        ..mem::replace(layout, Layout::new(PAPER))
+    };
     let overall = Viewport { id: 1, ..Viewport::with_size(Vector3::new(210.0, 148.5, 0.0), 420.0, 297.0) };
     must(document.add_entity_to_layout(EntityType::Viewport(Box::new(overall)), PAPER));
     let viewport = Viewport {
@@ -134,17 +139,17 @@ fn fixture(count: u32, regime: Regime) -> Arc<[u8]> {
     Arc::from(bytes)
 }
 
-fn decoded(bytes: &Arc<[u8]>) -> ReadOutcome { must(read(Cursor::new(Arc::clone(bytes)), Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. })) }
+fn decoded(bytes: &Arc<[u8]>) -> ReadOutcome { must(read(Cursor::new(Arc::clone(black_box(bytes))), Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. })) }
 
 fn source_entity(entity: &EntityType) -> (f64, Shape) {
     match entity {
         EntityType::Line(line) => {
             assert!((line.end.x - line.start.x - 4.0).abs() < 1.0e-9, "line width");
-            assert!(line.start.y.abs() < 1.0e-9 && line.end.y.abs() < 1.0e-9, "line baseline");
+            assert!([line.start.y, line.end.y, line.start.z, line.end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "line baseline");
             (line.start.x, Shape::Line)
         }
         EntityType::Arc(arc) => {
-            assert!((arc.radius - 2.0).abs() < 1.0e-9 && (arc.center.y - 2.0).abs() < 1.0e-9, "arc radius and center");
+            assert!((arc.radius - 2.0).abs() < 1.0e-9 && (arc.center.y - 2.0).abs() < 1.0e-9 && arc.center.z.abs() < 1.0e-9, "arc radius and center");
             assert!(arc.start_angle.abs() < 1.0e-9 && (arc.end_angle - FRAC_PI_2).abs() < 1.0e-9, "arc quarter sweep");
             (arc.center.x - 2.0, Shape::Arc)
         }
@@ -155,13 +160,16 @@ fn source_entity(entity: &EntityType) -> (f64, Shape) {
             };
             assert!((middle.x - start.x - 2.0).abs() < 1.0e-9 && (middle.y - 4.0).abs() < 1.0e-9, "middle spline control point");
             assert!((end.x - start.x - 4.0).abs() < 1.0e-9 && end.y.abs() < 1.0e-9 && start.y.abs() < 1.0e-9, "spline endpoints");
-            assert!(spline.weights.iter().zip([1.0, 0.75, 1.0]).all(|(got, want)| (got - want).abs() < 1.0e-9), "spline weights");
-            assert_eq!(spline.weights.len(), 3);
+            assert!([start.z, middle.z, end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "planar spline control points");
+            for (name, observed, expected) in [("weights", spline.weights.as_slice(), [1.0, 0.75, 1.0].as_slice()), ("knots", spline.knots.as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].as_slice())] {
+                assert_eq!(observed.len(), expected.len(), "rational spline {name} count");
+                assert!(observed.iter().zip(expected).all(|(got, want)| (got - want).abs() < 1.0e-9), "rational spline {name}");
+            }
             (start.x, Shape::Spline)
         }
         EntityType::Insert(insert) => {
-            assert_eq!(insert.block_name, BLOCK);
-            assert!(insert.insert_point.y.abs() < 1.0e-9, "insert baseline");
+            assert_eq!(insert.block_name, BLOCK, "insert block reference");
+            assert!(insert.insert_point.y.abs() < 1.0e-9 && insert.insert_point.z.abs() < 1.0e-9, "insert baseline");
             (insert.insert_point.x, Shape::Insert)
         }
         _ => must(Err("unexpected source entity")),
@@ -169,11 +177,12 @@ fn source_entity(entity: &EntityType) -> (f64, Shape) {
 }
 
 fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
+    assert_eq!(outcome.document.header.insertion_units, Unit::Millimeters as i16, "decoded insertion units");
     assert!(outcome.stats.has_usable_drawing_data(), "decoded DWG records");
     assert!(!outcome.stats.recovered(), "DWG reader reported recovery");
     let mut model = outcome.document.model_space_entities().map(source_entity).collect::<Vec<_>>();
     model.sort_unstable_by(|(left, _), (right, _)| left.total_cmp(right));
-    assert_eq!(model.len(), must(usize::try_from(model_count(count, regime))));
+    assert_eq!(model.len(), must(usize::try_from(model_count(count, regime))), "model-space entity count");
     let (mut expected, mut actual) = (Xxh3::new(), Xxh3::new());
     for (index, (x, shape)) in (0..model_count(count, regime)).zip(model) {
         assert!((x - station(index)).abs() < 1.0e-9, "model entity station {index}");
@@ -192,13 +201,21 @@ fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
         })
         .collect::<Vec<_>>();
     block.sort_unstable();
-    assert_eq!(block, block_shapes(regime));
+    assert_eq!(block, block_shapes(regime), "block contains all source shapes");
+    for (expected_shape, observed_shape) in block_shapes(regime).iter().zip(block) {
+        expected.update(&[expected_shape.code()]);
+        actual.update(&[observed_shape.code()]);
+    }
     let paper = outcome.document.entities_in_block("*Paper_Space");
     let (overall, viewports, borders) = paper.fold((0_u32, 0_u32, 0_u32), |(overall, viewports, borders), entity| match entity {
         EntityType::Viewport(viewport) if viewport.id == 1 => (overall + 1, viewports, borders),
         EntityType::Viewport(viewport) if viewport.id == 2 => (overall, viewports + 1, borders),
-        EntityType::Line(line) if (line.start.x - 10.0).abs() < 1.0e-9 && (line.end.x - 410.0).abs() < 1.0e-9 => (overall, viewports, borders + 1),
-        _ => (overall, viewports, borders),
+        EntityType::Line(line) => {
+            assert!((line.start - Vector3::new(10.0, 10.0, 0.0)).length() < 1.0e-9, "paper border start");
+            assert!((line.end - Vector3::new(410.0, 10.0, 0.0)).length() < 1.0e-9, "paper border end");
+            (overall, viewports, borders + 1)
+        }
+        _ => must(Err("unexpected paper-space entity")),
     });
     assert_eq!((overall, viewports, borders), (1, 1, 1), "DWG paper space must preserve both the overall and detail viewports and the border");
     let digest = actual.digest();
@@ -230,7 +247,7 @@ fn verify_layers(count: u32, regime: Regime, layers: &[Layer]) -> u64 {
             let Element::Stroke { path, .. } = element else {
                 return must(Err("expected projected stroke"));
             };
-            let shape = match (path.elements().iter().any(|element| matches!(element, PathEl::CurveTo(..))), path.elements().len()) {
+            let shape = match (path.elements().iter().any(|command| matches!(command, PathEl::CurveTo(..))), path.elements().len()) {
                 (true, _) => Shape::Arc,
                 (false, 0..=2) => Shape::Line,
                 (false, _) => Shape::Spline,
@@ -247,16 +264,21 @@ fn verify_layers(count: u32, regime: Regime, layers: &[Layer]) -> u64 {
                 Shape::Insert => block_shapes(regime).to_vec(),
                 _ => vec![shape],
             };
-            shapes.into_iter().map(move |shape| (shape, expected_bounds(shape, station(index))))
+            shapes.into_iter().map(move |expanded| (expanded, expected_bounds(expanded, station(index))))
         })
         .collect::<Vec<_>>();
     expected.sort_unstable_by(order);
-    assert_eq!(observed.len(), expected.len());
+    assert_eq!(observed.len(), expected.len(), "expanded stroke count");
     let (mut want, mut got) = (Xxh3::new(), Xxh3::new());
     for ((shape, bounds), (expected_shape, expected_bounds)) in observed.into_iter().zip(expected) {
         close(bounds, expected_bounds);
         want.update(&[expected_shape.code()]);
         got.update(&[shape.code()]);
+        for (expected_coordinate, observed_coordinate) in [expected_bounds.x0, expected_bounds.y0, expected_bounds.x1, expected_bounds.y1].into_iter().zip([bounds.x0, bounds.y0, bounds.x1, bounds.y1])
+        {
+            want.update(&((expected_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
+            got.update(&((observed_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
+        }
     }
     let digest = got.digest();
     must(assert_digest(want.digest(), digest));
@@ -275,7 +297,7 @@ pub(super) fn expand(count: u32, regime: Regime) -> Prepared {
     let projection = Projection { tolerance: must(StrictlyPositiveFinite::new(TOLERANCE)), .. };
     prepared(
         move || {
-            let mut drawing = document.borrow_mut();
+            let mut drawing = black_box(&document).borrow_mut();
             let (_, model) = must_many(layers(&mut drawing, &projection));
             let layouts = must_many(layouts::pages(&mut drawing, &projection, None));
             (model, layouts)
@@ -283,10 +305,17 @@ pub(super) fn expand(count: u32, regime: Regime) -> Prepared {
         move |(model, layouts)| {
             let digest = verify_layers(count, regime, model);
             let page = &must(layouts.iter().find(|(name, _)| name.as_ref() == PAPER).ok_or("projected layout")).1;
-            assert_eq!(page.viewports.len(), 1);
+            assert!((page.size.width - 420.0).abs() < TOLERANCE && (page.size.height - 297.0).abs() < TOLERANCE, "paper size");
+            assert_eq!(page.viewports.len(), 1, "one detail viewport in paper layout");
             let viewport = must(page.viewports.first().ok_or("projected viewport"));
             must(assert_digest(digest, verify_layers(count, regime, &viewport.layers)));
             close(must(viewport.boundary.as_ref().ok_or("viewport clip")).bounding_box(), Rect::new(20.0, 29.0, 400.0, 269.0));
+            let mapped = *must(affine(viewport));
+            let view_height = station(model_count(count, regime));
+            let center = Point::new(view_height / 2.0, 2.0);
+            for (model_point, paper_point) in [(center, Point::new(210.0, 149.0)), (center + (view_height, 0.0), Point::new(450.0, 149.0)), (center + (0.0, view_height), Point::new(210.0, -91.0))] {
+                assert!((mapped * model_point).distance(paper_point) < TOLERANCE * 2.0, "viewport model-to-paper transform");
+            }
             let mut paper = page.layers.iter().flat_map(|layer| &layer.elements);
             let Some(Element::Stroke { path, .. }) = paper.next() else {
                 return must(Err("paper border"));

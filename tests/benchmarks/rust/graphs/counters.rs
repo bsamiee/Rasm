@@ -14,9 +14,9 @@ fn main() {
     let reports = matrix()
         .filter(|case| options.matches(&case.name))
         .map(|case| {
-            let (checksum, _, run) = (case.prepare)();
-            let samples = (0..7).map(|_| must(RusageCounters::measure(&run)).1).collect::<Vec<_>>();
-            must(NativeReport::counters(&case.name, checksum, &samples))
+            let (digest, _, run) = (case.prepare)();
+            let samples = core::iter::repeat_with(|| must(RusageCounters::measure(&run)).1).take(7).collect::<Vec<_>>();
+            must(NativeReport::counters(&case.name, digest, &samples))
         })
         .collect::<Vec<_>>();
     must(options.write(&reports));

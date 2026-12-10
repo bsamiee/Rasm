@@ -210,19 +210,19 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
     let mut closed = None::<&str>;
     for token in tokens {
         let (expression, literal) = token?;
-        let (operator, names) = expression.map_or_default(|expression| expression.split_at(usize::from(expression.starts_with(['+', '#', '.', '/', ';', '?', '&']))));
-        match (expression, operator, closed) {
+        let split = expression.map(|expression| expression.split_at(usize::from(expression.starts_with(['+', '#', '.', '/', ';', '?', '&']))));
+        match (expression, split, closed) {
             (None, _, _) => {}
-            (_, "" | "/" | ".", None) if is_single(names) => pattern.extend([operator, "{", names, "}"]),
-            (_, "+", None) if is_single(names) && literal.is_empty() => pattern.extend(["{*", names, "}"]),
-            (_, "?", None | Some("+")) | (_, "&", Some("?")) if is_list(names) => variables.extend(names.split(',').map(str::to_owned)),
+            (_, Some((operator @ ("" | "/" | "."), names)), None) if is_single(names) => pattern.extend([operator, "{", names, "}"]),
+            (_, Some(("+", names)), None) if is_single(names) && literal.is_empty() => pattern.extend(["{*", names, "}"]),
+            (_, Some(("?", names)), None | Some("+")) | (_, Some(("&", names)), Some("?")) if is_list(names) => variables.extend(names.split(',').map(str::to_owned)),
             (Some(expression), _, _) => return Err(refuse(expression)),
         }
-        let opened = matches!(operator, "?" | "&").then_some(("", literal)).or_else(|| literal.split_once('?'));
-        let (path, pairs) = opened.unwrap_or((literal, ""));
-        pattern.push_str(&path.replace('}', "}}"));
-        literals.extend(form_urlencoded::parse(pairs.as_bytes()).into_owned());
-        closed = opened.map(|_| "?").or_else(|| (operator == "+").then_some("+"));
+        let operator = split.map(|(operator, _)| operator);
+        let opened = matches!(operator, Some("?" | "&")).then_some(("", literal)).or_else(|| literal.split_once('?'));
+        pattern.push_str(&opened.map_or(literal, |(path, _)| path).replace('}', "}}"));
+        literals.extend(opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned()));
+        closed = opened.map(|_| "?").or_else(|| (operator == Some("+")).then_some("+"));
     }
     Ok((pattern, literals, variables))
 }

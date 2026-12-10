@@ -3,9 +3,9 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
-
 // --- [PULL]
+
+namespace {
 
 auto pulled(const float4 color, const rasm_metal_table_texture tint_table, const float amount) -> float4 {
     const float3 tint = metal::select(tint_table.read(uint2(0)).rgb * color.a, float3(0.0F), bool3(color.a == 0.0F));
@@ -13,39 +13,7 @@ auto pulled(const float4 color, const rasm_metal_table_texture tint_table, const
     return float4(metal::select(mixed, color.rgb, bool3(amount == 0.0F)), color.a);
 }
 
-// --- [NOISE]
-
-auto grain_weight(const Grain_parameters parameters, const float luma) -> float {
-    const float level = metal::max(luma, 0.0F) * metal::exp2(parameters.exposure);
-    const float2 rise = float2(level, level - parameters.edge - parameters.span) / float2(parameters.edge, parameters.width);
-    const float2 passed = metal::smoothstep(0.0F, 1.0F, metal::saturate(rise));
-    return parameters.shadows * (1.0F - passed.x) + parameters.midtones * (passed.x - passed.y) + parameters.highlights * passed.y;
 }
-
-// --- [TELEVISION]
-
-auto phosphor_coverage(const Phosphor_mask_parameters mask, const uint2 position, const float pitch) -> float3 {
-    const float span = 1.0F / pitch;
-    const float4 cycle = float2(mask.period).xxxy;
-    const float4 offset = float4(0.0F, 1.0F, 2.0F, 0.0F) / 3.0F;
-    const float4 open = float4(float3(1.0F / 3.0F), 1.0F - mask.gap);
-    const auto opened = [=](const float4 point) {
-        const float4 cell = metal::floor(point / cycle);
-        return cell * open + metal::clamp(point - cell * cycle - offset, float4(0.0F), open);
-    };
-    const auto triads = [=](const float2 shift) {
-        const float4 at = metal::fmod((float2(position) * span + shift).xxxy, cycle);
-        const float4 area = opened(at + span) - opened(at);
-        return area.xyz * area.w;
-    };
-    return (triads(float2(0.0F)) + triads(float2(mask.period) / 2.0F)) * 3.0F / (span * span * open.w);
-}
-
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [PULL]
 
 [[stitchable]] auto pull_illumination(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Pull_illumination_parameters parameters = parameters_of<Pull_illumination_parameters>(step);
@@ -88,7 +56,9 @@ auto phosphor_coverage(const Phosphor_mask_parameters mask, const uint2 position
 
 [[stitchable]] auto grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Grain_parameters parameters = parameters_of<Grain_parameters>(step);
-    const float weight = grain_weight(parameters, metal::dot(float3(parameters.luminance), unassociated(color).rgb));
+    const float level = metal::max(metal::dot(float3(parameters.luminance), unassociated(color).rgb), 0.0F);
+    const float2 passed = metal::smoothstep(0.0F, 1.0F, (level - float2(0.0F, parameters.onset)) * float2(parameters.slopes));
+    const float weight = parameters.shadows * (1.0F - passed.x) + parameters.midtones * (passed.x - passed.y) + parameters.highlights * passed.y;
     const float4 exponents = float4(parameters.mix) * parameters.draws.read(position);
     const float3 gain = metal::mix(float3(1.0F), metal::exp(exponents.xyz + (exponents.w - parameters.bias)), weight);
     return float4(color.rgb * gain, color.a);
@@ -100,7 +70,7 @@ auto phosphor_coverage(const Phosphor_mask_parameters mask, const uint2 position
     const Sharpen_parameters parameters = parameters_of<Sharpen_parameters>(step);
     const float2 rise = parameters.rise.read(position).xy;
     const float strength = metal::max(1.0F - parameters.scale * metal::max(rise.x, rise.y), 0.0F);
-    const float3 sharpened = color.rgb - parameters.laplacian.read(position).rgb * strength * parameters.amount / 6.0F;
+    const float3 sharpened = color.rgb - parameters.laplacian.read(position).rgb * (strength * parameters.amount / 6.0F);
     return float4(metal::select(color.rgb, sharpened, bool3(color.a > 0.0F && parameters.amount != 0.0F && strength != 0.0F)), color.a);
 }
 
@@ -126,14 +96,31 @@ auto phosphor_coverage(const Phosphor_mask_parameters mask, const uint2 position
     const float sinc = metal::sinpi(span) / (2.0F * M_PI_F * span);
     const float lit = (1.0F - parameters.depth * (0.5F + metal::cospi(2.0F * ((float(position.y) + 0.5F - middle) * span + phase)) * sinc))
                       / (parameters.beam.x * parameters.beam.y * (1.0F - parameters.depth / 2.0F));
-    const float3 mask = parameters.strength == 0.0F ? float3(1.0F) : metal::mix(float3(1.0F), phosphor_coverage(parameters.mask, position, parameters.pitch), parameters.strength);
+    const auto coverage = [&] {
+        const float footprint = 1.0F / parameters.pitch;
+        const float2 period = float2(parameters.mask.period);
+        const float2 frequency = 1.0F / period;
+        const float4 offset = float4(0.0F, 1.0F, 2.0F, 0.0F) / 3.0F;
+        const float4 open = float4(float3(1.0F / 3.0F), 1.0F - parameters.mask.gap);
+        const auto opened = [&](const float2 point) {
+            const float2 cell = metal::floor(point * frequency);
+            return cell.xxxy * open + metal::clamp((point - cell * period).xxxy - offset, float4(0.0F), open);
+        };
+        const auto triads = [&](const float2 shift) {
+            const float2 at = metal::fmod(float2(position) * footprint + shift, period);
+            const float4 area = opened(at + footprint) - opened(at);
+            return area.xyz * area.w;
+        };
+        return (triads(float2(0.0F)) + triads(period / 2.0F)) * (3.0F / (footprint * footprint * open.w));
+    };
+    const float3 mask = parameters.strength == 0.0F ? float3(1.0F) : metal::mix(float3(1.0F), coverage(), parameters.strength);
     return float4(color.rgb * (lit * mask), color.a);
 }
 
 [[stitchable]] auto snow(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Snow_parameters parameters = parameters_of<Snow_parameters>(step);
     const float along = (float(position.x) + 0.5F) / parameters.length;
-    const float draw = uniforms(int4(int(along), int(scanline(position.y, parameters.lines, extent.y)), 0, 0), seeded(parameters.seed)).x;
+    const float draw = unit_draws(hashed(int4(int(along), int(scanline(position.y, parameters.lines, extent.y)), 0, 0), seeded(parameters.seed))).x;
     const float streak = metal::select(0.0F, parameters.amount * (1.0F - metal::fract(along)), draw < parameters.density);
     const float dimming = parameters.hum * (1.0F + metal::cospi(2.0F * ((float(position.y) + 0.5F) / float(extent.y) + parameters.hum_phase))) / 2.0F;
     const float3 lit = metal::mix(color.rgb, float3(color.a), streak);
@@ -165,9 +152,10 @@ auto phosphor_coverage(const Phosphor_mask_parameters mask, const uint2 position
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = metal::max3(color.r, color.g, color.b);
     const float range = value - metal::min3(color.r, color.g, color.b) + FLT_EPSILON;
-    const float3 phases = ((color.gbr - color.brg) / range + float3(0.0F, 2.0F, 4.0F)) / 3.0F;
-    const float phase = metal::select(metal::select(phases.z, phases.y, color.g >= value), phases.x, color.r >= value);
-    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) / (2.0F * M_PI_F), 0.0F, color.a);
+    const float2 sector =
+        metal::select(metal::select(float2(color.r - color.g, 4.0F), float2(color.b - color.r, 2.0F), bool2(color.g >= value)), float2(color.g - color.b, 0.0F), bool2(color.r >= value));
+    const float phase = (sector.x / range + sector.y) / 3.0F;
+    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (0.5F * M_1_PI_F), 0.0F, color.a);
 }
 
 [[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {

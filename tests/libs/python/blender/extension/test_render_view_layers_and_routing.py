@@ -1,6 +1,5 @@
 """View layer operations (`view_layer_split` with `.blend` persistence, cyclic `view_layer_rename`, `view_layer_solo`, `view_layer_override`, `collection_state`), pass flags & `RoutingRow` reconciliation, Cryptomatte ID validation, and `freestyle_copy`."""
 
-from collections.abc import Callable, Mapping
 import datetime
 from pathlib import Path
 
@@ -8,19 +7,17 @@ import bpy
 from expression import Some
 import pytest
 
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import CallOp, Registered
 from rasm.testing import refused, settled
 from rasm_extension import render
-from rasm_extension.data import Identity, written
+from rasm_extension.data import written
 from rasm_extension.settings import Attachment
-from rasm_records import Outcome, Reason
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(
-    registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene, tmp_path: Path
-) -> None:
+def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, tmp_path: Path) -> None:
     """`view_layer_split` creates one isolated view layer per top-level collection, stays idempotent on repeat, and survives `.blend` save/reopen."""
     active = registered((render.LAYERS,))
     for name in ("Hero", "Props", "Env"):
@@ -48,9 +45,7 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
     assert (hero_flags["Hero"], hero_flags["Props"], hero_flags["Env"]) == (False, True, True)
 
 
-def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(
-    registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene
-) -> None:
+def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`view_layer_rename` breaks A->B->C->A rename cycles via SCC condensation, `view_layer_solo` isolates `use`, `view_layer_tint` tags collections, and `collection_state` applies `CHILDREN`/`ISOLATE`."""
     active = registered((render.LAYERS, render.collection_state))
     first = scene.view_layers[0]
@@ -127,9 +122,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     refused(routing.reconciled(scene, bpy.context, render.OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(tmp_path / "shot_01.blend"), day)), Reason.INVALID)
 
 
-def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(
-    registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene
-) -> None:
+def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`freestyle_copy` clones Freestyle settings, line sets, and line style modifiers from the active view layer to every other used view layer."""
     active = registered((render.FREESTYLE,))
     src = scene.view_layers[0]

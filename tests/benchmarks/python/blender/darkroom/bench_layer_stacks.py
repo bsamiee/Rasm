@@ -1,9 +1,10 @@
 """Darkroom multi-layer compositor graph reconciliation and structural oracles."""
 
+from types import SimpleNamespace
+
 import bpy
 from expression import Some
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import no_datablock_leaks
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
 
 @pytest.mark.parametrize("layer_count,effects_per_layer", [pytest.param(2, 2, id="easy-2-layers-4-effects"), pytest.param(12, 3, id="hard-12-layers-36-effects")])
-def test_bench_darkroom_layer_stacks_reconcile(benchmark: BenchmarkFixture, darkroom: DarkroomHost, camera_scene: bpy.types.Scene, layer_count: int, effects_per_layer: int) -> None:
+def test_bench_darkroom_layer_stacks_reconcile(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, layer_count: int, effects_per_layer: int) -> None:
     """Measures steady-state reconciliation of a populated multi-layer stack."""
     render = darkroom.render
     effect_pool = (darkroom.catalog.exposure, darkroom.catalog.primary, darkroom.catalog.curves)

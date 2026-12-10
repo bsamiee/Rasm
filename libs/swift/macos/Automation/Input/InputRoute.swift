@@ -1,6 +1,5 @@
 package import AppKit
 import Applications
-import CasePathsCore
 import Concurrency
 package import CoreGraphics
 import Encoding
@@ -82,9 +81,9 @@ private final class SessionEventTap: Sendable {
         do throws(WindowServerError) {
             tap = try EventTap(
                 location: .cgSessionEventTap,
+                eventsOfInterest: mask,
                 placement: .headInsertEventTap,
                 options: .listenOnly,
-                eventsOfInterest: mask,
                 threadName: "rasm.automation.session-tap",
             ) { type, event in
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -180,9 +179,9 @@ extension InputRoute {
         let sessionTap: SessionEventTap? = releases.isEmpty ? nil : try SessionEventTap(releases: releases, stateID: stateID)
         defer { sessionTap?.close() }
         if let activation = target.activation, try !Self.receivingIsActive(target.receiver) {
-            try AutomationError.mapping {
-                try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true)
-            }
+            try AutomationError.mapping(
+                activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true)
+            )
         }
         let dispatched = await dispatchTimeline(
             timeline,
@@ -246,12 +245,12 @@ extension InputRoute {
         if let first = claimed.first {
             throw AutomationError(subject: "\(subject) \(first)", reason: .systemShortcut)
         }
-        let front: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
+        let front: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
         if let front, front != process {
             throw AutomationError(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front)))
         }
         if !pointing {
-            let keyFocus: pid_t? = try AutomationError.mapping { try ProcessSerial.keyFocusProcess() }
+            let keyFocus: pid_t? = try AutomationError.mapping(ProcessSerial.keyFocusProcess())
             if let keyFocus, keyFocus != process {
                 throw AutomationError(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus)))
             }
@@ -303,7 +302,7 @@ extension InputRoute {
             } ?? []
         let serial: ProcessSerial? = ProcessSerial(process: receiver)
         let unserved = AutomationError(subject: "window server serial of pid \(receiver)", reason: .absent)
-        let version: UInt32? = try authenticated ? AutomationError.mapping { try serial?.owner()?.version } : nil
+        let version: UInt32? = try authenticated ? AutomationError.mapping(serial?.owner()?.version) : nil
         guard version != nil || !authenticated else { throw unserved }
         let activation: (serial: ProcessSerial, windowID: CGWindowID)? =
             try focused.map { number throws(AutomationError) -> (serial: ProcessSerial, windowID: CGWindowID) in
@@ -432,9 +431,9 @@ extension InputRoute {
     ) async -> AutomationError? {
         let closed: Result<Void, AutomationError> = Result { () throws(AutomationError) in
             guard let activation = target.activation else { return }
-            try AutomationError.mapping {
-                try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false)
-            }
+            try AutomationError.mapping(
+                activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false)
+            )
         }
         let released: Result<Int64, AutomationError>? = await withTaskCancellationShield { () async -> Result<Int64, AutomationError>? in
             guard tapped, let sessionReleases = sessionTap?.events, let postedRelease, releases[postedRelease] != nil else { return nil }
@@ -457,8 +456,16 @@ extension InputRoute {
             } else {
                 nil
             }
-        let unclosed: AutomationError? = closed[case: \.failure]
-        let unreleased: AutomationError? = released?[case: \.failure]
+        let unclosed: AutomationError? =
+            switch closed {
+                case .success: nil
+                case .failure(let error): error
+            }
+        let unreleased: AutomationError? =
+            switch released {
+                case .failure(let error): error
+                case .success, nil: nil
+            }
         let errors = [unclosed, unreleased, unrestored].compactMap(\.self)
         return errors.count > 1 ? AutomationError(subject: kind.rawValue, reason: .attempts(errors)) : errors.first
     }
@@ -478,7 +485,7 @@ extension InputRoute {
     }
 
     private static func receivingIsActive(_ receiver: pid_t) throws(AutomationError) -> Bool {
-        if let front = try AutomationError.mapping({ try ProcessSerial.frontProcess() }) {
+        if let front = try AutomationError.mapping(ProcessSerial.frontProcess()) {
             return front == receiver
         }
         do throws(ApplicationError) {

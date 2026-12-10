@@ -77,19 +77,18 @@ inline auto aces_uncompressed(const T value) -> T {
 }
 
 inline auto aces_rgb_from_aab(const Aces_rendering parameters, const rasm_metal_packed_float3x3 from_cone, const float3 aab) -> float3 {
-    return matrix3(from_cone) * aces_uncompressed(matrix3(parameters.cone_from_aab) * aab);
+    return transform(from_cone) * aces_uncompressed(transform(parameters.cone_from_aab) * aab);
 }
 
 inline auto aces_jmh(const Aces_rendering parameters, const rasm_metal_packed_float3x3 to_cone, const float3 rgb) -> float3 {
-    const float3 aab = matrix3(parameters.aab_from_cone) * aces_compressed(matrix3(to_cone) * rgb);
+    const float3 aab = transform(parameters.aab_from_cone) * aces_compressed(transform(to_cone) * rgb);
     const float hue = metal::atan2(aab.z, aab.y) * (180.0F / M_PI_F);
     const float3 jmh = float3(aces_reference_luminance * metal::powr(aab.x, parameters.gamma), metal::sqrt(metal::length_squared(aab.yz)), metal::select(hue, hue + float(aces_hues), hue < 0.0F));
     return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
 }
 
-inline auto aces_aab(const Aces_rendering parameters, const float3 jmh) -> float3 {
-    const float turn = jmh.z / 180.0F;
-    return float3(metal::pow(jmh.x / aces_reference_luminance, 1.0F / parameters.gamma), jmh.y * float2(metal::cospi(turn), metal::sinpi(turn)));
+inline auto aces_aab(const Aces_rendering parameters, const float2 jm, const float2 direction) -> float3 {
+    return float3(metal::pow(jm.x / aces_reference_luminance, 1.0F / parameters.gamma), jm.y * direction);
 }
 
 inline auto aces_lightness(const Aces_rendering parameters, const float luminance) -> float {
@@ -101,29 +100,28 @@ inline auto aces_luminance(const Aces_rendering parameters, const float lightnes
     return aces_uncompressed(parameters.white * metal::powr(metal::abs(lightness) / aces_reference_luminance, 1.0F / parameters.gamma)) * aces_reference_luminance / parameters.adaptation;
 }
 
+template <bool Inverse>
 inline auto aces_toned(const Aces_rendering parameters, const float lightness) -> float {
     const float linear = aces_luminance(parameters, lightness) / aces_reference_luminance;
+    const float z = metal::max(0.0F, metal::min(parameters.inverse_limit, linear));
     const float response = parameters.m2 * metal::powr(metal::max(0.0F, linear) / (linear + parameters.s2), aces_tonescale_contrast);
-    return aces_lightness(parameters, metal::max(0.0F, response * response / (response + aces_tonescale_flare)) * aces_reference_luminance);
+    return aces_lightness(parameters,
+                          (Inverse ? parameters.s2 / (metal::powr(parameters.m2 / ((z + metal::sqrt(z * (4.0F * aces_tonescale_flare + z))) / 2.0F), 1.0F / aces_tonescale_contrast) - 1.0F)
+                                   : metal::max(0.0F, response * response / (response + aces_tonescale_flare)))
+                              * aces_reference_luminance);
 }
 
-inline auto aces_untoned(const Aces_rendering parameters, const float toned) -> float {
-    const float z = metal::max(0.0F, metal::min(parameters.inverse_limit, aces_luminance(parameters, toned) / aces_reference_luminance));
-    return aces_lightness(
-        parameters, parameters.s2 / (metal::powr(parameters.m2 / ((z + metal::sqrt(z * (4.0F * aces_tonescale_flare + z))) / 2.0F), 1.0F / aces_tonescale_contrast) - 1.0F) * aces_reference_luminance);
-}
-
-inline auto aces_norm(const float hue) -> float {
+inline auto aces_direction(const float hue) -> float2 {
     const float turn = hue / 180.0F;
-    const float s = metal::sinpi(turn);
-    const float c = metal::cospi(turn);
-    return 11.34072F * c + 16.46899F * (2.0F * c * c - 1.0F) + 7.88380F * (4.0F * c * c * c - 3.0F * c) + 14.66441F * s - 6.37224F * 2.0F * c * s + 9.19364F * (3.0F * s - 4.0F * s * s * s)
-           + 77.12896F;
+    return float2(metal::cospi(turn), metal::sinpi(turn));
 }
 
-inline auto aces_reach_m(const rasm_metal_table_texture tables, const float hue) -> float {
+inline auto aces_slice(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float hue) -> float4 {
     const uint whole = uint(hue);
-    return metal::mix(tables.read(uint2(whole + 1U, 1U)).x, tables.read(uint2(whole + 2U, 1U)).x, hue - float(whole));
+    const auto [c, s] = aces_direction(hue);
+    const float norm =
+        11.34072F * c + 16.46899F * (2.0F * c * c - 1.0F) + 7.88380F * (4.0F * c * c * c - 3.0F * c) + 14.66441F * s - 6.37224F * 2.0F * c * s + 9.19364F * (3.0F * s - 4.0F * s * s * s) + 77.12896F;
+    return float4(metal::mix(tables.read(uint2(whole + 1U, 1U)).x, tables.read(uint2(whole + 2U, 1U)).x, hue - float(whole)), norm * parameters.chroma_scale, c, s);
 }
 
 inline auto aces_cusp(const rasm_metal_table_texture tables, const float hue) -> float3 {
@@ -145,18 +143,17 @@ inline auto aces_toe(const float limit, const float shoulder, const float floor)
 }
 
 template <bool Inverse>
-inline auto aces_chroma_compressed(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 jmh, const float toned) -> float {
-    const auto compressed = [&]() -> float {
+inline auto aces_chroma_compressed(const Aces_rendering parameters, const float2 jm, const float toned, const float2 scale) -> float {
+    const auto compressed = [=]() __attribute__((always_inline)) -> float {
         const float relative = toned / parameters.limit_j;
         const float remaining = metal::max(0.0F, 1.0F - relative);
-        const float norm = aces_norm(jmh.z) * parameters.chroma_scale;
-        const float limit = metal::powr(relative, 1.0F / parameters.gamma) * aces_reach_m(tables, jmh.z) / norm;
-        const float ratio = metal::powr(toned / jmh.x, 1.0F / parameters.gamma);
+        const float limit = metal::powr(relative, 1.0F / parameters.gamma) * scale.x / scale.y;
+        const float ratio = metal::powr(toned / jm.x, 1.0F / parameters.gamma);
         const auto expanded = aces_toe<Inverse>(limit - 0.001F, remaining * parameters.saturation, metal::sqrt(relative * relative + parameters.saturation_threshold));
         const auto pressed = aces_toe<Inverse>(limit, relative * parameters.compression, remaining);
-        return Inverse ? (limit - expanded(limit - pressed(jmh.y / norm))) * norm / ratio : pressed(limit - expanded(limit - jmh.y * ratio / norm)) * norm;
+        return Inverse ? (limit - expanded(limit - pressed(jm.y / scale.y))) * scale.y / ratio : pressed(limit - expanded(limit - jm.y * ratio / scale.y)) * scale.y;
     };
-    return jmh.y == 0.0F ? 0.0F : compressed();
+    return jm.y == 0.0F ? 0.0F : compressed();
 }
 
 inline auto aces_intersected(const float2 j, const float2 m, const float focus, const float limit) -> float2 {
@@ -198,36 +195,39 @@ inline auto aces_remapped(const float m, const float gamut, const float reach) -
 }
 
 template <bool Inverse>
-inline auto aces_mapped(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 jmh, const float approximated, const float3 cusp) -> float3 {
-    const float3 projection = aces_projected(parameters, jmh.xy, approximated, cusp.xy);
-    const float boundary = aces_boundary(parameters, cusp, projection);
-    const auto reach = [&] { return aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, aces_reach_m(tables, jmh.z), parameters.limit_j)); };
-    const float m = jmh.y <= aces_compression_threshold * boundary ? jmh.y : aces_remapped<Inverse>(jmh.y, boundary, reach());
-    return metal::select(float3(projection.x + m * projection.y, m, jmh.z), float3(jmh.x, 0.0F, jmh.z), bool3(boundary <= 0.0F));
+[[gnu::always_inline]] inline auto aces_mapped(const Aces_rendering parameters, const float2 jm, const float approximated, const float4 hull) -> float2 {
+    const float3 projection = aces_projected(parameters, jm, approximated, hull.xy);
+    const float boundary = aces_boundary(parameters, hull.xyz, projection);
+    const auto reach = [&] { return aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, hull.w, parameters.limit_j)); };
+    const float m = jm.y <= aces_compression_threshold * boundary ? jm.y : aces_remapped<Inverse>(jm.y, boundary, reach());
+    return metal::select(float2(projection.x + m * projection.y, m), float2(jm.x, 0.0F), bool2(boundary <= 0.0F));
 }
 
 template <bool Inverse>
-inline auto aces_gamut_compressed(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 jmh) -> float3 {
-    const auto compressed = [&]() -> float3 {
-        const float3 cusp = aces_cusp(tables, jmh.z);
-        const float3 mapped = aces_mapped<Inverse>(parameters, tables, jmh, jmh.x, cusp);
-        return Inverse && jmh.x > metal::mix(cusp.x, parameters.limit_j, aces_focus_gain_blend) ? aces_mapped<Inverse>(parameters, tables, jmh, mapped.x, cusp) : mapped;
+inline auto aces_gamut_compressed(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 jmh, const float reach) -> float2 {
+    const auto compressed = [=]() __attribute__((always_inline)) -> float2 {
+        const float4 hull = float4(aces_cusp(tables, jmh.z), reach);
+        const float2 mapped = aces_mapped<Inverse>(parameters, jmh.xy, jmh.x, hull);
+        return Inverse && jmh.x > metal::mix(hull.x, parameters.limit_j, aces_focus_gain_blend) ? aces_mapped<Inverse>(parameters, jmh.xy, mapped.x, hull) : mapped;
     };
-    return jmh.x <= 0.0F || jmh.y < 0.0F || jmh.x > parameters.limit_j ? float3(metal::max(jmh.x, 0.0F), 0.0F, jmh.z) : compressed();
+    return jmh.x <= 0.0F || jmh.y < 0.0F || jmh.x > parameters.limit_j ? float2(metal::max(jmh.x, 0.0F), 0.0F) : compressed();
 }
 
-inline auto aces_output_forward(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 scene) -> float3 {
+[[gnu::always_inline, gnu::flatten]] inline auto aces_output_forward(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 scene) -> float3 {
     const float3 jmh = aces_jmh(parameters, parameters.reach_to_cone, metal::clamp(scene, 0.0F, parameters.forward_limit));
-    const float toned = aces_toned(parameters, jmh.x);
-    const float3 compressed = aces_gamut_compressed<false>(parameters, tables, float3(toned, aces_chroma_compressed<false>(parameters, tables, jmh, toned), jmh.z));
-    return metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, compressed)), 0.0F, parameters.ceiling);
+    const float4 slice = aces_slice(parameters, tables, jmh.z);
+    const float toned = aces_toned<false>(parameters, jmh.x);
+    const float2 compressed = aces_gamut_compressed<false>(parameters, tables, float3(toned, aces_chroma_compressed<false>(parameters, jmh.xy, toned, slice.xy), jmh.z), slice.x);
+    return metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, compressed, slice.zw)), 0.0F, parameters.ceiling);
 }
 
-inline auto aces_output_inverse(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 display) -> float3 {
-    const float3 toned = aces_gamut_compressed<true>(parameters, tables, aces_jmh(parameters, parameters.limit_to_cone, display));
-    const float lightness = aces_untoned(parameters, toned.x);
-    const float chroma = aces_chroma_compressed<true>(parameters, tables, float3(lightness, toned.yz), toned.x);
-    return aces_rgb_from_aab(parameters, parameters.reach_from_cone, aces_aab(parameters, float3(lightness, chroma, toned.z)));
+[[gnu::always_inline, gnu::flatten]] inline auto aces_output_inverse(const Aces_rendering parameters, const rasm_metal_table_texture tables, const float3 display) -> float3 {
+    const float3 jmh = aces_jmh(parameters, parameters.limit_to_cone, display);
+    const float4 slice = aces_slice(parameters, tables, jmh.z);
+    const float2 toned = aces_gamut_compressed<true>(parameters, tables, jmh, slice.x);
+    const float lightness = aces_toned<true>(parameters, toned.x);
+    const float chroma = aces_chroma_compressed<true>(parameters, float2(lightness, toned.y), toned.x, slice.xy);
+    return aces_rgb_from_aab(parameters, parameters.reach_from_cone, aces_aab(parameters, float2(lightness, chroma), slice.zw));
 }
 
 template <typename Margin>
@@ -259,7 +259,7 @@ inline auto aces_root(const Margin margin, const float2 span, const float accura
 
 inline auto aces_reach_limit(const Aces_rendering parameters, const float hue) -> float {
     const float achromatic = metal::powr(parameters.limit_j / aces_reference_luminance, 1.0F / parameters.gamma);
-    const float2 direction = float2(metal::cospi(hue / 180.0F), metal::sinpi(hue / 180.0F));
+    const float2 direction = aces_direction(hue);
     const auto least = [=](const float m) {
         const float3 rgb = aces_rgb_from_aab(parameters, parameters.reach_from_cone, float3(achromatic, m * direction));
         return metal::min3(rgb.r, rgb.g, rgb.b);
@@ -276,7 +276,7 @@ inline auto aces_nominal_hue(const Aces_rendering parameters, const uint index) 
     return start.x + (float(index) - start.y) * (extent.x / extent.y);
 }
 
-inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float2 cusp, const float hue) -> float {
+inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float2 cusp, const float2 direction) -> float {
     const auto projected = [&](const float test) {
         const float j = metal::mix(cusp.x, parameters.limit_j, test);
         return aces_projected(parameters, float2(j, cusp.y), j, cusp);
@@ -288,7 +288,7 @@ inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float
     const float3 p4 = projected(0.99F);
     const auto peak = [&](const float3 projection, const float inverse) {
         const float m = aces_boundary(parameters, float3(cusp, inverse), projection);
-        const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float3(projection.x + projection.y * m, m, hue)));
+        const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float2(projection.x + projection.y * m, m), direction));
         return metal::max3(rgb.r, rgb.g, rgb.b);
     };
     const auto shortfall = [&](const float candidate) {
@@ -316,7 +316,7 @@ inline auto aces_cusp_at(const Aces_rendering parameters, const float hue) -> fl
     };
     const float share = aces_root(remaining, float2(0.0F, 1.0F), 1e-7F);
     const float2 cusp = placed(metal::mix(low, high, share)).xy * float2(1.0F, 1.0F + aces_smooth_m * aces_smooth_cusps);
-    return float3(cusp, aces_hull_gamma_inverse(parameters, cusp, hue));
+    return float3(cusp, aces_hull_gamma_inverse(parameters, cusp, aces_direction(hue)));
 }
 
 inline auto aces_table_entry(const Aces_rendering parameters, const uint2 position) -> float4 {

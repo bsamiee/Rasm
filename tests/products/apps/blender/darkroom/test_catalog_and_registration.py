@@ -12,6 +12,7 @@ from rasm.testing import settled
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@pytest.mark.timeout(90)
 def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(darkroom: SimpleNamespace) -> None:
     """In a clean headless host process, unregistering Darkroom removes its handlers cleanly and re-registering restores exact handler counts and effect placement."""
     script = f"""

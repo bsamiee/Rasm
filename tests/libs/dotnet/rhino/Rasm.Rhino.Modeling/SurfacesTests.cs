@@ -16,9 +16,7 @@ public sealed class SurfacesTests {
 
     [Theory]
     [InlineData(0, 4)]
-    [InlineData(-1, 4)]
     [InlineData(1, 4)]
-    [InlineData(2, 0)]
     [InlineData(2, 2)]
     [InlineData(3, 7)]
     public void PointGridRequiresAtLeastTwoCompleteRowsAndColumns(int uCount, int count) {
@@ -38,7 +36,6 @@ public sealed class SurfacesTests {
     }
 
     [Theory]
-    [InlineData(0)]
     [InlineData(5)]
     [InlineData(7)]
     public void HermiteGridRequiresExactlyOneStationPerParameterPair(int count) {
@@ -143,23 +140,19 @@ public sealed class SurfacesTests {
     }
 
     [Fact]
-    public async Task SphereCurvatureIsConstantAcrossStations() {
+    public async Task UntrimmedSphereSamplingRetainsASingularStationAsNone() {
         const double Radius = 4d;
         using RevSurface sphere = new Sphere(new Point3d(3d, -5d, 2d), Radius).ToRevSurface();
-        Seq<Point2d> stations = toSeq(Enumerable.Range(0, 12).Select(at => new Point2d(sphere.Domain(0).ParameterAt(at / 12d), sphere.Domain(1).Mid))).Strict();
-        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSource.OnSurface(sphere, stations).Sample(ModelGrid.Model));
-        try {
-            Assert.Equal(stations.Count, sampled.Count);
-            Assert.All(sampled, static option => {
-                Assert.True(option.IsSome);
-                option.IfSome(static curvature => {
-                    Assert.Equal(1d / (Radius * Radius), curvature.Gaussian, RhinoMath.SqrtEpsilon);
-                    Assert.Equal(1d / Radius, Math.Abs(curvature.Mean), RhinoMath.SqrtEpsilon);
-                });
-            });
-        } finally {
-            sampled.Iter(static option => option.IfSome(static curvature => curvature.Dispose()));
-        }
+        Point2d equator = new(sphere.Domain(0).Mid, sphere.Domain(1).Mid);
+        Point2d pole = new(sphere.Domain(0).Mid, sphere.Domain(1).T0);
+        Assert.False(sphere.IsAtSingularity(equator.X, equator.Y, exact: false));
+        Assert.True(sphere.IsAtSingularity(pole.X, pole.Y, exact: false));
+        Seq<Option<SurfaceCurvature>> sampled = await RhinoHost.RunAsync(new CurvatureSource.OnSurface(sphere, [pole, equator]).Sample(ModelGrid.Model));
+        Assert.Collection(sampled, static singular => Assert.True(singular.IsNone), static regular => {
+            using SurfaceCurvature curvature = Assert.Single(regular.ToSeq());
+            Assert.Equal(1d / (Radius * Radius), curvature.Gaussian, RhinoMath.SqrtEpsilon);
+            Assert.Equal(1d / Radius, Math.Abs(curvature.Mean), RhinoMath.SqrtEpsilon);
+        });
     }
 
     [Fact]

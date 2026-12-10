@@ -1,3 +1,4 @@
+using Darkroom.Catalog;
 using Darkroom.Chain;
 using Darkroom.Queue;
 using Microsoft.Extensions.Time.Testing;
@@ -277,14 +278,15 @@ public sealed class QueueTests {
 
     [Fact]
     public void AReleasedFrameKeepsItsEffectSettingsWithoutTakingAnotherFramesScene() {
-        ChainState state = new([], ValueSet.Empty);
+        Guid formation = EffectKinds.s_imageFormation.Id;
+        ChainState state = new([new(formation, On: false, 1f)], ValueSet.Fields(EntryKey.TypeOwner(formation), new ImageFormation(new ToneMapping.Reinhard(), Display.DisplayP3)));
         ChainFrame first = new(state, new ChainScene { Time = Some(Duration.FromSeconds(2)) }, [], None);
         Guid expired = first.Scoped(IO.pure).Run();
         PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
 
         ChainFrame recovered = first.Scoped(_ => ChainFrame.Bound(state with { Frame = Some(expired) }, extent)).Run();
 
-        Assert.Equal(state.Entries, recovered.State.Entries);
+        Assert.Equal((state.Entries, state.Values), (recovered.State.Entries, recovered.State.Values));
         Assert.True(recovered.Scene.Time.IsNone);
     }
 

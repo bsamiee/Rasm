@@ -1,10 +1,11 @@
 """Benchmarks for in-Blender Darkroom `temporal_denoise.blended_frame` across 512p, 720p, and 1080p motion triplets."""
 
+from types import SimpleNamespace
+
 import bpy
 import numpy as np
 import numpy.typing as npt
 import pytest
-from tests.benchmarks.python.blender.darkroom.conftest import DarkroomHost
 
 from rasm.blender_host.pixels import assert_non_black
 from rasm.testing import settled
@@ -44,7 +45,7 @@ def _motion_triplet(
     "height,width,two_neighbors",
     [pytest.param(512, 512, False, id="easy-512x512-1neighbor"), pytest.param(720, 1280, True, id="mid-1280x720-2neighbors"), pytest.param(1080, 1920, True, id="hard-1920x1080-2neighbors")],
 )
-def test_bench_darkroom_temporal_host_blend(benchmark: BenchmarkFixture, darkroom: DarkroomHost, camera_scene: bpy.types.Scene, height: int, width: int, *, two_neighbors: bool) -> None:
+def test_bench_darkroom_temporal_host_blend(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, height: int, width: int, *, two_neighbors: bool) -> None:
     """Measures `darkroom.temporal.temporal_denoise.blended_frame` inside Blender across 512p, 720p, and 1080p frames."""
     bound = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
     bound.hue = 0.1

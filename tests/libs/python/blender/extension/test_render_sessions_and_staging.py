@@ -1,6 +1,6 @@
 """Render sessions: `StagedRender` CPU-stage capture/replay, `FollowUp` temporal planning & validation refusals, `RenderSet` lock/sync/conversion & `EffectSetups` entry locks, and `Preflight` audits."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import datetime
 from typing import ClassVar, override
 
@@ -9,11 +9,11 @@ from expression import Ok, Option, Some
 import OpenImageIO
 import pytest
 
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.plugin import CallOp, Registered
 from rasm.testing import refused, settled
 from rasm_extension import render
 from rasm_extension.commands.operators import Call, Done, Empty
-from rasm_extension.data import Identity, written
+from rasm_extension.data import written
 from rasm_extension.settings import Attachment
 from rasm_imaging import pixels
 from rasm_records import Outcome, Reason
@@ -125,9 +125,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     refused(followup.planned(active, render.Plan(moment=base_plan.moment, scopes=(render.JobScope(scene=scene.name, camera=FixedCamera(camera="CamA")),))), Reason.ABSENT)
 
 
-def test_render_set_sync_unsync_lock_and_copies_layers_conversion(
-    registered: Registered, call_op: Callable[[Identity, str, Mapping[str, object]], Outcome[frozenset[str]]], scene: bpy.types.Scene
-) -> None:
+def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`RenderSet` copies member scenes, respects sync locks, syncs and unsyncs categories cleanly, and converts `COPIES <-> LAYERS`."""
     offered = render.OfferedEffects(phases=(render.Phase(key="cpu", members=(render.CompositorEffect(record=_CpuBoostRecord),)),))
     cat = render.Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)

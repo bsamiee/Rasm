@@ -188,12 +188,12 @@ public sealed class LayoutWiresAndDragsTests {
 
 // --- [SHAPES] --------------------------------------------------------------------------
 
-internal sealed class RoundedRoute : IWireRoute {
+internal readonly struct RoundedRoute : IWireRoute {
     public static float Radius => 100f;
     public static Polyline Route(PointF source, PointF target) => [new(source.X, source.Y, 0), new(target.X, source.Y, 0), new(target.X, target.Y, 0)];
 }
 
-internal sealed class InvisibleRoute : IWireRoute {
+internal readonly struct InvisibleRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => StraightRoute.Route(source, target);
     public static float Opacity(Func<Option<(IParameter Source, IParameter Target)>> ends, float length) => 0f;
 }

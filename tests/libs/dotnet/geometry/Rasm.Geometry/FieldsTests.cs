@@ -100,10 +100,9 @@ public sealed class FieldsTests {
     }
 
     [Fact]
-    public void UniformExposesConstantAndRejectsNonFinite() {
+    public void UniformHasConstantDistanceAndRejectsNonFinite() {
         Expect.FailedReason(ScalarField.Uniform.Validated(double.NaN), GeometryRule.Range);
         ScalarField.Uniform uniform = ScalarField.Uniform.Validated(2.5d).ThrowIfFail();
-        Assert.Equal(Some(2.5d), uniform.Constant);
         Assert.Equal(2.5d, uniform.Distance(new(10d, -5d, 3d)), 1e-12);
     }
 

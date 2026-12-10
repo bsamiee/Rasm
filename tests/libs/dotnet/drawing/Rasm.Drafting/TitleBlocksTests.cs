@@ -73,7 +73,7 @@ public sealed class TitleBlocksTests {
 
         TitleField.Custom custom = TitleField.Custom.Validated("  Contract  ", mandatory: true, TitleFormat.Text).ThrowIfFail();
         Assert.Equal("Contract", custom.Name);
-        Assert.True(custom.Mandatory);
+        Expect.FailedReason(TitleBlock.Validated([custom], RevisionAlphabet.Iso, HashMap<TitleField, string>()), DraftingReason.TitleMissing);
     }
 
     [Fact]

@@ -254,12 +254,19 @@ public static class ShaderTypes {
                 has_camera = curve.Camera.IsSome.Flag,
                 lin_side_break = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
                 linear_slope = curve.Camera.Map(static camera => camera.LinearSlope).IfNone(Vector3.Zero),
-                @base = curve.Base,
+                log2_slope = curve.LogSideSlope / float.Log2(curve.Base),
             };
     }
 
     extension(DynamicRange range) {
         internal Dynamic_range_parameters Parameters => new() { white = (float)range.WhiteLuminance, peak = (float)range.MaxLuminance };
+    }
+
+    extension(GamutCompression compression) {
+        internal Vector3 Scale =>
+            (Vector3.One - compression.Threshold) switch {
+                var headroom => headroom / Vector3.Exp(Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power),
+            };
     }
 
     extension(GradingStyle style) {
@@ -325,8 +332,7 @@ internal static partial class ParameterMaps {
     [MapperIgnoreTarget(nameof(Log_curve_parameters.has_camera), Justification = "Derived from Camera option in ShaderTypes")]
     [MapperIgnoreTarget(nameof(Log_curve_parameters.lin_side_break), Justification = "Derived from Camera option in ShaderTypes")]
     [MapperIgnoreTarget(nameof(Log_curve_parameters.linear_slope), Justification = "Derived from Camera option in ShaderTypes")]
-    [MapperIgnoreTarget(nameof(Log_curve_parameters.@base), Justification = "Mapperly writes a C# keyword member without its @ prefix")]
-    [MapProperty(nameof(LogCurve.LogSideSlope), nameof(Log_curve_parameters.log_side_slope))]
+    [MapperIgnoreTarget(nameof(Log_curve_parameters.log2_slope), Justification = "Derived from LogSideSlope and Base in ShaderTypes")]
     [MapProperty(nameof(LogCurve.LogSideOffset), nameof(Log_curve_parameters.log_side_offset))]
     [MapProperty(nameof(LogCurve.LinSideSlope), nameof(Log_curve_parameters.lin_side_slope))]
     [MapProperty(nameof(LogCurve.LinSideOffset), nameof(Log_curve_parameters.lin_side_offset))]
@@ -374,7 +380,6 @@ internal static partial class ParameterMaps {
     [MapProperty(nameof(ProceduralField.VideoSync.SwitchBand), nameof(Video_sync.switch_band))]
     internal static partial Video_sync Map(ProceduralField.VideoSync source);
 
-    [MapperIgnoreTarget(nameof(Reference_scene.highlights), Justification = "Counted from ProceduralField.ReferenceScene in ShaderCalls")]
     internal static partial Reference_scene Map(ReferenceLighting source);
 
     [MapProperty(nameof(PositionalOperation.Snow.HumPhase), nameof(Snow_parameters.hum_phase))]

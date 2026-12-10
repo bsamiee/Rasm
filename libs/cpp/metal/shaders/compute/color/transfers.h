@@ -26,8 +26,7 @@ constexpr constant float hlg_c = 0.55991073F;
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Log_curve_parameters {
-    float base;
-    packed_float3 log_side_slope;
+    packed_float3 log2_slope;
     packed_float3 log_side_offset;
     packed_float3 lin_side_slope;
     packed_float3 lin_side_offset;
@@ -92,62 +91,52 @@ typedef struct Transfer_log_parameters {
 
 #ifdef __METAL_VERSION__
 inline auto log_curve_logarithmic(const Log_curve_parameters curve, const float3 linear) -> float3 {
-    return float3(curve.log_side_slope)
-               * (metal::log2(metal::max(float3(curve.lin_side_slope) * linear + float3(curve.lin_side_offset), metal::numeric_limits<float>::min())) / metal::log2(curve.base))
+    return float3(curve.log2_slope) * metal::log2(metal::max(float3(curve.lin_side_slope) * linear + float3(curve.lin_side_offset), metal::numeric_limits<float>::min()))
            + float3(curve.log_side_offset);
 }
 
-inline auto log_curve_exponential(const Log_curve_parameters curve, const float3 encoded) -> float3 {
-    return (metal::exp2((encoded - float3(curve.log_side_offset)) / float3(curve.log_side_slope) * metal::log2(curve.base)) - float3(curve.lin_side_offset)) / float3(curve.lin_side_slope);
-}
-
 inline auto log_curve_forward(const Log_curve_parameters curve, const float3 linear) -> float3 {
-    return curve.has_camera != 0U ? metal::select(log_curve_logarithmic(curve, linear),
-                                                  float3(curve.linear_slope) * (linear - float3(curve.lin_side_break)) + log_curve_logarithmic(curve, float3(curve.lin_side_break)),
-                                                  linear <= float3(curve.lin_side_break))
-                                  : log_curve_logarithmic(curve, linear);
+    const float3 knee = float3(curve.lin_side_break);
+    const bool3 toe = bool3(curve.has_camera != 0U) && linear <= knee;
+    const float3 logged = log_curve_logarithmic(curve, metal::select(linear, knee, toe));
+    return metal::select(logged, logged + float3(curve.linear_slope) * (linear - knee), toe);
 }
 
 inline auto log_curve_inverse(const Log_curve_parameters curve, const float3 encoded) -> float3 {
-    const float3 linear = log_curve_exponential(curve, encoded);
-    if (curve.has_camera == 0U) {
-        return linear;
-    }
-    const float3 joint = log_curve_logarithmic(curve, float3(curve.lin_side_break));
-    return metal::select(linear, (encoded - joint) / float3(curve.linear_slope) + float3(curve.lin_side_break), encoded <= joint);
+    const float3 knee = float3(curve.lin_side_break);
+    const float3 linear = (metal::exp2((encoded - float3(curve.log_side_offset)) / float3(curve.log2_slope)) - float3(curve.lin_side_offset)) / float3(curve.lin_side_slope);
+    const auto toed = [&](const float3 joint) { return metal::select(linear, (encoded - joint) / float3(curve.linear_slope) + knee, encoded <= joint); };
+    return curve.has_camera != 0U ? toed(log_curve_logarithmic(curve, knee)) : linear;
 }
 
 inline auto log_applied(const float3 color, const Log_parameters parameters) -> float3 {
     return parameters.inverted != 0U ? log_curve_inverse(parameters.curve, color) : log_curve_forward(parameters.curve, color);
 }
 
-inline auto exponent_curve(const float3 x, const float3 power, const float3 offset, const bool mon_curve, const bool mirror, const bool pass_thru, const bool forward) -> float3 {
+inline auto exponent_applied(const float3 color, const Exponent_parameters parameters) -> float3 {
+    const bool forward = parameters.forward != 0U;
+    const float3 power = float3(parameters.power);
+    const float3 offset = float3(parameters.offset);
     const float3 exponent = forward ? power : 1.0F / power;
-    const float3 magnitude = mirror || pass_thru ? metal::abs(x) : x;
+    const float3 magnitude = parameters.mirror != 0U || parameters.pass_thru != 0U ? metal::abs(color) : color;
     const float3 bounded = metal::max(magnitude, 0.0F);
-    float3 y;
-    if (mon_curve) {
+    const auto toed = [&] {
         const float3 spread = 1.0F + offset;
         const float3 knee = offset / (power - 1.0F);
         const float3 slope = metal::powr(knee * power / spread, power) / knee;
         const bool3 has_toe = offset > 0.0F;
         const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
-        const float3 base = metal::select(bounded, forward ? (magnitude + offset) / spread : magnitude, upper);
-        const float3 raised = metal::powr(base, exponent);
-        const float3 curved = forward ? raised : metal::select(raised, spread * raised - offset, upper);
-        y = metal::select(curved, forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
-    } else {
-        y = metal::powr(bounded, exponent);
-    }
-    return mirror ? metal::copysign(y, x) : pass_thru ? metal::select(y, x, x < 0.0F) : y;
-}
-
-inline auto exponent_applied(const float3 color, const Exponent_parameters parameters) -> float3 {
-    return exponent_curve(color, float3(parameters.power), float3(parameters.offset), parameters.mon_curve != 0U, parameters.mirror != 0U, parameters.pass_thru != 0U, parameters.forward != 0U);
+        const float3 raised = metal::powr(metal::select(bounded, forward ? (magnitude + offset) / spread : magnitude, upper), exponent);
+        return metal::select(forward ? raised : metal::select(raised, spread * raised - offset, upper), forward ? magnitude * slope : magnitude / slope, has_toe && !upper);
+    };
+    const float3 curved = parameters.mon_curve != 0U ? toed() : metal::powr(bounded, exponent);
+    return parameters.mirror != 0U ? metal::copysign(curved, color) : parameters.pass_thru != 0U ? metal::select(curved, color, color < 0.0F) : curved;
 }
 
 inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_parameters parameters) -> float3 {
-    return exponent_curve(color, float3(parameters.exponent), float3(parameters.offset), parameters.offset > 0.0F, false, false, parameters.transfer.inverted != 0U);
+    return exponent_applied(
+        color,
+        Exponent_parameters{.mon_curve = parameters.offset > 0.0F, .forward = parameters.transfer.inverted, .power = packed_float3(parameters.exponent), .offset = packed_float3(parameters.offset)});
 }
 
 inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 {
@@ -176,49 +165,29 @@ inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_paramete
     const float gamma = 1.2F + 0.42F * metal::log10(parameters.range.peak / 1000.0F);
     const float scale = parameters.range.white / parameters.range.peak;
     const float3 weights = float3(parameters.luminance);
-    if (parameters.transfer.inverted != 0U) {
-        const float3 scene = hlg_inverse_oetf(color);
-        return scene * (metal::powr(metal::max(metal::dot(scene, weights), metal::powr(black, 1.0F / gamma) / 3.0F), gamma - 1.0F) / scale);
-    }
-    return hlg_oetf(color * scale * metal::powr(metal::max(metal::dot(color, weights) * scale, black / metal::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
+    const auto displayed = [&](const float3 scene) { return scene * (metal::powr(metal::max(metal::dot(scene, weights), metal::powr(black, 1.0F / gamma) / 3.0F), gamma - 1.0F) / scale); };
+    return parameters.transfer.inverted != 0U ? displayed(hlg_inverse_oetf(color))
+                                              : hlg_oetf(color * scale * metal::powr(metal::max(metal::dot(color, weights) * scale, black / metal::powr(3.0F, gamma)), (1.0F - gamma) / gamma));
 }
 
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
     constexpr float toe = 0x1p-16F;
-    if (parameters.inverted != 0U) {
-        constexpr float lower = (9.72F - 15.0F) / 17.52F;
-        constexpr float maximum = float(metal::numeric_limits<half>::max());
-        const float upper = (metal::log2(maximum) + 9.72F) / 17.52F;
-        const float3 raised = metal::exp2(color * 17.52F - 9.72F);
-        const float3 linear = metal::select(metal::select(float3(maximum), raised, color < upper), (raised - toe) * 2.0F, color <= lower);
-        return metal::select(linear, color, metal::isnan(color));
-    }
-    const float3 light = metal::select(color, toe + color * 0.5F, color < 2.0F * toe);
-    return metal::select((metal::log2(light) + 9.72F) / 17.52F, float3((-16.0F + 9.72F) / 17.52F), color <= 0.0F);
-}
-
-inline auto lower_segment_encode(const Transfer_log_parameters parameters, const float3 linear) -> float3 {
-    switch (parameters.lower) {
-    case lower_segment_code_logarithmic:
-        return log_curve_forward(parameters.below, linear);
-    case lower_segment_code_power:
-        return parameters.scale * metal::powr(metal::max(linear + parameters.shift, 0.0F), parameters.exponent);
-    }
-}
-
-inline auto lower_segment_decode(const Transfer_log_parameters parameters, const float3 code) -> float3 {
-    switch (parameters.lower) {
-    case lower_segment_code_logarithmic:
-        return log_curve_inverse(parameters.below, code);
-    case lower_segment_code_power:
-        return metal::powr(metal::max(code / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift;
-    }
+    constexpr float maximum = float(metal::numeric_limits<half>::max());
+    const auto linear = [&](const float3 raised) { return metal::select(metal::select(raised, float3(maximum), raised > maximum), (raised - toe) * 2.0F, color <= (9.72F - 15.0F) / 17.52F); };
+    return parameters.inverted != 0U ? linear(metal::exp2(color * 17.52F - 9.72F))
+                                     : metal::select((metal::log2(metal::select(color, toe + color * 0.5F, color < 2.0F * toe)) + 9.72F) / 17.52F, float3((-16.0F + 9.72F) / 17.52F), color <= 0.0F);
 }
 
 inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
-    const float3 upper = parameters.transfer.inverted != 0U ? log_curve_inverse(parameters.curve, color) : log_curve_forward(parameters.curve, color);
-    return parameters.has_lower == 0U           ? upper
-           : parameters.transfer.inverted != 0U ? metal::select(upper, lower_segment_decode(parameters, color), color < log_curve_forward(parameters.curve, float3(parameters.joint)))
-                                                : metal::select(upper, lower_segment_encode(parameters, color), color < parameters.joint);
+    const bool power = parameters.lower == lower_segment_code_power;
+    const float3 upper = log_applied(color, Log_parameters{.curve = parameters.curve, .inverted = parameters.transfer.inverted});
+    return parameters.has_lower == 0U ? upper
+           : parameters.transfer.inverted != 0U
+               ? metal::select(upper,
+                               power ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
+                               color < log_curve_forward(parameters.curve, float3(parameters.joint)))
+               : metal::select(upper,
+                               power ? parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
+                               color < parameters.joint);
 }
 #endif

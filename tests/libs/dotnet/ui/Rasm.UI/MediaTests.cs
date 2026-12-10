@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -114,35 +113,23 @@ public sealed class MediaTests {
 
     // --- [IMAGES_AND_ORIENTATIONS]
 
-    [Fact]
-    public void ExifOrientationsAreUnitDeterminantBijectionsOntoShownBounds() {
-        Seq<SKEncodedOrigin> origins = [
-            SKEncodedOrigin.TopLeft, SKEncodedOrigin.TopRight, SKEncodedOrigin.BottomRight, SKEncodedOrigin.BottomLeft,
-            SKEncodedOrigin.LeftTop, SKEncodedOrigin.RightTop, SKEncodedOrigin.RightBottom, SKEncodedOrigin.LeftBottom,
-        ];
+    [Theory]
+    [InlineData(SKEncodedOrigin.TopLeft, 3, 2, new[] { 0, 1, 2, 3 })]
+    [InlineData(SKEncodedOrigin.TopRight, 3, 2, new[] { 1, 0, 3, 2 })]
+    [InlineData(SKEncodedOrigin.BottomRight, 3, 2, new[] { 2, 3, 0, 1 })]
+    [InlineData(SKEncodedOrigin.BottomLeft, 3, 2, new[] { 3, 2, 1, 0 })]
+    [InlineData(SKEncodedOrigin.LeftTop, 2, 3, new[] { 0, 3, 2, 1 })]
+    [InlineData(SKEncodedOrigin.RightTop, 2, 3, new[] { 1, 2, 3, 0 })]
+    [InlineData(SKEncodedOrigin.RightBottom, 2, 3, new[] { 2, 1, 0, 3 })]
+    [InlineData(SKEncodedOrigin.LeftBottom, 2, 3, new[] { 3, 0, 1, 2 })]
+    public void ExifOrientationsMapStoredCornersToTheirSpecifiedDisplayedCorners(SKEncodedOrigin origin, int width, int height, int[] order) {
+        SKPoint[] stored = [new(0f, 0f), new(3f, 0f), new(3f, 2f), new(0f, 2f)];
+        SKPoint[] displayed = [new(0f, 0f), new(width, 0f), new(width, height), new(0f, height)];
 
-        Gen.Int[1, 500].Select(Gen.Int[1, 500]).Sample((width, height) => {
-            SKSizeI stored = new(width, height);
-            SKPoint[] corners = [new(0f, 0f), new(width, 0f), new(width, height), new(0f, height)];
-            Assert.All(origins, origin => {
-                (SKSizeI shown, SKMatrix matrix) = ImageSource.Encoded.Oriented(origin, stored);
-                float det = (matrix.ScaleX * matrix.ScaleY) - (matrix.SkewX * matrix.SkewY);
-                Assert.Equal(1f, MathF.Abs(det), precision: 5);
+        (SKSizeI shown, SKMatrix matrix) = ImageSource.Encoded.Oriented(origin, new SKSizeI(3, 2));
 
-                SKRect mapped = matrix.MapRect(SKRect.Create(width, height));
-                Assert.Equal(0f, mapped.Left, precision: 3);
-                Assert.Equal(0f, mapped.Top, precision: 3);
-                Assert.Equal(shown.Width, mapped.Width, precision: 3);
-                Assert.Equal(shown.Height, mapped.Height, precision: 3);
-
-                Assert.True(matrix.TryInvert(out SKMatrix inverse));
-                Assert.All(corners, corner => {
-                    SKPoint roundTripped = inverse.MapPoint(matrix.MapPoint(corner));
-                    Assert.Equal(corner.X, roundTripped.X, precision: 3);
-                    Assert.Equal(corner.Y, roundTripped.Y, precision: 3);
-                });
-            });
-        });
+        Assert.Equal(new SKSizeI(width, height), shown);
+        Assert.Equal(order.Select(index => displayed[index]), stored.Select(matrix.MapPoint));
     }
 
     [Fact]

@@ -9,7 +9,7 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 |  [01]   | [Compiler](typescript/Compiler.md) | Native `tsc` and `tsgo`, `tsconfig` layout, `@effect/tsgo`, variance, decorators |
 |  [02]   | [Node](typescript/Node.md)         | Type stripping, `.node.ts` boundaries, built-ins, `Zip`, flags, `@types/node`    |
 |  [03]   | [Quality](typescript/Quality.md)   | Oxlint, `rasm/*` rules, ast-grep, Stylelint, Vite, HTML/axe, conformance         |
-|  [04]   | [Effect](typescript/Effect.md)     | Rasm Effect runtime, `ReasonError`, `@rasm/web-hosting`, `@rasm/web-ui`, TUI     |
+|  [04]   | [Effect](typescript/Effect.md)     | Unstable and experimental modules of `effect` and `@effect/*`, usage rules       |
 |  [05]   | [Naming](Naming.md)                | Identifier, file, and error naming rules enforced by Oxlint                      |
 
 ## [01]-[STANDARDS]

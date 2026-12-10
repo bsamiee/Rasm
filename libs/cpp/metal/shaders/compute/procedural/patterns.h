@@ -22,7 +22,6 @@ typedef enum Grid_pattern_code {
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Ramp_bins {
-    uint32_t has_profile;
     rasm_metal_wave_profile_code profile;
     float offset;
 } Ramp_bins;
@@ -35,7 +34,7 @@ typedef struct Ramp_gradient {
 
 typedef struct Stripe_layer {
     rasm_metal_packed_float3x2 frame;
-    float bend;
+    packed_float2 bend;
     float wavelength;
     float start;
 } Stripe_layer;

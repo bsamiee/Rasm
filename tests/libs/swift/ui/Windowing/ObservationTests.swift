@@ -95,7 +95,8 @@ struct ObservationTests {
         firstObserver.removeHandler(frameToken)
 
         window.close()
-        #expect(WindowObserver.existing(for: window) == nil)
+        let observerCleared = WindowObserver.existing(for: window) == nil
+        #expect(observerCleared)
     }
 
     @MainActor
@@ -122,7 +123,8 @@ struct ObservationTests {
         center.post(NSWindow.WillBeginSheetMessage(window: window), subject: window)
         center.post(NSApplication.WillResignActiveMessage(), subject: application)
         let expected: [WindowEvent] = [.willMiniaturize, .willEnterFullScreen, .willBeginSheet, .willResignActive]
-        #expect(events.filter(expected.contains) == expected)
+        let matched = events.filter(expected.contains) == expected
+        #expect(matched)
     }
 
     @MainActor
@@ -132,13 +134,15 @@ struct ObservationTests {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let observer = WindowObserver.for(window)
+        let workspace = NSWorkspace()
+        let workspaceCenter = NotificationCenter()
+        let observer = WindowObserver(window: window, workspace: workspace, workspaceCenter: workspaceCenter)
         let events = observer.events()
-        let workspace = NSWorkspace.shared
-        workspace.notificationCenter.post(NSWorkspace.ActiveSpaceDidChangeMessage(), subject: workspace)
+        workspaceCenter.post(NSWorkspace.ActiveSpaceDidChangeMessage(), subject: workspace)
 
-        let received = await events.first { $0 == .activeSpaceChanged }
-        #expect(received == .activeSpaceChanged)
+        let received = await events.first { @Sendable event in event == .activeSpaceChanged }
+        let receivedActiveSpace = received == .activeSpaceChanged
+        #expect(receivedActiveSpace)
     }
 
     @MainActor

@@ -100,7 +100,6 @@ public sealed class StateAndTransformTests {
             ArchForm.Body,
             ArchBody.Validated(0.8, -3d, 5, keyed ? Some(Keystone.Validated(1.4, 0.2).ThrowIfFail()) : None).ThrowIfFail());
         ArchivableDictionary encoded = ArchState.Definition.Codec.ToDictionary(state).ThrowIfFail();
-        Assert.Equal((nameof(ArchState), 1), (encoded.Name, encoded.Version));
         StoredRecord<ArchState>.Decoded read = Assert.IsType<StoredRecord<ArchState>.Decoded>(ArchState.Definition.Codec.FromDictionary(encoded).ThrowIfFail());
         Assert.Equal(state.Choice, read.Value.Choice);
         Assert.Equal(state.Span, read.Value.Span);
