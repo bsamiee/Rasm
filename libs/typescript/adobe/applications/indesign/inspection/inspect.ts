@@ -52,7 +52,7 @@ const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unkno
             Effect.sync(() =>
                 Array.map(names, (name): readonly [string, Result.Result<unknown, ObjectModelError>] => {
                     const refused = ObjectModelError.refused(`${found.toSpecifier()} ${name}`);
-                    return [name, Option.match(Properties.unavailable(found, name, false), { onSome: (reason) => Result.fail(refused(reason)), onNone: () => Result.try({ try: (): unknown => Reflect.get(found, name), catch: refused }) })];
+                    return [name, Option.match(Properties.unavailable(found, name, 'read'), { onSome: (reason) => Result.fail(refused(reason)), onNone: () => Result.try({ try: (): unknown => Reflect.get(found, name), catch: refused }) })];
                 }),
             ),
     });

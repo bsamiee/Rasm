@@ -1,25 +1,21 @@
 import type { OpenTui } from '@effect/ui-opentui';
-import { type CliRenderer, CliRenderEvents, createTextAttributes, DEFAULT_BACKGROUND_RGB, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
+import { type CliRenderer, CliRenderEvents, createTextAttributes, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
-import { Array, Data, Effect, Function, Layer, Match, Number, Option, Predicate, Queue, Record, Result, Schema, type Scope, ScopedRef, Stream } from 'effect';
+import { Array, Data, Effect, Layer, Match, Number, Option, Queue, Result, Schema, type Scope, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Roles = ColorScheme['dark'];
-
-type Role = { readonly [K in keyof Roles]: Roles[K] extends Color ? K : never }[keyof Roles];
+type Role = Parameters<ColorScheme['token']>[0];
 
 type Ground = (typeof ColorScheme.Ground)['Type'];
 
 type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'seeds' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
-
-type Canvas = Data.TaggedEnum<{ Terminal: { readonly color: Color }; Painted: { readonly terminal: Color; readonly color: Color } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,36 +23,36 @@ const CELL = { width: 6, height: 13 } as const;
 
 const TITLE = { flank: 2 } as const;
 
-const SYNTAX = {
-    body: ['default', 'variable', 'constant', 'module', 'label'],
-    punctuation: ['punctuation'],
-    comments: ['comment', 'markup.quote'],
-    highlighted: [['string', 'character', 'boolean', 'number', 'markup.raw'], ['type', 'attribute', 'property'], ['function', 'constructor', 'operator'], ['keyword', 'markup.list'], ['tag']],
-    markup: {
-        'markup.strong': { bold: true },
-        'markup.heading': { bold: true },
-        'markup.italic': { italic: true },
-        'markup.strikethrough': { strikethrough: true },
-        'markup.underline': { underline: true },
-        'markup.link': { underline: true },
-    },
-    diff: { 'diff.plus': 'success', 'diff.minus': 'danger', 'diff.delta': 'warning' } satisfies Readonly<Record<string, Role>>,
-} as const;
+const SYNTAX: { readonly roles: readonly { readonly scope: ThemeTokenStyle['scope']; readonly style: Omit<ThemeTokenStyle['style'], 'foreground'> & { readonly foreground: Role } }[]; readonly series: readonly ThemeTokenStyle['scope'][] } = {
+    roles: [
+        { scope: ['default', 'variable', 'constant', 'module', 'label'], style: { foreground: 'foreground' } },
+        { scope: ['punctuation'], style: { foreground: 'secondary' } },
+        { scope: ['comment', 'markup.quote'], style: { foreground: 'muted', italic: true } },
+        { scope: ['markup.strong', 'markup.heading'], style: { foreground: 'foreground', bold: true } },
+        { scope: ['markup.italic'], style: { foreground: 'foreground', italic: true } },
+        { scope: ['markup.strikethrough'], style: { foreground: 'foreground', strikethrough: true } },
+        { scope: ['markup.underline', 'markup.link'], style: { foreground: 'foreground', underline: true } },
+        { scope: ['diff.plus'], style: { foreground: 'success' } },
+        { scope: ['diff.minus'], style: { foreground: 'danger' } },
+        { scope: ['diff.delta'], style: { foreground: 'warning' } },
+    ],
+    series: [['string', 'character', 'boolean', 'number', 'markup.raw'], ['type', 'attribute', 'property'], ['function', 'constructor', 'operator'], ['keyword', 'markup.list'], ['tag']],
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Step = Schema.Literals(['inset', 'item', 'group']);
+const Canvas = Schema.TaggedUnion({ Terminal: { color: Color }, Painted: { terminal: Color, color: Color } });
 
-const Canvas = Data.taggedEnum<Canvas>();
-
-class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly canvas: Canvas; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
+class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly canvas: (typeof Canvas)['Type']; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
     // --- [SCHEMAS]
 
-    static readonly Step = Step;
+    static readonly Step = Schema.Literals(['inset', 'item', 'group']);
 
     static readonly Canvas = Canvas;
 
     static readonly measure = 75;
+
+    static readonly #ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals);
 
     static readonly elevation = (depth: number): Ground => Array.getUnsafe(ColorScheme.Raised.literals, Number.clamp(depth - 1, { minimum: 0, maximum: ColorScheme.Raised.literals.length - 1 }));
 
@@ -70,15 +66,15 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         seeds,
         ...scheme
     }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Result.Result<Theme, ColorError> => {
-        const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.fromInts(...DEFAULT_BACKGROUND_RGB)))));
+        const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.defaultBackground()))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(Theme.#reported(colors?.defaultForeground)));
         return Result.map(
-            ColorScheme.solve(resolved, { ...scheme, seeds: { ...{ dark: { dark: background }, light: { light: background } }[resolved], ...seeds } }),
+            ColorScheme.solve(resolved, { ...scheme, seeds: { [resolved]: background, ...seeds } }),
             (derived) =>
                 new Theme({
                     scheme: derived,
                     mode: resolved,
-                    canvas: derived.seeds[resolved].equals(background) ? Canvas.Terminal({ color: background }) : Canvas.Painted({ terminal: background, color: derived.seeds[resolved] }),
+                    canvas: derived.seeds[resolved].equals(background) ? Canvas.cases.Terminal.make({ color: background }) : Canvas.cases.Painted.make({ terminal: background, color: derived.seeds[resolved] }),
                     terminal,
                     aspect,
                     syntax: Option.none(),
@@ -88,22 +84,22 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     };
 
     static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer, settings: Settings = {}) {
-        const { canColor } = yield* TerminalCapabilities.TerminalCapabilities;
-        const depth = Match.value({ rgb: renderer.capabilities?.rgb === true, ansi256: renderer.capabilities?.ansi256 === true }).pipe(
-            Match.when({ rgb: true }, () => 24 as const),
-            Match.when({ ansi256: true }, () => 8 as const),
-            Match.orElse(() => 4 as const),
+        const depth = Match.value(renderer.capabilities).pipe(
+            Match.withReturnType<(typeof Terminal.Encoded)['depth']>(),
+            Match.when({ rgb: true }, () => 24),
+            Match.when({ ansi256: true }, () => 8),
+            Match.orElse(() => 4),
         );
         const colors = yield* Effect.promise(() => renderer.getPalette({ size: depth === 24 ? 1 : 2 ** depth }));
-        const terminal = yield* Effect.when(Schema.decodeEffect(Terminal)({ depth, reported: depth === 24 ? [] : colors.palette }), Effect.succeed(canColor)).pipe(Effect.orDie);
-        const aspect = Option.fromNullishOr(renderer.resolution).pipe(
-            Option.map(({ width, height }) => height / renderer.height / (width / renderer.width)),
-            Option.getOrUndefined,
-        );
+        const terminal = yield* Effect.when(
+            Schema.decodeEffect(Terminal)({ depth, reported: depth === 24 ? [] : colors.palette }),
+            TerminalCapabilities.TerminalCapabilities.useSync(({ canColor }) => canColor),
+        ).pipe(Effect.orDie);
+        const aspect = UndefinedOr.map(renderer.resolution ?? undefined, ({ width, height }) => height / renderer.height / (width / renderer.width));
         return yield* Effect.fromResult(Theme.of({ ...settings, mode: settings.mode ?? renderer.themeMode ?? undefined, colors, terminal, aspect }));
     });
 
-    static readonly #reported = (hex: string | null | undefined) => Option.flatMap(Option.fromNullishOr(hex), (value) => Result.getSuccess(Color.parse(value)));
+    static readonly #reported = Schema.decodeUnknownOption(Color.Css);
 
     // --- [STATE]
 
@@ -120,32 +116,32 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const bound = Effect.flatMap(source, (theme) =>
                     Effect.acquireRelease(
-                        Effect.sync(() => new Theme({ ...theme, syntax: Option.some(SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)), widthMethod: Option.some(renderer.widthMethod) })),
-                        ({ syntax }) => Effect.sync(() => Option.match(syntax, { onNone: Function.constVoid, onSome: (style) => style.destroy() })),
-                    ),
+                        Effect.sync(() => SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)),
+                        (style) => Effect.sync(() => style.destroy()),
+                    ).pipe(Effect.map((style) => new Theme({ ...theme, syntax: Option.some(style), widthMethod: Option.some(renderer.widthMethod) }))),
                 );
-                const publish = Effect.fnUntraced(function* (current: ScopedRef.ScopedRef<Theme>) {
-                    const theme = yield* ScopedRef.get(current);
+                const current = yield* ScopedRef.fromAcquire(bound);
+                const publish = Effect.sync(() => {
+                    const theme = ScopedRef.getUnsafe(current);
                     registry.set(Theme.atom, theme);
                     renderer.setBackgroundColor(theme.color('canvas'));
                 });
-                const current = yield* ScopedRef.fromAcquire(bound);
-                yield* publish(current);
+                yield* publish;
                 yield* Stream.callback<void>((queue) => {
                     const push = () => {
                         Queue.offerUnsafe(queue, undefined);
                     };
-                    return Effect.acquireRelease(
-                        Effect.sync(() => {
-                            renderer.on(CliRenderEvents.THEME_MODE, push).on(CliRenderEvents.PALETTE, push).on(CliRenderEvents.CAPABILITIES, push);
-                        }),
-                        () =>
-                            Effect.sync(() => {
-                                renderer.off(CliRenderEvents.THEME_MODE, push).off(CliRenderEvents.PALETTE, push).off(CliRenderEvents.CAPABILITIES, push);
-                            }),
+                    return Effect.forEach(
+                        [CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES],
+                        (event) =>
+                            Effect.acquireRelease(
+                                Effect.sync(() => renderer.on(event, push)),
+                                () => Effect.sync(() => renderer.off(event, push)),
+                            ),
+                        { discard: true },
                     );
                 }).pipe(
-                    Stream.runForEach(() => ScopedRef.set(current, bound).pipe(Effect.andThen(publish(current)))),
+                    Stream.runForEach(() => current.pipe(ScopedRef.set(bound), Effect.andThen(publish))),
                     Effect.forkScoped,
                 );
             }),
@@ -158,35 +154,35 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         Direct: ({ color }) => RGBA.fromHex(color.toHex()),
     });
 
-    static readonly #paint = Function.memoize((theme: Theme) => {
-        const roles = theme.scheme[theme.mode];
-        const painted = new Map<Ground, Map<Role, RGBA>>();
-        return (role: Role, ground: Ground): RGBA =>
-            painted
-                .getOrInsertComputed(ground, () => new Map())
-                .getOrInsertComputed(role, () =>
-                    Option.match(theme.terminal, {
-                        onNone: () => (Option.isSome(theme.scheme.level(role)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
-                        onSome: (terminal) =>
-                            Theme.#rgba(
-                                terminal.quantize(roles[role], {
-                                    background: terminal.quantize(roles[ground]).color,
-                                    level: Option.getOrUndefined(theme.scheme.level(role)),
-                                    separation: Option.getOrUndefined(theme.scheme.separation(role, ground)),
-                                }),
-                            ),
-                    }),
-                );
-    });
+    readonly #painted = new Map<Ground, Map<Role, RGBA>>();
 
-    color(role: Role, ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): RGBA {
-        return Theme.#paint(this)(role, ground);
+    color(role: Role, ground: Ground = Theme.#ground): RGBA {
+        const roles = this.scheme[this.mode];
+        return this.#painted
+            .getOrInsertComputed(ground, () => new Map())
+            .getOrInsertComputed(role, () =>
+                Option.match(this.terminal, {
+                    onNone: () => (Option.isSome(this.scheme.level(role)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
+                    onSome: (terminal) =>
+                        Theme.#rgba(
+                            terminal.quantize(roles[role], {
+                                background: terminal.quantize(roles[ground]).color,
+                                level: Option.getOrUndefined(this.scheme.level(role)),
+                                separation: Option.getOrUndefined(this.scheme.separation(role, ground)),
+                            }),
+                        ),
+                }),
+            );
     }
 
-    series(role: Exclude<keyof Roles, Role>): Array.NonEmptyReadonlyArray<RGBA> {
+    series(role: Exclude<keyof ColorScheme['dark'], Role>): Array.NonEmptyReadonlyArray<RGBA> {
+        const { [role]: colors, canvas } = this.scheme[this.mode];
         return Option.match(this.terminal, {
-            onNone: () => Array.map(this.scheme[this.mode][role], () => RGBA.defaultForeground()),
-            onSome: (terminal) => Array.map(this.scheme[this.mode][role], (color) => Theme.#rgba(terminal.quantize(color, { background: terminal.quantize(this.scheme[this.mode].canvas).color }))),
+            onNone: () => Array.map(colors, () => RGBA.defaultForeground()),
+            onSome: (terminal) => {
+                const background = terminal.quantize(canvas).color;
+                return Array.map(colors, (color) => Theme.#rgba(terminal.quantize(color, { background })));
+            },
         });
     }
 
@@ -200,17 +196,16 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     // --- [TOKENS]
 
-    space(step: (typeof Step)['Type']): { readonly x: number; readonly y: number } {
-        const x = 2 ** Step.literals.indexOf(step);
+    space(step: (typeof Theme.Step)['Type']): { readonly x: number; readonly y: number } {
+        const x = 2 ** Theme.Step.literals.indexOf(step);
         return { x, y: Math.round(x / this.aspect) };
     }
 
-    inset(step: (typeof Step)['Type']): Pick<OpenTui.TagStyleMap['box'], 'paddingX' | 'paddingY'> {
-        const { x, y } = this.space(step);
-        return { paddingX: x, paddingY: y };
+    inset(step: (typeof Theme.Step)['Type']): Pick<OpenTui.TagStyleMap['box'], 'paddingX' | 'paddingY'> {
+        return Struct.renameKeys(this.space(step), { x: 'paddingX', y: 'paddingY' });
     }
 
-    stack(direction: 'row' | 'column', step: (typeof Step)['Type']): Pick<OpenTui.TagStyleMap['box'], 'flexDirection' | 'gap'> {
+    stack(direction: 'row' | 'column', step: (typeof Theme.Step)['Type']): Pick<OpenTui.TagStyleMap['box'], 'flexDirection' | 'gap'> {
         const { x, y } = this.space(step);
         return { flexDirection: direction, gap: direction === 'row' ? x : y };
     }
@@ -222,54 +217,36 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     // --- [STYLES]
 
-    text(role: Role = 'foreground', { ground, emphasis = {} }: { readonly ground?: Ground | undefined; readonly emphasis?: Parameters<typeof createTextAttributes>[0] | undefined } = {}): OpenTui.TagStyleMap['text'] {
+    text(role: Role = 'foreground', { ground, emphasis }: { readonly ground?: Ground | undefined; readonly emphasis?: Parameters<typeof createTextAttributes>[0] } = {}): OpenTui.TagStyleMap['text'] {
         return { fg: this.color(role, ground), attributes: createTextAttributes(emphasis) };
     }
 
-    frame({
-        ground = Array.headNonEmpty(ColorScheme.Ground.literals),
-        focused = false,
-        border = 'border',
-        title,
-        bottomTitle,
-    }: { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined; readonly title?: string | undefined; readonly bottomTitle?: string | undefined } = {}): OpenTui.TagStyleMap['box'] {
-        const cue = focused ? 'borderFocused' : border;
-        const rest = focused ? border : 'border';
-        const captions = [title, bottomTitle].filter(Predicate.isNotUndefined);
+    frame({ ground = Theme.#ground, focused = false, border = 'border', title, bottomTitle }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined } = {}): OpenTui.TagStyleMap['box'] {
+        const { cue, rest, caption } = focused ? ({ cue: 'borderFocused', rest: border, caption: 'foreground' } as const) : ({ cue: border, rest: 'border', caption: 'secondary' } as const);
         return {
             backgroundColor: this.color(ground, ground),
             border: true,
             borderColor: this.color(cue, ground),
+            borderStyle: cue !== rest && !this.#distinct(cue, rest, ground) ? 'heavy' : undefined,
             focusedBorderColor: this.color('borderFocused', ground),
-            titleColor: this.color(focused ? 'foreground' : 'secondary', ground),
-            ...(title === undefined ? {} : { title }),
-            ...(bottomTitle === undefined ? {} : { bottomTitle }),
-            ...Option.all({ widthMethod: this.widthMethod, held: Option.liftPredicate(captions, Array.isArrayNonEmpty) }).pipe(
-                Option.match({
-                    onNone: () => ({}),
-                    onSome: ({ widthMethod, held }) => ({
-                        minWidth: Array.max(
-                            Array.map(held, (caption) => measureEditText(caption, { widthMethod }) + 2 * TITLE.flank),
-                            Number.Order,
-                        ),
-                    }),
-                }),
+            titleColor: this.color(caption, ground),
+            title,
+            bottomTitle,
+            minWidth: this.widthMethod.pipe(
+                Option.map((widthMethod) => UndefinedOr.makeReducer(Number.ReducerMax).combineAll([title, bottomTitle].map(UndefinedOr.map((text) => measureEditText(text, { widthMethod }) + 2 * TITLE.flank)))),
+                Option.getOrUndefined,
             ),
-            ...(cue !== rest && !this.#distinct(cue, rest, ground) ? { borderStyle: 'heavy' } : {}),
         };
     }
 
-    row({ ground = Array.headNonEmpty(ColorScheme.Ground.literals), selected, focused }: { readonly ground?: Ground | undefined; readonly selected: boolean; readonly focused: boolean }): { readonly box: OpenTui.TagStyleMap['box']; readonly text: OpenTui.TagStyleMap['text'] } {
+    row({ ground = Theme.#ground, selected, focused }: { readonly ground?: Ground | undefined; readonly selected: boolean; readonly focused: boolean }): { readonly box: OpenTui.TagStyleMap['box']; readonly text: OpenTui.TagStyleMap['text'] } {
         const fill = focused ? 'selected' : 'highlight';
-        return Match.value({ selected, shown: this.#distinct(fill, ground, ground) }).pipe(
-            Match.when({ selected: false }, () => ({ box: {}, text: this.text('foreground', { ground }) })),
-            Match.when({ shown: true }, () => ({ box: { backgroundColor: this.color(fill, ground) }, text: this.text('foreground', { ground, emphasis: { bold: focused } }) })),
-            Match.orElse(() => ({ box: {}, text: this.text('foreground', { ground, emphasis: { bold: focused, inverse: true } }) })),
-        );
+        const filled = selected && this.#distinct(fill, ground, ground);
+        return { box: filled ? { backgroundColor: this.color(fill, ground) } : {}, text: this.text('foreground', { ground, emphasis: { bold: selected && focused, inverse: selected && !filled } }) };
     }
 
-    field(ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): OpenTui.TagStyleMap['input'] & OpenTui.TagStyleMap['textarea'] {
-        const control = Array.getUnsafe(ColorScheme.Ground.literals, Math.min(ColorScheme.Ground.literals.indexOf(ground) + 1, ColorScheme.Ground.literals.length - 1));
+    field(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['input'] & OpenTui.TagStyleMap['textarea'] {
+        const control = ColorScheme.Ground.literals[ColorScheme.Ground.literals.indexOf(ground) + 1] ?? ground;
         return {
             backgroundColor: this.color(control, ground),
             focusedBackgroundColor: this.color('hover', control),
@@ -282,7 +259,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         };
     }
 
-    select(ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): OpenTui.TagStyleMap['select'] & OpenTui.TagStyleMap['tabSelect'] {
+    select(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['select'] & OpenTui.TagStyleMap['tabSelect'] {
         return {
             backgroundColor: this.color(ground, ground),
             focusedBackgroundColor: this.color(ground, ground),
@@ -295,15 +272,15 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         };
     }
 
-    scroll(ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): OpenTui.TagStyleMap['scrollbox'] {
+    scroll(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['scrollbox'] {
         return { backgroundColor: this.color(ground, ground), scrollbarOptions: { trackOptions: { backgroundColor: this.color(ground, ground), foregroundColor: this.color('border', ground) } } };
     }
 
-    code(ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): OpenTui.TagStyleMap['code'] & OpenTui.TagStyleMap['markdown'] {
-        return { fg: this.color('foreground', ground), ...Option.match(this.syntax, { onNone: () => ({}), onSome: (syntaxStyle) => ({ syntaxStyle }) }) };
+    code(ground?: Ground): OpenTui.TagStyleMap['code'] & OpenTui.TagStyleMap['markdown'] {
+        return { fg: this.color('foreground', ground), ...this.syntax.pipe(Option.bindTo('syntaxStyle'), Option.getOrUndefined) };
     }
 
-    diff(ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals)): OpenTui.TagStyleMap['diff'] {
+    diff(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['diff'] {
         return {
             ...this.code(ground),
             lineNumberFg: this.color('muted', ground),
@@ -320,14 +297,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     #tokens(): ThemeTokenStyle[] {
         const hues = this.series('chart');
-        return [
-            { scope: [...SYNTAX.body], style: { foreground: this.color('foreground') } },
-            { scope: [...SYNTAX.punctuation], style: { foreground: this.color('secondary') } },
-            { scope: [...SYNTAX.comments], style: { foreground: this.color('muted'), italic: true } },
-            ...SYNTAX.highlighted.map((scope, index) => ({ scope: [...scope], style: { foreground: Array.getUnsafe(hues, index % hues.length) } })),
-            ...Record.collect(SYNTAX.markup, (scope, emphasis) => ({ scope: [scope], style: { foreground: this.color('foreground'), ...emphasis } })),
-            ...Record.collect(SYNTAX.diff, (scope, role) => ({ scope: [scope], style: { foreground: this.color(role) } })),
-        ];
+        return [...SYNTAX.roles.map(({ scope, style }) => ({ scope, style: { ...style, foreground: this.color(style.foreground) } })), ...SYNTAX.series.map((scope, index) => ({ scope, style: { foreground: Array.getUnsafe(hues, index % hues.length) } }))];
     }
 }
 

@@ -15,7 +15,7 @@ const assetHeaders = (app: App): Plugin => ({
         this.emitFile({
             type: 'asset',
             fileName: App.workerAssets.headers,
-            source: [`${base}*`, ...Record.collect({ ...(app.responses === false ? {} : app.responses.headers(true)), 'Cache-Control': publicAsset }, (name, value) => `  ${name}: ${value}`), `${base}${build.assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${hashedAsset}`, ''].join('\n'),
+            source: [`${base}*`, ...Record.collect({ ...(app.responses === false ? {} : app.responses.headers('https')), 'Cache-Control': publicAsset }, (name, value) => `  ${name}: ${value}`), `${base}${build.assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${hashedAsset}`, ''].join('\n'),
         });
     },
 });

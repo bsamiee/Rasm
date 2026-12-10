@@ -81,7 +81,7 @@ const Controls = {
                                                 locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
                                                 kind: 'item',
                                                 label: { text: action.name },
-                                                ...(Option.isSome(Properties.unavailable(action, 'enabled', false)) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
+                                                ...(Option.isSome(Properties.unavailable(action, 'enabled', 'read')) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
                                             }),
                                         ),
                                     },
@@ -117,7 +117,7 @@ const Controls = {
                         Effect.flatMap(InDesign.locate),
                         Effect.filterOrFail(InDesign.owning('invoke'), () => SearchError.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
                         Effect.filterOrFail(
-                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(Properties.unavailable(action, 'checked', false))),
+                            (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(Properties.unavailable(action, 'checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
                         ),
                         Effect.flatMap((action) => Effect.when(Effect.try({ try: action.invoke.bind(action), catch: refused }), Effect.succeed(to === undefined || to !== action.checked))),
