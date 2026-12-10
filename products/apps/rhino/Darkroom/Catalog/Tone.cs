@@ -6,7 +6,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using TinyEXR;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
@@ -214,7 +213,7 @@ internal static class FormationTables {
     public static Func<(string Resource, LutFormat Format), ColorTransform> Table { get; } = memoUnsafe(static ((string Resource, LutFormat Format) source) =>
         (from reader in use(IO.lift(() => Optional(typeof(FormationTables).Assembly.GetManifestResourceStream(source.Resource))
              .ToFin(Fault.Of(DarkroomReason.Missing, source.Resource)).Map(static stream => new BinaryReader(stream))))
-         from table in IO.lift(() => source.Format.Decode(reader.ReadBytes((int)reader.BaseStream.Length)))
+         from table in IO.lift(source.Format.Decode(reader.ReadBytes((int)reader.BaseStream.Length)))
          select table).Bracket().Run());
 
     public static LutSpace AgXLog { get; } = LutSpace.AgX(Only<ColorTransform.Cube>("luminance_compensation_bt2020.cube", LutFormat.Cube).Lattice);

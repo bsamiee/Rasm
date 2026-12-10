@@ -133,7 +133,7 @@ internal sealed record Glass(
 [JsonDerivedType(typeof(Panini), nameof(Panini))]
 internal abstract partial record PanoramaProjection {
     public Fin<Projection> Of(Projection.Rectilinear rendering) =>
-        Switch<Projection.Rectilinear, Fin<Projection>>(
+        Switch(
             rendering,
             rectilinear: static (held, _) => held,
             equirectangular: static (held, _) => new Projection.Equirectangular(held.Extent),

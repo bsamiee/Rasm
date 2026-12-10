@@ -163,7 +163,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
     private Either<PixelPass, Work> Lowering(PixelPass pass) =>
-        pass.Switch<PassGraph, Either<PixelPass, Work>>(this,
+        pass.Switch(this,
             frame: static (_, _) => new Work.Frame(),
             guide: static (_, guide) => new Work.Guide(guide.Role),
             image: static (_, image) => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
