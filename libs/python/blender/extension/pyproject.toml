@@ -16,6 +16,7 @@ dependencies = [
     "expression",                         # Results, options, and collections of every module
     "makefun",                            # Callback signatures for Blender's declared host slots
     "msgspec",                            # Records, tagged unions, field bounds, and JSON, TOML, and MessagePack codecs
+    "portalocker",                        # Waiting lock flag of the version ledger queued takes reserve from
     "rasm-imaging",                       # Image science the render and interface layers drive
     "rasm-records",                       # Fault model, field domains, record files, and record trees
     "rasm-rendering",                     # Render queues, light rigs, and output naming

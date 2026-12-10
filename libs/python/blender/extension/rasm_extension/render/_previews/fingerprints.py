@@ -1,15 +1,14 @@
 """Data-block content hashes over members, buffers, pixels, node graphs, and compositor entries, sharing dependencies across roots."""
 
-from collections import deque
-from collections.abc import Iterable
-from functools import partial, reduce
-from graphlib import TopologicalSorter
-from itertools import starmap, takewhile
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from functools import cache, partial, reduce
+from itertools import product, takewhile
 import math
-from typing import Final, overload
+from typing import overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import numpy as np
@@ -19,20 +18,14 @@ from rasm_extension.data._ids.images import pixels
 from rasm_extension.data._ids.store import IdName
 from rasm_extension.data._lifecycle.reports import Refusal
 from rasm_extension.data._rna.descriptors import Descriptor, DTYPES, Value
-from rasm_extension.data._rna.paths import Native, rna_definition, RnaPath, Struct, struct_at
+from rasm_extension.data._rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
 from rasm_extension.data._rna.snapshots import Capture, Snapshot
 from rasm_extension.nodes._trees import endpoints
 from rasm_records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, reached, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Elements[T] = bpy.types.bpy_prop_collection[T]
 type _Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_UNHASHED: Final = frozenset({"MOVIE", "SEQUENCE", "TILED"})
-_COMPOSITE: Final = frozenset({"MULTILAYER", "RENDER_RESULT"})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -55,280 +48,261 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
     Notes:
         Graph keys capture saved members and referenced node trees and images. Evaluated frame, scene, engine, and color context belong to callers.
     """
-    type Key = _Subject | tuple[bpy.types.Mesh, bool]
-    type Step = Outcome[Option[ContentHash]] | Key
-    type Captured[T] = Outcome[tuple[T, tuple[bpy.types.ID, ...], bool]]
-    type Content = Value | tuple[IdName | None, ...]
 
-    def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> tuple[tuple[bpy.types.ID, ...], bool]:
-        blocks: dict[bpy.types.ID, None] = {}
-        paths = False
-        for at, held in tree.rows:
-            for name, value in held.rows:
-                match value:
-                    case IdName():
-                        blocks.update(dict.fromkeys(struct_at(struct, (*at, *name), bpy.types.ID).to_list()))
-                    case tuple() if value and (value[0] is None or isinstance(value[0], IdName)):
-                        blocks.update(dict.fromkeys(block for collection in struct_at(struct, (*at, *name), bpy.types.bpy_prop_collection).to_list() for block in collection if block is not None))
-                    case str() if value and not paths:
-                        paths = any(
-                            descriptor.prop.subtype == "FILE_PATH" and not descriptor.prop.is_path_output
-                            for descriptor in Descriptor.resolve(struct, (*at, *name), bpy.types.Property).to_option().to_list()
-                            if isinstance(descriptor.prop, bpy.types.StringProperty)
-                        )
-                    case _:
-                        pass
-        return tuple(blocks), paths
-
-    def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Captured[Snapshot]:
-        return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, *references(struct, snapshot.tree)))
-
-    def cacheable[T](captures: Iterable[Captured[T]]) -> bool:
-        return all(not paths and all(isinstance(block, bpy.types.NodeTree | bpy.types.Image) for block in blocks) for result in captures for _, blocks, paths in result.to_option().to_list())
-
-    def ordered[T](captures: Iterable[Captured[T]]) -> tuple[Step, ...]:
-        return tuple[Step, ...](
-            step
-            for result in captures
-            for step in (result.map(lambda _: NOTHING), *(block for _, blocks, _ in result.to_option().to_list() for block in blocks if isinstance(block, bpy.types.NodeTree | bpy.types.Image)))
+    def sealed(
+        subject: _Subject,
+        captures: Iterable[Outcome[tuple[object, Iterable[bpy.types.ID | None]]]],
+        records: Iterable[object] = (),
+        *,
+        arrays: tuple[npt.NDArray[np.bool | np.int32 | np.float32 | np.float64], ...] = (),
+        needs: Iterable[_Subject | tuple[_Subject]] = (),
+    ) -> Outcome[Option[ContentHash]]:
+        """Hashes captured records, then folds in the hash of each referenced block and need, Nothing once one has none."""
+        held = accumulated(
+            captured.bind(
+                lambda part: accumulated(hashed(block) if isinstance(block, bpy.types.NodeTree | bpy.types.Image) else Ok(NOTHING) for block in part[1]).map(lambda hashes: (part[0], hashes))
+            )
+            for captured in captures
+        )
+        return paired(held, accumulated(map(hashed, needs))).map(
+            lambda parts: (
+                Some((*(upstream for _, hashes in parts[0] for upstream in hashes), *parts[1]))
+                .filter(lambda hashes: NOTHING not in hashes)
+                .map(
+                    lambda hashes: reduce(
+                        partial(content_hash, type(subject)),
+                        (key for upstream in hashes for key in upstream.to_list()),
+                        content_hash(type(subject), *(record for record, _ in parts[0]), *records, arrays=arrays),
+                    )
+                )
+            )
         )
 
-    def buffers[T](values: _Elements[T], members: Iterable[bpy.types.Property]) -> tuple[npt.NDArray[np.bool | np.int32 | np.float32], ...]:
-        count = len(values)
+    def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
+        """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
 
-        def fetched(member: bpy.types.Property, dtype: type[np.bool | np.int32 | np.float32]) -> npt.NDArray[np.bool | np.int32 | np.float32]:
-            buffer: npt.NDArray[np.bool | np.int32 | np.float32] = np.empty(count * math.prod(Descriptor.dimensions(member)), dtype)
-            values.foreach_get(member.identifier, buffer)
-            return buffer
+        def blocks(path: RnaPath, value: object) -> Iterable[bpy.types.ID | None]:
+            match value:
+                case IdName():
+                    return struct_at(struct, path, bpy.types.ID).to_list()
+                case [IdName() | None, *_]:
+                    return (block for collection in struct_at(struct, path, bpy.types.bpy_prop_collection).to_list() for block in collection if block is not None)
+                case str() if value:
+                    return (
+                        None
+                        for descriptor in Descriptor.resolve(struct, path, bpy.types.Property).to_option().to_list()
+                        if descriptor.prop.subtype == "FILE_PATH" and not descriptor.prop.is_path_output
+                    )
+                case _:
+                    return ()
 
-        return tuple(fetched(member, DTYPES[type(member)]) for member in members if type(member) in DTYPES)
+        return dict.fromkeys(block for at, held in tree.rows for name, value in held.rows for block in blocks((*at, *name), value))
 
-    def image(image: bpy.types.Image) -> Outcome[Option[ContentHash]]:
-        transient = image.source in _UNHASHED or image.type in _COMPOSITE or image.is_multiview
-        empty = (image.source == "VIEWER" and not image.has_data) or not np.asarray(image.size).prod()
-        if transient or empty:
-            return Ok(NOTHING)
-        members = Descriptor.saved(image, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
-        settings = msgspec.msgpack.encode((image.type, image.is_float))
-        packed = tuple(np.frombuffer(file.data, np.uint8) for part in image.packed_files for file in option.of_optional(part.packed_file).to_list())
-        return paired(pixels(image), Snapshot.capture(image, Some(members))).map(lambda pair: Some(content_hash(bpy.types.Image, pair[1], settings, arrays=(pair[0], *packed))))
+    def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
+        return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
 
-    def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: tuple[bpy.types.Node, ...]) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
-        reached = frozenset(nodes)
-        settings = Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty))
+    def buffers[T](members: Iterable[bpy.types.Property], *collections: bpy.types.bpy_prop_collection[T]) -> Iterator[npt.NDArray[np.bool | np.int32 | np.float32]]:
+        fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
+        for values, (name, size, dtype) in product(collections, fields):
+            buffer: npt.NDArray[np.bool | np.int32 | np.float32] = np.empty(len(values) * size, dtype)
+            values.foreach_get(name, buffer)
+            yield buffer
 
-        def linked(link: bpy.types.NodeLink) -> Outcome[ContentHash]:
+    def image(block: bpy.types.Image) -> Outcome[Option[ContentHash]]:
+        match block:
+            case (
+                bpy.types.Image(source="MOVIE" | "SEQUENCE" | "TILED")
+                | bpy.types.Image(type="MULTILAYER" | "RENDER_RESULT")
+                | bpy.types.Image(is_multiview=True)
+                | bpy.types.Image(source="VIEWER", has_data=False)
+            ):
+                return Ok(NOTHING)
+            case _ if not np.asarray(block.size).prod():
+                return Ok(NOTHING)
+            case _:
+                members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
+                settings = msgspec.msgpack.encode((block.type, block.is_float))
+                packed = tuple(np.frombuffer(file.data, np.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
+                return paired(pixels(block), Snapshot.capture(block, Some(members))).map(lambda pair: Some(content_hash(bpy.types.Image, pair[1], settings, arrays=(pair[0], *packed))))
+
+    def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node]) -> Outcome[Option[ContentHash]]:
+        ordered = sorted(nodes, key=lambda node: node.name)
+        kept = frozenset(ordered)
+
+        def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
             source, outlet, target, inlet = endpoints(link)
             connection = msgspec.msgpack.encode((source.name, outlet.identifier, target.name, inlet.identifier, link.multi_input_sort_id))
-            return Snapshot.capture(link, Some(Descriptor.saved(link, lambda prop: not prop.is_readonly))).map(lambda snapshot: content_hash(bpy.types.NodeLink, connection, snapshot))
+            return Snapshot.capture(link, Some(Descriptor.saved(link, lambda prop: not prop.is_readonly))).map(lambda snapshot: (content_hash(bpy.types.NodeLink, connection, snapshot), ()))
 
-        captured = tuple(starmap(capture, ((tree, Some(settings)), *((item, NOTHING) for item in nodes))))
-        links = accumulated(linked(link) for link in tree.links if link.to_node in reached)
-        seed = paired(accumulated(result.map(lambda parts: parts[0]) for result in captured), links).map(
-            lambda parts: Some(content_hash(type(owner), *parts[0], *parts[1])) if cacheable(captured) else NOTHING
+        return sealed(
+            owner,
+            (
+                capture(tree, Some(Descriptor.saved(tree, lambda prop: not isinstance(prop, bpy.types.CollectionProperty)))),
+                *map(capture, ordered),
+                *(linked(link) for link in tree.links if link.to_node in kept),
+            ),
         )
-        return seed, (*ordered(captured), links.map(lambda _: NOTHING))
 
-    def elements(block: bpy.types.ID, *, weighted: bool) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
-        shapes = tuple(option.of_optional(block.shape_keys).to_list()) if isinstance(block, bpy.types.Mesh | bpy.types.Curve | bpy.types.Lattice) else ()
+    def elements(
+        block: bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Lattice | bpy.types.MetaBall | bpy.types.Volume,
+        *weights: npt.NDArray[np.float64],
+    ) -> Outcome[Option[ContentHash]]:
+        shapes = option.of_optional(block.shape_keys).to_list() if isinstance(block, bpy.types.Mesh | bpy.types.Curve | bpy.types.Lattice) else []
         keys = tuple(key for shape in shapes for key in shape.key_blocks)
-        materials = (
-            tuple(block.materials)
-            if isinstance(block, bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.MetaBall | bpy.types.Volume)
-            else ()
-        )
-        drawings = tuple(drawing for layer in block.layers for frame in layer.frames for drawing in option.of_optional(frame.drawing).to_list()) if isinstance(block, bpy.types.GreasePencil) else ()
-        attributes = (
-            *(block.attributes if isinstance(block, bpy.types.Mesh | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil) else ()),
-            *(attribute for drawing in drawings for attribute in drawing.attributes),
-        )
 
-        def parts(structs: tuple[Struct, ...]) -> tuple[tuple[Struct, ...], tuple[npt.NDArray[np.bool | np.int32 | np.float32 | np.float64], ...], tuple[tuple[str, str | None], ...]]:
+        def parts() -> tuple[tuple[Struct, ...], tuple[bpy.types.Attribute, ...], tuple[npt.NDArray[np.bool | np.int32 | np.float32], ...], tuple[tuple[str, str | None], ...]]:
             match block:
                 case bpy.types.Mesh():
-                    weights = (
-                        (np.fromiter((value for index, vertex in enumerate(block.vertices) for element in vertex.groups for value in (index, element.group, element.weight)), np.float64),)
-                        if weighted
-                        else ()
-                    )
                     arrays = (
-                        *buffers(block.polygons, (bpy.types.MeshPolygon.bl_rna.properties["loop_start"],)),
-                        *(array for key in keys for array in buffers(key.points, bpy.types.ShapeKeyPoint.bl_rna.properties)),
-                        *(array for layer in block.skin_vertices for array in buffers(layer.data, bpy.types.MeshSkinVertex.bl_rna.properties)),
-                        *weights,
+                        *buffers((bpy.types.MeshPolygon.bl_rna.properties["loop_start"],), block.polygons),
+                        *buffers(bpy.types.ShapeKeyPoint.bl_rna.properties, *(key.points for key in keys)),
+                        *buffers(bpy.types.MeshSkinVertex.bl_rna.properties, *(layer.data for layer in block.skin_vertices)),
                     )
-                    return structs, arrays, ()
+                    return (), tuple(block.attributes), arrays, ()
                 case bpy.types.Curve():
                     profiles = tuple(option.of_optional(block.bevel_profile).to_list())
                     arrays = (
-                        *buffers(block.splines, bpy.types.Spline.bl_rna.properties),
-                        *(array for spline in block.splines for array in buffers(spline.points, bpy.types.SplinePoint.bl_rna.properties)),
-                        *(array for spline in block.splines for array in buffers(spline.bezier_points, bpy.types.BezierSplinePoint.bl_rna.properties)),
-                        *(array for key in keys for array in buffers(key.data, (bpy.types.ShapeKeyPoint.bl_rna.properties["co"],))),
-                        *(array for profile in profiles for array in buffers(profile.points, bpy.types.CurveProfilePoint.bl_rna.properties)),
+                        *buffers(bpy.types.Spline.bl_rna.properties, block.splines),
+                        *buffers(bpy.types.SplinePoint.bl_rna.properties, *(spline.points for spline in block.splines)),
+                        *buffers(bpy.types.BezierSplinePoint.bl_rna.properties, *(spline.bezier_points for spline in block.splines)),
+                        *buffers((bpy.types.ShapeKeyPoint.bl_rna.properties["co"],), *(key.data for key in keys)),
+                        *buffers(bpy.types.CurveProfilePoint.bl_rna.properties, *(profile.points for profile in profiles)),
                         *(
-                            (*buffers(block.body_format, bpy.types.TextCharacterFormat.bl_rna.properties), *buffers(block.text_boxes, bpy.types.TextBox.bl_rna.properties))
+                            (*buffers(bpy.types.TextCharacterFormat.bl_rna.properties, block.body_format), *buffers(bpy.types.TextBox.bl_rna.properties, block.text_boxes))
                             if isinstance(block, bpy.types.TextCurve)
                             else ()
                         ),
                     )
-                    return (*structs, *profiles), arrays, ()
+                    return profiles, (), arrays, ()
                 case bpy.types.Curves():
-                    return structs, buffers(block.curve_offset_data, bpy.types.IntAttributeValue.bl_rna.properties), ()
+                    return (), tuple(block.attributes), tuple(buffers(bpy.types.IntAttributeValue.bl_rna.properties, block.curve_offset_data)), ()
+                case bpy.types.PointCloud():
+                    return (), tuple(block.attributes), (), ()
                 case bpy.types.Lattice():
                     arrays = (
-                        *buffers(block.points, (descriptor.prop for descriptor in Descriptor.saved(bpy.types.LatticePoint, lambda prop: not prop.is_readonly))),
-                        *(array for key in keys for array in buffers(key.points, bpy.types.ShapeKeyPoint.bl_rna.properties)),
+                        *buffers((descriptor.prop for descriptor in Descriptor.saved(bpy.types.LatticePoint, lambda prop: not prop.is_readonly)), block.points),
+                        *buffers(bpy.types.ShapeKeyPoint.bl_rna.properties, *(key.points for key in keys)),
                     )
-                    return structs, arrays, ()
+                    return (), (), arrays, ()
                 case bpy.types.MetaBall():
-                    return structs, buffers(block.elements, bpy.types.MetaElement.bl_rna.properties), ()
+                    return (), (), tuple(buffers(bpy.types.MetaElement.bl_rna.properties, block.elements)), ()
                 case bpy.types.GreasePencil():
                     nodes = (*block.layers, *block.layer_groups)
+                    drawings = tuple(drawing for layer in block.layers for frame in layer.frames for drawing in option.of_optional(frame.drawing).to_list())
                     arrays = (
-                        *(array for layer in block.layers for array in buffers(layer.frames, bpy.types.GreasePencilFrame.bl_rna.properties)),
-                        *(array for drawing in drawings for array in buffers(drawing.curve_offsets, bpy.types.IntAttributeValue.bl_rna.properties)),
+                        *buffers(bpy.types.GreasePencilFrame.bl_rna.properties, *(layer.frames for layer in block.layers)),
+                        *buffers(bpy.types.IntAttributeValue.bl_rna.properties, *(drawing.curve_offsets for drawing in drawings)),
                     )
                     labels = tuple((node.name, option.of_optional(node.parent_group).map(lambda group: group.name).to_optional()) for node in nodes)
-                    return (block, *nodes), arrays, labels
-                case _:
-                    return structs, (), ()
+                    return nodes, (*block.attributes, *(attribute for drawing in drawings for attribute in drawing.attributes)), arrays, labels
+                case bpy.types.Volume():
+                    return (), (), (), ()
 
-        structs, arrays, labels = parts((block, *shapes, *keys))
-        data = tuple(
-            (getattr(attribute, data.identifier), item.properties)
-            for attribute in attributes
-            for data in (rna_definition(attribute).properties["data"],)
-            if isinstance(data, bpy.types.CollectionProperty)
-            for item in option.of_optional(data.fixed_type).to_list()
-        )
-        columns = tuple(array for values, members in data for array in buffers(values, members))
-        text = tuple(tuple(getattr(item, member.identifier) for item in values) for values, members in data for member in members if isinstance(member, bpy.types.StringProperty))
+        structs, attributes, arrays, labels = parts()
         named = msgspec.msgpack.encode((
             tuple((attribute.name, attribute.domain, attribute.data_type) for attribute in attributes),
-            tuple(option.of_optional(material).map(IdName.of).to_optional() for material in materials),
+            tuple(option.of_optional(material).map(IdName.of).to_optional() for material in (() if isinstance(block, bpy.types.Lattice) else block.materials)),
             tuple(key.relative_key.name for key in keys),
             labels,
-            *text,
+            *(tuple(item.value for item in attribute.data) for attribute in attributes if isinstance(attribute, bpy.types.StringAttribute)),
         ))
-
-        def valued(member: bpy.types.Property) -> bool:
-            return not (isinstance(member, bpy.types.CollectionProperty) or (isinstance(member, bpy.types.PointerProperty) and member.is_readonly))
-
-        captured = tuple(capture(struct, Some(Descriptor.saved(struct, valued))) for struct in structs)
-        seed = accumulated(result.map(lambda parts: parts[0]) for result in captured).map(
-            lambda snapshots: Some(content_hash(type(block), *snapshots, named, arrays=(*columns, *arrays))) if cacheable(captured) else NOTHING
-        )
-        return seed, ordered(captured)
-
-    def members(block: bpy.types.ID) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
-        native = Capture[Content](
+        return sealed(
             block,
-            lambda descriptor, struct, _inside, _compound: (
-                Some(tuple(option.of_optional(block).map(IdName.of).to_optional() for block in getattr(struct, descriptor.prop.identifier)))
+            (
+                capture(struct, Some(Descriptor.saved(struct, lambda prop: not (isinstance(prop, bpy.types.CollectionProperty) or (isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly)))))
+                for struct in (block, *shapes, *keys, *structs)
+            ),
+            (named,),
+            arrays=(
+                *(
+                    array
+                    for attribute in attributes
+                    for item in definition_at(rna_definition(attribute), ("data", 0)).to_list()
+                    for array in buffers(item.properties, *struct_at(attribute, ("data",), bpy.types.bpy_prop_collection).to_list())
+                ),
+                *arrays,
+                *weights,
+            ),
+        )
+
+    def members(block: bpy.types.ID) -> Outcome[Option[ContentHash]]:
+        native = Capture[Value | tuple[IdName | None, ...]](
+            block,
+            lambda descriptor, struct, _inside, _compound: Some(
+                tuple(option.of_optional(held).map(IdName.of).to_optional() for held in getattr(struct, descriptor.prop.identifier))
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
-                else Some(descriptor.read(struct))
+                else descriptor.read(struct)
             ),
             valued=Some(lambda descriptor: not isinstance(descriptor.prop, bpy.types.CollectionProperty | bpy.types.PointerProperty) or isinstance(descriptor.prop.fixed_type, bpy.types.ID)),
             inactive=True,
         )
-        captured = (catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, Refusal.REFUSED, block)).map(lambda tree: (tree, *references(block, tree))),)
-        seed = captured[0].map(
-            lambda parts: (
-                Some(
-                    content_hash(
-                        type(block),
-                        parts[0],
-                        *(
-                            (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
-                            if isinstance(block, bpy.types.Armature)
-                            else ()
-                        ),
-                    )
-                )
-                if cacheable(captured)
-                else NOTHING
-            )
+        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, Refusal.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
+        bones = (
+            (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
+            if isinstance(block, bpy.types.Armature)
+            else ()
         )
-        return seed, ordered(captured)
+        return sealed(block, (captured,), bones)
 
-    def item(block: bpy.types.Object) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
+    def item(block: bpy.types.Object) -> Outcome[Option[ContentHash]]:
         earlier = tuple(takewhile(lambda modifier: before_modifier != Some(modifier.name), block.modifiers))
-        named = tuple(modifier for modifier in block.modifiers if before_modifier == Some(modifier.name))[:1]
-        groups = msgspec.msgpack.encode(tuple(group.name for group in block.vertex_groups))
         data = tuple(option.of_optional(block.data).to_list())
         selection = Descriptor.saved(block, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])
-        captured = accumulated((capture(block, Some(selection)), *(capture(modifier) for modifier in (*earlier, *named))))
-        seed = captured.map(
-            lambda parts: (
-                Some(content_hash(bpy.types.Object, *(snapshot for snapshot, _, _ in parts), groups))
-                if not any(paths for _, _, paths in parts) and all(held in data for _, blocks, _ in parts for held in blocks if not isinstance(held, bpy.types.NodeTree))
-                else NOTHING
-            )
+        return sealed(
+            block,
+            (
+                captured.map(lambda part: (part[0], tuple(None for held in part[1] if not isinstance(held, bpy.types.NodeTree) if held not in data)))
+                for captured in (capture(block, Some(selection)), *map(capture, block.modifiers[: len(earlier) + 1]))
+            ),
+            (msgspec.msgpack.encode(tuple(group.name for group in block.vertex_groups)),),
+            needs=(
+                *(group for modifier in earlier if isinstance(modifier, bpy.types.NodesModifier) for group in option.of_optional(modifier.node_group).to_list()),
+                *((held,) if block.vertex_groups else held for held in data),
+            ),
         )
-        steps: tuple[Step, ...] = (
-            captured.map(lambda _: NOTHING),
-            *(group for modifier in earlier if isinstance(modifier, bpy.types.NodesModifier) for group in option.of_optional(modifier.node_group).to_list()),
-            *((held, bool(block.vertex_groups)) if isinstance(held, bpy.types.Mesh) else held for held in data),
-        )
-        return seed, steps
 
-    def effect(entry: bpy.types.SceneCompositorEffect) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
-        enables = msgspec.msgpack.encode((entry.enable_for_render, entry.enable_for_preview))
-        captured = tuple(capture(struct) for struct in struct_at(entry, ("properties", "inputs")).to_list())
-        seed = accumulated(result.map(lambda parts: parts[0]) for result in captured).map(
-            lambda snapshots: Some(content_hash(bpy.types.SceneCompositorEffect, *snapshots, enables)) if cacheable(captured) else NOTHING
+    def effect(entry: bpy.types.SceneCompositorEffect) -> Outcome[Option[ContentHash]]:
+        return sealed(
+            entry,
+            map(capture, struct_at(entry, ("properties", "inputs")).to_list()),
+            (msgspec.msgpack.encode((entry.enable_for_render, entry.enable_for_preview)),),
+            needs=option.of_optional(entry.node_group).to_list(),
         )
-        return seed, (*ordered(captured), *option.of_optional(entry.node_group).to_list())
 
-    def prepare(key: Key) -> tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]:
+    @cache
+    def hashed(key: _Subject | tuple[_Subject]) -> Outcome[Option[ContentHash]]:
+        """Hashes each subject once, a mesh in a tuple of its own together with its vertex group weights."""
         match key:
-            case (bpy.types.Mesh() as mesh, bool(weighted)):
-                return elements(mesh, weighted=weighted)
+            case (bpy.types.Mesh() as mesh,):
+                weights = (value for index, vertex in enumerate(mesh.vertices) for element in vertex.groups for value in (index, element.group, element.weight))
+                return elements(mesh, np.fromiter(weights, np.float64))
+            case (subject,):
+                return hashed(subject)
             case bpy.types.Image():
-                return image(key), ()
+                return image(key)
             case bpy.types.Object():
                 return item(key)
             case bpy.types.SceneCompositorEffect():
                 return effect(key)
             case bpy.types.NodeTree():
-                return graph(key, key, tuple(sorted(key.nodes, key=lambda node: node.name)))
+                return graph(key, key, key.nodes)
             case bpy.types.Node(id_data=bpy.types.NodeTree() as tree):
-                feeding: dict[bpy.types.Node, list[bpy.types.Node]] = {}
+                feeding = defaultdict[bpy.types.Node, list[bpy.types.Node]](list)
                 for source, _, target, _ in map(endpoints, tree.links):
-                    feeding.setdefault(target, []).append(source)
-                return graph(key, tree, tuple(sorted(reached((key,), lambda current: feeding.get(current, ())), key=lambda node: node.name)))
+                    feeding[target].append(source)
+                return graph(key, tree, reached((key,), lambda current: feeding.get(current, ())))
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Lattice() | bpy.types.MetaBall() | bpy.types.Volume():
-                return elements(key, weighted=False)
+                return elements(key)
             case bpy.types.ID():
                 return members(key)
             case _:
                 raise TypeError(key)
 
-    roots: tuple[Key, ...] = tuple(
-        (subject, weighted) if isinstance(subject, bpy.types.Mesh) else subject
-        for subject in ((owner,) if isinstance(owner, bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect) else owner)
-    )
-    captured: dict[Key, tuple[Outcome[Option[ContentHash]], tuple[Step, ...]]] = {}
-    pending = deque(roots)
-    while pending:
-        if (key := pending.popleft()) not in captured:
-            _, steps = captured[key] = prepare(key)
-            pending.extend(step for step in steps if not isinstance(step, Ok | Error))
-    hashes: dict[Key, Outcome[Option[ContentHash]]] = {}
-    dependencies = {key: tuple(step for step in steps if not isinstance(step, Ok | Error)) for key, (_, steps) in captured.items()}
-    for key in TopologicalSorter(dependencies).static_order():
-        seed, steps = captured[key]
-        hashes[key] = accumulated(step if isinstance(step, Ok | Error) else hashes[step] for step in steps).bind(
-            lambda readings: seed.map(
-                lambda own: reduce(
-                    lambda held, needed: held.map2(partial(content_hash, type(key[0] if isinstance(key, tuple) else key)), needed),
-                    (reading for step, reading in zip(steps, readings) if not isinstance(step, Ok | Error)),
-                    own,
-                )
-            )
-        )
-    return accumulated(hashes[key] for key in roots) if isinstance(owner, tuple) else hashes[roots[0]]
+    match owner:
+        case bpy.types.ID() | bpy.types.Node() | bpy.types.SceneCompositorEffect():
+            return hashed((owner,) if weighted else owner)
+        case _:
+            return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -86,7 +86,7 @@ class ColorManagement(Settings, frozen=True, kw_only=True):
         """Returns the settings a view forms through, the host's look `NO_LOOK` as disabled."""
         return cls(
             display_settings=DisplaySettings(display_device=view.display),
-            view_settings=ViewSettings(view_transform=view.view, look=view.looks_override if view.looks_override_enabled else NO_LOOK, exposure=view.exposure, gamma=view.gamma),
+            view_settings=ViewSettings(view_transform=view.view, look=NO_LOOK if view.looks_override is None else view.looks_override, exposure=view.exposure, gamma=view.gamma),
         )
 
 
@@ -257,7 +257,7 @@ def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | 
             view_settings=bpy.types.ColorManagedViewSettings(view_transform=view, look=look, exposure=exposure, gamma=gamma),
             display_settings=bpy.types.ColorManagedDisplaySettings(display_device=display),
         ):
-            return DisplayView(display=display, view=view, looks_override=look, looks_override_enabled=look != NO_LOOK, exposure=exposure, gamma=gamma)
+            return DisplayView(display=display, view=view, looks_override=None if look == NO_LOOK else look, exposure=exposure, gamma=gamma)
         case _:
             raise TypeError(holder)
 

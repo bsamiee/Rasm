@@ -1,7 +1,6 @@
 """Multipart OpenEXR files holding passes under "<layer>.<channel>" names, and the Cryptomatte mattes their headers name."""
 
-from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from copy import replace
 from enum import IntEnum
 from functools import partial
@@ -19,13 +18,10 @@ import numpy.typing as npt
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm_imaging._files.buffers import Depth
 from rasm_imaging._files.images import Deflate, emitted, ImageFile, opened, read_file, read_pixels, Storage, Subimage
 from rasm_records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type _Manifest = dict[str, Annotated[str, msgspec.Meta(pattern="^[0-9a-fA-F]{8}$")]]
 
 
 class PassRole(IntEnum):
@@ -33,13 +29,6 @@ class PassRole(IntEnum):
 
     COLOR = 1
     DATA = 2
-
-
-class PassLayout(IntEnum):
-    """Pass arrangement in file."""
-
-    PARTS = 1
-    INTERLEAVED = 2
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -71,9 +60,10 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     def layers(self) -> tuple[Layer, ...]:
         """Part layers in channel order."""
         return tuple(
-            Layer(part=index, name=name, channels=tuple(channel.rpartition(".")[2] for channel in part.channelnames if channel.rpartition(".")[0] == name))
+            Layer(part=index, name=name, channels=tuple(channel for owner, _, channel in names if owner == name))
             for index, part in self.parts.items()
-            for name in dict.fromkeys(channel.rpartition(".")[0] for channel in part.channelnames)
+            for names in (tuple(channel.rpartition(".") for channel in part.channelnames),)
+            for name in dict.fromkeys(owner for owner, _, _ in names)
         )
 
     @classmethod
@@ -83,12 +73,9 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Indexed file, or `UNREADABLE` fault.
         """
-
-        def indexed(image: OpenImageIO.ImageInput) -> Outcome[Self]:
-            specs = ((index, image.spec()) for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
-            return Ok(cls(path=path, parts=MappingProxyType(dict(specs))))
-
-        return opened(path, indexed)
+        return opened(
+            path, lambda image: Ok(cls(path=path, parts=MappingProxyType({index: image.spec() for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count())})))
+        )
 
     def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[npt.NDArray[np.float32]]:
         """Reads named layer channels in plane order as a float32 plane.
@@ -105,44 +92,35 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     def fingerprint(self, include: Callable[[str], bool] = lambda _: True) -> Outcome[ContentHash]:
         """Hashes every held part's native geometry, channel encoding, included metadata, and pixels, or returns metadata decode and pixel read faults."""
 
-        def channel_hashes(image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec) -> Iterator[Outcome[ContentHash]]:
-            first = 0
-            for kind, channels in itertools.groupby(spec.get_channelformats()):
-                end = first + sum(1 for _ in channels)
-                yield (
-                    option
-                    .of_optional(image.read_image(index, 0, first, end, kind))
-                    .to_result_with(lambda: Fault.of(Reason.UNREADABLE, self.path, image.geterror()))
-                    .map(lambda plane: content_hash(type(self), arrays=(plane,)))
-                )
-                first = end
+        def hashed(image: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec) -> Outcome[ContentHash]:
+            header = OpenImageIO.ImageSpec(spec)
+            header.extra_attribs.sort()
+            attributes = accumulated(
+                option
+                .of_optional(field.value)
+                .to_result_with(partial(Fault.of, Reason.OUTSIDE, f"{self.path}:{field.name}", field.type, member="metadata type exposed by OpenImageIO"))
+                .map(lambda value: (field.name, str(field.type), memoryview(value) if isinstance(value, np.ndarray) else value))
+                for field in header.extra_attribs
+                if include(field.name)
+            )
+            header.extra_attribs.free()
+            planes = accumulated(
+                option
+                .of_optional(image.read_image(index, 0, run[0], run[-1] + 1, kind))
+                .to_result_with(lambda: Fault.of(Reason.UNREADABLE, self.path, image.geterror()))
+                .map(lambda plane: content_hash(type(self), arrays=(plane,)))
+                for kind, channels in itertools.groupby(range(spec.nchannels), spec.channelformat)
+                for run in (tuple(channels),)
+            )
+            return paired(attributes, planes).map(lambda parts: content_hash(type(self), index, header.to_xml(), tuple(map(str, spec.channelformats)), *parts))
 
-        def indexed(image: OpenImageIO.ImageInput) -> Outcome[ContentHash]:
-            def hashed(index: int, spec: OpenImageIO.ImageSpec) -> Outcome[ContentHash]:
-                header = OpenImageIO.ImageSpec(spec)
-                header.extra_attribs.sort()
-                attributes = accumulated(
-                    option
-                    .of_optional(field.value)
-                    .to_result_with(partial(Fault.of, Reason.OUTSIDE, f"{self.path}:{field.name}", field.type, member="metadata type exposed by OpenImageIO"))
-                    .map(lambda value: (field.name, str(field.type), memoryview(value) if isinstance(value, np.ndarray) else value))
-                    for field in header.extra_attribs
-                    if include(field.name)
-                )
-                header.extra_attribs.clear()
-                return paired(attributes, accumulated(channel_hashes(image, index, spec))).map(
-                    lambda parts: content_hash(type(self), index, header.to_xml(), tuple(map(str, spec.channelformats)), *parts)
-                )
-
-            return accumulated(itertools.starmap(hashed, self.parts.items())).map(lambda hashes: content_hash(type(self), *hashes))
-
-        return opened(self.path, indexed)
+        return opened(self.path, lambda image: accumulated(hashed(image, *part) for part in self.parts.items()).map(lambda hashes: content_hash(type(self), *hashes)))
 
     def _indices(self, layer: Layer, channels: tuple[str, ...]) -> Outcome[tuple[int, ...]]:
-        held = self.parts[layer.part].channelnames
-        positions = {held[index]: index for index in reversed(range(len(held)))}
         return accumulated(
-            option.of_optional(positions.get(f"{layer.name}.{name}" if layer.name else name)).to_result_with(partial(Fault.of, Reason.ABSENT, f"{self.path}:{layer.name}", member=f"{name} channel"))
+            Some(self.parts[layer.part].channelindex(f"{layer.name}.{name}" if layer.name else name))
+            .filter(lambda index: index >= 0)
+            .to_result_with(partial(Fault.of, Reason.ABSENT, f"{self.path}:{layer.name}", member=f"{name} channel"))
             for name in channels
         )
 
@@ -158,30 +136,31 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def written(
-        path: pathlib.Path, passes: tuple[Pass, ...], layout: PassLayout, storage: Storage, size: tuple[int, int], fields: Mapping[str, str], plane: Callable[[Pass], Outcome[npt.NDArray[np.float32]]]
+        path: pathlib.Path, parts: tuple[tuple[Pass, ...], ...], storage: Storage, size: tuple[int, int], fields: Mapping[str, str], plane: Callable[[Pass], Outcome[npt.NDArray[np.float32]]]
     ) -> Outcome[pathlib.Path]:
-        """Writes passes in file order to one file, `storage` setting color pass type and compression, each plane read once as its part writes.
+        """Writes each group of passes as one file part, a lone pass naming its part, `storage` setting color pass type and compression, each plane read once as its part writes.
 
         Returns:
             Path, or `UNWRITABLE` fault.
         """
-        groups = tuple((item,) for item in passes) if layout is PassLayout.PARTS else (passes,)
-        lossy = storage.compression.filter(lambda compression: compression.lossy).is_some()
 
-        def subimage(group: tuple[Pass, ...]) -> Subimage:
-            channels = tuple((f"{item.layer}.{channel}", OpenImageIO.TypeDesc((Depth.FLOAT if item.role is PassRole.DATA else storage.depth).basetype)) for item in group for channel in item.channels)
-            spec = OpenImageIO.ImageSpec(*size, len(channels), channels[0][1])
-            spec.channelnames = tuple(name for name, _ in channels)
-            spec.channelformats = tuple(kind for _, kind in channels)
-            stored = msgspec.structs.replace(storage, compression=Some(Deflate())) if lossy and any(item.role is PassRole.DATA for item in group) else storage
-            named = (("name", OpenImageIO.TypeString, group[0].layer),) if layout is PassLayout.PARTS else ()
+        def subimage(part: tuple[Pass, ...]) -> Subimage:
+            stored = replace(storage, compression=storage.compression.map(lambda held: Deflate() if any(held.lossy for item in part if item.role is PassRole.DATA) else held))
+            kept = {PassRole.COLOR: stored, PassRole.DATA: Storage()}
+            names, kinds = zip(*((f"{item.layer}.{channel}", OpenImageIO.TypeDesc(kept[item.role].depth.basetype)) for item in part for channel in item.channels))
+            spec = OpenImageIO.ImageSpec(*size, len(names), kinds[0])
+            spec.channelnames, spec.channelformats = names, kinds
             return Subimage(
                 spec=spec,
-                attributes=(*stored.attributes, *named, *((name, OpenImageIO.TypeString, text) for name, text in fields.items())),
-                pixels=lambda: accumulated(plane(item).bind(stored.stored) if item.role is PassRole.COLOR else plane(item) for item in group).map(lambda planes: np.concatenate(planes, axis=-1)),
+                attributes=(
+                    *stored.attributes,
+                    *(("name", OpenImageIO.TypeString, item.layer) for item in part if len(part) == 1),
+                    *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
+                ),
+                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(lambda planes: np.concatenate(planes, axis=-1)),
             )
 
-        return emitted(path, lambda _: tuple(subimage(group) for group in groups))
+        return emitted(path, lambda _: tuple(map(subimage, parts)))
 
     @staticmethod
     def rewritten(path: pathlib.Path, display: Option[OpenImageIO.ROI], channels: Callable[[tuple[str, ...]], tuple[str, ...]]) -> Outcome[pathlib.Path]:
@@ -192,15 +171,12 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def parts(image: OpenImageIO.ImageInput) -> Outcome[Option[tuple[Subimage, ...]]]:
-            specs = tuple(OpenImageIO.ImageSpec(image.spec()) for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
+            specs = tuple(image.spec() for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
             renamed = tuple(channels(spec.channelnames) for spec in specs)
             return (
                 Ok(NOTHING)
-                if display.is_none() and all(names == spec.channelnames for spec, names in zip(specs, renamed))
-                else accumulated(
-                    option.of_optional(image.read_image(index, 0, 0, spec.nchannels, OpenImageIO.FLOAT)).to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
-                    for index, spec in enumerate(specs)
-                ).map(lambda arrays: Some(tuple(map(subimage, specs, renamed, arrays))))
+                if display.is_none() and renamed == tuple(spec.channelnames for spec in specs)
+                else accumulated(read_pixels(path, image, spec, subimage=index).map(partial(subimage, spec, names)) for index, (spec, names) in enumerate(zip(specs, renamed))).map(Some)
             )
 
         def subimage(spec: OpenImageIO.ImageSpec, names: tuple[str, ...], array: npt.NDArray[np.float32]) -> Subimage:
@@ -217,7 +193,7 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
 
     name: str
     ids: Mapping[str, int]
-    ranks: tuple[Layer, ...]
+    ranks: Annotated[tuple[Layer, ...], msgspec.Meta(min_length=1)]
     file: Multilayer
 
     @property
@@ -233,39 +209,41 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             Mattes in declaration and view order, `UNREADABLE` fault per undecodable manifest, or `OUTSIDE` for single-part multiview channels the native binding cannot separate.
         """
         declarations = {attribute.name: value for attribute in header.extra_attribs if isinstance(value := attribute.value, str)}
-        if not (
-            jobs := tuple(
-                (name, manifest)
-                for key, name in declarations.items()
-                if key.startswith("cryptomatte/") and key.endswith("/name") and (manifest := declarations.get(f"{key.removesuffix('/name')}/manifest")) is not None
-            )
-        ):
+        jobs = tuple(
+            (name, manifest)
+            for key, name in declarations.items()
+            if key.startswith("cryptomatte/") and key.endswith("/name") and (manifest := declarations.get(f"{key.removesuffix('/name')}/manifest")) is not None
+        )
+        if not jobs:
             return Ok(())
-        layout = accumulated(
+        refused = (
             Error(Fault.of(Reason.OUTSIDE, f"{file.path}:{index}", multiview, member="per-part view metadata"))
             for index, spec in file.parts.items()
             if (multiview := spec.getattribute("multiView")) is not None
         )
         layers = sorted(file.layers, key=lambda owner: owner.name)
-        part_views = {index: spec.get_string_attribute("view") for index, spec in file.parts.items()}
-        parts: defaultdict[str, dict[int, OpenImageIO.ImageSpec]] = defaultdict(dict)
-        for index, spec in file.parts.items():
-            parts[part_views[index]][index] = spec
-        views = {view: replace(file, parts=MappingProxyType(specs)) for view, specs in parts.items()}
+        views = {index: spec.get_string_attribute("view") for index, spec in file.parts.items()}
+        files = {view: replace(file, parts=MappingProxyType({index: spec for index, spec in file.parts.items() if views[index] == view})) for view in set(views.values())}
+        entries = catch(msgspec.json.Decoder(dict[str, Annotated[str, msgspec.Meta(pattern="^[0-9a-fA-F]{8}$")]]).decode, exception=msgspec.DecodeError)
 
         def decoded(name: str, manifest: str) -> Outcome[tuple[Self, ...]]:
-            ranks: defaultdict[str, list[Layer]] = defaultdict(list)
-            for layer in layers:
-                if re.fullmatch(f"{re.escape(name)}[0-9]{{2}}", layer.name) and (folded := {channel.casefold(): channel for channel in layer.channels}).keys() >= set("rgba"):
-                    ranks[part_views[layer.part]].append(replace(layer, channels=tuple(folded[key] for key in "rgba")))
+            ranks = tuple(
+                replace(layer, channels=tuple(folded[key] for key in "rgba"))
+                for layer in layers
+                if re.fullmatch(f"{re.escape(name)}[0-9]{{2}}", layer.name) and (folded := {channel.casefold(): channel for channel in layer.channels}).keys() >= set("rgba")
+            )
             return (
-                catch(msgspec.json.Decoder(_Manifest).decode, exception=msgspec.DecodeError)(manifest)
+                entries(manifest)
                 .map_error(partial(Fault.of, Reason.UNREADABLE, file.path))
-                .map(lambda entries: MappingProxyType({entity: code & 0x807FFFFF | min(max(code >> 23 & 0xFF, 1), 254) << 23 for entity, digits in entries.items() for code in (int(digits, 16),)}))
-                .map(lambda ids: tuple(cls(name=name, ids=ids, ranks=tuple(ranked), file=views[view]) for view, ranked in ranks.items()))
+                .map(lambda codes: MappingProxyType({entity: code ^ (code >> 23 & 0xFF in {0, 0xFF}) << 23 for entity, digits in codes.items() for code in (int(digits, 16),)}))
+                .map(
+                    lambda ids: tuple(
+                        cls(name=name, ids=ids, ranks=tuple(rank for rank in ranks if views[rank.part] == view), file=files[view]) for view in dict.fromkeys(views[rank.part] for rank in ranks)
+                    )
+                )
             )
 
-        return paired(layout, accumulated(itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups[1])))
+        return accumulated((*refused, *itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
     def coverage(self, names: frozenset[str]) -> Outcome[npt.NDArray[np.float32]]:
         """Sums coverage of named IDs, unknown names adding nothing.
@@ -273,7 +251,7 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             `(height, width)` coverage, or `UNREADABLE` fault.
         """
-        targets = np.fromiter((code for entity, code in self.ids.items() if entity in names), dtype=np.uint32)
+        targets = np.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=np.uint32)
         return self._planes().map(lambda planes: planes[1].sum(axis=-1, dtype=np.float32, where=np.isin(planes[0], targets)))
 
     def areas(self) -> Outcome[dict[str, float]]:
@@ -285,7 +263,7 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
 
         def summed(planes: tuple[npt.NDArray[np.uint32], npt.NDArray[np.float32]]) -> dict[str, float]:
             codes, inverse = np.unique(planes[0], return_inverse=True)
-            found = dict(zip(codes.tolist(), (np.bincount(inverse.reshape(-1), weights=planes[1].reshape(-1), minlength=codes.size) / np.prod(planes[0].shape[:2])).tolist()))
+            found = dict(zip(codes.tolist(), (np.bincount(inverse.reshape(-1), weights=planes[1].reshape(-1)) / np.prod(planes[0].shape[:2])).tolist()))
             return {entity: found.get(code, 0.0) for entity, code in self.ids.items()}
 
         return self._planes().map(summed)
@@ -301,14 +279,13 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
 
     def _planes(self) -> Outcome[tuple[npt.NDArray[np.uint32], npt.NDArray[np.float32]]]:
         """ID codes and coverage weights of every rank pair, stacked along the last axis, `(height, width, 2 * ranks)`."""
-        part = next(iter(self.file.parts.values()))
         return (
             accumulated(self.file.plane(rank, rank.channels) for rank in self.ranks)
-            .map(lambda ranked: np.concatenate(ranked, axis=-1) if ranked else np.empty((part.height, part.width, 0), dtype=np.float32))
+            .map(lambda ranked: np.concatenate(ranked, axis=-1))
             .map(lambda stacked: (stacked.view(np.uint32)[..., 0::2], stacked[..., 1::2]))
         )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Layer", "Matte", "Multilayer", "Pass", "PassLayout", "PassRole"]
+__all__ = ["Layer", "Matte", "Multilayer", "Pass", "PassRole"]

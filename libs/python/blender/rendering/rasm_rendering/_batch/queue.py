@@ -8,10 +8,11 @@ from fractions import Fraction
 from functools import partial
 from graphlib import TopologicalSorter
 import hashlib
+from itertools import groupby
 import math
 from operator import add
 from pathlib import Path
-from statistics import fmean
+from statistics import fmean, StatisticsError
 from typing import Annotated, Final, Self
 
 from expression import NOTHING, Ok, Option, option, Some
@@ -24,9 +25,7 @@ from rasm_rendering._outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Digest = Annotated[bytes, msgspec.Meta(min_length=hashlib.sha256().digest_size, max_length=hashlib.sha256().digest_size)]
 type JobCamera = MarkedCamera | FixedCamera
-type _Phase = Liveness | Ending
 
 
 class Liveness(Enum):
@@ -39,9 +38,9 @@ class Liveness(Enum):
 class Ending(IntEnum):
     """State of finished run."""
 
-    SUCCEEDED = 1
-    FAILED = 2
-    CANCELLED = 3
+    SUCCEEDED = auto()
+    FAILED = auto()
+    CANCELLED = auto()
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -63,8 +62,8 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def numbers(self) -> range:
-        """Frames a render writes."""
-        return range(self.start, self.end + 1, self.step) if self.step else range(self.start, self.start + 1)
+        """Frames a render writes, the start alone at step zero."""
+        return range(self.start, self.end + 1, self.step or self.end - self.start + 1)
 
 
 class Marker(msgspec.Struct, frozen=True, kw_only=True):
@@ -82,9 +81,7 @@ class MarkedCamera(Case, frozen=True, kw_only=True):
 
     def at(self, frame: int) -> Option[str]:
         """Returns camera of last marker reached, else first marker, else scene camera."""
-        by_frame = lambda marker: marker.frame
-        marker = max((marker for marker in self.markers if marker.frame <= frame), key=by_frame, default=None) or min(self.markers, key=by_frame, default=None)
-        return option.of_optional(marker).map(lambda marker: marker.camera).or_else_with(lambda: option.of_optional(self.camera))
+        return option.of_optional(min(self.markers, key=lambda marker: (marker.frame > frame, abs(marker.frame - frame)), default=self).camera)
 
 
 class FixedCamera(Case, frozen=True, kw_only=True):
@@ -104,7 +101,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     """Scene or view layer render over a frame range."""
 
     file: str
-    digest: _Digest
+    digest: Annotated[bytes, msgspec.Meta(min_length=hashlib.sha256().digest_size, max_length=hashlib.sha256().digest_size)]
     scene: str
     layer: str | None = None
     engine: str
@@ -132,8 +129,7 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def weight(self) -> int:
         """Rendered pixels times samples, pixels alone for an engine whose sample count no host member states."""
-        width, height = self.pixels
-        return width * height * (self.samples if self.samples is not None else 1)
+        return math.prod(self.pixels, start=option.of_optional(self.samples).default_value(1))
 
 
 class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
@@ -145,26 +141,17 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates prerequisites as acyclic job indices."""
-        if unknown := ({prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs)))):
+        if unknown := {prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs))):
             raise ValueError(unknown)
         TopologicalSorter({part: job.prerequisites for part, job in enumerate(self.jobs)}).prepare()
-        if orphaned := tuple(job.raw_source for job in self.jobs if job.raw_source is not None and (job.raw_source not in job.prerequisites or not self.jobs[job.raw_source].raw_frames)):
+        if orphaned := tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames)):
             raise ValueError("raw sources must be producer prerequisites", orphaned)
 
     @property
     def key(self) -> ContentHash:
         """Content hash preserving the saved keys of queues without temporal fields."""
-        jobs: list[dict[str, object]] = []
-        for job in self.jobs:
-            fields: dict[str, object] = msgspec.structs.asdict(job)
-            if not job.raw_frames:
-                del fields["raw_frames"]
-            if job.raw_source is None:
-                del fields["raw_source"]
-            jobs.append(fields)
-        fields: dict[str, object] = msgspec.structs.asdict(self)
-        fields["jobs"] = jobs
-        return content_hash(RenderQueue, fields)
+        jobs = [{name: value for name, value in msgspec.structs.asdict(job).items() if name not in {"raw_frames", "raw_source"} or value not in {(), None}} for job in self.jobs]
+        return content_hash(RenderQueue, {**msgspec.structs.asdict(self), "jobs": jobs})
 
     @property
     def stem(self) -> str:
@@ -207,14 +194,11 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, control: ControlAddress | None = None) -> Self:
         """Starts run, resuming the observed record of the same queue that did not succeed."""
-        return (
-            found
-            .map(lambda observed: observed[0])
-            .filter(lambda held: held.queue == key)
-            .filter(lambda held: held.ending is not Ending.SUCCEEDED)
-            .map(lambda held: msgspec.structs.replace(held, control=control, ending=None))
-            .default_with(lambda: cls(queue=key, control=control))
-        )
+        match found:
+            case Some((held, _)) if held.queue == key and held.ending is not Ending.SUCCEEDED:
+                return msgspec.structs.replace(held, control=control, ending=None)
+            case _:
+                return cls(queue=key, control=control)
 
     @property
     def elapsed(self) -> datetime.timedelta:
@@ -224,35 +208,36 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     def remaining(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Returns renders no mark covers."""
         marked = {(mark.job, mark.frame) for mark in self.marks}
-        return tuple((part, frame) for part, job in enumerate(queue.jobs) for frame in job.frames.numbers if (part, frame) not in marked)
+        return tuple(step for step in queue.steps if step not in marked)
 
     def done(self, queue: RenderQueue) -> Fraction:
         """Returns share of queue renders marks cover."""
-        total = sum(len(job.frames.numbers) for job in queue.jobs)
-        return Fraction(total - sum(self._remaining_counts(queue)), total)
+        return Fraction(self._finished(queue).total(), sum(len(job.frames.numbers) for job in queue.jobs))
 
-    def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /, *, owned: bool) -> _Phase:
+    def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /, *, owned: bool) -> Liveness | Ending:
         """Returns the ending, live ownership, or recent heartbeat of a legacy run."""
-        ending: Option[_Phase] = option.of_optional(self.ending)
-        return ending.default_with(lambda: Liveness.ACTIVE if owned or (self.control is None and now - beat < stale) else Liveness.STOPPED)
+        return option.of_optional(self.ending).default_with(lambda: Liveness.ACTIVE if owned or (self.control is None and now - beat < stale) else Liveness.STOPPED)
 
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
         """Forecasts renders left at each job's measured seconds per weight, the mean rate for unmeasured jobs, `NOTHING` before any mark or past the longest duration."""
         jobs = dict(enumerate(queue.jobs))
-        timed: dict[int, list[float]] = {}
-        for mark in self.marks:
-            timed.setdefault(mark.job, []).append(mark.elapsed.total_seconds())
-        if not (rates := {part: fmean(times[1:] or times) / jobs[part].weight for part, times in sorted(timed.items())}):
-            return NOTHING
-        average = fmean(rates.values())
-        counts = self._remaining_counts(queue)
-        seconds = math.fsum(counts[part] * job.weight * rates.get(part, average) for part, job in jobs.items())
-        return catch(datetime.timedelta, exception=OverflowError)(seconds=seconds).to_option().map(lambda left: Forecast(left=left, finish=catch(add, exception=OverflowError)(now, left).to_option()))
+        finished = self._finished(queue)
+        rates = {
+            part: fmean(times[1:] or times) / jobs[part].weight
+            for part, marks in groupby(sorted(self.marks, key=lambda mark: mark.job), key=lambda mark: mark.job)
+            for times in ([mark.elapsed.total_seconds() for mark in marks],)
+        }
+        return (
+            catch(fmean, exception=StatisticsError)(rates.values())
+            .to_option()
+            .map(lambda average: math.fsum((len(job.frames.numbers) - finished[part]) * job.weight * rates.get(part, average) for part, job in jobs.items()))
+            .bind(lambda seconds: catch(datetime.timedelta, exception=OverflowError)(seconds=seconds).to_option())
+            .map(lambda left: Forecast(left=left, finish=catch(add, exception=OverflowError)(now, left).to_option()))
+        )
 
-    def _remaining_counts(self, queue: RenderQueue) -> tuple[int, ...]:
+    def _finished(self, queue: RenderQueue) -> Counter[int]:
         marked = {(mark.job, mark.frame) for mark in self.marks}
-        finished = Counter(part for part, frame in marked if 0 <= part < len(queue.jobs) and frame in queue.jobs[part].frames.numbers)
-        return tuple(len(job.frames.numbers) - finished[part] for part, job in enumerate(queue.jobs))
+        return Counter(part for part, frame in marked if 0 <= part < len(queue.jobs) and frame in queue.jobs[part].frames.numbers)
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -266,10 +251,12 @@ PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
 def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
     """Reads progress record with heartbeat moment, `NOTHING` when absent."""
 
-    def beaten(progress: Progress) -> Outcome[tuple[Progress, datetime.datetime]]:
-        return catch(path.stat, exception=OSError)().map(lambda stat: (progress, datetime.datetime.fromtimestamp(stat.st_mtime, datetime.UTC))).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+    def beaten(progress: Progress) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
+        return (
+            catch(path.stat, exception=OSError)().map(lambda stat: Some((progress, datetime.datetime.fromtimestamp(stat.st_mtime, datetime.UTC)))).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+        )
 
-    return RecordFile(path=path, decoder=PROGRESS_DECODER).found().bind(lambda found: found.map(lambda progress: beaten(progress).map(Some)).default_value(Ok(NOTHING)))
+    return RecordFile(path=path, decoder=PROGRESS_DECODER).found().bind(lambda found: found.map(beaten).default_value(Ok(NOTHING)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

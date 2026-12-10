@@ -1,7 +1,8 @@
 """Spacing: the word space from the gap ratio over the original's shaped words, widened under a mark it carries, and `kern` pairs holding every letter and ligature that ends a part, across a joining break or ZWNJ, to the median inside gap."""
 
 from typing import Annotated
-lazy from graphlib import TopologicalSorter
+lazy import copy
+lazy from functools import reduce
 lazy from itertools import groupby, pairwise
 lazy import math
 
@@ -9,11 +10,13 @@ import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
+lazy import numpy as np
+lazy from scipy.ndimage import maximum_filter1d
 
 from rasm_typography._faces.declaration import Band, Em, Ratio, Script
 from rasm_typography._rules import measures
 lazy from rasm_records import Outcome
-lazy from rasm_typography._faces.glyphs import Joining, Letter, Ligature, Mark, Side, Source
+lazy from rasm_typography._faces.glyphs import Glyph, Joining, Letter, Ligature, Mark, Side, Source
 lazy from rasm_typography._faces.layout import Adjustment, Chain, Lifts, Pairs
 lazy from rasm_typography._faces.names import Form
 lazy from rasm_typography._outlines import measure, paths
@@ -41,14 +44,14 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
         """
         script = self.script
         match measures.placement(source, original, script.stem):
-            case Ok((_, _, move)):
-                blank, marked = original.encoded.get(script.spaces[0]), original.marks
+            case Ok((_, stem, move)):
+                space = original.encoded.get(script.spaces[0])
                 body = 0.25 * paths.area(original.outline(original.encoded[script.stem]))
                 runs = tuple(original.shaped(line, language=language) for language, lines in corpus.prose.items() for line in lines)
                 words = tuple(
                     tuple(
-                        paths.union(*(contours for placed, contours in group if placed.glyph not in marked))
-                        for is_space, group in groupby(zip(run.placed, original.drawn(run), strict=False), key=lambda pair: pair[0].glyph == blank)
+                        paths.union(*(contours for placed, contours in group if placed.glyph not in original.marks))
+                        for is_space, group in groupby(zip(run.placed, original.drawn(run), strict=True), key=lambda pair: pair[0].glyph == space)
                         if not is_space
                     )
                     for run in runs
@@ -57,130 +60,99 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                     tuple(
                         piece
                         for piece, _ in sorted(
-                            ((piece, box) for piece in paths.pieces(word) for box in (paths.bounds(piece),) if paths.area(piece) >= body and box is not None),
-                            key=lambda held: (held[1].xmin, held[1].ymin, held[1].xmax, held[1].ymax),
+                            ((piece, box) for piece in paths.pieces(word) if paths.area(piece) >= body for box in (paths.bounds(piece),) if box), key=lambda held: msgspec.structs.astuple(held[1])
                         )
                     )
                     for line in words
                     for word in line
                 )
                 measured = (
-                    measures.middle(tuple(distance for word in bodies for left, right in pairwise(word) if 0 < (distance := measure.gap(left, right)) < math.inf)),
-                    measures.middle(tuple(distance for line in words for left, right in pairwise(line) if 0 < (distance := measure.gap(left, right)) < math.inf)),
-                    next((placed.advance for run in runs for placed in run.placed if placed.glyph == blank), 0.0),
+                    *(measures.middle(tuple(distance for row in rows for left, right in pairwise(row) if 0 < (distance := measure.gap(left, right)) < math.inf)) for rows in (bodies, words)),
+                    next((placed.advance for run in runs for placed in run.placed if placed.glyph == space), 0.0),
                 )
+                inside, across, advance = (move.xx * value / source.upm for value in measured)
+                width = source.upm * (min(max(self.ratio * inside, self.band[0]), self.band[1]) - (across - advance) if across else self.band[0])
+
+                def blank(glyph: Glyph, /) -> bool:
+                    return not glyph.codes.isdisjoint(script.spaces) or (len(glyph.components) == 1 and blank(source.named[glyph.components[0].name]))
+
+                blanks = tuple(sorted(name for name, glyph in source.named.items() if blank(glyph) and source.bounds(name) is None))
                 letters = tuple(
                     drawn
                     for glyph in (*source.by_role(Letter), *source.by_role(Ligature))
                     if not (isinstance(glyph.role, Letter) and glyph.role.joining is Joining.CAUSING) and (drawn := source.drawn(glyph.name.text)).contours
                 )
-                tails = tuple(glyph for glyph in letters if not glyph.name.form.left)
-                heads = tuple(glyph for glyph in letters if glyph.name.form in {Form.ISOL, Form.INIT})
-                seconds = tuple(glyph for glyph in letters if glyph.name.form.right)
                 vowels = tuple(*measures.vowels(source, script.recipes, side) for side in Side)
-                outlines = {glyph.name.text: glyph.contours for glyph in (*tails, *heads, *seconds)}
-                voweled = {glyph.name.text: paths.union(glyph.contours, measures.seated(glyph, vowels)) for glyph in (*tails, *heads)}
-                boxes = tuple(box for outline in (*outlines.values(), *voweled.values()) if (box := paths.bounds(outline)))
-                low, high, rows = min((box.ymin for box in boxes), default=0.0), max((box.ymax for box in boxes), default=0.0), self.rows
-                step = (high - low) / rows
-                profiles, marked = (
-                    {
-                        name: tuple((box.xmin, box.xmax) if (box := paths.bounds(paths.strip(outline, low + index * step, low + (index + 1) * step, axis="y"))) else None for index in range(rows))
-                        for name, outline in held.items()
-                    }
-                    for held in (outlines, voweled)
-                )
-                above = next((index for index in range(rows) if low + index * (high - low) / rows >= 0), rows)
-                gaps = {
-                    (tail.name.text, head.name.text): min(
-                        (right[0] - (left[1] - head.advance) for right, left in zip(profiles[tail.name.text][above:], profiles[head.name.text][above:], strict=False) if right and left),
-                        default=math.inf,
+                outlines = tuple((glyph.contours, paths.union(glyph.contours, measures.seated(glyph, vowels)) if glyph.name.form is not Form.MEDI else ()) for glyph in letters)
+                frame = reduce(paths.Box.__or__, tuple(box for pair in outlines for outline in pair if (box := paths.bounds(outline))) or (stem,))
+                strips = frame.strips(self.rows, axis="y")
+                starts, ends = (
+                    np
+                    .array(
+                        [
+                            (box.xmin, box.xmax - glyph.advance) if (box := paths.bounds(paths.strip(outline, strip.ymin, strip.ymax, axis="y"))) else (math.inf, -math.inf)
+                            for glyph, pair in zip(letters, outlines, strict=True)
+                            for outline in pair
+                            for strip in strips
+                        ],
+                        dtype=np.float64,
                     )
-                    for tail in tails
-                    for head in heads
-                }
-                rhythm = measures.middle(tuple(distance for (tail, _), distance in gaps.items() if source.named[tail].name.codes[0] in script.standing and math.isfinite(distance)))
-                tolerance, floor = self.tolerance * source.upm, self.floor * source.upm
-                band = math.ceil(floor / step) if step else 0
-                edges, reaches = (
-                    {glyph.name.text: tuple(None if row is None else row[1] - glyph.advance for row in held[glyph.name.text]) for glyph in members}
-                    for held, members in ((profiles, (*heads, *seconds)), (marked, heads))
+                    .reshape(-1, 2, self.rows, 2)
+                    .transpose(3, 1, 0, 2)
                 )
-                following = tuple(max((edge for glyph in seconds if (edge := edges[glyph.name.text][index]) is not None), default=None) for index in range(rows))
-
-                def needed(left: tuple[tuple[float, float] | None, ...], right: tuple[float | None, ...], space: float, /) -> float:
-                    return max(
-                        (floor - row[0] + edge - space for index, row in enumerate(left) if row for edge in right[max(index - band, 0) : index + band + 1] if edge is not None), default=-math.inf
-                    )
-
-                values = {
-                    pair: value
-                    for pair, distance in gaps.items()
-                    if math.isfinite(distance)
-                    for value in (
-                        math.ceil(
-                            max(
-                                rhythm - distance
-                                if rhythm - distance > tolerance
-                                else max(rhythm - distance, min(0.0, needed(marked[pair[0]], reaches[pair[1]], 0.0)))
-                                if rhythm - distance < -tolerance
-                                else 0.0,
-                                needed(profiles[pair[0]], edges[pair[1]], 0.0),
-                                needed(profiles[pair[0]], following, source.named[pair[1]].advance) if source.named[pair[1]].name.form.left else -math.inf,
-                            )
-                        ),
-                    )
-                    if value
-                }
-                inside, across, advance = (move.xx * value / source.upm for value in measured)
-                width = (min(max(self.ratio * inside, self.band[0]), self.band[1]) - (across - advance)) * source.upm if across else self.band[0] * source.upm
-                spaces = frozenset(script.spaces)
-                blanks = {glyph.name.text for glyph in source.glyphs if spaces.intersection(glyph.codes) and source.bounds(glyph.name.text) is None}
-                for name in TopologicalSorter({glyph.name.text: tuple(part.name for part in glyph.components) for glyph in source.glyphs}).static_order():
-                    glyph = source.named[name]
-                    if len(glyph.components) == 1 and glyph.components[0].name in blanks and source.bounds(name) is None:
-                        blanks.add(name)
-                reaching = {tail.name.text: value for tail in tails for value in (math.ceil(max((0.0, *(needed(profiles[tail.name.text], edges[head.name.text], width) for head in heads)))),) if value}
-                spaced = {(tail, blank): value for tail, value in reaching.items() for blank in blanks}
-                carried = tuple(
-                    Chain(input=((tuple(sorted(blanks)), Adjustment(dx=otRound(grow / 2), advance=otRound(grow))), ((glyph.name.text,), None)))
-                    for glyph in source.by_role(Mark)
-                    if (rect := source.bounds(glyph.name.text)) is not None and (grow := rect[2] - rect[0] + 2 * floor - width) > 0
-                )
-                lookups = (
-                    *(
-                        msgspec.structs.replace(lookup, features=features)
-                        for lookup in source.lookups
-                        for features in (frozendict({tag: systems for tag, systems in lookup.features.items() if not (isinstance(lookup, Pairs) and tag == "kern")}),)
-                        if features
-                    ),
-                    *(
-                        (
-                            Pairs(
-                                features=frozendict(kern=frozendict()),
-                                flags=LOOKUP_FLAG_IGNORE_MARKS,
-                                values=frozendict({pair: Adjustment(dx=value, advance=value) for pair, value in (values | spaced).items()}),
-                            ),
-                        )
-                        if values or spaced
-                        else ()
-                    ),
-                    *((Lifts(features=frozendict(kern=frozendict()), rules=carried),) if carried and blanks else ()),
-                )
+                left, right, standing = np.array([(glyph.name.form.left, glyph.name.form.right, glyph.name.codes[0] in script.standing) for glyph in letters], dtype=np.bool).reshape(-1, 3).T
+                floor, above = self.floor * source.upm, sum(strip.ymin < 0 for strip in strips)
+                reach = maximum_filter1d(ends, 2 * math.ceil(floor / (frame.height / self.rows or math.inf)) + 1, mode="constant", cval=-math.inf)
+                clear, carried = ((floor - start[:, None] + end).max(axis=2) for start, end in zip(starts[:, ~left], reach[:, ~right], strict=True))
+                following = (floor - starts[0, ~left] + reach[0, right].max(axis=0, initial=-math.inf)).max(axis=1)[:, None] - np.where(left, [glyph.advance for glyph in letters], math.inf)[~right]
+                gaps = (starts[0, ~left][:, None, above:] - ends[0, ~right][:, above:]).min(axis=2, initial=math.inf)
+                facing = np.isfinite(gaps)
+                short = measures.middle(tuple(gaps[facing & standing[~left, None]].tolist())) - gaps
+                eased = np.where(np.abs(short) > self.tolerance * source.upm, np.maximum(short, np.minimum(carried, 0.0)), 0.0)
+                kerns = np.column_stack((np.where(facing, np.ceil(np.maximum(eased, np.maximum(clear, following))), 0.0), *[np.ceil(clear.max(axis=1, initial=width) - width)] * len(blanks)))
+                tails = tuple(glyph.name.text for glyph in letters if not glyph.name.form.left)
+                followers = (*(glyph.name.text for glyph in letters if not glyph.name.form.right), *blanks)
+                kern = frozendict(kern=frozendict[tuple[str, str], bool]())
                 return Ok(
-                    msgspec.structs.replace(
+                    copy.replace(
                         source.replaced(
-                            *(
-                                msgspec.structs.replace(glyph, advance=width, anchors=tuple(msgspec.structs.replace(anchor, x=width / 2) for anchor in glyph.anchors))
-                                for glyph in source.glyphs
-                                if glyph.name.text in blanks
-                            )
+                            *(copy.replace(glyph, advance=width, anchors=tuple(copy.replace(anchor, x=width / 2) for anchor in glyph.anchors)) for name in blanks for glyph in (source.named[name],))
                         ),
-                        lookups=lookups,
+                        lookups=(
+                            *(
+                                msgspec.structs.replace(lookup, features=features)
+                                for lookup in source.lookups
+                                for features in (frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Pairs) or tag not in kern}),)
+                                if features
+                            ),
+                            *(
+                                Pairs(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, values=values)
+                                for values in (
+                                    frozendict({
+                                        (tails[row], followers[column]): Adjustment(dx=value, advance=value) for row, column in np.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)
+                                    }),
+                                )
+                                if values
+                            ),
+                            *(
+                                Lifts(features=kern, rules=rules)
+                                for rules in (
+                                    tuple(
+                                        Chain(input=((blanks, Adjustment(dx=otRound(grow / 2), advance=otRound(grow))), ((glyph.name.text,), None)))
+                                        for glyph in source.by_role(Mark)
+                                        for rect in (source.bounds(glyph.name.text),)
+                                        if rect is not None
+                                        for grow in (rect[2] - rect[0] + 2 * floor - width,)
+                                        if blanks and grow > 0
+                                    ),
+                                )
+                                if rules
+                            ),
+                        ),
                     )
                 )
-            case Error(faults):
-                return Error(faults)
+            case Error() as refused:
+                return refused
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

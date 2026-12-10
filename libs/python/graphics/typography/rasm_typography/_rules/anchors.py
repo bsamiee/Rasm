@@ -2,21 +2,23 @@
 
 from typing import Annotated
 lazy from bisect import bisect_left
-lazy from collections.abc import Hashable, Iterable, Mapping
+lazy from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 lazy import copy
 lazy from functools import partial
 lazy from graphlib import TopologicalSorter
-lazy from itertools import accumulate, groupby, pairwise
+lazy from itertools import accumulate, compress, groupby, islice, pairwise
 lazy import math
+lazy from operator import not_
 
 import msgspec
 lazy from expression import Error, Ok
+lazy from expression.collections import Block
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy from scipy.optimize import root_scalar
 lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
-lazy from ufo2ft.filters.propagateAnchors import AnchorData, anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
+lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy from ufoLib2.objects import Component
 
 from rasm_typography._faces.declaration import Band, Code, Em, Ratio, Script
@@ -49,222 +51,168 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
         Returns:
             Ok(anchored source with its alternates and lifts), `ABSENT` for a face without a drawn stem.
         """
-        script, stack, marked = self.script, self.stack * source.upm, original.marks
-        match measures.placement(source, original, script.stem):
+        match measures.placement(source, original, self.script.stem):
             case Ok((_, stem, matrix)):
-                above, below = (
-                    matrix.xx
-                    * measures.middle(
-                        tuple(
-                            distance
-                            for letter in corpus.letters
-                            for form in corpus.forms(letter, chr(vowel))
-                            for language in corpus.languages
-                            for run in (original.shaped(form, language=language),)
-                            for outlines in (tuple(zip(run.placed, original.drawn(run), strict=False)),)
-                            if (base := paths.union(*(contours for placed, contours in outlines if placed.glyph not in marked)))
-                            and (mark := paths.union(*(contours for placed, contours in outlines if placed.glyph in marked)))
-                            and (distance := measure.gap(base, mark)) > 0
-                        )
-                    )
-                    for vowel in script.vowels
-                )
-                marks = tuple((glyph.name.codes[:1], paths.Box.of(rect).width) for glyph in source.by_role(Mark) if (rect := source.bounds(glyph.name.text)) is not None)
-                widths = (self.wide * max((width for codes, width in marks for code in codes if code in script.recipes), default=stem.width), max((width for _, width in marks), default=stem.width))
-                anchorable = {glyph.name.text for role in (Letter, Ligature, Mark) for glyph in source.by_role(role)} | ({source.key(script.carrier)} if script.carrier is not None else set())
-                anchored = partial(_anchored, above, below, stack, widths, stem)
-                placed = source.replaced(*(anchored(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
-                models = {side: placed.key(code) for side, code in ((Side.ABOVE, script.stem), (Side.BELOW, script.kashida)) if code is not None}
-                spaced = placed.replaced(
-                    *(
-                        copy.replace(
-                            glyph,
-                            anchors=tuple(
-                                copy.replace(anchor, x=glyph.advance / 2)
-                                for side, model in models.items()
-                                for held in placed.glyph(model).to_list()
-                                for anchor in held.anchors
-                                if anchor.name.removesuffix("wide") == side
-                            ),
-                        )
-                        for glyph in placed.glyphs
-                        if not glyph.codes.isdisjoint(script.spaces) and not glyph.components
-                    )
-                )
-                named = dict(spaced.named)
-                propagated: dict[str, list[AnchorData]] = {}
-                base_counts: dict[str, int] = {}
-                for name in TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order():
-                    glyph = named[name]
-                    match glyph.components:
-                        case (base_part, mark_part) if isinstance(named[mark_part.name].role, Mark):
-                            glyph = next(
-                                (
-                                    copy.replace(glyph, components=(base_part, copy.replace(mark_part, transform=Offset(bx - mx, by - my).transform(mark_part.transform))))
-                                    for base_map, mark_map in ((Transform(*base_part.transform), Transform(*mark_part.transform)),)
-                                    for base_scale, mark_scale in ((get_xy_rotation(base_map), get_xy_rotation(mark_map)),)
-                                    for anchors in ({rename_anchor_for_scale(anchor.name, *base_scale): base_map.transformPoint((anchor.x, anchor.y)) for anchor in named[base_part.name].anchors},)
-                                    for foot in named[mark_part.name].anchors
-                                    if foot.name.startswith(MARK_PREFIX) and (point := anchors.get(rename_anchor_for_scale(foot.name, *mark_scale).removeprefix(MARK_PREFIX))) is not None
-                                    for (bx, by), (mx, my) in ((point, mark_map.transformPoint((foot.x, foot.y))),)
-                                ),
-                                glyph,
-                            )
-                    propagate = partial(
-                        anchors_traversing_components,
-                        glyph_name=name,
-                        components=[Component(part.name, part.transform) for part in glyph.components],
-                        is_mark=isinstance(glyph.role, Mark),
-                        is_ligature=isinstance(glyph.role, Ligature),
-                        done_anchors=propagated,
-                        base_glyph_counts=base_counts,
-                    )
-                    inherited = propagate(existing_anchors=glyph.anchors)
-                    propagated[name] = (
-                        propagate(existing_anchors=own) if not inherited and glyph.components and name in anchorable and (own := anchored(glyph.decomposed(named)).anchors) else inherited
-                    )
-                    named[name] = copy.replace(glyph, anchors=msgspec.convert(propagated[name], tuple[Anchor, ...], from_attributes=True))
-                done = copy.replace(spaced, glyphs=tuple(named[glyph.name.text] for glyph in spaced.glyphs))
+                done = _propagated(*self._based(source, original, corpus, stem, matrix.xx))
                 letters, bases = accumulate(tuple(drawn for glyph in done.by_role(role) if (drawn := done.drawn(glyph.name.text)).contours) for role in (Letter, Ligature))
-                reach, step = self.dots * done.upm, stack / 2
-                boxes, nuqta = {glyph.name.text: box for glyph in bases if (box := paths.bounds(glyph.contours))}, paths.area(measures.nuqta(done, self.dot))
-                groups = {
-                    glyph.name.text: (body, parts, tuple(*group for group, _ in parts))
-                    for glyph in letters
-                    for body, dots in (measures.dotted(glyph, nuqta),)
-                    if dots and (frame := paths.bounds(body))
-                    if (
-                        parts := tuple(
-                            (group, box)
-                            for above in (True, False)
-                            for group in (paths.union(*(dot for dot in dots for extent in (paths.bounds(dot),) if extent and (extent.middle[1] > frame.middle[1]) is above)),)
-                            if (box := paths.bounds(group))
-                        )
-                    )
-                }
-                moves = sorted(
-                    (name, after, motion, other.name.text)
-                    for name, (body, parts, _) in groups.items()
-                    for glyph in (done.drawn(name),)
-                    for other in letters
-                    for after, shift, joined, sign in (
-                        (True, -other.advance, glyph.name.form.left and other.name.form.right, 1),
-                        (False, glyph.advance, other.name.form.left and glyph.name.form.right, -1),
-                    )
-                    if joined
-                    for near, _, loose in (groups.get(other.name.text, (other.contours, (), ())),)
-                    for motion in (
-                        tuple(
-                            (dx, _cleared(body, group, (*near, *loose), shift, reach, dx))
-                            for group, box in parts
-                            for short in ((max(_short(group, near, shift, reach), _short(group, loose, shift, reach) / 2) if _near(box, boxes[other.name.text], shift, reach) else 0.0),)
-                            for dx in (otRound(math.copysign(min(math.ceil(short / step) * step if step else short, max(glyph.advance - box.xmax if after else box.xmin, 0.0)), sign)),)
-                        ),
-                    )
-                    if any(any(move) for move in motion)
-                )
-                shifts = {
-                    (name, motion): copy.replace(label, suffixes=(*label.suffixes, suffix))
-                    for index, (name, motion) in enumerate(dict.fromkeys((name, motion) for name, _, motion, _ in moves), 1)
-                    for label, suffix in ((done.named[name].name, f"calt{index}"),)
-                }
-                variants = {name: (name, *(alias.text for _, alias in group)) for name, group in groupby(shifts.items(), key=lambda item: item[0][0])}
-                alternates = tuple(
-                    copy.replace(
-                        done.drawn(name),
-                        name=alias,
-                        codes=frozenset(),
-                        contours=(*body, *(*paths.transformed(group, Offset(*move)) for (group, _), move in zip(parts, motion, strict=True))),
-                        components=(),
-                    )
-                    for (name, motion), alias in shifts.items()
-                    for body, parts, _ in (groups[name],)
-                )
-                dotted = tuple(
-                    Chain[tuple[Single | Ligatures, ...]](
-                        backtrack=(others,) * (not after), input=(((name,), (Single(features=frozendict(), mapping=frozendict({name: shifts[name, move].text})),)),), lookahead=(others,) * after
-                    )
-                    for (name, after, move), group in groupby(moves, key=lambda row: row[:3])
-                    for others in (tuple(*variants.get(other, (other,)) for *_, other in group),)
-                )
-                clearance, unit = self.clearance * done.upm, step or 1.0
-                lifts = tuple(
-                    Lifts(
-                        features=frozendict(mark=frozendict()),
-                        mark_filtering=frozenset(marks),
-                        rules=tuple(
-                            rule
-                            for owners, others in (
-                                (
-                                    _classes(((name, (after, carrying, lift, other)) for name, after, carrying, lift, other in shifted), variants),
-                                    _classes(((other, (name, after, carrying, lift)) for name, after, carrying, lift, other in shifted), variants),
-                                ),
-                            )
-                            for owned, after, carrying, lift, other in sorted(
-                                dict.fromkeys((owners[name], after, carrying, lift, others[other]) for name, after, carrying, lift, other in shifted), key=lambda row: not row[2]
-                            )
-                            for count in range(self.depth, 0, -1)
-                            for moved in (((owned, None), (marks, Adjustment(dx=lift[0], dy=lift[1])), *((marks, None),) * (count - 1)),)
-                            for rule in (
-                                (Chain(input=moved, lookahead=(other, *(marks,) * carrying)),)
-                                if after
-                                else tuple(Chain(backtrack=(other, *(marks,) * before), input=moved) for before in range(int(carrying), self.depth + 1))
-                            )
-                        ),
-                    )
-                    for role, sign in ((Mark(side=Side.ABOVE), 1.0), (Mark(side=Side.BELOW), -1.0))
-                    for marks in (tuple(glyph.name.text for glyph in done.glyphs if glyph.role == role),)
-                    for vowels in (measures.vowels(done, script.recipes, role.side),)
-                    for seated in ({glyph.name.text: (outline, box) for glyph in bases for outline in (measures.seated(glyph, vowels),) for box in (paths.bounds(outline),) if box},)
-                    for shifted in (
-                        sorted(
-                            (owner.name.text, after, carrying, lift, other.name.text)
-                            for first in bases
-                            for second in bases
-                            if first.name.form.left == second.name.form.right
-                            for owner, other, after, shift in ((first, second, True, -second.advance), (second, first, False, second.advance))
-                            if owner.name.text in seated and _near(seated[owner.name.text][1], boxes[other.name.text], shift, clearance)
-                            for (outline, seat), own in ((seated[owner.name.text], boxes[owner.name.text]),)
-                            for carrying, near in ((False, other.contours), *(((True, paths.union(other.contours, seated[other.name.text][0])),) if other.name.text in seated else ()))
-                            for short in (_short(outline, near, shift, clearance),)
-                            if short
-                            for lift in (
-                                next(
-                                    (
-                                        (otRound(ux * count * unit), otRound(uy * count * unit))
-                                        for (ux, uy), limit in (
-                                            ((0.0, sign), self.lifts[first.name.form.left] * done.upm),
-                                            ((1.0, 0.0), own.xmax - seat.middle[0]) if after else ((-1.0, 0.0), seat.middle[0] - own.xmin),
-                                        )
-                                        for counts in (range(max(1, math.ceil(short / unit)), math.floor(limit / unit) + 1),)
-                                        for clears in (partial(_clears, outline, near, shift, clearance, ux * unit, uy * unit),)
-                                        if counts and clears(counts[-1])
-                                        for count in (counts[bisect_left(counts, x=True, key=clears)],)
-                                    ),
-                                    None,
-                                ),
-                            )
-                            if lift
-                        ),
-                    )
-                    if shifted and marks
-                )
-                return Ok(
-                    copy.replace(
-                        done.replaced(*alternates),
-                        lookups=(
-                            *done.lookups,
-                            *(
-                                (Contextual(features=frozendict(calt=frozendict()), order=max((lookup.order for lookup in done.lookups), default=0) + 1, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=dotted),)
-                                if dotted
-                                else ()
-                            ),
-                            *lifts,
-                        ),
-                    )
-                )
+                boxes = {glyph.name.text: box for glyph in bases if (box := paths.bounds(glyph.contours))}
+                alternates, dotted, variants = self._parted(done, letters, boxes)
+                lifts = (*self._lifted(done, bases, boxes, variants, side) for side in Side)
+                return Ok(copy.replace(done.replaced(*alternates), lookups=(*done.lookups, *dotted, *lifts)))
             case Error() as failed:
                 return failed
+
+    def _based(self, source: Source, original: Binary, corpus: Corpus, stem: paths.Box, scale: float, /) -> tuple[Callable[[Glyph], Glyph], Collection[str], Source]:
+        """Returns the function anchoring a glyph at the original's median mark clearance, the keys it covers, and the source with each covered glyph of its own contours anchored and spaces anchored as the stem and kashida."""
+        script, marked = self.script, original.marks
+        above, below = (
+            scale
+            * measures.middle(
+                tuple(
+                    distance
+                    for letter in corpus.letters
+                    for form in corpus.forms(letter, chr(vowel))
+                    for language in corpus.languages
+                    for run in (original.shaped(form, language=language),)
+                    for outlines, carried in ((original.drawn(run), tuple(map(marked.__contains__, run.names))),)
+                    if (base := paths.union(*compress(outlines, map(not_, carried)))) and (mark := paths.union(*compress(outlines, carried))) and (distance := measure.gap(base, mark)) > 0
+                )
+            )
+            for vowel in script.vowels
+        )
+        marks = tuple((glyph.name.codes[:1], paths.Box.of(rect).width) for glyph in source.by_role(Mark) if (rect := source.bounds(glyph.name.text)) is not None)
+        widths = {
+            "": self.wide * max((width for codes, width in marks for code in codes if code in script.recipes), default=stem.width),
+            "wide": max((width for _, width in marks), default=stem.width),
+        }
+        anchorable = {*(glyph.name.text for glyph in source.glyphs if isinstance(glyph.role, Letter | Ligature | Mark)), *(source.key(code) for code in (script.carrier,) if code is not None)}
+        anchored = partial(_anchored, above, below, self.stack * source.upm, widths, stem)
+        placed = source.replaced(*(anchored(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
+        seats = tuple(
+            anchor
+            for side, code in ((Side.ABOVE, script.stem), (Side.BELOW, script.kashida))
+            if code is not None
+            for model in placed.glyph(placed.key(code)).to_list()
+            for tier in widths
+            for anchor in model.anchor(f"{side}{tier}").to_list()
+        )
+        spaced = placed.replaced(
+            *(
+                copy.replace(glyph, anchors=tuple(copy.replace(anchor, x=glyph.advance / 2) for anchor in seats))
+                for glyph in placed.glyphs
+                if not glyph.codes.isdisjoint(script.spaces) and not glyph.components
+            )
+        )
+        return anchored, anchorable, spaced
+
+    def _parted(self, source: Source, letters: tuple[Glyph, ...], boxes: Mapping[str, paths.Box], /) -> tuple[Collection[Glyph], tuple[Contextual, ...], Mapping[str, tuple[str, ...]]]:
+        """Returns the alternates holding each letter's dot groups moved clear of a joined neighbor, the `calt` lookup setting them, none without an alternate, and each moved letter's name with its alternates' names."""
+        reach, step, nuqta = self.dots * source.upm, self.stack * source.upm / 2, paths.area(measures.nuqta(source, self.dot))
+        groups = {
+            glyph.name.text: (glyph, (body, tuple(*group for group, _, _ in parts)), parts)
+            for glyph in letters
+            for body, dots in (measures.dotted(glyph, nuqta),)
+            if dots
+            for frame in filter(None, (paths.bounds(body),))
+            if (
+                parts := tuple(
+                    (group, box, sign * box.height)
+                    for sign, side in zip((1.0, -1.0), Block(dots).partition(lambda dot: (paths.bounds(dot) or frame).middle[1] > frame.middle[1]), strict=True)
+                    for group in (paths.union(*side),)
+                    if (box := paths.bounds(group))
+                )
+            )
+        }
+        moves = sorted(
+            (glyph.name.text, after, motion, other.name.text)
+            for glyph, _, parts in groups.values()
+            for other in letters
+            for after, shift, joined in ((True, -other.advance, glyph.name.form.left and other.name.form.right), (False, glyph.advance, other.name.form.left and glyph.name.form.right))
+            if joined and any(box.grown(reach) & boxes[other.name.text].shifted(shift, 0) for _, box, _ in parts)
+            for near, loose in (tuple(paths.transformed(part, Offset(shift, 0)) for part in groups.get(other.name.text, (other, (other.contours, ()), ()))[1]),)
+            for motion in (
+                tuple(
+                    (dx, _cleared(group, (*near, *loose), reach, dx, rise))
+                    for group, box, rise in parts
+                    for short in (max(reach - measure.gap(group, near), (reach - measure.gap(group, loose)) / 2, 0.0),)
+                    for slide in (min(math.ceil(short / step) * step if step else short, max(glyph.advance - box.xmax if after else box.xmin, 0.0)),)
+                    for dx in (otRound(slide if after else -slide),)
+                ),
+            )
+            if any(any(move) for move in motion)
+        )
+        alternates = {
+            (name, motion): copy.replace(
+                glyph,
+                name=copy.replace(glyph.name, suffixes=(*glyph.name.suffixes, f"calt{index}")),
+                codes=frozenset(),
+                contours=(*body, *(*paths.transformed(group, Offset(*move)) for (group, _, _), move in zip(parts, motion, strict=True))),
+            )
+            for index, (name, motion) in enumerate(dict.fromkeys((name, motion) for name, _, motion, _ in moves), 1)
+            for glyph, (body, _), parts in (groups[name],)
+        }
+        variants = {name: (name, *(glyph.name.text for _, glyph in held)) for name, held in groupby(alternates.items(), key=lambda item: item[0][0])}
+        rules = tuple(
+            Chain[tuple[Single | Ligatures, ...]](
+                backtrack=(others,) * (not after), input=(((name,), (Single(features=frozendict(), mapping=frozendict({name: alternates[name, motion].name.text})),)),), lookahead=(others,) * after
+            )
+            for (name, after, motion), held in groupby(moves, key=lambda row: row[:3])
+            for others in (tuple(*variants.get(other, (other,)) for *_, other in held),)
+        )
+        order = max((lookup.order for lookup in source.lookups), default=0) + 1
+        dotted = (Contextual(features=frozendict(calt=frozendict()), order=order, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=rules),) if rules else ()
+        return alternates.values(), dotted, variants
+
+    def _lifted(self, source: Source, bases: tuple[Glyph, ...], boxes: Mapping[str, paths.Box], variants: Mapping[str, tuple[str, ...]], side: Side, /) -> tuple[Lifts, ...]:
+        """Returns the lookup moving a side's marks clear of a neighbor, up to the lift of its join or else over their own letter, neighbors carrying marks of the side first, none where every mark stands clear."""
+        clearance, unit = self.clearance * source.upm, self.stack * source.upm / 2 or 1.0
+        marks = tuple(glyph.name.text for glyph in source.glyphs if isinstance(glyph.role, Mark) and glyph.role.side is side)
+        vowels = measures.vowels(source, self.script.recipes, side)
+        seated = {glyph.name.text: (glyph, outline, seat, paths.union(glyph.contours, outline)) for glyph in bases for outline in (measures.seated(glyph, vowels),) if (seat := paths.bounds(outline))}
+
+        def clears(outline: tuple[tuple[Point, ...], ...], near: tuple[tuple[Point, ...], ...], dx: float, dy: float, count: int, /) -> bool:
+            return measure.gap(paths.transformed(outline, Offset(dx * count, dy * count)), near) >= clearance
+
+        shifted = sorted(
+            (
+                (owner.name.text, (after, carried, lift), other.name.text)
+                for owner, outline, seat, _ in seated.values()
+                for other in bases
+                for after, shift, joined, facing, room in (
+                    (True, -other.advance, owner.name.form.left, other.name.form.right, boxes[owner.name.text].xmax - seat.middle[0]),
+                    (False, owner.advance, owner.name.form.right, other.name.form.left, seat.middle[0] - boxes[owner.name.text].xmin),
+                )
+                if joined == facing and seat.grown(clearance) & boxes[other.name.text].shifted(shift, 0)
+                for carried, contours in enumerate((other.contours, *seated.get(other.name.text, ())[3:]))
+                for near in (paths.transformed(contours, Offset(shift, 0)),)
+                if (short := clearance - measure.gap(outline, near)) > 0
+                for lift in islice(
+                    (
+                        (otRound(dx * count), otRound(dy * count))
+                        for dx, dy, limit in ((0.0, unit if side is Side.ABOVE else -unit, self.lifts[joined] * source.upm), (unit if after else -unit, 0.0, room))
+                        for counts in (range(math.ceil(short / unit), math.floor(limit / unit) + 1),)
+                        if counts and clears(outline, near, dx, dy, counts[-1])
+                        for count in (counts[bisect_left(counts, x=True, key=partial(clears, outline, near, dx, dy))],)
+                    ),
+                    1,
+                )
+            ),
+            key=lambda row: (not row[1][1], row),
+        )
+        owners = _classes(((name, (move, other)) for name, move, other in shifted), variants)
+        others = _classes(((other, (name, move)) for name, move, other in shifted), variants)
+        rules = tuple(
+            rule
+            for owned, (after, carried, (dx, dy)), other in dict.fromkeys((owners[name], move, others[other]) for name, move, other in shifted)
+            for count in range(self.depth, 0, -1)
+            for moved in (((owned, None), (marks, Adjustment(dx=dx, dy=dy)), *((marks, None),) * (count - 1)),)
+            for rule in (
+                (Chain(input=moved, lookahead=(other, *(marks,) * carried)),)
+                if after
+                else tuple(Chain(backtrack=(other, *(marks,) * before), input=moved) for before in range(carried, self.depth + 1))
+            )
+        )
+        return (Lifts(features=frozendict(mark=frozendict()), mark_filtering=frozenset(marks), rules=rules),) if marks and rules else ()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -272,52 +220,83 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
 # --- [ANCHORS]
 
 
-def _anchors(glyph: Glyph, x: float, above: float, below: float, widths: tuple[float, float], suffix: str = "", /) -> tuple[Anchor, ...]:
-    """Top and bottom anchors of the vowel and wide classes over the outline column of each width at x and under it or the baseline, each name ending in a suffix, `_<component>` on a ligature component."""
-    return tuple(
-        Anchor(name=f"{side}{tier}{suffix}", x=x, y=y)
-        for tier, width in zip(("", "wide"), widths, strict=True)
-        if (column := paths.bounds(paths.strip(glyph.contours, x - width / 2, x + width / 2)) or paths.bounds(glyph.contours))
-        for side, y in ((Side.ABOVE, column.ymax + above), (Side.BELOW, min(column.ymin, 0.0) - below))
-    )
-
-
-def _anchored(above: float, below: float, stack: float, widths: tuple[float, float], stem: paths.Box, glyph: Glyph, /) -> Glyph:
-    """Anchors a mark at its foot, wide past the vowel width, marks stacked on it a stack gap past its head, a base over its outline, and a ligature over each component arm above 0.8 of the stem, half a stem joined, carets between, or over equal strips where arm and component counts differ."""
+def _anchored(above: float, below: float, stack: float, widths: Mapping[str, float], stem: paths.Box, glyph: Glyph, /) -> Glyph:
+    """Anchors a mark at its foot, wide past the vowel width, marks stacked on it a stack gap past its head, a base over and under its outline column of each width, a ligature so per component arm above 0.8 of the stem, half a stem joined, or per equal strip where it draws fewer, carets between."""
     match paths.bounds(glyph.contours), glyph.role:
         case None, _:
             return glyph
         case paths.Box(middle=(x, _), ymin=ymin, ymax=ymax, width=width), Mark(side=side):
             foot, head = (ymin, ymax + stack) if side is Side.ABOVE else (ymax, ymin - stack)
+            vowel, wide = widths
             return copy.replace(
-                glyph, anchors=(Anchor(name=f"{MARK_PREFIX}{side}{'wide' if width > widths[0] else ''}", x=x, y=foot), *(Anchor(name=f"{side}{tier}", x=x, y=head) for tier in ("", "wide")))
+                glyph, anchors=(Anchor(name=f"{MARK_PREFIX}{side}{wide if width > widths[vowel] else vowel}", x=x, y=foot), *(Anchor(name=f"{side}{tier}", x=x, y=head) for tier in widths))
             )
         case box, Ligature(components=components):
-            threshold = stem.ymin + 0.8 * stem.height
-            arms = (
-                sorted(
-                    (arm.grown(-stem.width / 2) for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, threshold, box.ymax, axis="y"), stem.width / 2)) if (arm := paths.bounds(piece))),
-                    key=lambda arm: -arm.xmax,
-                )[: len(components)]
-                if threshold < box.ymax
-                else []
-            )
-            step = glyph.advance / len(components)
-            middles, carets = (
-                (tuple(arm.middle[0] for arm in arms), tuple((right.xmin + left.xmax) / 2 for right, left in pairwise(arms)))
-                if len(arms) == len(components)
-                else (tuple(glyph.advance - (index - 0.5) * step for index in range(1, len(components) + 1)), tuple(glyph.advance - index * step for index in range(1, len(components))))
-            )
-            return copy.replace(
-                glyph,
-                anchors=(
-                    *(*_anchors(glyph, x, above, below, widths, f"{LIGA_SEPARATOR}{index}") for index, x in enumerate(middles, 1)),
-                    *(Anchor(name=f"caret_{index}", x=x, y=0.0) for index, x in enumerate(carets, 1)),
+            arms = sorted(
+                (
+                    arm.grown(-stem.width / 2)
+                    for foot in (stem.ymin + 0.8 * stem.height,)
+                    if foot < box.ymax
+                    for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, foot, box.ymax, axis="y"), stem.width / 2))
+                    if (arm := paths.bounds(piece))
                 ),
-            )
+                key=lambda arm: -arm.xmax,
+            )[: len(components)]
+            spans = arms if len(arms) == len(components) else box.band(0.0, glyph.advance).strips(len(components))[::-1]
+            seats = {f"{LIGA_SEPARATOR}{index}": span.middle[0] for index, span in enumerate(spans, 1)}
+            carets = tuple(Anchor(name=f"caret_{index}", x=(right.xmin + left.xmax) / 2, y=0.0) for index, (right, left) in enumerate(pairwise(spans), 1))
         case box, _:
             x = glyph.anchor(Side.ABOVE).map(lambda anchor: anchor.x).default_value(box.middle[0])
-            return copy.replace(glyph, anchors=_anchors(glyph, min(max(x, box.xmin, 0.0), box.xmax, glyph.advance), above, below, widths))
+            seats, carets = {"": min(max(x, box.xmin, 0.0), box.xmax, glyph.advance)}, ()
+    return copy.replace(
+        glyph,
+        anchors=(
+            *(
+                Anchor(name=f"{side}{tier}{suffix}", x=x, y=y)
+                for suffix, x in seats.items()
+                for tier, width in widths.items()
+                for column in (paths.bounds(paths.strip(glyph.contours, x - width / 2, x + width / 2)) or box,)
+                for side, y in ((Side.ABOVE, column.ymax + above), (Side.BELOW, min(column.ymin, 0.0) - below))
+            ),
+            *carets,
+        ),
+    )
+
+
+def _propagated(anchored: Callable[[Glyph], Glyph], anchorable: Collection[str], source: Source, /) -> Source:
+    """Moves the mark of each base and mark composite onto the base anchor its foot names and propagates anchors through components in dependency order, a composite inheriting none anchored over its own outline."""
+    named, counts = dict(source.named), dict[str, int]()
+    for name in TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order():
+        match named[name]:
+            case Glyph(components=(base, mark)) as held if isinstance(named[mark.name].role, Mark):
+                heads, feet = (
+                    {rename_anchor_for_scale(anchor.name, *scale): matrix.transformPoint((anchor.x, anchor.y)) for anchor in named[part.name].anchors}
+                    for part in held.components
+                    for matrix in (Transform(*part.transform),)
+                    for scale in (get_xy_rotation(matrix),)
+                )
+                glyph = next(
+                    (
+                        copy.replace(held, components=(base, copy.replace(mark, transform=Offset(head[0] - x, head[1] - y).transform(mark.transform))))
+                        for foot, (x, y) in feet.items()
+                        if foot.startswith(MARK_PREFIX) and (head := heads.get(foot.removeprefix(MARK_PREFIX))) is not None
+                    ),
+                    held,
+                )
+            case held:
+                glyph = held
+        propagate = partial(
+            anchors_traversing_components,
+            glyph_name=name,
+            components=[Component(part.name, part.transform) for part in glyph.components],
+            is_mark=isinstance(glyph.role, Mark),
+            is_ligature=isinstance(glyph.role, Ligature),
+            done_anchors={part.name: named[part.name].anchors for part in glyph.components},
+            base_glyph_counts=counts,
+        )
+        anchors = propagate(existing_anchors=glyph.anchors) or (propagate(existing_anchors=anchored(glyph.decomposed(named)).anchors) if name in anchorable else [])
+        named[name] = copy.replace(glyph, anchors=msgspec.convert(anchors, tuple[Anchor, ...], from_attributes=True))
+    return copy.replace(source, glyphs=tuple(named.values()))
 
 
 # --- [NEIGHBOURS]
@@ -326,44 +305,27 @@ def _anchored(above: float, below: float, stack: float, widths: tuple[float, flo
 def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[str, ...]], /) -> dict[str, tuple[str, ...]]:
     """Glyphs each mapped to the class of glyphs holding the same rest of every row naming them, with their `calt` variants, so rules over the classes stay class-based."""
     signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
-    shared = {signature: tuple(variant for name, rests in signatures.items() if rests == signature for variant in variants.get(name, (name,))) for signature in set(signatures.values())}
+    shared = {signature: tuple(*variants.get(name, (name,)) for name, rests in signatures.items() if rests == signature) for signature in set(signatures.values())}
     return {name: shared[signature] for name, signature in signatures.items()}
 
 
-def _near(own: paths.Box, other: paths.Box, shift: float, reach: float, /) -> bool:
-    """Whether another box moved by a shift stands within a reach of a box."""
-    return (own.grown(reach) & other.shifted(shift, 0)) is not None
+def _cleared(group: tuple[tuple[Point, ...], ...], other: tuple[tuple[Point, ...], ...], reach: float, dx: float, rise: float, /) -> int:
+    """Vertical move up to a signed rise that takes a dot group moved by `dx` out of the reach of a neighbour, else off it, zero where the horizontal move clears it or no such move does."""
 
+    def distance(dy: float, /) -> float:
+        return measure.gap(paths.transformed(group, Offset(dx, dy)), other)
 
-def _short(own: tuple[tuple[Point, ...], ...], other: tuple[tuple[Point, ...], ...], shift: float, reach: float, /) -> float:
-    """How far an outline stands inside the reach of another outline moved by a shift."""
-    return max(reach - measure.gap(own, paths.transformed(other, Offset(shift, 0))), 0.0)
-
-
-def _clears(mark: tuple[tuple[Point, ...], ...], other: tuple[tuple[Point, ...], ...], shift: float, reach: float, dx: float, dy: float, count: int, /) -> bool:
-    """Whether a mark moved `count` steps of `(dx, dy)` stands out of the reach of a neighbour moved by a shift, true from the first clearing move on once past an overhang."""
-    return not _short(paths.transformed(mark, Offset(count * dx, count * dy)), other, shift, reach)
-
-
-def _cleared(body: tuple[tuple[Point, ...], ...], group: tuple[tuple[Point, ...], ...], other: tuple[tuple[Point, ...], ...], shift: float, reach: float, dx: float, /) -> int:
-    """Vertical move away from its own body, up to the group's height, that takes a dot group moved by `dx` out of the reach of a neighbour moved by a shift, else off it, zero where the horizontal move clears it or no such move does."""
-    placed = paths.transformed(other, Offset(shift, 0))
-    match paths.bounds(body), paths.bounds(group):
-        case paths.Box() as own, paths.Box() as dots if (start := measure.gap(paths.transformed(group, Offset(dx, 0.0)), placed)) < reach:
-            sign = 1.0 if dots.middle[1] > own.middle[1] else -1.0
-            end = measure.gap(paths.transformed(group, Offset(dx, sign * dots.height)), placed)
-            return next(
-                (
-                    otRound(
-                        sign * math.ceil(root_scalar(lambda dy, target: measure.gap(paths.transformed(group, Offset(dx, sign * dy)), placed) - target, args=(target,), bracket=(0.0, dots.height)).root)
-                    )
-                    for target in (reach, 0.0)
-                    if start < target <= end
-                ),
-                0,
-            )
-        case _:
-            return 0
+    return next(
+        (
+            otRound(math.copysign(math.ceil(abs(root_scalar(lambda dy, target: distance(dy) - target, args=(target,), bracket=(0.0, rise)).root)), rise))
+            for start in (distance(0.0),)
+            if start < reach
+            for end in (distance(rise),)
+            for target in (reach, 0.0)
+            if start < target <= end
+        ),
+        0,
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

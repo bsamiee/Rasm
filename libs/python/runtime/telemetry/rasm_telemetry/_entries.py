@@ -1,7 +1,7 @@
 """Log entries: the settings of one program's log, the structlog chain handing each entry to stdlib handlers, handlers writing one JSON record per line to a rotated file or a stream, child process output relayed as records, and unhandled exceptions as entries."""
 
 from collections import UserDict
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
@@ -12,8 +12,8 @@ import sys
 import threading
 import time
 import traceback
-from types import TracebackType
-from typing import Annotated, Final, override, TextIO, TYPE_CHECKING
+from types import MappingProxyType
+from typing import Annotated, Final, override, TextIO
 
 from concurrent_log_handler import ConcurrentTimedRotatingFileHandler
 from opentelemetry import trace
@@ -29,9 +29,6 @@ from structlog.processors import CallsiteParameter, CallsiteParameterAdder, Even
 from structlog.stdlib import BoundLogger, ExtraAdder, filter_by_level, NAME_TO_LEVEL, ProcessorFormatter
 from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 
-if TYPE_CHECKING:
-    from sys import UnraisableHookArgs
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type _Level = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True)]
@@ -39,7 +36,7 @@ type _Level = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=T
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _CORRELATION: Final = ("trace_id", "span_id", "trace_flags")
-_LOCATION: Final = ((CallsiteParameter.PATHNAME, CODE_FILE_PATH), (CallsiteParameter.LINENO, CODE_LINE_NUMBER), (CallsiteParameter.FUNC_NAME, CODE_FUNCTION_NAME))
+_LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -94,7 +91,7 @@ class LogSettings(BaseSettings, frozen=True, env_prefix="LOG_"):
             case Path():
                 sink.parent.mkdir(parents=True, exist_ok=True)
                 handler: logging.Handler = ConcurrentTimedRotatingFileHandler(
-                    str(sink), when="S", interval=self.age // timedelta(seconds=1), backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip
+                    sink, when="S", interval=self.age // timedelta(seconds=1), backupCount=self.files, encoding="utf-8", utc=True, maxBytes=self.size, use_gzip=self.gzip
                 )
             case _:
                 handler = logging.StreamHandler(sink)
@@ -129,7 +126,7 @@ class _Entry(UserDict[str, object]):
 
 # --- [PROCESSORS]
 
-_CALLSITE: Final = CallsiteParameterAdder([parameter for parameter, _ in _LOCATION], additional_ignores=[__name__])
+_CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
 
 
 def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
@@ -140,31 +137,32 @@ def correlated(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -
 
 def _wrapped(logger: logging.Logger, method: str, event_dict: EventDict, /) -> tuple[tuple[EventDict], dict[str, dict[str, object]]]:
     """Hands an entry and the code location of its call to stdlib handlers in the form `ProcessorFormatter` reads, printing as its event through every other formatter."""
-    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry({**event_dict, **_CALLSITE(logger, method, {})}))
+    return ProcessorFormatter.wrap_for_formatter(logger, method, _Entry(event_dict, **_CALLSITE(logger, method, {})))
 
 
 def _recorded(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
     """Adds the UTC time the entry's stdlib record was created, to the millisecond, and names its code location by semantic convention."""
     record = event_dict["_record"]
-    located = {name: event_dict.pop(parameter.value) for parameter, name in _LOCATION if parameter.value in event_dict}
-    return {"timestamp": f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(record.created))}.{record.msecs:03.0f}Z", **event_dict, **located}
+    return {"timestamp": f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(record.created))}.{record.msecs:03.0f}Z", **{_LOCATION.get(key, key): value for key, value in event_dict.items()}}
 
 
 def _redacted(_logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
     """Replaces the value of each field named like a credential, at the top of the entry or inside any mapping, list, or tuple its fields hold."""
 
-    def masked(value: object, /) -> object:
+    def masked(name: object, value: object, /) -> object:
         match value:
+            case _ if _SENSITIVE.search(str(name)):
+                return "[redacted]"
             case Mapping():
-                return {key: "[redacted]" if _SENSITIVE.search(str(key)) else masked(held) for key, held in value.items()}
+                return {key: masked(key, held) for key, held in value.items()}
             case list():
-                return [*map(masked, value)]
+                return [masked(name, held) for held in value]
             case tuple():
-                return tuple(map(masked, value))
+                return tuple(masked(name, held) for held in value)
             case _:
                 return value
 
-    return {key: "[redacted]" if _SENSITIVE.search(key) else masked(value) for key, value in event_dict.items()}
+    return {key: masked(key, value) for key, value in event_dict.items()}
 
 
 def _failure(exc_info: ExcInfo) -> dict[str, str]:
@@ -172,22 +170,25 @@ def _failure(exc_info: ExcInfo) -> dict[str, str]:
     return {EXCEPTION_TYPE: exc_info[0].__name__, EXCEPTION_MESSAGE: str(exc_info[1]), EXCEPTION_STACKTRACE: "".join(traceback.format_exception(*exc_info))}
 
 
-def _nested(service: str, version: str, _logger: WrappedLogger, _method: str, event_dict: EventDict, /) -> EventDict:
+def _nested(service: str, version: str, logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
     """Returns an entry as one log record in key order: severity, scope, and process id from its stdlib record, a record holding no level unspecified, event name and trace context beside the body, every other field under `attributes`."""
-    record = event_dict.pop("_record")
+    record = event_dict["_record"]
     severity = std_to_otel(record.levelno or logging.NOTSET)
-    head = {"timestamp": event_dict.pop("timestamp"), "severity_text": severity.name, "severity_number": severity.value, "body": event_dict.pop("body")}
-    named = {"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}
-    context = {key: event_dict.pop(key) for key in _CORRELATION if key in event_dict}
-    attributes = {key: value for key, value in {**event_dict.pop("exception", {}), **event_dict}.items() if key != "_from_structlog"}
-    return (
-        head
-        | named
-        | {"scope": record.name}
-        | context
-        | ({"attributes": attributes} if attributes else {})
-        | {"resource": {SERVICE_NAME: service, SERVICE_VERSION: version, "process.pid": record.process}}
-    )
+    return {
+        "timestamp": event_dict.pop("timestamp"),
+        "severity_text": severity.name,
+        "severity_number": severity.value,
+        "body": event_dict.pop("body"),
+        **({"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}),
+        "scope": record.name,
+        **{key: event_dict.pop(key) for key in _CORRELATION if key in event_dict},
+        **(
+            {"attributes": held}
+            if (held := {**(event_dict.pop("exception") if isinstance(event_dict.get("exception"), Mapping) else {}), **ProcessorFormatter.remove_processors_meta(logger, method, event_dict)})
+            else {}
+        ),
+        "resource": {SERVICE_NAME: service, SERVICE_VERSION: version, "process.pid": record.process},
+    }
 
 
 # --- [LOGGERS]
@@ -244,7 +245,7 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     if (key := (log.name, packages)) in _UNHANDLED:
         yield
         return
-    held = (sys.excepthook, threading.excepthook, sys.unraisablehook)
+    process, thread, unraisable = sys.excepthook, threading.excepthook, sys.unraisablehook
 
     def logged(level: int, value: BaseException | None, /) -> None:
         if (
@@ -255,36 +256,32 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
             message = str(value)
             log.log(level, message, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
 
-    def raised(kind: type[BaseException], value: BaseException, frames: TracebackType | None, /) -> None:
-        logged(logging.CRITICAL, value)
-        held[0](kind, value, frames)
+    def chained[**P](hook: Callable[P, object], level: int, failed: Callable[P, BaseException | None], /) -> Callable[P, None]:
+        def raised(*args: P.args, **kwargs: P.kwargs) -> None:
+            logged(level, failed(*args, **kwargs))
+            hook(*args, **kwargs)
 
-    def threaded(arguments: threading.ExceptHookArgs, /) -> None:
-        logged(logging.ERROR, arguments.exc_value)
-        held[1](arguments)
-
-    def unraisable(arguments: "UnraisableHookArgs", /) -> None:
-        logged(logging.ERROR, arguments.exc_value)
-        held[2](arguments)
-
-    def released(installed: tuple[object, object, object], /) -> None:
-        _UNHANDLED.discard(key)
-        if sys.excepthook is installed[0]:
-            sys.excepthook = held[0]
-        if threading.excepthook is installed[1]:
-            threading.excepthook = held[1]
-        if sys.unraisablehook is installed[2]:
-            sys.unraisablehook = held[2]
+        return raised
 
     _UNHANDLED.add(key)
-    sys.excepthook, threading.excepthook, sys.unraisablehook = raised, threaded, unraisable
+    sys.excepthook, threading.excepthook, sys.unraisablehook = installed = (
+        chained(process, logging.CRITICAL, lambda _kind, value, _frames: value),
+        chained(thread, logging.ERROR, lambda arguments: arguments.exc_value),
+        chained(unraisable, logging.ERROR, lambda arguments: arguments.exc_value),
+    )
     try:
         yield
     except Exception as error:
         logged(logging.CRITICAL, error)
         raise
     finally:
-        released((raised, threaded, unraisable))
+        _UNHANDLED.discard(key)
+        if sys.excepthook is installed[0]:
+            sys.excepthook = process
+        if threading.excepthook is installed[1]:
+            threading.excepthook = thread
+        if sys.unraisablehook is installed[2]:
+            sys.unraisablehook = unraisable
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

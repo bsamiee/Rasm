@@ -1,16 +1,18 @@
 """Plan temporal delivery and reconstruct it from native render passes."""
 
 from collections.abc import Callable, Mapping
-from functools import cached_property
-from itertools import chain, starmap
+import copy
+from functools import cached_property, partial
+from itertools import chain, product
 from types import MappingProxyType
 from typing import Annotated
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy as np
 import numpy.typing as npt
+import portalocker
 
 from rasm_extension.data._lifecycle.identity import Identity, Key
 from rasm_extension.data._lifecycle.registration import Acquisitions
@@ -72,27 +74,28 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
-        def declared(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
-            frames = ranged(scene)
-            required = tuple(sorted({held for frame in frames.numbers for held in (frame, *neighbors(frames, scope.camera, frame)) if held is not None}))
+        def scoped(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
+            match self.settings.read(identity, scene).map(lambda settings: settings.enabled):
+                case Ok(True):
+                    frames = ranged(scene)
+                    return (
+                        _validated(scene, scope)
+                        .bind(lambda _: ScenePaths().bound(identity))
+                        .bind(lambda pathed: pathed.path(scene, day))
+                        .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
+                        .map(
+                            lambda _: (
+                                copy.replace(scope, raw_frames=tuple(sorted({held for frame in frames.numbers for held in (frame, *neighbors(frames, scope.camera, frame)) if held is not None}))),
+                                copy.replace(scope, raw_source=index, prerequisites=(index,)),
+                            )
+                        )
+                    )
+                case outcome:
+                    return outcome.map(lambda _: (scope,))
 
-            def reserved(pathed: Pathed) -> Outcome[tuple[JobScope, ...]]:
-                def versioned(path: OutputPath) -> Outcome[tuple[JobScope, ...]]:
-                    if NumberKey.VERSION not in path.name.keys:
-                        return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
-                    return Ok((msgspec.structs.replace(scope, raw_frames=required), msgspec.structs.replace(scope, raw_source=index, prerequisites=(index,))))
-
-                return pathed.path(scene, day).bind(versioned)
-
-            return _validated(scene, scope).bind(lambda _: ScenePaths().bound(identity).bind(reserved))
-
-        def scoped(index: int, scope: JobScope) -> Outcome[tuple[JobScope, ...]]:
-            return scene_of(scope.scene).bind(lambda scene: self.settings.read(identity, scene).bind(lambda settings: declared(index, scope, scene) if settings.enabled else Ok((scope,))))
-
-        def ordered(groups: tuple[tuple[JobScope, ...], ...]) -> Plan:
-            return msgspec.structs.replace(plan, scopes=(*(group[0] for group in groups), *chain.from_iterable(group[1:] for group in groups)))
-
-        return accumulated(starmap(scoped, enumerate(plan.scopes))).map(ordered)
+        return accumulated(scene_of(scope.scene).bind(partial(scoped, index, scope)) for index, scope in enumerate(plan.scopes)).map(
+            lambda groups: copy.replace(plan, scopes=(*(group[0] for group in groups), *chain.from_iterable(group[1:] for group in groups)))
+        )
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Acquires the scene settings."""
@@ -105,133 +108,128 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 def reserved(plan: Plan, pathed: Pathed) -> Outcome[Plan]:
     """Reserves each queued take and its temporal companion before writing snapshots."""
     day = plan.moment.astimezone().date()
-    producers = {index for index, scope in enumerate(plan.scopes) if scope.raw_frames}
-    if any(scope.raw_source not in producers for scope in plan.scopes if scope.raw_source is not None):
-        return Error(Fault.of(Reason.INVALID, plan, member="temporal producer position"))
 
     def claimed(scope: JobScope, scene: bpy.types.Scene, path: OutputPath) -> Outcome[Option[int]]:
-        if NumberKey.VERSION not in path.name.keys:
-            return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template")) if scope.raw_frames else Ok(NOTHING)
-        view_layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
-        cameras = tuple({TextKey.CAMERA: name} for name in _cameras(scope.camera)) if TextKey.CAMERA in path.name.keys else ({},)
-        layers = tuple({TextKey.LAYER: name} for name in view_layers) if TextKey.LAYER in path.name.keys else ({},)
-        destinations = tuple(
-            msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, texts={**path.fields.texts, **camera, **layer})) for camera in cameras or ({},) for layer in layers or ({},)
-        )
-        keys = tuple(
-            content_hash(OutputName, held.name, tuple(sorted((key, value) for key, value in held.fields.texts.items() if key in held.name.keys and key is not TextKey.DATE))).hex()
-            for held in destinations
-        )
-        ledger = RecordFile(path=path.base.resolve() / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(_VersionReservations))
+        keys = path.name.keys
 
-        def written(found: _VersionReservations) -> Outcome[Option[int]]:
+        def written(ledger: RecordFile[_VersionReservations], found: _VersionReservations) -> Outcome[Option[int]]:
+            fixed = keys - {TextKey.DATE}
+            layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
+            varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, _cameras(scope.camera)), (TextKey.LAYER, layers)) if names and key in keys)
+            floors = {
+                content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex(): copy.replace(path, fields=fields).next_version(scene)
+                for row in product(*varied)
+                for fields in (copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}),)
+            }
             floor = scope.version if scope.version is not None else path.fields.numbers.get(NumberKey.VERSION, 1)
-            version = max(floor, *(held.next_version(scene) for held in destinations), *(found.next.get(key, 1) for key in keys))
-            following = version + (2 if scope.raw_frames else 1)
-            return ledger.written(_VersionReservations(next={**found.next, **dict.fromkeys(keys, following)})).map(lambda _: Some(version))
+            version = max(floor, *floors.values(), *(found.next.get(key, 1) for key in floors))
+            return ledger.written(_VersionReservations(next={**found.next, **dict.fromkeys(floors, version + 1 + bool(scope.raw_frames))})).map(lambda _: Some(version))
 
-        return supervision.leased(ledger.path.with_suffix(".lock"), lambda: ledger.found().bind(lambda existing: written(existing.default_with(_VersionReservations))), wait=True)
+        match NumberKey.VERSION in keys, scope.raw_frames:
+            case True, _:
+                ledger = RecordFile(path=path.base.resolve() / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(_VersionReservations))
+                return supervision.leased(
+                    ledger.path.with_suffix(".lock"),
+                    lambda: ledger.found().map(lambda held: held.default_with(_VersionReservations)).bind(partial(written, ledger)),
+                    flags=portalocker.LockFlags.EXCLUSIVE,
+                )
+            case _, ():
+                return Ok(NOTHING)
+            case _:
+                return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
 
-    def scoped(index: int, scope: JobScope) -> Outcome[Option[tuple[int, int]]]:
-        return scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day).bind(lambda path: claimed(scope, scene, path))).map(lambda version: version.map(lambda take: (index, take)))
-
-    def assigned(versions: dict[int, int]) -> Plan:
-        return msgspec.structs.replace(
-            plan,
-            scopes=tuple(
-                msgspec.structs.replace(scope, version=versions[scope.raw_source] + 1)
-                if scope.raw_source is not None
-                else msgspec.structs.replace(scope, version=versions[index])
-                if index in versions
-                else scope
-                for index, scope in enumerate(plan.scopes)
-            ),
+    return (
+        Ok(plan.scopes)
+        .filter_with(
+            lambda scopes: {scope.raw_source for scope in scopes} <= {None, *(index for index, scope in enumerate(scopes) if scope.raw_frames)},
+            lambda _: Fault.of(Reason.INVALID, plan, member="temporal producer position"),
         )
-
-    return accumulated(starmap(scoped, ((index, scope) for index, scope in enumerate(plan.scopes) if scope.raw_source is None))).map(
-        lambda versions: assigned(dict(version for held in versions for version in held.to_list()))
+        .bind(
+            lambda scopes: accumulated(
+                scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day).bind(partial(claimed, scope, scene))) if scope.raw_source is None else Ok(NOTHING) for scope in scopes
+            )
+        )
+        .map(
+            lambda takes: copy.replace(
+                plan,
+                scopes=tuple(
+                    takes[source].map(lambda take: copy.replace(scope, version=take + (source != index))).default_value(scope)
+                    for index, scope in enumerate(plan.scopes)
+                    for source in (index if scope.raw_source is None else scope.raw_source,)
+                ),
+            )
+        )
     )
 
 
 def neighbors(frames: Frames, camera: JobCamera, frame: int) -> tuple[int | None, int | None]:
     """Returns immediate scene-frame neighbors on the same side of every camera cut."""
-    current = camera.at(frame) if isinstance(camera, MarkedCamera) else None
-    return (
-        frame - 1 if frame > frames.start and (not isinstance(camera, MarkedCamera) or camera.at(frame - 1) == current) else None,
-        frame + 1 if frame < frames.end and (not isinstance(camera, MarkedCamera) or camera.at(frame + 1) == current) else None,
-    )
+    before, current, after = (camera.at(held) if isinstance(camera, MarkedCamera) else NOTHING for held in (frame - 1, frame, frame + 1))
+    return frame - 1 if frame > frames.start and before == current else None, frame + 1 if frame < frames.end and after == current else None
 
 
 def _cameras(bound: JobCamera) -> tuple[str, ...]:
     """Camera names the planned render can evaluate in any frame."""
     match bound:
-        case FixedCamera(camera=name):
+        case FixedCamera(camera=name) | MarkedCamera(camera=str(name), markers=()):
             return (name,)
-        case MarkedCamera(camera=camera, markers=markers):
-            return tuple(dict.fromkeys(marker.camera for marker in markers)) if markers else (camera,) if camera is not None else ()
+        case MarkedCamera(markers=markers):
+            return tuple(dict.fromkeys(marker.camera for marker in markers))
 
 
-def _validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[None]:
+def _validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[object]:
     """Checks that independent frame evaluation can produce compatible pixel vectors."""
+    frames = ranged(scene)
     names = _cameras(scope.camera)
-    bad_cameras = tuple(
+    unfit = tuple(
         name
         for name in names
         if name not in scene.objects or not isinstance(optics := scene.objects[name].data, bpy.types.Camera) or optics.type not in {"PERSP", "ORTHO"} or optics.stereo.use_spherical_stereo
     )
-    if not names or bad_cameras:
-        return Error(Fault.of(Reason.OUTSIDE, scene, bad_cameras, member="temporal perspective or orthographic camera"))
-    if scene.render.engine not in {"CYCLES", "BLENDER_EEVEE"}:
-        return Error(Fault.of(Reason.OUTSIDE, scene, scene.render.engine, member="temporal renderer with a native Vector pass"))
-    if scene.render.use_motion_blur:
-        return Error(Fault.of(Reason.OUTSIDE, scene, member="temporal Vector pass requires Motion Blur off"))
-    layers = Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,))
-    frames = ranged(scene)
-    sequence = scene.sequence_editor
-    if (
-        scene.render.use_sequencer
-        and sequence is not None
-        and any(not strip.mute and not isinstance(strip, bpy.types.SoundStrip) and strip.left_handle <= frames.end and strip.right_handle > frames.start for strip in sequence.strips)
-    ):
-        return Error(Fault.of(Reason.OUTSIDE, scene, member="temporal render without active video sequencer output"))
+    strips = (strip for editor in option.of_optional(scene.sequence_editor).to_list() for strip in editor.strips if not strip.mute and not isinstance(strip, bpy.types.SoundStrip))
 
-    def checked(selected: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
-        if not selected:
-            return Error(Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
-        objects = {obj for layer in selected for obj in layer.objects if not obj.hide_render}
-        caches = (
-            *((scene.name, world.point_cache) for world in (scene.rigidbody_world,) if world is not None and world.enabled),
-            *((obj.name, particle.point_cache) for obj in objects for particle in obj.particle_systems),
-            *((obj.name, modifier.point_cache) for obj in objects for modifier in obj.modifiers if modifier.show_render and isinstance(modifier, bpy.types.ClothModifier | bpy.types.SoftBodyModifier)),
-            *(
-                (obj.name, surface.point_cache)
-                for obj in objects
-                for modifier in obj.modifiers
-                if isinstance(modifier, bpy.types.DynamicPaintModifier) and modifier.show_render and (canvas := modifier.canvas_settings) is not None
-                for surface in canvas.canvas_surfaces
-            ),
+    def baked(cache: bpy.types.PointCache) -> bool:
+        return cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end
+
+    def simulated(owner: str, modifier: bpy.types.Modifier) -> tuple[Outcome[bpy.types.PointCache], ...]:
+        match modifier:
+            case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
+                return (Ok(cache),)
+            case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
+                return tuple(Ok(surface.point_cache) for surface in surfaces)
+            case bpy.types.NodesModifier(node_group=bpy.types.NodeTree() as group) if not any(
+                isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((group,)) for node in tree.nodes
+            ):
+                return ()
+            case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings()) | bpy.types.NodesModifier(node_group=bpy.types.NodeTree()):
+                return (Error(Fault.of(Reason.OUTSIDE, owner, modifier.name, member="temporal simulation with reproducible random access")),)
+            case _:
+                return ()
+
+    return (
+        Ok(unfit)
+        .filter_with(lambda refused: bool(names) and not refused, partial(Fault.of, Reason.OUTSIDE, scene, member="temporal perspective or orthographic camera"))
+        .map(lambda _: scene.render)
+        .filter_with(lambda render: render.engine in {"CYCLES", "BLENDER_EEVEE"}, lambda render: Fault.of(Reason.OUTSIDE, scene, render.engine, member="temporal renderer with a native Vector pass"))
+        .filter_with(lambda render: not render.use_motion_blur, lambda _: Fault.of(Reason.UNMET, scene, member="Motion Blur off for the temporal Vector pass"))
+        .filter_with(
+            lambda _: not scene.render.use_sequencer or all(strip.left_handle > frames.end or strip.right_handle <= frames.start for strip in strips),
+            lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
         )
-        return accumulated((
-            *(
-                Error(Fault.of(Reason.OUTSIDE, owner, member="temporal simulation cache baked over the scene range"))
-                for owner, cache in caches
-                if not (cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end)
-            ),
-            *(
-                Error(Fault.of(Reason.OUTSIDE, obj.name, modifier.name, member="temporal simulation with reproducible random access"))
-                for obj in objects
-                for modifier in obj.modifiers
-                if modifier.show_render
-                if (isinstance(modifier, bpy.types.FluidModifier) and modifier.domain_settings is not None)
-                or (
-                    isinstance(modifier, bpy.types.NodesModifier)
-                    and modifier.node_group is not None
-                    and any(isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((modifier.node_group,)) for node in tree.nodes)
+        .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
+        .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
+        .map(lambda layers: dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render))
+        .bind(
+            lambda objects: accumulated(
+                outcome.filter_with(baked, lambda _: Fault.of(Reason.UNMET, owner, member="temporal simulation cache baked over the scene range"))
+                for owner, outcome in (
+                    *((scene.name, Ok(world.point_cache)) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),
+                    *((obj.name, Ok(particle.point_cache)) for obj in objects for particle in obj.particle_systems),
+                    *((obj.name, held) for obj in objects for modifier in obj.modifiers if modifier.show_render for held in simulated(obj.name, modifier)),
                 )
-            ),
-        )).map(lambda _: None)
-
-    return layers.bind(checked)
+            )
+        )
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

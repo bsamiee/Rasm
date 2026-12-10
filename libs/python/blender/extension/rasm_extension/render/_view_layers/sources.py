@@ -35,7 +35,7 @@ from rasm_extension.render._view_layers.layers import colors, Role
 from rasm_extension.render._view_layers.passes import CryptomatteKind, Derived, Family, layer_of, LightSlot, PassFlags
 from rasm_extension.scene._materials import DataPass
 from rasm_extension.settings._attachments import Attachment
-from rasm_imaging import Deflate, Depth, Document, LayerGroup, Matte, Multilayer, Pass, PassLayout, PassRole, PixelLayer, rng, Storage, unassociated
+from rasm_imaging import Deflate, Depth, Document, LayerGroup, Matte, Multilayer, Pass, PassRole, PixelLayer, rng, Storage, unassociated
 from rasm_records import accumulated, content_hash, Fault, Faults, Outcome, paired, Reason
 from rasm_rendering import Output
 
@@ -219,8 +219,7 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
             .bind(
                 lambda target: Multilayer.written(
                     Path(target),
-                    tuple(Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR) for name in known),
-                    PassLayout.PARTS,
+                    tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in known),
                     Storage(depth=Depth.HALF, compression=Some(Deflate())),
                     (spec.width, spec.height),
                     identity.manifest.stamp,

@@ -31,7 +31,7 @@ from rasm_imaging._files import buffers, images
 from rasm_imaging._files.buffers import applied, checked, Coded, Coding, Depth, fitted, IntegerDepth, located, pixels, premultiplied, rgba, unassociated
 from rasm_imaging._files.documents import Document, DocumentLayers, LayerGroup, LinearRaw, PixelLayer
 from rasm_imaging._files.images import Codec, Compression, Deflate, emitted, Format, ImageFile, Plain, read_codes, read_file, Storage, Subimage
-from rasm_imaging._files.multilayer import Layer, Matte, Multilayer, Pass, PassLayout, PassRole
+from rasm_imaging._files.multilayer import Layer, Matte, Multilayer, Pass, PassRole
 from rasm_imaging._geometry.arithmetic import Arithmetic, Elementwise, gaussian, Namespace, periodic, smoothstep, WaveProfile
 from rasm_imaging._geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
 from rasm_imaging._geometry.lenses import Aperture, fringed, Optics, Radial, ThinLens
@@ -127,7 +127,6 @@ __all__ = [
     "PanoramaView",
     "Panoramas",
     "Pass",
-    "PassLayout",
     "PassRole",
     "PixelLayer",
     "Plain",

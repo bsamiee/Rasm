@@ -26,7 +26,7 @@ from rasm_extension.data._lifecycle.reports import Refusal
 from rasm_extension.data._rna.descriptors import custom_read, Descriptor, stored
 from rasm_extension.data._rna.paths import Native, RnaPath, rooted, Struct
 from rasm_extension.data._rna.properties import annotated, Callbacks, Changed, choices, declaring, pointed
-from rasm_extension.data._rna.restoration import BeforeAfter, equal, native, NativeTree, NativeValue, persisted
+from rasm_extension.data._rna.restoration import BeforeAfter, native, NativeTree, NativeValue, persisted
 from rasm_extension.data._rna.snapshots import Applied, Snapshot
 from rasm_records import accumulated, Dated, Fault, History, merge, Outcome, paired, Reason, Retention, transfer, Tree, typed
 from rasm_telemetry import LogSettings
@@ -153,7 +153,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
             before = prior.map(lambda ends: current.merged(ends[0])).default_value(current)
 
             def finished(after: NativeTree) -> Outcome[None]:
-                latest = prior.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1], equal=equal)), transfer(current, after, equal=equal)))).default_value(after)
+                latest = prior.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, after)))).default_value(after)
                 return paired(persisted(before), persisted(latest)).bind(lambda pair: self.stored.write(holder, held(BeforeAfter(before=pair[0], after=pair[1]))))
 
             def changed(_: None) -> Outcome[tuple[Applied, ...]]:

@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from typing import Annotated, Final, overload, Protocol
+from typing import Annotated, Final, Protocol
 
 import cbor2
 from expression import Error, NOTHING, Ok, Option, Some
@@ -20,7 +20,7 @@ import msgspec
 import numpy as np
 import numpy.typing as npt
 
-from rasm_records._faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm_records._faults import accumulated, Fault, Outcome, Reason
 
 if sys.platform == "darwin":
     import fcntl
@@ -34,12 +34,10 @@ class Provider(Protocol):
     @property
     def __name__(self) -> str:
         """Import name of the package."""
-        ...
 
     @property
     def __version__(self) -> str:
         """Release version of the package."""
-        ...
 
 
 type ContentHash = Annotated[bytes, msgspec.Meta(min_length=_DIGEST_SIZE, max_length=_DIGEST_SIZE)]
@@ -73,15 +71,11 @@ class RecordFile[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok(Some(record)), Ok(NOTHING) while no file sits at the path, `UNREADABLE` fault for an unreadable file, `INVALID` for a refused decode.
         """
-
-        def absent(faults: Faults) -> Outcome[Option[T]]:
-            match faults:
-                case (Fault(reason=Reason.UNREADABLE, cause=FileNotFoundError()),):
-                    return Ok(NOTHING)
-                case _:
-                    return Error(faults)
-
-        return self.read().map(Some).or_else_with(absent)
+        match self.read().map(Some):
+            case Error((Fault(cause=FileNotFoundError()),)):
+                return Ok(NOTHING)
+            case outcome:
+                return outcome
 
     def written(self, value: T, *, place: Callable[[Path, Path], None] = os.replace) -> Outcome[Path]:
         """Writes the record in sorted key order through one atomic commit.
@@ -131,33 +125,30 @@ removed: Final = partial(_written, partial(Path.unlink, missing_ok=True))
 
 def _flushed(*paths: Path) -> None:
     """Holds each file and POSIX folder through power loss, `F_FULLFSYNC` past the drive cache on macOS, Windows opening no folder descriptor and syncing only a writable one."""
-    for path in paths:
-        if path.is_file() or (os.name == "posix" and path.is_dir()):
-            descriptor = os.open(path, os.O_RDONLY if os.name == "posix" else os.O_RDWR)
-            try:
-                if sys.platform == "darwin":
-                    fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)  # ty: ignore[possibly-missing-attribute]
-                else:
-                    os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+    posix = os.name == "posix"
+    for path in (path for path in paths if path.is_file() or (posix and path.is_dir())):
+        with ExitStack() as held:
+            descriptor = os.open(path, os.O_RDONLY if posix else os.O_RDWR)
+            held.callback(os.close, descriptor)
+            if sys.platform == "darwin":
+                fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)  # ty: ignore[possibly-missing-attribute]
+            else:
+                os.fsync(descriptor)
 
 
 def no_clobber_move(source: Path, target: Path, /) -> None:
     """Moves source onto a free target by a hard link then an unlink, `FileExistsError` refusing a held target, a case change of source's own name renaming it in place."""
-    try:
-        target.hardlink_to(source)
-    except FileExistsError:
-        if not source.samefile(target):
-            raise
-        source.replace(target)
-    else:
-        source.unlink()
+    match catch(target.hardlink_to, exception=FileExistsError)(source):
+        case Ok():
+            source.unlink()
+        case Error() if source.samefile(target):
+            source.replace(target)
+        case Error(refused):
+            raise refused
     _flushed(*{source.parent, target.parent})
 
 
-@catch(exception=OSError)
-def _placed(place: Callable[[Path, Path], None], stage: Path, path: Path, prior: Path, /) -> Path:
+def _placed(place: Callable[[Path, Path], None], stage: Path, prior: Path, path: Path, /) -> None:
     _flushed(stage, *stage.rglob("*"))
     with ExitStack() as undo:
         if stage.is_dir() and path.is_dir():
@@ -166,13 +157,8 @@ def _placed(place: Callable[[Path, Path], None], stage: Path, path: Path, prior:
         place(stage, path)
         undo.pop_all()
     _flushed(path.parent)
-    return path
 
 
-@overload
-def committed(path: Path, write: bytes, /, *, place: Callable[[Path, Path], None] = os.replace) -> Outcome[Path]: ...
-@overload
-def committed(path: Path, write: Callable[[Path], Outcome[object]], /) -> Outcome[Path]: ...
 def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *, place: Callable[[Path, Path], None] = os.replace) -> Outcome[Path]:
     """Writes `path` whole through a stage beside it, replacing it in one atomic step.
 
@@ -185,25 +171,22 @@ def committed(path: Path, write: bytes | Callable[[Path], Outcome[object]], /, *
         Ok(path), writer faults, or `UNWRITABLE` fault for folder creation or replacement. A held folder leaves for the stage folder by two renames, renamed back when the second fails.
     """
     unwritable = partial(Fault.of, Reason.UNWRITABLE, path)
+    staging = catch(lambda: tempfile.TemporaryDirectory(dir=path.parent), exception=OSError)
 
-    def replaced(parent: Path) -> Outcome[Path]:
-        try:
-            folder = tempfile.TemporaryDirectory(dir=parent)
-        except OSError as error:
-            return Error(unwritable(error))
+    def replaced(folder: tempfile.TemporaryDirectory[str]) -> Outcome[Path]:
         with folder as name:
             stage = Path(name) / path.name
             staged: Outcome[object] = catch(stage.write_bytes, exception=OSError)(write).map_error(unwritable) if isinstance(write, bytes) else write(stage)
-            return staged.bind(lambda _: _placed(place, stage, path, Path(name) / f"{path.name}.prior").map_error(unwritable))
+            return staged.bind(lambda _: _written(partial(_placed, place, stage, Path(name) / f"{path.name}.prior"), path))
 
-    return folder_made(path.parent).bind(replaced)
+    return folder_made(path.parent).bind(lambda _: staging().map_error(unwritable)).bind(replaced)
 
 
 def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]]:
     """Copies distinct pairs, returning targets in path order."""
 
-    def copy(source: Path, target: Path) -> Path:
-        return target if target.exists() and target.samefile(source) else Path(shutil.copytree(source, target, dirs_exist_ok=True) if source.is_dir() else shutil.copy2(source, target))
+    def copy(source: Path, target: Path) -> object:
+        return target if target.exists() and target.samefile(source) else shutil.copytree(source, target, dirs_exist_ok=True) if source.is_dir() else shutil.copy2(source, target)
 
     def one(source: Path, target: Path) -> Outcome[Path]:
         return folder_made(target.parent).bind(lambda _: _written(partial(copy, source), target))
@@ -231,28 +214,29 @@ def content_hash(
     Returns:
         Framed BLAKE2b digest.
     """
-    hasher = hashlib.blake2b((1 + len(records) + 2 * len(arrays) + len(providers)).to_bytes(4, "big"), digest_size=_DIGEST_SIZE)
-
-    def framed(data: bytes) -> None:
-        hasher.update(len(data).to_bytes(8, "big"))
-        hasher.update(data)
-
+    hasher = hashlib.blake2b((1 + len(records) + 2 * len(arrays) + len(providers)).to_bytes(4), digest_size=_DIGEST_SIZE)
     encoders: dict[type[object], cbor2.EncoderHook] = {
         memoryview: lambda encoder, value: encoder.encode_bytes(bytes(value)),
         datetime: lambda encoder, value: encoder.encode(msgspec.to_builtins(value)) if value.tzinfo is None else encoder.encode_datetime(value),
     }
-    framed(cbor2.dumps((scope.__qualname__, len(records), len(arrays), len(providers))))
+
+    def framed(value: object) -> None:
+        data = cbor2.dumps(value, canonical=True, encoders=encoders)
+        hasher.update(len(data).to_bytes(8))
+        hasher.update(data)
+
+    framed((scope.__qualname__, len(records), len(arrays), len(providers)))
     for record in records:
-        framed(cbor2.dumps(msgspec.to_builtins(record, builtin_types=(bytes, bytearray, memoryview, datetime), order="deterministic"), canonical=True, encoders=encoders))
+        framed(msgspec.to_builtins(record, builtin_types=(bytes, bytearray, memoryview, datetime), order="deterministic"))
     for array in arrays:
         dtype = np.promote_types(array.dtype, np.int64 if np.can_cast(array.dtype, np.int64) else np.uint64).newbyteorder("<")
-        framed(cbor2.dumps((dtype.str, array.shape)))
-        hasher.update((array.size * dtype.itemsize).to_bytes(8, "big"))
+        framed((dtype.str, array.shape))
+        hasher.update((array.size * dtype.itemsize).to_bytes(8))
         with np.nditer(array, flags=("external_loop", "buffered", "zerosize_ok"), op_flags=("readonly",), op_dtypes=dtype, order="C") as chunks:
             for chunk in chunks:
                 hasher.update(np.ascontiguousarray(chunk))
     for module in providers:
-        framed(cbor2.dumps((module.__name__, module.__version__)))
+        framed((module.__name__, module.__version__))
     return hasher.digest()
 
 
@@ -262,12 +246,12 @@ def content_hash(
 def mirrored(root: Path, path: Path) -> Path:
     """Returns path under mirror root, drive kept as directory."""
     normal = Path(os.path.abspath(path))
-    return root / normal.drive.removesuffix(":").lstrip("\\/") / normal.relative_to(normal.anchor)
+    return root / normal.drive.strip(f":{os.sep}") / normal.relative_to(normal.anchor)
 
 
 def existing(path: Path) -> Path:
     """Returns deepest existing folder on absolute path."""
-    return next(folder for folder in (path, *path.parents) if folder.is_dir())
+    return next(filter(Path.is_dir, (path, *path.parents)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

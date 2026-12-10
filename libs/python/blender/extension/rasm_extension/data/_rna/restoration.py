@@ -1,18 +1,15 @@
 """Restoration: native value captures, operation before and after values stored by ID, decoded against current IDs, and restored where live values still match."""
 
-# ruff: file-ignore[return-in-generator]
-
-from collections import defaultdict, deque
-from collections.abc import Callable, Generator
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from functools import partial
-from itertools import islice
+from itertools import groupby
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm_extension.data._ids.store import IdName
 from rasm_extension.data._lifecycle.reports import Refusal
 from rasm_extension.data._rna.descriptors import converted_value, Descriptor, sequenced, Value, written
 from rasm_extension.data._rna.paths import Native, NativeOwner, rna, RnaPath, Struct, struct_at
@@ -43,63 +40,52 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 
         def live(before: NativeTree) -> Outcome[NativeTree]:
             return accumulated(
-                native(root, Some(tuple(descriptor for name in values for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list())))
-                for held in before.owners.values()
-                for values in (held.values,)
-                for (root, path), _ in islice(values.values(), 1)
+                native(root, Some(tuple(descriptor for name, _ in held.rows for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list())))
+                for _, held in before.rows
+                for _, ((root, path), _) in held.rows[:1]
             ).map(Tree[NativeValue, RnaPath, RnaPath].joined)
 
-        def resolved(target: NativeOwner, name: RnaPath) -> tuple[tuple[Native, Descriptor], ...]:
-            return tuple(found for struct in struct_at(*target).to_list() for found in Descriptor.located(struct, name).to_option().to_list())
+        def reverted(before: NativeTree, after: NativeTree) -> Outcome[None]:
+            kept = frozenset((key, name) for key, held in after.rows for name, _ in held.rows)
+            missing = tuple(
+                Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
+                for key, held in before.rows
+                for name, ((root, path), _) in held.rows
+                if (key, name) not in kept
+                for struct, _ in Descriptor.located(root, (*path, *name)).to_option().to_list()
+            )
+            captures = tuple(
+                (key, name, native(root, Some((descriptor,))))
+                for key, held in after.rows
+                for name, ((root, path), _) in held.rows
+                for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list()
+            )
+            current = Tree(
+                roots=after.roots,
+                rows=tuple(
+                    (
+                        key,
+                        Owner[NativeValue, RnaPath, RnaPath](
+                            rows=tuple((name, value) for _, name, capture in captured for tree in capture.to_option().to_list() for _, held in tree.rows for _, value in held.rows)
+                        ),
+                    )
+                    for key, captured in groupby(captures, key=lambda row: row[0])
+                ),
+            )
+            writes = tuple(
+                (struct, (applied_tree(struct, value, lambda _, row: row[1]) if isinstance(value, Tree) else Applied.reported((*key, *name), written(struct, name, value))).outcome)
+                for key, struct, _, (name, value) in sequenced(
+                    (edit.key, struct, descriptor, (name, value))
+                    for edit in revert(current, transfer(before, after))
+                    for name, ((root, path), value) in edit.after.items()
+                    for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
+                )
+            )
+            for curve in dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)):
+                curve.update()
+            return accumulated((*missing, *(capture.map(lambda _: None) for _, _, capture in captures), *(outcome for _, outcome in writes))).map(lambda _: None)
 
-        def assigned(path: RnaPath, struct: Native, descriptor: Descriptor, value: Value | Struct | NativeTree) -> Applied:
-            return applied_tree(struct, value, lambda _, row: row[1]) if isinstance(value, Tree) else Applied.reported(path, written(struct, descriptor.path, value))
-
-        match _decoded(self.before).bind(lambda before: option.of_optional(self.after).map(_decoded).default_with(lambda: live(before)).map(lambda after: (before, after))):
-            case Ok(pair):
-                before, after = pair
-                before_values = {key: held.values for key, held in before.owners.items()}
-                after_values = {key: held.values for key, held in after.owners.items()}
-                missing = tuple(
-                    Applied(outcome=Error(Fault.of(Reason.ABSENT, struct, member=rna(descriptor.path))))
-                    for key, values in before_values.items()
-                    for name, (target, _) in values.items()
-                    if key not in after_values or name not in after_values[key]
-                    for struct, descriptor in resolved(target, name)
-                )
-                captures = {
-                    (key, name): native(root, Some((descriptor,))).map(lambda tree: option.of_optional(next((row for held in tree.owners.values() for row in held.values.values()), None)))
-                    for key, values in after_values.items()
-                    for name, ((root, path), _) in values.items()
-                    for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list()
-                }
-                current = msgspec.structs.replace(
-                    after,
-                    rows=tuple(
-                        (key, msgspec.structs.replace(held, rows=tuple((name, value) for name in values if (key, name) in captures for value in captures[key, name].default_value(NOTHING).to_list())))
-                        for key, held in after.rows
-                        for values in (held.values,)
-                    ),
-                )
-                ordered = sequenced(
-                    (edit.key, struct, descriptor, ((*edit.key, *name), value))
-                    for edit in revert(current, transfer(before, after, equal=equal), equal=equal)
-                    for name, (target, value) in edit.after.items()
-                    for struct, descriptor in resolved(target, name)
-                )
-                writes = tuple((struct, assigned(path, struct, descriptor, value)) for _, struct, descriptor, (path, value) in ordered)
-                for curve in {struct.as_pointer(): struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)}.values():
-                    curve.update()
-                return Applied.join((
-                    *missing,
-                    *(
-                        Applied(outcome=result.map(lambda _: None), skipped=((*key, *name),) if result.map(lambda found: found.is_none()).default_value(value=False) else ())
-                        for (key, name), result in captures.items()
-                    ),
-                    *(report for _, report in writes),
-                )).outcome
-            case Error(faults):
-                return Error(faults)
+        return _decoded(self.before).bind(lambda before: option.of_optional(self.after).map(_decoded).default_with(lambda: live(before)).bind(partial(reverted, before)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -125,88 +111,51 @@ def native(owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, p
 
 def _native_read(owner: Native, descriptor: Descriptor, struct: Native, _enclosing: frozenset[tuple[int, str]], compound: Option[NativeTree]) -> Option[NativeValue]:
     """Reads one member for restoration under owner: compounds walked whole, pointers held, values as read, an enum matching no item left out."""
-    target = referenced(owner, struct, descriptor.owner)
-    match compound:
-        case Some(tree):
-            return Some((target, tree))
-        case _:
-            return Some((target, descriptor.live(struct))).filter(
-                lambda row: not (isinstance(descriptor.prop, bpy.types.EnumProperty) and not descriptor.prop.is_enum_flag and isinstance(row[1], str) and not row[1])
-            )
+    match descriptor.prop, compound.default_with(lambda: descriptor.live(struct)):
+        case bpy.types.EnumProperty(is_enum_flag=False), "":
+            return NOTHING
+        case _, value:
+            return Some((referenced(owner, struct, descriptor.owner), value))
 
 
 # --- [STORAGE]
 
 
-def _fold[K, V](steps: Generator[K, Outcome[V], Outcome[V]], descend: Callable[[K], Generator[K, Outcome[V], Outcome[V]]]) -> Outcome[V]:
-    """Returns a completed outcome after depth-first child folds."""
-    finished: list[Outcome[V]] = []
-
-    def kept(generator: Generator[K, Outcome[V], Outcome[V]]) -> Generator[K, Outcome[V]]:
-        finished.append((yield from generator))
-
-    pending = [kept(steps)]
-    answer: Option[Outcome[V]] = NOTHING
-    while True:
-        try:
-            child = answer.map(pending[-1].send).default_with(lambda: next(pending[-1]))
-        except StopIteration:
-            pending.pop()
-            if not pending:
-                return finished.pop()
-            answer = Some(finished.pop())
-        else:
-            pending.append(kept(descend(child)))
-            answer = NOTHING
-
-
 def persisted(tree: NativeTree) -> Outcome[_StoredTree]:
     """Converts native restoration tree to ID-keyed stored form."""
 
-    def member(row: NativeValue) -> Generator[NativeTree, Outcome[_StoredTree], Outcome[tuple[tuple[object, RnaPath], object]]]:
+    def member(row: NativeValue) -> Outcome[tuple[tuple[object, RnaPath], object]]:
         target, value = row
-        if not isinstance(target[0], bpy.types.ID):
-            return Error(Fault.of(Reason.OUTSIDE, target[0], type(target[0]).__name__, member=bpy.types.ID))
-        match value:
-            case bpy.types.ID() | bool() | int() | float() | str() | tuple() | IdName() | None:
-                return Ok((target, value))
-            case bpy.types.bpy_struct():
-                return Error(Fault.of(Reason.OUTSIDE, target, type(value).__name__, member=bpy.types.ID))
-            case tree:
-                return (yield tree).map(lambda held: (target, held))
+        match target[0], value:
+            case bpy.types.ID(), Tree() as compound:
+                return persisted(compound).map(lambda held: (target, held))
+            case bpy.types.ID(), bpy.types.bpy_struct() as struct if not isinstance(struct, bpy.types.ID):
+                return Error(Fault.of(Reason.OUTSIDE, target, type(struct).__name__, member=bpy.types.ID))
+            case bpy.types.ID(), _:
+                return Ok(row)
+            case holder, _:
+                return Error(Fault.of(Reason.OUTSIDE, holder, type(holder).__name__, member=bpy.types.ID))
 
-    def folded(source: NativeTree) -> Generator[NativeTree, Outcome[_StoredTree], Outcome[_StoredTree]]:
-        owners: list[Outcome[tuple[RnaPath, Owner[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]]]] = []
-        for key, held in source.rows:
-            values: list[Outcome[tuple[RnaPath, tuple[tuple[object, RnaPath], object]]]] = []
-            for name, value in held.rows:
-                result = yield from member(value)
-                values.append(result.map(lambda row: (name, row)))
-            owners.append(accumulated(values).map(lambda rows: (key, Owner(rows=rows, children=held.children))))
-        return accumulated(owners).map(lambda rows: Tree(roots=source.roots, rows=rows))
-
-    return _fold(folded(tree), folded)
+    return accumulated(
+        accumulated(member(value).map(lambda row: (name, row)) for name, value in held.rows).map(lambda rows: (key, Owner(rows=rows, children=held.children))) for key, held in tree.rows
+    ).map(lambda rows: Tree(roots=tree.roots, rows=rows))
 
 
-def _decoded(tree: _StoredTree, *, compound: bool = False) -> Outcome[NativeTree]:
+def _decoded(tree: _StoredTree) -> Outcome[NativeTree]:
     """Validates stored ID references and rebuilds keys from current IDs, members of removed IDs left out.
 
     Args:
         tree: Stored tree.
-        compound: Whether tree holds one compound member's items, its keys kept and its members resolved by type.
 
     Returns:
         Native tree, outside fault for a stored value no member accepts.
     """
 
-    def value_of(descriptor: Descriptor, value: object) -> Generator[_StoredTree, Outcome[NativeTree], Outcome[Value | Struct | NativeTree]]:
+    def value_of(descriptor: Descriptor, value: object) -> Outcome[Value | Struct | NativeTree]:
         subject = rna(descriptor.path)
         match descriptor.prop, value:
             case _ if descriptor.compound:
-                converted = converted_value(value, _StoredTree, subject)
-                if isinstance(converted, Error):
-                    return converted
-                return (yield converted.ok)
+                return converted_value(value, _StoredTree, subject).bind(compound)
             case bpy.types.PointerProperty(), bpy.types.ID() | None:
                 return Ok(value)
             case bpy.types.PointerProperty(), _:
@@ -215,77 +164,39 @@ def _decoded(tree: _StoredTree, *, compound: bool = False) -> Outcome[NativeTree
                 return converted_value(value, Value, subject)
 
     def member(
-        key: RnaPath, name: RnaPath, row: tuple[tuple[object, RnaPath], object], *, compound: bool
-    ) -> Generator[_StoredTree, Outcome[NativeTree], Outcome[Option[tuple[RnaPath, RnaPath, NativeValue]]]]:
+        resolved: Callable[[bpy.types.ID, RnaPath, RnaPath], Option[Descriptor]], name: RnaPath, row: tuple[tuple[object, RnaPath], object]
+    ) -> Iterable[Outcome[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]]]]:
         (block, path), value = row
         match block:
             case None:
-                return Ok(NOTHING)
-            case bpy.types.ID():
-                found = (
-                    Descriptor.resolve(type(block), (*path, *name), bpy.types.Property).to_option()
-                    if compound
-                    else struct_at(block, path).bind(lambda struct: Descriptor.resolve(struct, name, bpy.types.Property).to_option())
-                )
+                return ()
+            case bpy.types.ID() as owner:
+                return (value_of(descriptor, value).map(lambda held: (name, ((owner, path), held))) for descriptor in resolved(owner, path, name).to_list())
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, rna(path), type(block).__name__, member=bpy.types.ID))
-        for descriptor in found.to_list():
-            result = yield from value_of(descriptor, value)
-            return result.map(lambda held: Some((key if compound else (block.session_uid, *path), name, ((block, path), held))))
-        return Ok(NOTHING)
+                return (Error(Fault.of(Reason.OUTSIDE, rna(path), type(block).__name__, member=bpy.types.ID)),)
 
-    def rebuilt(source: _StoredTree, rows: tuple[tuple[RnaPath, RnaPath, NativeValue], ...], *, compound: bool) -> NativeTree:
-        grouped: defaultdict[RnaPath, list[tuple[RnaPath, NativeValue]]] = defaultdict(list)
-        for key, name, value in rows:
-            grouped[key].append((name, value))
-        owners = source.owners
-        keys = tuple(owners) if compound else tuple(grouped)
-        return Tree(
-            roots=source.roots if compound else keys,
-            rows=tuple((key, Owner[NativeValue, RnaPath, RnaPath](rows=tuple(grouped[key]), children=owners[key].children if compound else ())) for key in keys),
-        )
+    def compound(source: _StoredTree) -> Outcome[NativeTree]:
+        return accumulated(
+            accumulated(answer for name, row in held.rows for answer in member(lambda block, path, at: Descriptor.resolve(type(block), (*path, *at), bpy.types.Property).to_option(), name, row)).map(
+                lambda rows: (key, Owner[NativeValue, RnaPath, RnaPath](rows=rows, children=held.children))
+            )
+            for key, held in source.rows
+        ).map(lambda rows: Tree(roots=source.roots, rows=rows))
 
-    def folded(source: _StoredTree, *, compound: bool) -> Generator[_StoredTree, Outcome[NativeTree], Outcome[NativeTree]]:
-        rows: list[Outcome[Option[tuple[RnaPath, RnaPath, NativeValue]]]] = []
-        for key, held in source.rows:
-            for name, row in held.rows:
-                rows.append((yield from member(key, name, row, compound=compound)))
-        return accumulated(rows).map(lambda found: rebuilt(source, tuple(row for each in found for row in each.to_list()), compound=compound))
+    def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]], ...]) -> NativeTree:
+        owners: defaultdict[RnaPath, dict[RnaPath, NativeValue]] = defaultdict(dict)
+        for name, ((block, path), value) in rows:
+            owners[block.session_uid, *path][name] = ((block, path), value)
+        return Tree(roots=tuple(owners), rows=tuple((key, Owner[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))
 
-    return _fold(folded(tree, compound=compound), partial(folded, compound=True))
-
-
-# --- [RESTORATION]
-
-
-def equal(left: NativeValue, right: NativeValue) -> bool:
-    """Compares native targets and ordered compound values without recursive tree equality."""
-    pending = deque(((left, right),))
-    while pending:
-        (left_target, left_value), (right_target, right_value) = pending.popleft()
-        if left_target != right_target:
-            return False
-        if left_value is right_value:
-            continue
-        match left_value, right_value:
-            case Tree() as first, Tree() as second:
-                rows = tuple(zip(first.rows, second.rows))
-                if (
-                    first.roots != second.roots
-                    or len(first.rows) != len(second.rows)
-                    or any(
-                        (first_key, first_owner.children, tuple(name for name, _ in first_owner.rows)) != (second_key, second_owner.children, tuple(name for name, _ in second_owner.rows))
-                        for (first_key, first_owner), (second_key, second_owner) in rows
-                    )
-                ):
-                    return False
-                pending.extend((before, after) for (_, first_owner), (_, second_owner) in rows for (_, before), (_, after) in zip(first_owner.rows, second_owner.rows))
-            case _:
-                if left_value != right_value:
-                    return False
-    return True
+    return accumulated(
+        answer
+        for _, held in tree.rows
+        for name, row in held.rows
+        for answer in member(lambda block, path, at: struct_at(block, path).bind(lambda struct: Descriptor.resolve(struct, at, bpy.types.Property).to_option()), name, row)
+    ).map(rekeyed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BeforeAfter", "NativeTree", "NativeValue", "equal", "native", "persisted"]
+__all__ = ["BeforeAfter", "NativeTree", "NativeValue", "native", "persisted"]

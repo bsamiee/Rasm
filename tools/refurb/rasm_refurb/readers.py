@@ -23,6 +23,7 @@ from mypy.nodes import (
     ComplexExpr,
     ConditionalExpr,
     Decorator,
+    DictionaryComprehension,
     EllipsisExpr,
     Expression,
     ExpressionStmt,
@@ -30,6 +31,7 @@ from mypy.nodes import (
     ForStmt,
     FuncDef,
     FuncItem,
+    GeneratorExpr,
     IfStmt,
     ImportFrom,
     IntExpr,
@@ -68,7 +70,7 @@ from rasm_refurb._loops import Traverser
 class _Read(msgspec.Struct, frozen=True, kw_only=True, gc=False):
     """A read from mypy's typed tree or the source tree: its module, the fullname of the function or class or the line of the statement reading it (`None` under `__main__`), its nesting, and its use as a value or comparison operand.
 
-    Each enclosing branch, loop, match, lambda, or local function nests one level, a chained `elif` or conditional alternative none.
+    Each enclosing branch, loop, comprehension, match, lambda, or local function nests one level, a chained `elif` or conditional alternative none.
     """
 
     module: str
@@ -164,6 +166,14 @@ class _Walk(Traverser):
     @override
     def visit_while_stmt(self, o: WhileStmt) -> None:
         self._nested(o, super().visit_while_stmt)
+
+    @override
+    def visit_generator_expr(self, o: GeneratorExpr) -> None:
+        self._nested(o, super().visit_generator_expr)
+
+    @override
+    def visit_dictionary_comprehension(self, o: DictionaryComprehension) -> None:
+        self._nested(o, super().visit_dictionary_comprehension)
 
     @override
     def visit_match_stmt(self, o: MatchStmt) -> None:
@@ -284,7 +294,22 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
     for module, reader, held, node, parent, outer in iter(pending.pop, None):
         level = outer + (
             parent is not None
-            and isinstance(node, ast.If | ast.IfExp | ast.For | ast.AsyncFor | ast.While | ast.Match | ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef)
+            and isinstance(
+                node,
+                ast.If
+                | ast.IfExp
+                | ast.For
+                | ast.AsyncFor
+                | ast.While
+                | ast.Match
+                | ast.ListComp
+                | ast.SetComp
+                | ast.DictComp
+                | ast.GeneratorExp
+                | ast.Lambda
+                | ast.FunctionDef
+                | ast.AsyncFunctionDef,
+            )
             and not (isinstance(parent, ast.If | ast.IfExp) and type(node) is type(parent) and parent.orelse in (node, [node]))
         )
         pending.extend((module, reader, held, child, node, level) for child in ast.iter_child_nodes(node))

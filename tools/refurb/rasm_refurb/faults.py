@@ -1,8 +1,8 @@
 """`Result` errors typed as `str`, `Exception`, or `BaseException`, and values iterated while they can hold `Nothing` or `Error`."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from functools import cache
-from itertools import chain
+from itertools import chain, repeat
 
 import expression
 from mypy.argmap import map_actuals_to_formals
@@ -28,11 +28,10 @@ from mypy.nodes import (
     TupleExpr,
     TypeAlias,
     TypeInfo,
-    Var,
 )
 from mypy.subtypes import is_subtype
 from mypy.typeops import type_object_type
-from mypy.types import AnyType, CallableType, flatten_nested_unions, get_proper_type, Instance, Overloaded, ProperType, TupleType, Type, TypeAliasType, TypeOfAny, UnionType, UnpackType
+from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLike, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeAliasType, TypeOfAny, UnionType, UnpackType
 from refurb.checks.common import get_mypy_type, stringify
 from refurb.error import Error
 from refurb.settings import Settings
@@ -43,8 +42,7 @@ from rasm_refurb._loops import Traverser
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_ERROR = fullname(expression.Error)
-_EMPTY = frozenset(map(fullname, (expression.Nothing, expression.Error)))
+_EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
 _REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -85,7 +83,7 @@ class _Walk(RefurbVisitor, Traverser):
     def __init__(self) -> None:
         """Registers the operand reader on every construct that iterates."""
         super().__init__(defaultdict(list, {kind: [self.record] for kind in (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)}), Settings())
-        self.operands: dict[Expression, Type | None] = {}
+        self.operands: dict[Expression, Type] = {}
 
     def record(self, node: Node, _errors: list[Error]) -> None:
         """Holds the operands one construct iterates, a call's being each argument its matched signature takes as an iterable."""
@@ -97,36 +95,36 @@ class _Walk(RefurbVisitor, Traverser):
             case GeneratorExpr(indices=targets, sequences=sequences, is_async=asynchronous) | DictionaryComprehension(indices=targets, sequences=sequences, is_async=asynchronous):
                 self.operands.update(
                     chain.from_iterable(
-                        ((sequence, found), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited for found in (_typed(sequence),)
+                        ((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited
                     )
                 )
             case AssignmentStmt(lvalues=targets, rvalue=value):
-                self.operands.update(chain.from_iterable(_unpacked(target, value) for target in targets))
+                self.operands.update(chain.from_iterable(map(_unpacked, targets, repeat(value))))
             case ComparisonExpr(operators=operators, operands=[_, *rights]):
                 self.operands.update((right, _typed(right)) for operator, right in zip(operators, rights) if operator in {"in", "not in"})
-            case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee):
-                actuals = tuple(AnyType(TypeOfAny.special_form) if (found := _typed(argument)) is None else found for argument in arguments)
-                called = _called(callee) if any(map(_held, actuals)) else None
+            case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee) if any(map(_held, actuals := tuple(map(_typed, arguments)))):
                 selected = next(
                     (
                         formals
-                        for signature in (called.items if isinstance(called, Overloaded) else (called,) if isinstance(called, CallableType) else ())
+                        for signature in _called(callee)
                         for mapped in (map_actuals_to_formals(kinds, names, signature.arg_kinds, signature.arg_names, actuals.__getitem__),)
-                        for formals in (tuple((index, flatten_nested_unions([erase_typevars(formal)])) for indices, formal in zip(mapped, signature.arg_types) for index in indices),)
-                        if sorted(index for index, _ in formals) == list(range(len(actuals)))
-                        and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
-                        and all(any(is_subtype(actuals[index], member) for member in members) for index, members in formals)
+                        if sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
+                        for formals in (
+                            {
+                                index: tuple(member for member in map(get_proper_type, flatten_nested_unions([erase_typevars(formal)])) if is_subtype(actuals[index], member))
+                                for indices, formal in zip(mapped, signature.arg_types)
+                                for index in indices
+                            },
+                        )
+                        if all(formals.values())
                     ),
-                    (),
+                    {},
                 )
-                self.operands.update((
-                    *((argument, _typed(argument)) for argument, kind in zip(arguments, kinds) if kind is ArgKind.ARG_STAR),
-                    *(
-                        (arguments[index], actuals[index])
-                        for index, members in selected
-                        if all(isinstance(proper := get_proper_type(member), Instance) and _iterating(proper.type) for member in members if is_subtype(actuals[index], member))
-                    ),
-                ))
+                self.operands.update(
+                    (argument, actual)
+                    for index, (argument, actual, kind) in enumerate(zip(arguments, actuals, kinds))
+                    if kind is ArgKind.ARG_STAR or (index in selected and all(isinstance(member, Instance) and _iterating(member.type) for member in selected[index]))
+                )
             case _:
                 pass
 
@@ -134,89 +132,75 @@ class _Walk(RefurbVisitor, Traverser):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _typed(expression: Expression, /) -> Type | None:
-    """Type refurb's `get_mypy_type` resolves for an expression, no type where it resolves a symbol or nothing."""
-    return found if isinstance(found := get_mypy_type(expression), Type) else None
+def _typed(expression: Expression, /) -> Type:
+    """Type refurb's `get_mypy_type` resolves for an expression, `Any` where it resolves a symbol or nothing."""
+    return found if isinstance(found := get_mypy_type(expression), Type) else AnyType(TypeOfAny.special_form)
 
 
 @cache
-def _faults(returned: Type) -> tuple[TypeInfo, ...]:
-    match returned, get_proper_type(returned):
-        case TypeAliasType(alias=TypeAlias(target=target)), resolved:
+def _faults(declared: TypeAlias | FuncDef | Type, /, *within: Type) -> tuple[TypeInfo, ...]:
+    """Rejected types in the error a declaration states, less those an alias it names reports itself, `within` holding each type entered since that error."""
+    match declared, within:
+        case (
+            TypeAlias(target=returned)
+            | FuncDef(type=CallableType(ret_type=Instance(args=[_, _, returned])), is_coroutine=True, is_async_generator=False)
+            | FuncDef(type=CallableType(ret_type=returned)),
+            _,
+        ):
+            return _faults(returned)
+        case TypeAliasType(alias=TypeAlias(target=target)) as named, ():
             owned = _faults(get_proper_type(target))
-            return tuple(info for info in _faults(resolved) if info not in owned)
-        case _, UnionType(items=items):
-            return tuple(dict.fromkeys(chain.from_iterable(_faults(item) for item in items)))
-        case _, Instance(type=owner, args=[error]) if owner.fullname == _ERROR:
-            pending = deque((error,))
+            return tuple(info for info in _faults(get_proper_type(named)) if info not in owned)
+        case TypeAliasType() as named, _ if named not in within:
+            return _faults(get_proper_type(named), *within, named)
+        case Instance(type=info, args=[error]) as owner, () if info.fullname in _EMPTY:
+            return _faults(error, owner)
+        case Instance(type=info), (_, *_) if info.fullname in _REJECTED:
+            return (info,)
+        case (UnionType(items=parts), _) | (TupleType(items=parts) | Instance(type=TypeInfo(fullname="builtins.tuple"), args=parts), (_, *_)):
+            return tuple(dict.fromkeys(chain.from_iterable(_faults(part, *within) for part in parts)))
+        case UnpackType(type=part), _:
+            return _faults(part, *within)
         case _:
             return ()
-    seen: set[Type] = set()
-    found: dict[TypeInfo, None] = {}
-    while pending:
-        if (current := pending.popleft()) in seen:
-            continue
-        seen.add(current)
-        match get_proper_type(current):
-            case TupleType(items=items) | UnionType(items=items):
-                pending.extend(items)
-            case UnpackType(type=inner):
-                pending.append(inner)
-            case Instance(type=TypeInfo(fullname="builtins.tuple"), args=arguments):
-                pending.extend(arguments)
-            case Instance(type=info) if info.fullname in _REJECTED:
-                found[info] = None
-            case _:
-                pass
-    return tuple(found)
 
 
-def _held(found: Type | None, /) -> tuple[TypeInfo, ...]:
-    return tuple(item.type for item in map(get_proper_type, flatten_nested_unions([found]) if found is not None else ()) if isinstance(item, Instance) and item.type.fullname in _EMPTY)
+def _held(found: Type, /) -> tuple[TypeInfo, ...]:
+    return tuple(item.type for item in map(get_proper_type, flatten_nested_unions([found])) if is_named_instance(item, _EMPTY))
 
 
 def _iterating(info: TypeInfo, /) -> bool:
     return info.is_protocol and "__iter__" in info.protocol_members
 
 
-def _element(found: Type | None, /) -> Type | None:
+def _element(found: Type, /) -> Type:
     match get_proper_type(found):
-        case Instance(type=info) as instance:
-            return next((map_instance_to_supertype(instance, base).args[0] for base in info.mro if _iterating(base) and base.type_vars), None)
-        case TupleType(partial_fallback=fallback):
-            return _element(fallback)
+        case (Instance() as instance) | TupleType(partial_fallback=instance):
+            return next((map_instance_to_supertype(instance, base).args[0] for base in instance.type.mro if _iterating(base) and base.type_vars), AnyType(TypeOfAny.special_form))
         case _:
-            return None
+            return AnyType(TypeOfAny.special_form)
 
 
-def _called(callee: Expression, /) -> ProperType | None:
-    """Signature a callee resolves to: a class's constructor, or a function refurb's `get_mypy_type` resolves, an overload set and a decorated function included."""
+def _called(callee: Expression, /) -> list[CallableType]:
+    """Signatures a callee resolves to: a class's constructor, or a function refurb's `get_mypy_type` resolves, an overload set and a decorated function included."""
     match callee, get_mypy_type(callee):
-        case _, TypeInfo() as info:
-            return get_proper_type(type_object_type(info))
-        case _, Type() as found:
-            return get_proper_type(found)
-        case RefExpr(node=OverloadedFuncDef(type=Type() as found) | Decorator(var=Var(type=Type() as found))), _:
-            return get_proper_type(found)
+        case _, TypeInfo() as info if isinstance(called := type_object_type(info), FunctionLike):
+            return called.items
+        case (_, Type() as found) | (RefExpr(node=OverloadedFuncDef(type=Type() as found) | Decorator(type=Type() as found)), _) if isinstance(called := get_proper_type(found), FunctionLike):
+            return called.items
         case _:
-            return None
+            return []
 
 
-def _unpacked(target: Expression, source: Expression | Type | None, /) -> tuple[tuple[Expression, Type | None], ...]:
-    found = _typed(source) if isinstance(source, Expression) else source
-    match target:
-        case TupleExpr(items=items) | ListExpr(items=items) if _held(found):
-            return ((source if isinstance(source, Expression) else target, found),)
-        case TupleExpr(items=items) | ListExpr(items=items) if any(isinstance(item, StarExpr) for item in items):
-            return ()
-        case TupleExpr(items=items) | ListExpr(items=items):
-            match source, get_proper_type(found):
-                case TupleExpr(items=values) | ListExpr(items=values), _ if len(values) == len(items):
-                    return tuple(chain.from_iterable(map(_unpacked, items, values)))
-                case _, TupleType(items=parts) if len(parts) == len(items):
-                    return tuple(chain.from_iterable(map(_unpacked, items, parts)))
-                case _:
-                    return tuple(chain.from_iterable(_unpacked(item, _element(found)) for item in items))
+def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[Expression, Type], ...]:
+    operand, found = (source, _typed(source)) if isinstance(source, Expression) else (target, source)
+    match target, source if isinstance(source, TupleExpr | ListExpr) else get_proper_type(found):
+        case ((TupleExpr(items=items) | ListExpr(items=items)), _) if any(isinstance(item, StarExpr) for item in items):
+            return ((operand, found),)
+        case ((TupleExpr(items=items) | ListExpr(items=items)), (TupleExpr(items=parts) | ListExpr(items=parts) | TupleType(items=parts))) if len(parts) == len(items):
+            return ((operand, found), *chain.from_iterable(map(_unpacked, items, parts)))
+        case ((TupleExpr(items=items) | ListExpr(items=items)), _):
+            return ((operand, found), *chain.from_iterable(map(_unpacked, items, repeat(_element(found)))))
         case _:
             return ()
 
@@ -231,21 +215,14 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     """
     walk = _Walk()
     walk.accept(node)
-    declared: list[tuple[TypeAlias | FuncDef, Type]] = []
-    for definition in chain.from_iterable((*symbol.node.items, symbol.node.impl) if isinstance(symbol.node, OverloadedFuncDef) else (symbol.node,) for _, symbol, _ in node.local_definitions()):
-        match definition:
-            case TypeAlias(target=returned) as declaration:
-                declared.append((declaration, returned))
-            case (FuncDef(type=CallableType(ret_type=returned)) as declaration) | Decorator(func=FuncDef(type=CallableType(ret_type=returned)) as declaration):
-                awaited = isinstance(returned, Instance) and len(returned.args) == 3 and declaration.is_coroutine and not declaration.is_async_generator
-                declared.append((declaration, returned.args[2] if awaited else returned))
-            case _:
-                pass
     errors.extend((
         *(
             ErrorMisusedExpressionError.from_node(declaration, f"`{declaration.name}` declares `{untyped.name}` as `Result` error type, declare the package fault type")
-            for declaration, returned in declared
-            for untyped in _faults(returned)
+            for _, symbol, _ in node.local_definitions()
+            for definition in ((*symbol.node.items, symbol.node.impl) if isinstance(symbol.node, OverloadedFuncDef) else (symbol.node,))
+            for declaration in (definition.func if isinstance(definition, Decorator) else definition,)
+            if isinstance(declaration, TypeAlias | FuncDef)
+            for untyped in _faults(declaration)
         ),
         *(
             ErrorMisusedExpressionError.from_node(operand, f"`{stringify(operand)}` can hold `{info.name}`, whose iteration raises `EffectError`, read the value through its members or a pattern")

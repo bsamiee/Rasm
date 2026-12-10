@@ -51,7 +51,7 @@ def _offered(identity: Identity, owner: Struct, _context: bpy.types.Context | No
     config = PyOpenColorIO.GetCurrentConfig()
 
     def tile(scene: bpy.types.Scene, view: DisplayView, name: str) -> int:
-        record = Formation(display_view=msgspec.structs.replace(view, looks_override=name, looks_override_enabled=name != NO_LOOK))
+        record = Formation(display_view=msgspec.structs.replace(view, looks_override=None if name == NO_LOOK else name))
         return tiles.icon(identity, scene, item_key(_LOOKS.key, name), Valued(structure=Entry(record=record))).default_value(0)
 
     return choices(
@@ -67,7 +67,9 @@ def _offered(identity: Identity, owner: Struct, _context: bpy.types.Context | No
 
 def _current(identity: Identity, owner: Struct) -> int:
     """Returns the position of the look the holder's view applies."""
-    return _looks(PyOpenColorIO.GetCurrentConfig()).index(id_data(bpy.types.Scene, owner).map(lambda scene: viewed(_viewing(identity, scene)).looks_override).default_value(NO_LOOK))
+    return _looks(PyOpenColorIO.GetCurrentConfig()).index(
+        id_data(bpy.types.Scene, owner).bind(lambda scene: option.of_optional(viewed(_viewing(identity, scene)).looks_override)).default_value(NO_LOOK)
+    )
 
 
 @contextmanager
@@ -82,7 +84,7 @@ def _looking(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLo
                 lambda scene: reformed(
                     identity,
                     scene,
-                    lambda view: msgspec.structs.replace(view, looks_override=look, looks_override_enabled=look != NO_LOOK),
+                    lambda view: msgspec.structs.replace(view, looks_override=None if look == NO_LOOK else look),
                     lambda: written(scene, ("view_settings", "look"), look).map(lambda prior: prior.is_some()),
                 )
             )
