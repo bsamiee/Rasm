@@ -1,6 +1,6 @@
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
-import { createProjectFileMapUsingProjectGraph, normalizePath } from '@nx/devkit';
-import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, Struct } from 'effect';
+import { normalizePath } from '@nx/devkit';
+import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema } from 'effect';
 import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
 import { paths } from '#/workspace/paths';
@@ -17,7 +17,7 @@ const packageArchive = executor(
     }).annotate({
         description: 'Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives',
     }),
-    function* ({ source, outputPath, name, exclude, dryRun }, { files, project, projectGraph, root }) {
+    function* ({ source, outputPath, name, exclude, dryRun }, { project, root, sources }) {
         const fs = yield* FileSystem.FileSystem;
         const base = name ?? project.name.replace(/^@/u, '').replaceAll('/', '-');
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
@@ -32,8 +32,7 @@ const packageArchive = executor(
                 return (yield* fs.stat(at)).type === 'File' ? [[basename(at), at] as const] : (yield* fs.glob(PathFilter.select('**/*', { dot: true }), { root: at })).map((entry) => [normalizePath(entry), join(at, entry)] as const);
             }),
             onNone: Effect.fnUntraced(function* () {
-                const built = yield* files;
-                const chosen = Array.isReadonlyArrayNonEmpty(built) ? built : ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
+                const chosen = yield* sources;
                 const ancestry = chosen.map(paths.ancestors);
                 const shared = ancestry.map((held) => new Set(held)).reduce((held, next) => held.intersection(next), new Set(ancestry[0]));
                 const common = Option.getOrElse(

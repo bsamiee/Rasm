@@ -46,12 +46,12 @@ describe('@rasm/nx-claude-code inference', () => {
             release: { version: { versionActions: '@rasm/nx-claude-code/version-actions' } },
         });
         expect(graph.nodes['@rasm/delegate']?.data.targets?.['install']).toMatchObject({
-            executor: '@rasm/nx:run',
-            options: { commands: [['claude', 'plugin', 'install', 'delegate', '--marketplace', '.']], cwd: '.' },
+            executor: '@rasm/nx-claude-code:install',
+            options: { marketplace: '.claude-plugin/marketplace.json' },
         });
     });
 
-    it('omits --marketplace from install when no marketplace file exists and busts cache when package.json is added beside an unversioned manifest', async ({ workspace }) => {
+    it('infers install without a marketplace when no marketplace file exists and busts cache when package.json is added beside an unversioned manifest', async ({ workspace }) => {
         workspace.write({ 'plugins/shared/tool/.claude-plugin/plugin.json': '{ "name": "tool" }' });
         const before = await workspace.graph(plugin);
 
@@ -59,9 +59,7 @@ describe('@rasm/nx-claude-code inference', () => {
 
         const after = await workspace.write({ 'plugins/shared/tool/package.json': '{ "name": "@rasm/tool", "private": true }' }).graph(plugin);
 
-        expect(after.nodes['@rasm/tool']?.data.targets?.['install']).toMatchObject({
-            options: { commands: [['claude', 'plugin', 'install', 'tool']], cwd: '.' },
-        });
+        expect(after.nodes['@rasm/tool']?.data.targets?.['install']).not.toHaveProperty('options.marketplace');
     });
 
     it('supports optional target name overrides', async ({ workspace }) => {

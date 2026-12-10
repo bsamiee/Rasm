@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Function, type Layer, Predicate, Pull, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Runtime } from '#/runtime';
 
@@ -82,6 +82,7 @@ const executor = Object.assign(
             context: ExecutorContext & {
                 readonly project: ProjectGraphProjectNode;
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
+                readonly sources: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly outputs: (target: string) => Effect.Effect<readonly string[], Cause.NoSuchElementError>;
             },
         ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, Runtime['Services']>,
@@ -105,7 +106,14 @@ const executor = Object.assign(
                         const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Array.difference(Record.keys(inspected), [id])];
                         return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
                     });
-                    yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), Console.log);
+                    const files = outputs(target);
+                    const sources = Effect.filterOrElse(files, Array.isReadonlyArrayNonEmpty, () =>
+                        Effect.promise(() => import('@nx/devkit')).pipe(
+                            Effect.flatMap(({ createProjectFileMapUsingProjectGraph }) => Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph))),
+                            Effect.map((owned) => (owned[project.name] ?? []).map(Struct.get('file'))),
+                        ),
+                    );
+                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs }), Console.log);
                     return { success: true };
                 },
                 (effect) => Runtime(effect),

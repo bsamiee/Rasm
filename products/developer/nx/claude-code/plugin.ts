@@ -21,7 +21,7 @@ const plugin = Plugin({
     options: Options,
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options, workspaceRoot, isProject, nxExecutor, targetGlob, readJson, readProjectName, resolveOutput, pack }) =>
+    nodes: (_missed, { options, workspaceRoot, isProject, targetGlob, readJson, readProjectName, resolveOutput, pack, install }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
@@ -43,15 +43,11 @@ const plugin = Plugin({
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
                                 ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, dependsOn: [targetGlob('build')], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
-                                {
-                                    verb: 'install',
-                                    target: {
-                                        executor: nxExecutor('run'),
-                                        dependsOn: [targetGlob('build')],
-                                        options: { commands: [['claude', 'plugin', 'install', name, ...(listed ? ['--marketplace', Marketplace.source(marketplace)] : [])]], cwd: '.' },
-                                        metadata: { description: `Installs ${name} through claude plugin install`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
-                                    },
-                                },
+                                install({
+                                    dependsOn: [targetGlob('build')],
+                                    ...(listed && { options: { marketplace } }),
+                                    metadata: { description: `Installs the build of ${name} into Claude Code`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
+                                }),
                             ],
                         },
                     }),

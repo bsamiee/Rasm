@@ -1,0 +1,25 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "marketplace": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workspace-relative marketplace file listing the plugin, added to Claude Code when no marketplace of its name is registered"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build"
+}

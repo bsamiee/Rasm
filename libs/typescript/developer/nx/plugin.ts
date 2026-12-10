@@ -97,7 +97,7 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly joinInputs: typeof Inputs.join;
     readonly platformInput: ReturnType<typeof Inputs.platform>;
     readonly pack: (root: string, archive: { readonly name: string; readonly outputPath: string; readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
-    readonly install: (target: { readonly dependsOn: readonly string[]; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
+    readonly install: (target: { readonly dependsOn: readonly string[]; readonly options?: object; readonly metadata: NonNullable<TargetConfiguration['metadata']> }) => TargetRow;
     readonly publish: (target: Described & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & ({ readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] } | { readonly executor: string; readonly options: object })) => TargetRow;
     readonly upgrade: (tool: string, target: Described & { readonly dependsOn?: readonly string[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: (typeof upgrade)['options']['Encoded'] }) => TargetRow;
 }
@@ -622,7 +622,7 @@ const createPlugin = <Options, Encoded>(
                                                             metadata,
                                                         },
                                                     }),
-                                                    install: ({ dependsOn, metadata }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, metadata } }),
+                                                    install: ({ dependsOn, ...row }) => ({ verb: 'install', target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row } }),
                                                     publish: (row) => ({
                                                         ...Struct.pick(row, ['technology']),
                                                         name: RELEASE_PUBLISH,

@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "install": {
+            "implementation": "./dist/executors/install/executor#install",
+            "schema": "./executors/install/schema.json",
+            "description": "Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build"
+        }
+    }
+}
