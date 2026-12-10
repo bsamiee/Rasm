@@ -104,7 +104,7 @@ Attach facts:
 Read hung processes in order, each read leaving them running:
 1. Python 3.15 or later -> `sudo -n <target> -m profiling.sampling dump -a <pid>` prints all Python stacks, threads inside a C call included
 2. Asyncio programs on Python 3.14 or later -> `sudo -n <target> -m asyncio pstree <pid>` prints each task's await chain
-3. Python 3.14 -> `sudo -n <target> -m pdb -p <pid> -c w -c q` prints the main thread's stack
+3. Python 3.14 -> `sudo -n <target> -m pdb -p <pid> -c w -c q` prints the main thread's stack at its next bytecode, nothing while a wait blocks it
 4. Attach (`[06]`), then `resume` `pause`, which stops nothing while the thread sits in a C call and stops once it returns
 5. Frames ending in a C extension -> native stack by `tool:debugging`
 
