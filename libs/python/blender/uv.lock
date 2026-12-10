@@ -24,8 +24,9 @@ minimum-libc-version = { glibc = "2.28" }
 [manifest]
 members = [
     "pyopencolorio-stubs",
+    "pyopencolorio-stubs-tests",
     "rasm-blender",
-    "rasm-blender-test-support",
+    "rasm-blender-testing",
     "rasm-darkroom",
     "rasm-darkroom-tests",
     "rasm-extension",
@@ -1139,6 +1140,25 @@ dev = [
 ]
 
 [[package]]
+name = "pyopencolorio-stubs-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/blender/opencolorio-stubs" }
+dependencies = [
+    { name = "hatchling" },
+    { name = "opencolorio" },
+    { name = "pybind11-stubgen" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "hatchling" },
+    { name = "opencolorio" },
+    { name = "pybind11-stubgen" },
+    { name = "pytest" },
+]
+
+[[package]]
 name = "pyparsing"
 version = "3.3.4rc1"
 source = { registry = "https://pypi.org/simple" }
@@ -1372,20 +1392,32 @@ test = [
 ]
 
 [[package]]
-name = "rasm-blender-test-support"
+name = "rasm-blender-testing"
 version = "0.1.0"
-source = { virtual = "../../../tests/support/blender" }
+source = { editable = "../../../tests/support/blender" }
 dependencies = [
+    { name = "expression" },
     { name = "msgspec" },
+    { name = "numpy" },
+    { name = "openimageio" },
     { name = "psutil" },
     { name = "pytest" },
+    { name = "rasm-extension" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "expression" },
     { name = "msgspec" },
+    { name = "numpy" },
+    { name = "openimageio" },
     { name = "psutil" },
     { name = "pytest" },
+    { name = "rasm-extension" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
 ]
 
 [[package]]

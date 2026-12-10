@@ -10,18 +10,31 @@ import { Pyproject } from '#/pyproject';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
-const MODES = {
-    case: { verb: 'test-host', parallel: true, runs: 'tests' },
-    ui: { verb: 'test-host', parallel: false, runs: 'tests' },
-    bench: { verb: 'bench', parallel: false, runs: 'benchmarks' },
-};
-const CASES = `{${Record.keys(MODES).join(',')}}_*.py`;
+const SUITES = {
+    test: {
+        verb: 'test-host',
+        mode: 'headless',
+        runs: 'tests',
+        configurations: { ui: { mode: 'ui' } },
+    },
+    bench: {
+        verb: 'bench',
+        mode: 'bench',
+        runs: 'benchmarks',
+        configurations: {
+            gpu: { mode: 'bench', gpuBackend: 'metal' },
+            viewport: { mode: 'viewport' },
+            smoke: { mode: 'bench', smoke: true },
+        },
+    },
+} as const;
+const PATTERNS = `{${Record.keys(SUITES).join(',')}}_*.py`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         storeUrl: Manifest.store,
         suites: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -45,15 +58,16 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, context) {
         const [fs, { run }, { default: which }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('which'))]);
         const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, targetGlob, resolveOutput, publish, install, options } = context;
+        const testsRoot = paths.normalizeRoot(options.testsRoot);
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = paths.normalizeRoot(posix.dirname(file));
                 const explicit = Record.keys(Record.filter(options.suites, (manifest) => paths.normalizeRoot(manifest) === paths.normalizeRoot(file)));
-                return [file, Array.dedupe([posix.join(options.testsRoot, root), ...explicit].map(paths.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
+                return [file, Array.dedupe([posix.join(testsRoot, root), ...explicit].map(paths.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
             }),
         );
         const dirs = Array.dedupe([...missed.map((file) => paths.normalizeRoot(posix.dirname(file))), ...[...suiteDirs.values()].flat()]);
-        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, CASES], located)];
+        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)];
         const found = new Map(Iterator.zip([globs, yield* glob(globs)]));
         const roots = (found.get('**/uv.lock') ?? []).map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => paths.ancestors(left).length - paths.ancestors(right).length);
         const [tools, listed, declaredNames] = yield* Effect.all(
@@ -93,7 +107,7 @@ const plugin = Plugin({
         return Effect.fnUntraced(function* (file: string) {
             const root = paths.normalizeRoot(posix.dirname(file));
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
-            const isProbe = Array.isReadonlyArrayNonEmpty(found.get(located(root, CASES)) ?? []);
+            const isProbe = root === testsRoot || root.startsWith(`${testsRoot}/`) || Array.isReadonlyArrayNonEmpty(found.get(located(root, PATTERNS)) ?? []);
             const projectName = names.get(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = paths.projectAt(root);
@@ -102,23 +116,33 @@ const plugin = Plugin({
             const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const suites = (dir: string, workspace: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>) =>
-                Array.fromNullishOr(options.testSupport).flatMap((testSupport) => {
-                    const present = Record.keys(MODES).filter((mode) => (found.get(located(dir, CASES)) ?? []).some((each) => posix.basename(each).startsWith(`${mode}_`)));
-                    return Record.toEntries(Array.groupBy(present, (mode) => MODES[mode].verb)).map(([verb, [mode, ...rest]]) => ({
-                        verb,
-                        standalone: true,
-                        target: {
-                            executor: executor('test-host'),
-                            cache: false,
-                            ...([mode, ...rest].some((each) => !MODES[each].parallel) && { parallelism: false }),
-                            dependsOn,
-                            inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, paths.fileset(paths.normalizeRoot(testSupport), '**/*'), ...locked(workspace)],
-                            options: { manifest: file, workspace, testSupport: paths.normalizeRoot(testSupport), ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }), mode },
-                            ...(Array.isReadonlyArrayNonEmpty(rest) && { configurations: Record.fromIterableWith(rest, (each) => [each, { mode: each }]) }),
-                            metadata: { description: `Runs Blender host ${MODES[mode].runs} against ${file} built by ${packTarget}` },
-                        } satisfies TargetConfiguration,
-                    }));
-                });
+                Array.fromNullishOr(options.testSupport).flatMap((testSupport) =>
+                    Record.keys(SUITES)
+                        .filter((prefix) => (found.get(located(dir, PATTERNS)) ?? []).some((each) => posix.basename(each).startsWith(`${prefix}_`)))
+                        .map((prefix) => {
+                            const spec = SUITES[prefix];
+                            return {
+                                verb: spec.verb,
+                                standalone: true,
+                                target: {
+                                    executor: executor('test-host'),
+                                    cache: false,
+                                    parallelism: false,
+                                    dependsOn,
+                                    inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, paths.fileset(paths.normalizeRoot(testSupport), '**/*'), ...locked(workspace)],
+                                    options: {
+                                        manifest: file,
+                                        workspace,
+                                        testSupport: paths.normalizeRoot(testSupport),
+                                        ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }),
+                                        mode: spec.mode,
+                                    },
+                                    configurations: spec.configurations,
+                                    metadata: { description: `Runs Blender host ${spec.runs} via rasm-blender-pytest against ${file} built by ${packTarget}` },
+                                } satisfies TargetConfiguration,
+                            };
+                        }),
+                );
             return {
                 projects: {
                     [root]: {
@@ -175,7 +199,7 @@ const plugin = Plugin({
                         ({ dir, targets }) => [dir, { name: names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }), targets }],
                     ),
                 },
-                sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => located(dir, Pyproject.file)), located(root, CASES), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [located(dir, CASES), located(dir, Pyproject.file)])]),
+                sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => located(dir, Pyproject.file)), located(root, PATTERNS), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [located(dir, PATTERNS), located(dir, Pyproject.file)])]),
                 installed,
             };
         });

@@ -2,12 +2,14 @@
 
 import math
 
+from expression import Error, NOTHING
 from flip_evaluator import evaluate
 import numpy as np
 import PyOpenColorIO
 import pytest
 
-from rasm_imaging import Comparison, DisplayView, Metric
+from rasm_imaging import Comparison, DisplayView, Metric, Severity, Threshold
+from rasm_records import Fault, Reason
 from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -76,3 +78,48 @@ def test_untagged_view_uses_the_display_encoding_when_only_raw_is_active() -> No
     view = DisplayView(display=display, view="Raw")
     (encoding,) = view.display_colorspace(config).to_list()
     assert encoding.getName() == display
+
+
+def test_shape_mismatch_data_and_missing_colorspace_refuse_with_typed_faults() -> None:
+    """Mismatched shapes refuse OUTSIDE, missing spaces ABSENT, and data spaces INVALID."""
+    config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
+    a = np.full((4, 4, 3), 0.5, dtype=np.float32)
+    b = np.full((4, 5, 3), 0.5, dtype=np.float32)
+    match Comparison.of(a, b, config, "sRGB - Display", data_range=1.0):
+        case Error((Fault(reason=Reason.OUTSIDE),)):
+            pass
+        case other:
+            pytest.fail(f"Expected OUTSIDE fault, got {other!r}")
+    match Comparison.of(a, a, config, "NoSuchSpace", data_range=1.0):
+        case Error((Fault(reason=Reason.ABSENT),)):
+            pass
+        case other:
+            pytest.fail(f"Expected ABSENT fault, got {other!r}")
+    match Comparison.of(a, a, config, "Raw", data_range=1.0):
+        case Error((Fault(reason=Reason.INVALID),)):
+            pass
+        case other:
+            pytest.fail(f"Expected INVALID fault, got {other!r}")
+
+
+def test_tiny_plane_omits_ssim_and_thresholds_grade_error_and_similarity_metrics() -> None:
+    """Planes smaller than 3x3 omit SSIM; Threshold grades lower-better and higher-better metrics."""
+    config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
+    before = np.full((2, 2, 3), 0.25, dtype=np.float32)
+    after = np.full((2, 2, 3), 0.5, dtype=np.float32)
+    compared = settled(Comparison.of(before, after, config, "sRGB - Display", data_range=1.0))
+    assert Metric.SSIM not in compared.measures
+    assert compared.structural is NOTHING
+    assert compared.measures[Metric.RMS_ERROR] == pytest.approx(0.25)
+
+    rms_bar = Threshold(metric=Metric.RMS_ERROR, advisory=0.1, refuse=0.2)
+    ssim_bar = Threshold(metric=Metric.SSIM, advisory=0.95, refuse=0.9)
+    assert rms_bar.graded({Metric.RMS_ERROR: 0.1}) is Severity.PASS
+    assert rms_bar.graded({Metric.RMS_ERROR: 0.15}) is Severity.ADVISORY
+    assert rms_bar.graded({Metric.RMS_ERROR: 0.25}) is Severity.REFUSE
+    assert ssim_bar.graded({Metric.SSIM: 0.95}) is Severity.PASS
+    assert ssim_bar.graded({Metric.SSIM: 0.92}) is Severity.ADVISORY
+    assert ssim_bar.graded({Metric.SSIM: 0.85}) is Severity.REFUSE
+    assert ssim_bar.graded({}) is Severity.UNMEASURED
+    assert compared.severity(()) is Severity.PASS
+    assert compared.severity((ssim_bar, rms_bar)) is Severity.REFUSE

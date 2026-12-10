@@ -15,8 +15,8 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["case", "ui", "bench"],
-            "description": "Runs background cases, visible UI cases, or background benchmarks"
+            "enum": ["headless", "ui", "bench", "viewport"],
+            "description": "Runs headless tests, visible UI tests, background benchmarks, or non-focused viewport benchmarks"
         },
         "testSupport": {
             "type": "string",
@@ -33,6 +33,25 @@
             "minLength": 1,
             "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp"
         },
+        "gpuBackend": {
+            "type": "string",
+            "enum": ["metal", "vulkan", "opengl"],
+            "description": "Explicit GPU backend passed to Blender via --gpu-backend"
+        },
+        "timeout": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0,
+            "description": "Session timeout in seconds passed to rasm-blender-pytest"
+        },
+        "debugCycles": {
+            "type": "boolean",
+            "description": "Pass --debug-cycles to Blender for Cycles timing and memory metrics"
+        },
+        "smoke": {
+            "type": "boolean",
+            "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -47,5 +66,5 @@
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,
-    "description": "Runs Blender host tests or benchmarks against the packed extension archive through blender on PATH and verifies the JUnit XML and case results"
+    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict and JUnit XML"
 }

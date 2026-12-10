@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "pyopencolorio-stubs-tests"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = ["hatchling", "opencolorio", "pybind11-stubgen", "pytest"]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

@@ -274,7 +274,7 @@ class LocalMachine(Case, frozen=True, kw_only=True):
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file, then starts detached supervisor over the file, returning log path."""
         log = host.path(queue.stem, RunFile.LOG)
-        return Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=self).started(queue, host).map(lambda _: str(log))
+        return Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=self).started(queue, host).map(partial(reaped, str(log)))
 
 
 class Run(Case, frozen=True, kw_only=True):
@@ -342,6 +342,12 @@ def _terminate_group(pid: int) -> bool:
         except ProcessLookupError:
             return True
     return False
+
+
+def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
+    """Reaps a detached child on a daemon thread so dropping its handle leaks neither warning nor zombie, returning `value`."""
+    threading.Thread(target=process.wait, daemon=True).start()
+    return value
 
 
 def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = False) -> Outcome[subprocess.Popen[bytes]]:
@@ -556,6 +562,7 @@ __all__ = [
     "argument",
     "awake",
     "cleared",
+    "reaped",
     "shutdown",
     "shutdown_cancelled",
     "spawned",

@@ -1,5 +1,6 @@
 """B-Renderon queues and job files."""
 
+from functools import partial
 from pathlib import PurePath
 from typing import Final
 
@@ -8,7 +9,7 @@ import msgspec
 
 from rasm_records import accumulated, Case, committed, Fault, Outcome, Reason, RecordFile
 from rasm_rendering._batch.queue import RENDER_QUEUE_DECODER, RenderQueue
-from rasm_rendering._batch.supervision import HostCommands, LocalMachine, Program, RunCommand, RunFile, spawned
+from rasm_rendering._batch.supervision import HostCommands, LocalMachine, Program, reaped, RunCommand, RunFile, spawned
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,7 +70,7 @@ class Renderon(Case, frozen=True, kw_only=True):
                 lambda written: (
                     option
                     .of_optional(self.executable)
-                    .map(lambda program: spawned(host.argv(RunCommand.SUPERVISE, Program(key=queue.stem, argv=(program, "-sq", str(written)))), detached=True).map(lambda _: written))
+                    .map(lambda program: spawned(host.argv(RunCommand.SUPERVISE, Program(key=queue.stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, written)))
                     .default_value(Ok(written))
                 )
             )

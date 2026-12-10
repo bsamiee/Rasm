@@ -12,7 +12,7 @@ import PyOpenColorIO
 
 from rasm_imaging._color.luts import LutFormat
 from rasm_imaging._color.processors import called, processor
-from rasm_records import accumulated, committed, files_copied, Outcome, paired
+from rasm_records import accumulated, committed, content_hash, files_copied, Outcome, paired
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -97,8 +97,9 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                     return group, tuple(text for _, texts in children for text in texts)
                 case PyOpenColorIO.Lut1DTransform() | PyOpenColorIO.Lut3DTransform():
                     table = PyOpenColorIO.GroupTransform([transform], direction=transform.getDirection())
-                    name = f"{rows.getProcessor(table).getCacheID()}.clf"
-                    return PyOpenColorIO.FileTransform(src=name, interpolation=transform.getInterpolation(), direction=transform.getDirection()), ((name, table.write(clf, rows)),)
+                    text = table.write(clf, rows)
+                    name = f"{content_hash(type(self), text).hex()}.clf"
+                    return PyOpenColorIO.FileTransform(src=name, interpolation=transform.getInterpolation(), direction=transform.getDirection()), ((name, text),)
                 case _:
                     return transform, ()
 

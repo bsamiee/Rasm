@@ -13,7 +13,7 @@
         "test-host": {
             "implementation": "./dist/executors/test-host/executor#testHost",
             "schema": "./executors/test-host/schema.json",
-            "description": "Runs Blender host tests or benchmarks against the packed extension archive through blender on PATH and verifies the JUnit XML and case results"
+            "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict and JUnit XML"
         }
     }
 }
