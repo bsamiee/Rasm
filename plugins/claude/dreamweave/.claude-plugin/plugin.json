@@ -1,6 +1,6 @@
 {
     "name": "dreamweave",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Claude Code auto-memory: silent capture, consolidation (/dream), generated MEMORY.md with git undo, and post-compaction skill restoration",
     "author": {
         "name": "Bardia Samiee"

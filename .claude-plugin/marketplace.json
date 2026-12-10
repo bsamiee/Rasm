@@ -21,7 +21,7 @@
             "name": "delegate",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.1/delegate.zip"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.2/delegate.zip"
             },
             "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": {
@@ -40,7 +40,7 @@
             "name": "dreamweave",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.1.1/dreamweave.zip"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.1.2/dreamweave.zip"
             },
             "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
             "author": {
