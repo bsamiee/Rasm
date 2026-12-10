@@ -15,7 +15,7 @@ Rules every workflow follows:
 - `id-token: write` grants `GITHUB_TOKEN` no API scope, so a job holding it alone is not write-scoped
 - Checkout, API, and sign-in steps in jobs longer than `NET_TIMEOUT_MINUTES` time out after it
 - Cache steps take no timeout, so a slow cache misses in place of failing
-- Step summaries render tables, sizes, durations, and timestamps through `.github/format.jq`, byte-identical in Parametric_Forge
+- Step summaries render tables, sizes, durations, and timestamps through `.github/format.jq`
 - `Deploy`, `Release`, and `Host tests` queue runs (`concurrency.queue: max`), so GitHub never drops a pending run
 - `Host tests` and `Release` set `cache-mode: none`, so no restored entry reaches a test host or a release file
 - Unreal jobs run on Derby's `[self-hosted, unreal]` runner inside `ghcr.io/epicgames/unreal-engine:dev-slim-<engine>`
