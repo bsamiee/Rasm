@@ -159,8 +159,9 @@ extension View {
         in shape: Outline = RoundedRectangle(cornerRadius: 6),
         onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil,
     ) -> some View {
-        interactiveControl(
-            execution: ExecutionState<Never>.idle,
+        let execution: ExecutionState<Never> = .idle
+        return interactiveControl(
+            execution: execution,
             selection: selection,
             validation: validation,
             cursor: cursor,
@@ -181,17 +182,7 @@ extension View {
         in shape: Outline = RoundedRectangle(cornerRadius: 6),
         onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil,
     ) -> some View {
-        interactiveControl(
-            execution: ExecutionState<Never>.idle,
-            selection: selection,
-            validation: .valid,
-            cursor: cursor,
-            dwell: dwell,
-            isPressed: isPressed,
-            isDragging: isDragging,
-            in: shape,
-            onStateChange: onStateChange,
-        )
+        interactiveControl(selection: selection, cursor: cursor, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange)
     }
 }
 

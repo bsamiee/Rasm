@@ -220,7 +220,8 @@ public struct GradientEditor: View {
             .position(x: clampedX, y: 18)
 
         let percentText = Text(stop.location, format: FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0)))
-        let draggable = swatch
+        let draggable =
+            swatch
             .pointerDrag(
                 Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true),
                 isEnabled: isEnabled,
@@ -228,7 +229,8 @@ public struct GradientEditor: View {
                 handleStopDrag(stop: stop, transition: transition)
             }
 
-        return draggable
+        return
+            draggable
             .cursorStyle(.grabIdle)
             .accessibilityLabel(Text("Gradient stop", bundle: .module))
             .accessibilityValue(percentText)

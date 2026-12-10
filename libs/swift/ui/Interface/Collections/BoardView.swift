@@ -138,10 +138,12 @@ where Card.ID: Hashable & Sendable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .focusable()
             .focused($focusedCard, equals: target)
-        let verticalRow = focusableRow
+        let verticalRow =
+            focusableRow
             .accessibilityAction(named: Text(BoardDirection.up.label)) { move(item.id, .up, in: snapshot) }
             .accessibilityAction(named: Text(BoardDirection.down.label)) { move(item.id, .down, in: snapshot) }
-        let directionalRow = verticalRow
+        let directionalRow =
+            verticalRow
             .accessibilityAction(named: Text(leadingDirection.label)) { move(item.id, leadingDirection, in: snapshot) }
             .accessibilityAction(named: Text(trailingDirection.label)) { move(item.id, trailingDirection, in: snapshot) }
 
