@@ -15,7 +15,7 @@ use jiff::fmt::temporal::Pieces;
 use nonempty_collections::{NEVec, NonEmptyIterator as _, iter};
 use serde::de::value::{BorrowedStrDeserializer, MapAccessDeserializer, MapDeserializer, SeqDeserializer};
 use serde::de::{IntoDeserializer, Visitor};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::base64::Base64;
 use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 use uom::si;
@@ -44,11 +44,7 @@ impl Path {
     pub fn head(&self) -> &Name { self.0.first() }
 
     #[must_use]
-    pub fn child(&self, name: Name) -> Self {
-        let mut names = self.0.clone();
-        names.push(name);
-        Self(names)
-    }
+    pub fn child(&self, name: Name) -> Self { Self(self.0.nonempty_iter().cloned().chain([name]).collect()) }
 }
 
 impl Borrow<[Name]> for Path {
@@ -60,7 +56,7 @@ impl FromStr for Path {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (head, names) = s.split_once('/').map_or((s, None), |(head, names)| (head, Some(names)));
-        iter::once(head).chain(names.into_iter().flat_map(|names| names.split('/'))).map(|name| Name::try_new(Arc::<str>::from(name))).collect::<Result<NEVec<_>, _>>().map(Self)
+        iter::once(head).chain(names.into_iter().flat_map(|names| names.split('/'))).map(Arc::from).map(Name::try_new).collect::<Result<NEVec<_>, _>>().map(Self)
     }
 }
 
@@ -195,7 +191,8 @@ pub struct ObjectRestrictions {
 
 macro_rules! quantities {
     ($($kind:ident($quantity:ident, $module:ident::$unit:ident, $name:literal $(, $alias:literal)?)),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, strum::EnumDiscriminants)]
+        #[derive(Debug, Clone, Copy, PartialEq, Serialize, strum::EnumDiscriminants)]
+        #[serde(into = "f64")]
         #[strum_discriminants(name(QuantityKind), derive(Hash, Serialize, Deserialize))]
         pub enum Quantity {
             $(
@@ -237,13 +234,6 @@ quantities! {
     Volume(Volume, volume::cubic_meter, "Volume"),
 }
 
-impl Serialize for Quantity {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer {
-        serializer.serialize_f64(f64::from(*self))
-    }
-}
-
 // --- [VALUES]
 
 #[serde_as]
@@ -276,16 +266,8 @@ impl<'de> Deserializer<'de> for &'de Value {
             Value::DateTime(pieces) => visitor.visit_string(pieces.to_string()),
             Value::Reference(path) => visitor.visit_string(path.to_string()),
             Value::Blob(bytes) => visitor.visit_borrowed_bytes(bytes),
-            Value::Array(items) => {
-                let mut elements = SeqDeserializer::new(items.iter());
-                let decoded = visitor.visit_seq(&mut elements)?;
-                elements.end().map(|()| decoded)
-            }
-            Value::Object(entries) => {
-                let mut fields = MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value)));
-                let decoded = visitor.visit_map(&mut fields)?;
-                fields.end().map(|()| decoded)
-            }
+            Value::Array(items) => SeqDeserializer::new(items.iter()).deserialize_any(visitor),
+            Value::Object(entries) => MapDeserializer::new(entries.iter().map(|(key, value)| (BorrowedStrDeserializer::new(key), value))).deserialize_any(visitor),
         }
     }
 
@@ -333,22 +315,18 @@ pub struct Composed {
 
 impl PartialEq for Composed {
     fn eq(&self, other: &Self) -> bool {
-        let mut pending = Vec::new();
-        let mut seen = HashSet::new();
-        let mut pair = (self, other);
-        loop {
-            let (left, right) = pair;
-            if (left.children.is_empty() || seen.insert((ptr::from_ref(left), ptr::from_ref(right))))
-                && (left.path != right.path
-                    || left.attributes != right.attributes
-                    || left.children.len() != right.children.len()
-                    || left.children.iter().try_for_each(|(name, child)| right.children.get(name).map(|counterpart| pending.push((child.as_ref(), counterpart.as_ref())))).is_none())
-            {
-                return false;
-            }
-            let Some(next) = pending.pop() else { return true };
-            pair = next;
-        }
+        let matched = |(left, right): (&Self, Option<&Self>)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len());
+        reached(
+            [(self, Some(other))],
+            |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
+            |(left, right): (&Self, Option<&Self>)| {
+                right
+                    .into_iter()
+                    .flat_map(move |right| left.children.iter().map(move |(name, child)| (child.as_ref(), right.children.get(name).map(Arc::as_ref))))
+                    .filter(move |&pair @ (child, _)| !child.children.is_empty() || !matched(pair))
+            },
+        )
+        .all(matched)
     }
 }
 
@@ -356,9 +334,7 @@ impl Drop for Composed {
     fn drop(&mut self) {
         let mut pending = mem::take(&mut self.children).into_values().collect::<Vec<_>>();
         while let Some(child) = pending.pop() {
-            if let Some(mut child) = Arc::into_inner(child) {
-                pending.extend(mem::take(&mut child.children).into_values());
-            }
+            pending.extend(Arc::into_inner(child).into_iter().flat_map(|mut child| mem::take(&mut child.children).into_values()));
         }
     }
 }
@@ -401,28 +377,17 @@ impl Model {
         })
         .collect::<Vec<_>>();
         let relevant = reachable.iter().copied().map(ptr::from_ref).collect::<HashSet<_>>();
-        let mut paths = Vec::new();
         let mut names = Vec::new();
-        let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| Some((node, &node.path, None))).collect::<Vec<_>>();
-        while let Some(next) = pending.pop() {
-            let (node, root) = match next {
-                Some((node, root, Some(name))) => {
-                    names.push(name);
-                    pending.push(None);
-                    (node, root)
-                }
-                Some((node, root, None)) => (node, root),
-                None => {
-                    names.truncate(names.len() - 1);
-                    continue;
-                }
-            };
-            if node.path == *path {
-                paths.push(Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
+        let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
+        gen move {
+            while let Some((node, root, depth, step)) = pending.pop() {
+                names.splice(depth.., step);
+                pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
+                yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
             }
-            pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| Some((child.as_ref(), root, Some(name)))));
         }
-        paths
+        .flatten()
+        .collect()
     }
 }
 
@@ -516,9 +481,10 @@ pub enum IfcError {
 
 pub fn read(bytes: &[u8], url: Option<&Url>) -> Result<Layer, IfcError> {
     let mut json = serde_json::Deserializer::from_slice(bytes);
-    serde_path_to_error::deserialize(&mut json)
-        .and_then(|layer| json.end().map(|()| layer).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
-        .map_err(|source| IfcError::Decode { url: url.cloned(), source })
+    let mut track = serde_path_to_error::Track::new();
+    Layer::deserialize(serde_path_to_error::Deserializer::new(&mut json, &mut track))
+        .and_then(|layer| json.end().map(|()| layer))
+        .map_err(|source| IfcError::Decode { url: url.cloned(), source: serde_path_to_error::Error::new(track.path(), source) })
 }
 
 fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) -> Option<&'nodes Arc<Composed>> {

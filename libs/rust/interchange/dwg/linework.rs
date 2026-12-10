@@ -1,5 +1,6 @@
+use core::cmp::Ordering;
 use core::ops::ControlFlow;
-use core::{iter, mem};
+use core::{convert, iter, mem};
 use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -72,14 +73,9 @@ struct Expansion {
 pub fn layers(document: &mut CadDocument, projection: &Projection) -> Result<(PositiveLength, Vec<pages::Layer>), NEVec<CadError>> {
     let unit = insertion_unit(document, projection)?;
     let model = document.header.model_space_block_handle;
-    let sheet = document.objects.values().find_map(|object| {
-        if let ObjectType::Layout(layout) = object
-            && layout.block_record == model
-        {
-            Some(layout.plot_style_sheet.as_str())
-        } else {
-            None
-        }
+    let sheet = document.objects.values().find_map(|object| match object {
+        ObjectType::Layout(layout) if layout.block_record == model => Some(layout.plot_style_sheet.as_str()),
+        _ => None,
     });
     let context = Context {
         frame: Affine::IDENTITY,
@@ -132,39 +128,28 @@ pub(crate) fn authored(authoring: &Authoring) -> CadDocument {
         | Unit::UsSurveyYards
         | Unit::UsSurveyMiles => 0,
     };
-    document.header.paper_space_linetype_scaling = true;
-    document.header.linetype_scale = 1.0;
     document
 }
 
 pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Context<'_>, projection: &Projection) -> Result<Vec<pages::Layer>, NEVec<CadError>> {
     fn dashes(lengths: impl IntoIterator<Item = f64>, scale: f64) -> Result<Option<(Dashes, f64)>, DashesError> {
-        let mut runs = lengths
+        let runs = lengths
             .into_iter()
             .map(|length| (length >= 0.0, length.abs() * scale))
             .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) })
             .collect::<Vec<_>>();
-        let phase = match runs.as_mut_slice() {
-            [(head_on, head), .., (tail_on, tail)] if head_on == tail_on => {
-                let phase = *tail;
-                *head += phase;
-                runs.truncate(runs.len() - 1);
-                phase
-            }
-            _ => 0.0,
-        };
-        let offset = match &runs {
-            [(false, _), rest @ ..] => {
-                let offset = rest.iter().map(|(_, length)| length).sum::<f64>() + phase;
-                runs.rotate_left(1);
-                offset
-            }
-            _ => phase,
-        };
-        match &runs {
-            [] | [(true, _)] => Ok(None),
-            [(true, head), rest @ ..] => Dashes::try_new(NEVec::from((*head, rest.iter().map(|(_, length)| *length).collect()))).map(|dashes| Some((dashes, offset))),
-            [(false, _), ..] => Err(DashesError::PredicateViolated),
+        let (wrapped, lead) = runs.split_at(match &runs {
+            [(false, _), ..] => 1,
+            [(true, _), .., (true, _)] => runs.len() - 1,
+            _ => runs.len(),
+        });
+        let mut rotated = iter::chain(lead, wrapped)
+            .copied()
+            .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) });
+        match (rotated.next(), rotated.map(|(_, length)| length).collect::<Vec<_>>()) {
+            (None, _) | (Some((true, _)), []) => Ok(None),
+            (Some((true, head)), rest) => Dashes::try_new(NEVec::from((head, rest))).map(|dashes| Some((dashes, lead.iter().fold(0.0, |offset, (_, length)| offset + length)))),
+            (Some((false, _)), _) => Err(DashesError::PredicateViolated),
         }
     }
     struct Frame {
@@ -200,21 +185,14 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     };
     let ordered = |document: &CadDocument, block: &str| -> Vec<Arc<EntityType>> {
         let record = document.block_records.get(block);
-        let owner = record.map(|record| record.handle);
-        let table = document.objects.values().find_map(|object| {
-            if let ObjectType::SortEntitiesTable(table) = object
-                && Some(table.block_owner_handle) == owner
-            {
-                Some(table)
-            } else {
-                None
-            }
-        });
-        let mut entities = record.into_iter().flat_map(|record| &record.entity_handles).filter_map(|&handle| document.get_entity_arc(handle)).collect::<Vec<_>>();
-        if let Some(table) = table {
-            entities.sort_by_key(|entity| table.effective_sort_handle(entity.common().handle));
+        let entities = record.into_iter().flat_map(|record| &record.entity_handles).filter_map(|&handle| document.get_entity_arc(handle));
+        match document.objects.values().find_map(|object| match object {
+            ObjectType::SortEntitiesTable(table) if record.is_some_and(|record| record.handle == table.block_owner_handle) => Some(table),
+            _ => None,
+        }) {
+            Some(table) => entities.sorted_by_key(|entity| table.effective_sort_handle(entity.common().handle)).collect(),
+            None => entities.collect(),
         }
-        entities
     };
 
     let overridden = |document: &CadDocument, layer: &Layer, kind: KnownXRecordKind| -> Option<XRecordValue> {
@@ -223,9 +201,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
 
     let plotted = |document: &CadDocument, color: Color, layer: &Layer| -> (OpaqueColor<Srgb>, Option<f64>) {
         let resolved = match color {
-            Color::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportColorOverride)
-                .and_then(|value| if let XRecordValue::Int32(packed) = value { Some(Color::from_true_color_value(packed)) } else { None })
-                .unwrap_or(layer.color),
+            Color::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportColorOverride).as_ref().and_then(XRecordValue::as_i32).map_or(layer.color, Color::from_true_color_value),
             Color::None | Color::ByBlock => Color::WHITE,
             Color::Index(_) | Color::Rgb { .. } => color,
         };
@@ -240,10 +216,11 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             Some(table) if table.is_stb => table.named_entries.get(&layer.plot_style).map_or((None, None, 1.0), |entry| {
                 (
                     entry.color.map(|[r, g, b]| OpaqueColor::from_rgb8(r, g, b)),
-                    Some(entry.lineweight)
-                        .filter(|&weight| !matches!(weight, 0 | u8::MAX))
-                        .and_then(|weight| table.lineweights.get(usize::from(weight)))
-                        .map(|weight| if table.apply_factor { weight * table.scale_factor.max(0.0) } else { *weight }),
+                    match entry.lineweight {
+                        0 | u8::MAX => None,
+                        style => table.lineweights.get(usize::from(style - 1)),
+                    }
+                    .map(|weight| table.apply_factor.then_some(table.scale_factor.max(0.0)).map_or(*weight, |factor| weight * factor)),
                     f32::from(entry.screening.min(100)) / 100.0,
                 )
             }),
@@ -262,14 +239,18 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             let (color, stated) = plotted(document, common.color, layer);
             let weight = match common.line_weight {
                 LineWeight::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportLineweightOverride)
-                    .and_then(|value| if let XRecordValue::Int32(weight) = value { Some(i16::try_from(weight).map(LineWeight::from_value)) } else { None })
+                    .as_ref()
+                    .and_then(XRecordValue::as_i32)
+                    .map(i16::try_from)
                     .transpose()?
-                    .unwrap_or(layer.line_weight),
+                    .map_or(layer.line_weight, LineWeight::from_value),
                 LineWeight::ByBlock | LineWeight::Default | LineWeight::Value(_) => common.line_weight,
             };
             let transparency = match common.transparency {
                 Transparency::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportAlphaOverride)
-                    .and_then(|value| if let XRecordValue::Int32(alpha) = value { Transparency::from_layer_alpha_value(alpha.cast_unsigned()) } else { None })
+                    .as_ref()
+                    .and_then(XRecordValue::as_i32)
+                    .and_then(|alpha| Transparency::from_layer_alpha_value(alpha.cast_unsigned()))
                     .unwrap_or(layer.transparency),
                 Transparency::ByBlock | Transparency::Explicit(_) => common.transparency,
             };
@@ -281,7 +262,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let linetype = |common: &EntityCommon, layer: &Layer| -> Result<Option<Linetype>, Refusal> {
             let stated = match &common.linetype {
                 name if name.is_empty() || name.eq_ignore_ascii_case("ByLayer") => overridden(document, layer, KnownXRecordKind::LayerViewportLinetypeOverride)
-                    .and_then(|value| if let XRecordValue::Handle(handle) = value { document.line_types.iter().find(|entry| entry.handle == handle) } else { None })
+                    .as_ref()
+                    .and_then(XRecordValue::as_handle)
+                    .and_then(|handle| document.line_types.iter().find(|entry| entry.handle == handle))
                     .or_else(|| document.line_types.get(&layer.line_type)),
                 name if name.eq_ignore_ascii_case("ByBlock") => None,
                 _ => document.line_types.get(&common.linetype),
@@ -327,12 +310,12 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                     member
                 })
                 .collect::<Vec<_>>();
-            match insert.explode(&block) {
-                parts if parts.is_empty() && !block.is_empty() => {
+            match (insert.explode(&block), block.as_slice()) {
+                ([], [_, ..]) => {
                     chain.remove(&block_key);
                     Err(NEVec::new(refusing(Refusal::Unsupported)))
                 }
-                parts => {
+                (parts, _) => {
                     let entities = parts
                         .into_iter()
                         .filter_map(|part| match part {
@@ -420,24 +403,25 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             EntityType::Point(marker) => {
                 let header = &document.header;
                 let viewed = |share: f64| context.view_height * Ratio::new::<percent>(share).get::<ratio>();
-                let size = match header.point_display_size {
-                    stated if stated > 0.0 => stated,
-                    stated if stated < 0.0 => viewed(-stated),
-                    _ => viewed(5.0),
+                let stated = header.point_display_size;
+                let size = match stated.partial_cmp(&0.0) {
+                    Some(Ordering::Greater) => stated,
+                    Some(Ordering::Less) => viewed(-stated),
+                    Some(Ordering::Equal) | None => viewed(5.0),
                 };
                 let (center, half, mode, local) = (Point::new(marker.location.x, marker.location.y), size / 2.0, header.point_display_mode, tolerance.get() / frame.spectral_norm());
-                let line = |from: Vec2, to: Vec2| [PathEl::MoveTo(center + from), PathEl::LineTo(center + to)];
+                let line = |from: Vec2, to: Vec2| Some([PathEl::MoveTo(center + from), PathEl::LineTo(center + to)]);
                 let figure = match mode.rem_euclid(32) {
-                    0 => line(Vec2::ZERO, Vec2::ZERO).to_vec(),
-                    2 => [line(Vec2::new(-half, 0.0), Vec2::new(half, 0.0)), line(Vec2::new(0.0, -half), Vec2::new(0.0, half))].concat(),
-                    3 => [line(Vec2::new(-half, -half), Vec2::new(half, half)), line(Vec2::new(-half, half), Vec2::new(half, -half))].concat(),
-                    4 => line(Vec2::ZERO, Vec2::new(0.0, half)).to_vec(),
-                    i16::MIN..=-1 | 1 | 5..=i16::MAX => Vec::new(),
+                    0 => [line(Vec2::ZERO, Vec2::ZERO), None],
+                    2 => [line(Vec2::new(-half, 0.0), Vec2::new(half, 0.0)), line(Vec2::new(0.0, -half), Vec2::new(0.0, half))],
+                    3 => [line(Vec2::new(-half, -half), Vec2::new(half, half)), line(Vec2::new(-half, half), Vec2::new(half, -half))],
+                    4 => [line(Vec2::ZERO, Vec2::new(0.0, half)), None],
+                    i16::MIN..=-1 | 1 | 5..=i16::MAX => [None, None],
                 };
-                let circle = ((mode & 32) != 0).then(|| Circle::new(center, half).path_elements(local).collect::<Vec<_>>());
-                let square = ((mode & 64) != 0).then(|| Rect::from_center_size(center, (size, size)).path_elements(local).collect::<Vec<_>>());
-                let mut elements = iter::chain(figure, circle.into_iter().flatten()).chain(square.into_iter().flatten()).collect::<BezPath>();
-                elements.apply_affine(frame);
+                let circle = ((mode & 32) != 0).then(|| Circle::new(center, half).path_elements(local));
+                let square = ((mode & 64) != 0).then(|| Rect::from_center_size(center, (size, size)).path_elements(local));
+                let elements =
+                    iter::chain(figure.into_iter().flatten().flatten(), circle.into_iter().flatten()).chain(square.into_iter().flatten()).map(|element| frame * element).collect::<BezPath>();
                 stroked((!elements.is_empty()).then_some(elements))
             }
             EntityType::Wipeout(wipeout) => polygon(&if wipeout.is_rectangular() { wipeout.corners().to_vec() } else { wipeout.world_boundary_vertices() }, frame).map(|region| {
@@ -487,39 +471,31 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     let mut frame = Frame { source: Either::Left(ordered(drawing, space).into_iter()), .. };
     let mut parents = Vec::<Frame>::new();
     let merge = |earlier: Validated<Vec<pages::Layer>, CadError>, more: Validated<Vec<pages::Layer>, CadError>| {
-        earlier.map2(more, |earlier, more| {
-            more.into_iter().fold(earlier, |mut layers, added| {
-                match layers.last_mut() {
-                    Some(last) if last.name == added.name && last.print == added.print && last.view == added.view => last.elements.extend(added.elements),
-                    Some(_) | None => layers.push(added),
+        earlier.map2(more, |mut earlier, more| {
+            let last = earlier.pop();
+            earlier.extend(last.into_iter().chain(more).coalesce(|last, added| match (last, added) {
+                (mut last, added) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => {
+                    last.elements.extend(added.elements);
+                    Ok(last)
                 }
-                layers
-            })
+                pair => Err(pair),
+            }));
+            earlier
         })
     };
     loop {
-        let next = match &mut frame.source {
-            Either::Left(entities) => entities.next().map(Either::Left),
-            Either::Right((expansion, _)) => expansion.entities.pop_front().map(Either::Right),
-        };
+        let next = frame.source.as_mut().map_either(Iterator::next, |(expansion, _)| expansion.entities.pop_front()).factor_none();
         let Some(entity) = next else {
             if let Either::Right((Expansion { name: Some(name), .. }, _)) = frame.source {
                 chain.remove(&name);
             }
-            let Some(mut parent) = parents.pop() else { return frame.layers.ok() };
-            parent.layers = merge(parent.layers, frame.layers);
-            frame = parent;
+            let Some(parent) = parents.pop() else { return frame.layers.ok() };
+            frame = Frame { layers: merge(parent.layers, frame.layers), ..parent };
             continue;
         };
-        let entity = match &entity {
-            Either::Left(entity) => entity.as_ref(),
-            Either::Right(entity) => entity,
-        };
+        let entity = entity.as_ref().either(Arc::as_ref, convert::identity);
         let own = Subject::Record { handle: entity.common().handle, kind: entity.as_entity().entity_type() };
-        let subject = match &frame.source {
-            Either::Left(_) => &own,
-            Either::Right((_, subject)) => subject,
-        };
+        let subject = frame.source.as_ref().right().map_or(&own, |(_, subject)| subject);
         let mut discarded = Vec::new();
         let earlier = match &mut frame.layers {
             Validated::Good(layers) => layers,
@@ -530,8 +506,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             Err(errors) => frame.layers = merge(frame.layers, Validated::Fail(errors)),
             Ok(ControlFlow::Break(expansion)) => {
                 let source = Either::Right((expansion, subject.clone()));
-                parents.push(frame);
-                frame = Frame { source, .. };
+                parents.push(mem::replace(&mut frame, Frame { source, .. }));
             }
         }
     }
@@ -550,10 +525,7 @@ pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages
                 layer.handle
             } else {
                 let handle = document.allocate_handle();
-                document
-                    .layers
-                    .add(Layer { handle, flags: LayerFlags { off, ..LayerFlags::new() }, is_plottable, ..Layer::new(&*name) })
-                    .map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Table(name.to_string()), source }))?;
+                document.layers.add_or_replace(Layer { handle, flags: LayerFlags { off, ..LayerFlags::new() }, is_plottable, ..Layer::new(&*name) });
                 handle
             };
             elements
@@ -615,18 +587,15 @@ fn entities(
         common.color = color;
         common.transparency = transparency;
         common.line_weight = line_weight;
-        if let Some(linetype) = linetype {
-            common.linetype = linetype;
-        }
+        common.linetype = linetype.unwrap_or_else(|| mem::take(&mut common.linetype));
         entity
     };
     let mut lettered = |text: &rasm_drawing::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| -> Result<Vec<EntityType>, NEVec<CadError>> {
         let (entity, style) = text::written(text, frame);
         let colored = dxf_color(color, opacity)?;
         if !document.text_styles.contains(&style.name) {
-            let name = style.name.clone();
             let handle = document.allocate_handle();
-            document.text_styles.add(TextStyle { handle, ..style }).map_err(|source| NEVec::new(CadError::Drawing { operation: Operation::Table(name), source }))?;
+            document.text_styles.add_or_replace(TextStyle { handle, ..style });
         }
         Ok(vec![styled(entity, colored, LineWeight::ByLayer, None)])
     };
@@ -672,35 +641,31 @@ fn entities(
             let (across, up) = (Vec2::new(across_x, across_y), Vec2::new(up_x, up_y));
             let reach = f64::EPSILON * 64.0 * across.hypot2();
             let similar = across.dot(up).abs() <= reach && (across.hypot2() - up.hypot2()).abs() <= reach;
-            if similar {
-                let (linear, scale) = (drawing.with_translation(Vec2::ZERO), drawing.determinant().abs().sqrt());
-                let lines = pattern
-                    .families
-                    .iter()
-                    .map(|family| {
-                        let along = (linear * Point::new(family.angle.cos(), family.angle.sin())).to_vec2();
-                        let (origin, offset) = (drawing * family.origin, linear * (Affine::rotate(family.angle) * family.delta.to_point()));
-                        HatchPatternLine {
-                            angle: along.atan2(),
-                            base_point: Vector2::new(origin.x, origin.y),
-                            offset: Vector2::new(offset.x, offset.y),
-                            dash_lengths: family.dashes.as_ref().map_or_default(|dashes| curves::signed(dashes, 0.0).into_iter().map(|length| length * scale).collect()),
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let rows = iter::zip(&pattern.families, &lines)
-                    .map(|(family, line)| {
-                        iter::chain([line.angle.to_degrees(), line.base_point.x, line.base_point.y, family.delta.x * scale, family.delta.y * scale], line.dash_lengths.iter().copied()).join(",")
-                    })
-                    .join(" ");
-                placed(&region).map(|region| {
-                    let hatch =
-                        Hatch { paths: curves::loops(&region), pattern: HatchPattern { lines, ..HatchPattern::new(rows) }, pattern_type: HatchPatternType::Custom, is_solid: false, ..Hatch::new() };
-                    vec![styled(EntityType::Hatch(Box::new(hatch)), colored, weighted(pen.width), None)]
+            let (linear, scale) = similar.then(|| (drawing.with_translation(Vec2::ZERO), drawing.determinant().abs().sqrt())).ok_or_else(|| refusing(Refusal::Skew))?;
+            let lines = pattern
+                .families
+                .iter()
+                .map(|family| {
+                    let along = (linear * Point::new(family.angle.cos(), family.angle.sin())).to_vec2();
+                    let (origin, offset) = (drawing * family.origin, linear * (Affine::rotate(family.angle) * family.delta.to_point()));
+                    HatchPatternLine {
+                        angle: along.atan2(),
+                        base_point: Vector2::new(origin.x, origin.y),
+                        offset: Vector2::new(offset.x, offset.y),
+                        dash_lengths: family.dashes.as_ref().map_or_default(|dashes| curves::signed(dashes, 0.0).into_iter().map(|length| length * scale).collect()),
+                    }
                 })
-            } else {
-                Err(refusing(Refusal::Skew))
-            }
+                .collect::<Vec<_>>();
+            let rows = iter::zip(&pattern.families, &lines)
+                .map(|(family, line)| {
+                    iter::chain([line.angle.to_degrees(), line.base_point.x, line.base_point.y, family.delta.x * scale, family.delta.y * scale], line.dash_lengths.iter().copied()).join(",")
+                })
+                .join(" ");
+            placed(&region).map(|region| {
+                let hatch =
+                    Hatch { paths: curves::loops(&region), pattern: HatchPattern { lines, ..HatchPattern::new(rows) }, pattern_type: HatchPatternType::Custom, is_solid: false, ..Hatch::new() };
+                vec![styled(EntityType::Hatch(Box::new(hatch)), colored, weighted(pen.width), None)]
+            })
         }
         Element::Text { text, color, opacity } => lettered(&text, &color, opacity),
         Element::Glyphs { run, color, opacity } => lettered(
@@ -720,10 +685,11 @@ fn entities(
         Element::Clip { region, keep, elements } => cleanup::clip(elements, &region, keep, tolerance)
             .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: subject.clone(), source }).collect::<NEVec<_>>())?
             .into_iter()
-            .map(|clipped| entities(document, clipped, layer, (frame, unit), tolerance, subject).map_or_else(Validated::Fail, Validated::Good))
+            .map(|clipped| entities(document, clipped, layer, (frame, unit), tolerance, subject))
+            .flatten_ok()
+            .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
             .collect::<Validated<Vec<_>, _>>()
-            .ok()
-            .map(|groups| groups.into_iter().flatten().collect()),
+            .ok(),
     }
 }
 
