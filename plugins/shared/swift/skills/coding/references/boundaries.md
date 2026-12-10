@@ -1,201 +1,209 @@
 # [BOUNDARIES]
 
-## [01]-[CODABLE]
+System boundaries: extensible discriminated `Codable`, `System.FileDescriptor` confinement and locking, `Subprocess` and `kqueue` process monitoring, live `Configuration` + `ServiceLifecycle` + `UnixSignals`, `OTel` + `OSSignposter` + `MetricKit`, macOS security/Keychain/post-quantum `CryptoKit`, `SMAppService`, `AppIntents`, and `Sparkle`.
 
-Wire records are synthesized `Codable`, and a field's type holds its wire rule. Enums a producer extends are `Lenient<Known>` fields, an enum of a known case or the raw value no case names, and a tuple switch reads the known cases beside the unknown one:
+## [01]-[DISCRIMINATED_CODABLE_AND_OPEN_ENUMS]
+
+Wire enums that external producers extend wrap a known `RawRepresentable` case type alongside `.unknown(Raw)` so decoding skips unknown tags without breaking strict consumers. SDK C constants (`LAUNCH_JOBKEY_*`) bind cleanly via explicit `CodingKeys` structs:
 
 ```swift
-struct Limit: Decodable, Sendable {
-    enum Meter: String, Sendable {
-        case weeklyAll = "weekly_all"
-        case weeklyScoped = "weekly_scoped"
-    }
+enum OpenCoded<Known: RawRepresentable & Hashable & Sendable>: Hashable, Sendable where Known.RawValue: Hashable & Sendable {
+    case known(Known)
+    case unknown(Known.RawValue)
 
-    let kind: Lenient<Meter>
-    let percent: Double
-    let resetsAt: Date?
-    let model: String?
-
-    var rateLimitKind: RateLimitKind? {
-        switch (kind, model) {
-            case (.known(.weeklyAll), _): .weekly
-            case (.known(.weeklyScoped), let model?): .model(model)
-            case (.known(.weeklyScoped), nil), (.unknown, _): nil
-        }
-    }
+    init(rawValue: Known.RawValue) { self = Known(rawValue: rawValue).map(Self.known) ?? .unknown(rawValue) }
 }
-```
 
-`RateLimitKind` is the module's enum of `weekly` and `model(String)`:
-- `Lenient` decodes `Known.RawValue` through a single-value container, and a meter a newer producer sends reads as no window, never a failed report
-- Host enums take the same field (`Lenient<AXError>` keeps a code the SDK leaves unnamed), as `Lenient` constrains the raw value alone
-- Standard library `RawRepresentable` coders exist per concrete raw type, and a type generic over its raw value writes both coders through a single-value container
-- Tokens deciding whether a message is accepted are a plain enum refused at decode (`Version` with `case two = "2.0"`), and `Lenient` holds tokens a reader skips
-- Validated scalars are `RawRepresentable` structs over a standard raw type, `init?(rawValue:)` holds the rule, and `nil` throws `DecodingError.dataCorrupted` at the field's coding path
-- `Date` fields stay `Date`, and one coder per wire states the spelling as a strategy (ISO 8601 with fractional seconds) in place of a coder per model
-- Key strategies (`.convertFromSnakeCase`) derive wire spellings, `CodingKeys` raw values hold a spelling no strategy derives
-- Bytes decode once into their target type, and a `JSONValue` encoded again to decode parses twice and rounds integers above 2^53 through `Double`
-- Decode refusals reach a reader through `NSDebugDescriptionErrorKey` of the bridged error alone, as `localizedDescription` prints one generic sentence
-
-Synthesized `Codable` nests an enum's associated values under a key named for the case. A wire naming its case in a field decodes through one `init(from:)` reading the discriminator and the case's fields from one container:
-
-```swift
-extension ScriptValue: Decodable {
-    private enum Tag: String, Decodable {
-        case type
-        case file
-        case specifier
-    }
-
-    private enum Key: String, CodingKey {
-        case tag = "_tag"
-        case name, url, want, seld, from
-    }
-
+extension OpenCoded: Codable where Known.RawValue: Codable {
     init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: Key.self)
-        self =
-            switch try fields.decode(Tag.self, forKey: .tag) {
-                case .type: try .type(fields.decode(String.self, forKey: .name))
-                case .file: try .file(fields.decode(URL.self, forKey: .url))
-                case .specifier:
-                    try .specifier(
-                        want: fields.decode(String.self, forKey: .want),
-                        seld: fields.decode(Self.self, forKey: .seld),
-                        from: fields.decodeIfPresent(Self.self, forKey: .from) ?? .null,
-                    )
-            }
+        self.init(rawValue: try decoder.singleValueContainer().decode(Known.RawValue.self))
+    }
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self { case .known(let value): try container.encode(value.rawValue); case .unknown(let raw): try container.encode(raw) }
     }
 }
 ```
 
-`ScriptValue` is a recursive enum holding `null`, `type(String)`, `file(URL)`, and `specifier(want:seld:from:)`:
-- Nested values decode through `decode(Self.self, forKey:)` on the same decoder, one parse at every depth
-- Hand `init(from:)` also states a fact synthesis loses: `contains(.result)` tells `"result": null` from a missing key, and a cross-field rule throws `dataCorrupted` in the same initializer
-- `Result` fields encode whole through one wrapper writing the success or the typed failure, where a success-only `encodeIfPresent` drops the failure
-- Protocols `CaseTagged` and `CaseLabeled` write a case as `{"_tag": "<case>", <fields>}` and as its label, where synthesis keys the payload by case and nests an unlabeled one under `_0`
+- Protocols requiring flat `_tag` coding use macro synthesis (`macros.md`) instead of runtime `Mirror` encoders
+- `contains(.result)` inside hand-written `init(from:)` distinguishes `"result": null` from an omitted `"result"` key
+- `Date` properties configure ISO-8601 fractional-second strategies on one shared `JSONDecoder` / `JSONEncoder` instead of per-model formatters
+- `DecodingError` failures report context via `NSDebugDescriptionErrorKey` on bridged `NSError`s, because `localizedDescription` omits key paths
 
-## [02]-[FILES]
+## [02]-[FILE_DESCRIPTOR_LOCKS_AND_CONFINEMENT]
 
-File work runs through System (`FilePath`, `FileDescriptor`, `Stat`, `Errno`) and `URL`. Reads go to the file and match its missing-file error as absence, as a `fileExists` check before the read races a writer:
+Use `System.FileDescriptor` in place of legacy `Foundation.FileHandle`. Pair kernel-enforced advisory locking (`O_EXLOCK`) and path confinement (`AT_RESOLVE_BENEATH`) with inode identity checks so writers serialize across processes and untrusted relative names cannot escape a root directory:
 
 ```swift
-extension URL {
-    package func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
-        do {
-            return try read()
-        } catch {
-            return switch error as any Error {
-                case CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, .noSuchFileOrDirectory as Errno: nil
-                default: throw error
-            }
+func openConfinedLocked(relativePath: FilePath, inside rootDirectory: FileDescriptor) throws(Errno) -> FileDescriptor {
+    let raw = unsafe relativePath.withPlatformString { cName in
+        unsafe openat(rootDirectory.rawValue, cName, O_RDWR | O_CREAT | O_CLOEXEC | O_EXLOCK | O_NOFOLLOW, 0o600)
+    }
+    guard raw >= 0 else { throw Errno(rawValue: errno) }
+    return FileDescriptor(rawValue: raw)
+}
+
+func sameInode(descriptor: FileDescriptor, path: FilePath) -> Bool {
+    var fdStat = Darwin.stat(), pathStat = Darwin.stat()
+    guard unsafe fstat(descriptor.rawValue, &fdStat) == 0,
+          unsafe path.withPlatformString({ cPath in unsafe lstat(cPath, &pathStat) == 0 })
+    else { return false }
+    return fdStat.st_dev == pathStat.st_dev && fdStat.st_ino == pathStat.st_ino
+}
+```
+
+- `openat` with `O_RESOLVE_BENEATH` (or `System` `Stat.Flags.resolveBeneath`) rejects `..` traversal and escaping symlinks with `ENOTCAPABLE`
+- `O_EXLOCK` acquires an advisory exclusive lock atomically at `open`, removing race windows between open and separate `flock` calls
+- Comparing `(st_dev, st_ino)` detects unlinked or atomically replaced files across concurrent writers
+- Paths from `proc_pidpath` resolve via `realpath` before comparing with `URL` paths because `resolvingSymlinksInPath()` strips `/private`
+
+## [03]-[SUBPROCESS_AND_KQUEUE_EXIT_WATCH]
+
+`Subprocess.run` executes children directly without `/bin/sh` or `Foundation.Process`. Identify already-running processes by `(pid_t, ri_proc_start_abstime)` from `proc_pid_rusage` to defeat PID reuse, and watch exits synchronously via `kqueue` `EVFILT_PROC` (`NOTE_EXIT | NOTE_EXITSTATUS`):
+
+```swift
+func runTool(_ executable: FilePath, arguments: [String]) async throws -> String {
+    try await Subprocess.run(
+        .path(executable),
+        arguments: Arguments(arguments),
+        output: .string(limit: 1_048_576),
+    ).standardOutput
+}
+```
+
+```swift
+struct ProcessIdentity: Hashable, Sendable {
+    let pid: pid_t
+    let startAbsoluteTime: UInt64
+
+    init?(pid: pid_t) {
+        var usage = rusage_info_v4()
+        let rc = withUnsafeMutablePointer(to: &usage) { ptr in
+            unsafe ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { unsafe proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
-    }
-}
-
-let inode: Inode? = try url.ifPresent { () throws(Errno) in try path.stat().inode }
-```
-
-`FileFailure.ifPresent(_:_:)` beside it wraps a failure as `.filesystem` of the file, and `path` is the `FilePath` of `url`:
-- `FilePath.stat` and `Stat.init` throw `Errno` typed, and `FileDescriptor.open`, `read`, and `write` throw untyped holding an `Errno`
-- `Stat.inode` names a file across renames, and a descriptor whose inode differs from its path's lost the path to another writer
-- `.exclusiveLock` (`O_EXLOCK`) on `open` serializes writers across processes
-- Names from outside stat beneath a root descriptor (`name.stat(relativeTo: root, flags: .resolveBeneath)`), and the kernel refuses a name outside the root with `ENOTCAPABLE`
-- Kernel paths (`proc_pidpath`) compare after `realpath`, as `resolvingSymlinksInPath()` drops `/private`
-- Per-user folders read `URL` members (`applicationSupportDirectory`, `cachesDirectory`, `temporaryDirectory`, `libraryDirectory` for `Logs`) under the bundle identifier
-- Bytes read as text through `String(validating: bytes, as: UTF8.self)`, `nil` for invalid UTF-8
-
-## [03]-[SETTINGS]
-
-Settings read through a swift-configuration `ConfigReader` over its providers in precedence order, the environment ahead of the bundle identifier's defaults domain:
-- Values with a rule read as their type (`int(forKey:as:)` over `ExpressibleByConfigInt`, `string(forKey:as:)` over `RawRepresentable<String>`), and the type's `init?` holds the rule
-- Conversion failures reach the reader's `AccessReporter` as `conversionError`, a non-throwing read returns its default, and a `required` read throws
-- Checks beside the reader (a `positive` helper logging its own refusal) open a second rejection path, and the value's type replaces them
-
-## [04]-[PROCESSES]
-
-`Subprocess.run` launches a child with no shell. Body forms fold standard output as it streams while standard error collects under a limit:
-
-```swift
-func history(_ arguments: [String], limit: Int) async throws(ProcessFailure) -> Deque<LogEntry> {
-    let subject = "log \(arguments.joined(separator: " "))"
-    let shown: ExecutionResult<Deque<LogEntry>, SequenceOutput, StringOutput<UTF8>>
-    do {
-        shown = try await Subprocess.run(.name("log"), arguments: Arguments(arguments), input: .none, output: .sequence, error: .string(limit: 1 << 16)) { execution in
-            try await execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).reduce(into: Deque<LogEntry>()) { held, line in
-                held.append(try decoder.decode(LogEntry.self, from: Data(line.utf8)))
-                if held.count > limit { held.removeFirst() }
-            }
-        }
-    } catch {
-        throw ProcessFailure(subject: subject, error)
-    }
-    guard shown.terminationStatus.isSuccess else { throw ProcessFailure(subject: subject, reason: .exit(shown.terminationStatus, standardError: shown.standardError)) }
-    return shown.closureResult
-}
-```
-
-`decoder` is the `log show` decoder with its date strategy, and `ProcessFailure(subject:_:)` classifies a thrown error into `cancelled`, `subprocess`, or `io`:
-- `run` throws `SubprocessError` when launch or I/O fails, and a nonzero exit is a result whose status and standard error enter the exit reason whole
-- `.string(limit:)` bounds collected standard error, `.maxLineLength` bounds each streamed line and throws `outputLimitExceeded` past it, and a fold holds memory flat
-- `strings()` splits on `.lineBreaks`, U+2028 and U+2029 included, and JSON lines split on `.unicodeScalarSequence(["\n"])`, as a JSON string holds both unescaped
-- `.name` searches the child environment's `PATH` and never a working directory, a missing program throws `executableNotFound`, and `.path` takes a `FilePath`
-- Arguments reach the child as separate values, and `.inherit.updating([...])` changes variables for one run, `nil` removing one
-- Children starting processes of their own run under `createSession` with a `.gracefulShutDown(toProcessGroup: true, …)` teardown step
-- Teardown runs when the caller is cancelled or the body throws, sends `SIGTERM` to the group, then `SIGKILL`, and without a session the group holds the caller
-- Subprocess sets no deadline, and a run with a budget races it through a task-group timeout into a `timedOut` reason
-
-Processes the caller did not start are named by pid and kernel start time (`proc_pid_rusage` `ri_proc_start_abstime`), as a later process reuses a pid:
-- One record holds both, and exit watches, signals, and crash report matches take the record
-- `kqueue` `EVFILT_PROC` with `NOTE_EXIT | NOTE_EXITSTATUS | NOTE_EXIT_DETAIL` reports a process's exit with its wait status in `data`, which `DispatchSource` omits
-- Kernel `filt_procattach` accepts exit status registration from a parent, a tracer, or a caller allowed to `SIGKILL` the target and refuses others with `EACCES`
-
-## [05]-[COMMAND_LINES]
-
-Command-line products are ArgumentParser `ParsableCommand` types, `AsyncParsableCommand` where `run` awaits, and a parent command lists its `subcommands` in its `CommandConfiguration`:
-
-```swift
-struct Count: ParsableCommand {
-    static let configuration: CommandConfiguration = .init(abstract: "Reports the line counts of the given source files")
-
-    @Argument(help: "Source files", transform: { file in FilePath(file) })
-    var files: [FilePath]
-
-    func run() throws {
-        try FileHandle.standardOutput.write(contentsOf: encoded(report(files)))
+        guard rc == 0 else { return nil }
+        (self.pid, self.startAbsoluteTime) = (pid, usage.ri_proc_start_abstime)
     }
 }
 ```
 
-`report` builds the `Encodable` result, and `encoded` writes it through one `JSONEncoder`:
-- `transform:` adapts a type the parser lacks (`FilePath`), and a `RawRepresentable` over an `ExpressibleByArgument` raw value conforms in an empty extension
-- `nil` from a conversion prints the rejected value with usage and exits with `ExitCode.validationFailure`, and `validate()` holds a rule reading more than one property
-- Errors `run` throws print as `LocalizedError.errorDescription`, else `String(describing:)`, and exit with `ExitCode.failure`, and a thrown `ExitCode` sets the status alone
-- Results go to standard output as encoded bytes, and diagnostics go to the logger
-
-## [06]-[TELEMETRY]
-
-Code logs through swift-log: a `Logger` labeled by its owning type, a literal message naming the operation, values in `metadata:`, and a failure as `error:`:
-
 ```swift
-let logger = Logger(label: String(reflecting: ItemStore.self))
-logger.error("Items load failed", error: error, metadata: ["file": "\(file.lastPathComponent, privacy: .public)"])
-logger.notice("Loaded items", metadata: ["file": "\(file.lastPathComponent, privacy: .public)", "count": .stringConvertible(items.count)])
+func awaitProcessExitStatus(pid: pid_t) -> Int32? {
+    let kq = kqueue()
+    guard kq >= 0 else { return nil }
+    defer { _ = close(kq) }
+    var change = unsafe kevent(
+        ident: UInt(bitPattern: Int(pid)), filter: Int16(EVFILT_PROC),
+        flags: UInt16(EV_ADD | EV_ONESHOT), fflags: UInt32(NOTE_EXIT) | UInt32(bitPattern: NOTE_EXITSTATUS),
+        data: 0, udata: nil,
+    )
+    var event = unsafe kevent()
+    return unsafe kevent(kq, &change, 1, &event, 1, nil) > 0 ? unsafe Int32(event.data) : nil
+}
 ```
 
-Each metadata interpolation states `privacy:`, an attribute one shared module declares over swift-log `MetadataValueAttributes`:
+- `Subprocess.run` with `.unicodeScalarSequence(["\n"])` avoids splitting JSON strings on unescaped U+2028 or U+2029 line separators
+- Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
+- Kernel `filt_procattach` returns `EACCES` unless the observer is a parent, tracer, or permitted to signal the target process
+- `EVFILT_PROC` returns exact wait status in `event.data`, unlike `DispatchSource.makeProcessSource`
 
-| [INDEX] | [VALUE]                                 | [PRIVACY]  |
-| :-----: | :-------------------------------------- | :--------- |
-|  [01]   | Count, state, or generated identifier   | `.public`  |
-|  [02]   | Path, name, message body, or credential | `.private` |
+## [04]-[CONFIGURATION_SERVICE_AND_OTEL]
 
-- `.stringConvertible(<value>)` keeps a number or flag typed in the log file and public in every sink, and a private number goes through the interpolation
-- Messages name the operation and its subject, and a failure that paths share logs once where they join
-- Libraries log through `Logger.current` (bound by `withLogger`) or a `Logger` parameter at `info` and below, and return a failure typed without logging it
-- Process entries alone bootstrap logging, metrics, and tracing, once, and run their exporters in the entry's `ServiceGroup`
-- Attribute names come from `OTelAttribute` of swift-otel-semantic-conventions (`OTelAttribute.process.pid`), and a deprecated name carries `renamed:` to its successor
-- Typed span setters (`span.attributes.rpc.method`) compile under the package's `Experimental` trait alone, which pins the package to a minor version
-- `withSpan(_:context:ofKind:)` from `Tracing` wraps a boundary operation, and its untyped `rethrows` widens a typed failure to `any Error`, which the caller converts once
-- Trace context enters through `InstrumentationSystem.instrument.extract` from message fields, and reaches a child's environment as `TRACEPARENT` through `EnvironmentCarrier`
-- `OSSignposter` marks Instruments intervals: `withIntervalSignpost` around synchronous work, `beginInterval` and `endInterval` across a suspension
+`Configuration` layers providers in strict precedence (`EnvironmentVariablesProvider` -> `CommandLineArgumentsProvider` -> `ReloadingFileProvider`), feeding `ServiceLifecycle.ServiceGroup` (with explicit `import UnixSignals` for `.sigint`/`.sigterm`/`.sigquit` under `MemberImportVisibility`) alongside `OTel`, `Tracing`, `Logging`, and `OSSignposter`:
+
+```swift
+func runManagedService(config: ConfigReader, services: [any Service], logger: Logging.Logger) async throws {
+    let signposter = OSSignposter(subsystem: "com.example.service", category: "Lifecycle")
+    let interval = signposter.beginInterval("RunServiceGroup", id: signposter.makeSignpostID())
+    defer { signposter.endInterval("RunServiceGroup", interval) }
+    let logRetention = config.int(forKey: "telemetry.retentionDays", default: 7)
+    logger.info("Starting service group", metadata: ["retentionDays": .stringConvertible(logRetention)])
+    let group = ServiceGroup(services: services, gracefulShutdownSignals: [.sigint, .sigterm], cancellationSignals: [.sigquit], logger: logger)
+    try await group.run()
+}
+```
+
+- Encode sensitive config keys in `SecretsSpecifier` so `AccessReporter` redacts credentials in startup diagnostics automatically
+- Run `ReloadingFileProvider` and OTel exporters directly inside `ServiceGroup` so `SIGTERM` flushes pending spans and metrics cleanly
+- Wrap non-cancellable blocking shutdown calls inside `cancelOnGracefulShutdown` inside `Service.run()`
+- Pass `TRACEPARENT` across child process boundaries via `EnvironmentCarrier` and extract with `InstrumentationSystem.instrument.extract`
+
+## [05]-[CODE_REQUIREMENTS_KEYCHAIN_AND_CRYPTO]
+
+Kernel XPC/Mach peer validation uses `LightweightCodeRequirements` + `XPCListener` with `XPCPeerRequirement`, while credentials live strictly in Data Protection Keychain (`kSecUseDataProtectionKeychain: true`) gated by `LAContext`, paired with post-quantum `CryptoKit` (`MLKEM768`, `MLDSA65`, `HPKE`):
+
+```swift
+func createTeamXPCListener(service: String, peerSigningID: String) throws -> XPCListener {
+    try XPCListener(service: service, requirement: .isFromSameTeam(andMatchesSigningIdentifier: peerSigningID)) { request in
+        request.accept { (_: Data) in Data() }
+    }
+}
+
+func storeBiometricSecret(_ secret: Data, service: String, account: String, context: LAContext) throws {
+    var cfError: Unmanaged<CFError>?
+    guard let access = unsafe SecAccessControlCreateWithFlags(
+        kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.biometryCurrentSet], &cfError,
+    ) else { throw unsafe cfError?.takeRetainedValue() ?? NSError(domain: NSOSStatusErrorDomain, code: Int(errSecParam)) }
+    let query: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
+        kSecValueData: secret, kSecAttrAccessControl: access, kSecUseDataProtectionKeychain: true, kSecUseAuthenticationContext: context,
+    ]
+    let status = SecItemAdd(query as CFDictionary, nil)
+    guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+}
+```
+
+- Pass `kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSCheckTrustedAnchors` in static code checks, never `kSecCSBasicValidateOnly`
+- Set `context.interactionNotAllowed = true` in non-UI daemons so locked keychain items fail cleanly with `errSecInteractionNotAllowed`
+- Compare `context.evaluatedPolicyDomainState` across launches to detect biometric enrollment changes without prompting
+- Use `HPKE.Ciphersuite.XWingMLKEM768X25519_SHA256_AES_GCM_256` for hybrid post-quantum encryption of long-lived archives
+
+## [06]-[SERVICE_MANAGEMENT_AND_APPINTENTS]
+
+`ServiceManagement.SMAppService` registers embedded login items, launch agents, and daemons without external scripts. `AppIntents` executes `perform()` off-main and supports retry, foreground continuation, and `@Dependency` injection:
+
+```swift
+func ensureAgentRegistered(plistName: String) throws -> SMAppService.Status {
+    let service = SMAppService.agent(plistName: plistName)
+    switch service.status {
+        case .notRegistered, .notFound: try service.register()
+        case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
+        case .enabled: break
+        @unknown default: break
+    }
+    return service.status
+}
+
+struct RefreshCatalogIntent: AppIntent {
+    static let title: LocalizedStringResource = "Refresh Catalog"
+    static let supportedModes: IntentModes = [.background]
+    @Parameter(title: "Force Reload") var force: Bool
+    func perform() async throws -> some IntentResult { .result() }
+}
+```
+
+- Declare `supportedModes: IntentModes` explicitly in place of deprecated `openAppWhenRun`
+- Register `@Dependency` actors once in `AppDependencyManager.shared` at launch; attach `@Dependency` strictly to `AppIntent` or `EntityQuery`
+- Use `EntityCollection<Entity>` with `resolvedEntities()` for large stores instead of eager `[Entity]` arrays
+- Run `xcrun appintentsmetadataprocessor` during SwiftPM app bundling with `-emit-const-values` so Shortcuts discovers intents
+
+## [07]-[SPARKLE_UPDATES_AND_METRICKIT]
+
+`Sparkle` verifies EdDSA (`SUPublicEDKey`) signatures over HTTPS `SUFeedURL` feeds and delegates privileged replacements to its XPC installer service. `MetricKit.MetricManager` streams `diagnosticReports` and `metricReports` grouped by `StateReportingDomain` without polling files:
+
+```swift
+@MainActor
+final class UpdateCoordinator: NSObject, SPUUpdaterDelegate {
+    private var controller: SPUStandardUpdaterController?
+    func start() { controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil) }
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { ["release"] }
+}
+
+func streamMetricDiagnostics(domains: Set<StateReportingDomain>) async {
+    for await report in MetricManager(enabledStateReportingDomains: domains).diagnosticReports { _ = report }
+}
+```
+
+- Reject plain HTTP appcast feeds and legacy DSA signatures; rotate Ed25519 keys via Keychain-stored `sign_update` secrets
+- Increment `CFBundleVersion` monotonically per `<sparkle:version>` entry; Sparkle sorts updates by build number
+- Keep `NSApplication.shared` lifecycle and AppKit menu actions decoupled from `SPUUpdater` via `SPUUserDriver` for headless or custom UI updates

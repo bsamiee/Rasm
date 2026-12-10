@@ -1,161 +1,166 @@
 # [STREAMS]
 
-## [01]-[SOURCES]
+`AsyncSequence` primitive selection, `Observations`, `AsyncAlgorithms`, multi-producer back pressure, actor replay multicast, dynamic fan-in, continuous observation tokens, and typed stream failure propagation.
 
-Host APIs delivering values over time return their own async sequence (`NotificationCenter.messages(of:for:bufferSize:)`, `URL.lines`, `FileHandle.bytes`), and consumers iterate it as declared. Callback hosts enter through `makeStream`: the host signals a wake, the consumer reads host state at each wake, and `onTermination` releases the registration:
+## [01]-[PRIMITIVES_AND_COMPOSITION]
+
+Select the `AsyncSequence` primitive matching event delivery, back pressure, and termination:
+
+| [INDEX] | [SOURCE_SHAPE]                             | [PRIMITIVE]                                              |
+| :-----: | :----------------------------------------- | :------------------------------------------------------- |
+|  [01]   | Host callback delivering events            | `AsyncStream.makeStream`, cleanup in `onTermination`     |
+|  [02]   | System notifications                       | `NotificationCenter.messages(of:for:bufferSize:)`        |
+|  [03]   | `@Observable` state changes                | `Observations { ... }`                                   |
+|  [04]   | Producer paced by slow consumer            | `AsyncChannel` (`await send(_:)`)                        |
+|  [05]   | Combining, debouncing, or batching streams | `merge`, `combineLatest`, `zip`, `debounce(for:clock:)`  |
+|  [06]   | Stopping stream cleanly on cutoff signal   | `merge(items.map(Optional.some), stop.map { _ in nil })` |
 
 ```swift
-static func changes() -> some AsyncSequence<Result<Self, Errno>, Never> & Sendable {
-    let (memory, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let source = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: .global())
-    source.setEventHandler { signal.yield() }
-    signal.onTermination = { _ in source.cancel() }
-    source.activate()
-    return merge(chain([()].async, memory), NotificationCenter.default.messages(of: ProcessInfo.processInfo, for: .thermalStateDidChange).map { _ in () })
-        .map { _ in Result { () throws(Errno) in try current() } }
+@MainActor
+func observeDebouncedTitles(
+    for model: DocumentModel,
+    clock: some Clock<Duration>,
+) -> some AsyncSequence<String, Never> {
+    Observations { model.title }
+        .debounce(for: .milliseconds(150), clock: clock)
         .removeDuplicates()
 }
 ```
 
-`current()` reads memory and thermal pressure and throws `Errno`. `chain` puts a first read before any wake, `.bufferingNewest(1)` coalesces wakes arriving between reads into one, and `removeDuplicates` drops reads that changed nothing:
-- Messages conforming to `MainActorMessage` offer `addObserver` alone and no `messages`, and their changes enter through a wake
-- `onTermination` releases the registration feeding its own continuation
-- Producers running async work are one `Task` started after `makeStream` and cancelled in `onTermination`, in place of a task inside the `AsyncStream` builder
-- `merge` takes a fixed count of sources, and a dynamic or larger set forwards through one producer task's `withDiscardingTaskGroup`, one child per source
-- `yield` returns `.terminated` after the consumer stops, and a producer on a thread of its own reads it to stop producing
+- Replace `flatMapLatest` with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
+- Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
+- Keep one-shot operations as `async throws(E)` functions; reserve `AsyncSequence` for multi-value streams
+- Pass `bufferSize:` to `NotificationCenter.messages(of:for:bufferSize:)` to bound memory under slow consumers
 
-Use `ownership.md` for a host handle streams share, released by its owner's `deinit`.
+## [02]-[MULTI_PRODUCER_AND_REPLAY_MULTICAST]
 
-Use `interoperability.md` for C callbacks feeding a wake through an `Unmanaged` context.
-
-## [02]-[TYPED_FAILURE]
-
-`AsyncSequence` states its failure as its second primary associated type, and `for try await` throws exactly that type. Failure scope selects the form:
-
-| [INDEX] | [FAILURE]                              | [FORM]                                                 |
-| :-----: | :------------------------------------- | :----------------------------------------------------- |
-|  [01]   | One element's, source continues        | `Result<T, E>` element over `Never`                    |
-|  [02]   | Ends the sequence                      | `some AsyncSequence<T, E>` consumed by `for try await` |
-|  [03]   | Untyped host failure ending a sequence | `mapError` into the module error, host cause kept      |
-
-- `AsyncThrowingStream` initializers and `makeStream` require `Failure == any Error`, so a typed producer yields `Result<T, E>` into an `AsyncStream`
-- Non-throwing closures of `map`, `filter`, `compactMap`, `flatMap`, `drop(while:)`, and `prefix(while:)` keep `Failure`, a throwing closure widens it to `any Error`
-- `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy` are untyped `rethrows`, and a consumer keeping `E` loops with `for try await`
-- AsyncAlgorithms operators over `Never` sources stay `Never`, and one failing source of `merge`, `zip`, or `combineLatest` cancels the others and ends the join
-- `combineLatest` drops values buffered and unread when a source fails
-
-## [03]-[OPERATORS]
-
-Pipelines are one expression from sources to consumed values. Operators hold the state their rule needs (`removeDuplicates` the last element, `reductions` a running fold, `adjacentPairs` the predecessor, `debounce` the pending element), and joining operators differ in their first value and their end:
-
-| [INDEX] | [OPERATOR]      | [FIRST_VALUE]                  | [ENDS_WHEN]                                          |
-| :-----: | :-------------- | :----------------------------- | :--------------------------------------------------- |
-|  [01]   | `merge`         | Any source's first element     | Every source ends                                    |
-|  [02]   | `combineLatest` | Once every source produced one | Any source ends before its first element, or all end |
-|  [03]   | `zip`           | Once every source produced one | Any source ends, the others are cancelled            |
-|  [04]   | `chain`         | First source's first element   | Last source ends, each source after the one before   |
-
-Sequences ending on an event merge their elements with the event mapped to `nil` and take the prefix before it:
+`MultiProducerSingleConsumerAsyncChannel` coordinates concurrent producers with bounded watermark back pressure and typed completion errors. For state-first replay across subscribers, an actor yields the latest state before storing each subscriber's continuation under lock:
 
 ```swift
-func lifetime(_ running: some AsyncSequence<JobState, Never> & Sendable) -> some AsyncSequence<JobState, Never> & Sendable {
-    let (ended, ending) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
-    let cut = process.exits().map { exit in
-        ending.yield(exit)
-        ending.finish()
-        return JobState?.none
-    }
-    let lived = merge(running.map(JobState?.some), cut).prefix { state in state != nil }.compactMap(\.self)
-    return chain(lived, ended.flatMap(terminations))
-}
-```
+actor BoundedIngestQueue<Packet: Sendable> {
+    private var latest: Packet?
+    private let lock = Mutex<[UUID: AsyncStream<Packet>.Continuation]>([:])
 
-`exits()` yields once when the process ends, and its one registration hands the exit through the `makeStream` continuation. `chain` appends what follows the event, and the merge form stands in for `flatMapLatest`, which in swift-async-algorithms 1.1.7 traps at a state precondition when an outer element races its inner sequence's end:
-- Waits subscribe before the act causing their event (a reply continuation stored before its request is sent), and an early event still reaches them
-- One-shot waits read `first { _ in true }` of the matching sequence, and `nil` is the cancelled outcome
-
-Loops that stop on a condition run as `contains`, which returns whether the loop stopped:
-
-```swift
-var acknowledgements = acks.makeAsyncIterator()
-let interrupted = await chunks.contains { chunk in
-    await send(chunk)
-    return await acknowledgements.next() == nil
-}
-```
-
-Finished acknowledgement streams stop the loop and read as an interruption, where a `for await` loop discarding `next()` read it as an acknowledgement and sent a buffered chunk.
-
-## [04]-[OBSERVATION]
-
-`Observations` turns reads of `@Observable` properties into an async sequence, and `withContinuousObservation(options:apply:)` runs a closure on each change in place of a value:
-- `Observations { … }` yields its closure's value once per transaction, from a first `willSet` to the next suspension point
-- `untilFinished` ends the sequence when its closure returns `.finish`, and a `throws(Failure)` closure ends it with that failure
-- Closures run in the isolation they were formed in (`@isolated(any)`), and a `@MainActor` model is read without a hop
-- Tracking covers the properties a closure read on its latest run, a branch that stops reading a property stops tracking it
-- `withContinuousObservation` reports `willSet`, `didSet`, and `deinit` events that `matches(_:)` tests against a key path, until its noncopyable `Token` is cancelled
-
-## [05]-[BACK_PRESSURE]
-
-Back pressure concerns push producers, as a pull source produces only when its consumer calls `next()`. Producer ability to wait selects the form:
-
-| [INDEX] | [PRODUCER]                                      | [FORM]                                                                 |
-| :-----: | :---------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | Async code that waits for its consumer          | `AsyncChannel`                                                         |
-|  [02]   | Pull source allowed to run `n` elements ahead   | `buffer(policy: .bounded(n))`                                          |
-|  [03]   | Producers pausing at a high mark, typed failure | `MultiProducerSingleConsumerAsyncChannel` with `.watermark(low:high:)` |
-|  [04]   | Callback host that pauses and resumes           | Same channel, host resumed in `send(_:onProduceMore:)`                 |
-|  [05]   | Callback that cannot wait                       | `makeStream` with `.bufferingNewest(n)` or `.bufferingOldest(n)`       |
-
-- `AsyncChannel.send` suspends until a consumer's `next()` takes the element, and a sender runs one element ahead with no queue in the channel
-- Senders cancelled while suspended resume without sending, and `finish()` resumes every suspended sender
-- Many senders and one writer share one channel: each handler awaits `send`, one child reduces the channel into the transport and calls `finish()` in its `defer`
-- `makeChannel(of:throwing:backpressureStrategy:)` returns a noncopyable channel and source, and `send` returns `.produceMore` or a callback handle at the high mark
-- `makeAdditionalSource()` adds a producer, the channel finishes once every source is dropped or `finish(throwing:)` runs, and `elements()` hands the consumer a sequence
-- `AsyncStream` spells its dropping policies `.bufferingNewest(n)` and `.bufferingOldest(n)`, AsyncAlgorithms `buffer` and `share` spell `.bufferingLatest(n)` and `.bufferingOldest(n)`
-
-## [06]-[SHARING]
-
-Async sequences serve one consumer, and `AsyncStream` traps when a second task awaits `next()`. Consumers needing the current value first register inside the owning actor, which yields its state and stores the continuation in one isolated step:
-
-```swift
-actor Watch {
-    private var state: JobState
-    private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
-
-    init(state: JobState) { self.state = state }
-
-    func messages() -> AsyncStream<Message> {
-        let (stream, continuation) = AsyncStream<Message>.makeStream()
+    func registerAndReplay() -> AsyncStream<Packet> {
+        let (stream, continuation) = AsyncStream<Packet>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let id = UUID()
-        continuation.yield(.state(state))
-        continuation.onTermination = { _ in self.subscribers.withLock { held in held?[id] = nil } }
-        let listening: Bool = subscribers.withLock { held in
-            held?[id] = continuation
-            return held != nil
-        }
-        if !listening { continuation.finish() }
+        latest.map { _ = continuation.yield($0) }
+        continuation.onTermination = { [weak self] _ in self?.lock.withLock { _ = $0.removeValue(forKey: id) } }
+        lock.withLock { $0[id] = continuation }
         return stream
     }
 
-    private func send(_ message: Message) {
-        subscribers.withLock { held in
-            for subscriber in (held ?? [:]).values { subscriber.yield(message) }
-        }
-    }
-
-    private func finish() {
-        let ending: [UUID: AsyncStream<Message>.Continuation] = subscribers.withLock { held in held.take() } ?? [:]
-        for subscriber in ending.values { subscriber.finish() }
+    func publish(_ packet: Packet) {
+        latest = packet
+        lock.withLock { Array($0.values) }.forEach { _ = $0.yield(packet) }
     }
 }
 ```
 
-`Message` is the actor's message enum with a `state` case. Isolation places every `send` before the replayed state or after the registration, so no message falls between them. `onTermination` runs outside the actor, and the table sits in a `Mutex` both sides reach. `nil` marks a finished source, and a consumer arriving after `finish()` ends at once.
+- Extracting `Array(table.values)` under `Mutex.withLock` keeps `yield` and `finish` outside the critical section
+- `bufferingPolicy: .bufferingNewest(n)` bounds memory when slow consumers fall behind bursty producers
+- `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
+- Tear down multicast subscribers via `lock.withLock { Array(exchange(&$0, with: [:]).values) }.forEach { $0.finish() }`
 
-`share(bufferingPolicy:)` runs one iteration of a source for every consumer that needs no current value:
-- `.bounded(n)`, default `.bounded(1)`, delivers every element to every consumer, and the slowest consumer paces the source
-- `.bufferingLatest(n)` and `.bufferingOldest(n)` let a slow consumer skip elements while the others continue
-- Consumers join at `makeAsyncIterator()`, start at the oldest element another consumer holds unread, and receive no current value
-- Source iteration runs in a task of its own from the first `next()`, and cancelling one consumer removes that consumer alone
-- Releasing a shared sequence no consumer still iterates cancels its source iteration
+## [03]-[BACK_PRESSURE_AND_DYNAMIC_FAN_IN]
+
+Select buffering by whether producers can suspend or must drop stale events under load:
+
+| [INDEX] | [PRODUCER_CONSTRAINT]                   | [CHANNEL_OR_OPERATOR]                              |
+| :-----: | :-------------------------------------- | :------------------------------------------------- |
+|  [01]   | Async tasks pacing at high/low marks    | `AsyncChannel` (`await send(_:)`)                  |
+|  [02]   | Pull source buffering bounded lookahead | `.buffer(policy: .bounded(n))` (`AsyncAlgorithms`) |
+|  [03]   | Coalescing latest state from callbacks  | `AsyncStream.makeStream(.bufferingNewest(1))`      |
+|  [04]   | Keeping earliest events under burst     | `AsyncStream.makeStream(.bufferingOldest(n))`      |
+|  [05]   | Shared multicast dropping slow readers  | `.share(bufferingPolicy: .bufferingLatest(n))`     |
+
+```swift
+func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> AsyncStream<Int> {
+    let (stream, continuation) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(64))
+    let forwarder = Task {
+        await withDiscardingTaskGroup { group in
+            sources.forEach { source in
+                group.addTask {
+                    for await value in source { if case .terminated = continuation.yield(value) { break } }
+                }
+            }
+        }
+        continuation.finish()
+    }
+    continuation.onTermination = { _ in forwarder.cancel() }
+    return stream
+}
+```
+
+- Dynamic source arrays cannot pass to variadic `merge(_:_:)`; forward each source inside `withDiscardingTaskGroup`
+- Starting the forwarding `Task` outside `AsyncStream.init` lets `onTermination` capture and cancel the task handle cleanly
+- `AsyncChannel.send(_:)` suspends until a consumer calls `next()` or `finish()` resumes suspended senders
+- `share(bufferingPolicy:)` cancels upstream source iteration when the final consumer drops its iterator; cancel consumer tasks explicitly at teardown
+
+## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]
+
+`withContinuousObservation(options:apply:)` subscribes to `@Observable` mutations outside views via a noncopyable `ObservationTracking.Token` whose `deinit` stops tracking automatically:
+
+```swift
+@MainActor
+final class DocumentObserver {
+    private var token: ObservationTracking.Token?
+
+    func startObserving(_ model: DocumentModel, onChange: @escaping @MainActor (String) -> Void) {
+        token = withContinuousObservation(options: .didSet) { [weak model] event in
+            guard let model else { return }
+            _ = (model.title, model.dirty)
+            if event.matches(\DocumentModel.title) { onChange(model.title) }
+        }
+    }
+
+    func stop() { token = nil }
+}
+```
+
+- `ObservationTracking.Token` is `~Copyable`; assigning `nil` or replacing the stored property cancels the prior subscription
+- `event.matches(\Root.property)` filters notifications down to the exact observed key path without string names
+- `Observations { ... }` (`AsyncSequence`) coalesces synchronous property writes into one emission per suspension turn
+- `untilFinished` stops `Observations` when its closure returns `.finish` or throws typed failure `E`
+
+## [05]-[TYPED_FAILURES_AND_PROTOCOL_ACKS]
+
+`AsyncSequence` carries primary associated types `(Element, Failure)`. Standard `AsyncThrowingStream` fixes `Failure == any Error`, so producers preserving typed failure `E` either emit `Result<Element, E>` over `AsyncStream` or implement a concrete `AsyncIteratorProtocol` with typed `next(isolation:)`:
+
+```swift
+struct TypedPacketSequence<Source: AsyncIteratorProtocol<Data, E>, E: Error>: AsyncSequence, AsyncIteratorProtocol {
+    var source: Source
+    let truncatedError: E
+
+    func makeAsyncIterator() -> Self { self }
+
+    mutating func next(isolation actor: isolated (any Actor)?) async throws(E) -> Int? {
+        guard let frame = try await source.next(isolation: actor) else { return nil }
+        guard frame.count >= 4 else { throw truncatedError }
+        return frame.count
+    }
+}
+```
+
+Protocol acknowledgements iterate `next()` directly on an `AsyncIterator` via `contains(where:)` rather than discarding `next()` inside `for await`:
+
+```swift
+func transferWithAcks(
+    chunks: some AsyncSequence<[UInt8], Never>,
+    acks: some AsyncSequence<Bool, Never>,
+    send: ([UInt8]) async -> Void,
+) async -> Bool {
+    var ackIterator = acks.makeAsyncIterator()
+    let stalled = await chunks.contains { chunk in
+        await send(chunk)
+        return (await ackIterator.next(isolation: #isolation)) != true
+    }
+    return !stalled
+}
+```
+
+- `for try await` over `some AsyncSequence<Int, E>` infers `E` inside enclosing `do throws(E)`
+- Rethrowing extensions (`reduce`, `first(where:)`, `contains(where:)`, `allSatisfy`) widen `Failure` to `any Error`; loop to keep `E`
+- Non-throwing closures on `map`, `filter`, `compactMap`, `drop(while:)`, and `prefix(while:)` preserve `Failure`
+- Subscribing to `acks` before calling `send` prevents missing fast synchronous or cross-task replies
+- Never start an unstructured `Task` inside an `AsyncStream` builder without cancelling that handle in `onTermination`

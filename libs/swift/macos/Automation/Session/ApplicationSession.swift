@@ -1,15 +1,16 @@
 import AppKit
 import AppleEvents
-package import Applications
-@unsafe @preconcurrency import ApplicationServices
+import Applications
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import AsyncAlgorithms
 import CasePaths
+import CasePathsCore
 import Concurrency
 import Diagnostics
 import Dispatch
 import Encoding
 import Files
-import Foundation
+package import Foundation
 import Logging
 import OrderedCollections
 package import Processes
@@ -133,7 +134,7 @@ package actor ApplicationSession {
     package nonisolated let instance: Instance
     let connection: ServerConnection
     let build: String?
-    let language: Locale.Language
+    package var language: Locale.Language
     let applicationElement: AXUIElement
     let serial: ProcessSerial?
 
@@ -179,10 +180,8 @@ package actor ApplicationSession {
     var open: OrderedDictionary<Int, Container> = [:]
     var secured: [Int: InstanceEvent.Answer] = [:]
     var sent: [Int: InterfaceSnapshot] = [:]
-    var pressed: (control: Control, container: Int)?
     var openedBy: [Int: (control: Control, container: Int)] = [:]
     var bars: [Container] = []
-    var levels: OrderedDictionary<Int, Container> = [:]
     var focused: Int?
     var activation: (active: Bool, hidden: Bool)
     var unanswered: ContinuousClock.Instant?
@@ -270,7 +269,9 @@ package actor ApplicationSession {
             }
         }
         let spoken: String? = applicationElement.rawAttribute(.preferredLanguage).value as? String
-        if let spoken, !spoken.isEmpty { emitLanguage(spoken) }
+        if let spoken, !spoken.isEmpty {
+            language = Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken))
+        }
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
             instance.application.observe(property, options: [.new]) { _, _ in updates.continuation.yield() }
         }
@@ -304,10 +305,6 @@ package actor ApplicationSession {
             await self.close()
             await ending()
         }
-    }
-
-    private func emitLanguage(_ spoken: String) {
-        _ = spoken
     }
 
     func finish() async {
@@ -372,7 +369,9 @@ package actor ApplicationSession {
             sessionNotifications
             .filter { notification in wanted.contains(notification) && !answered.contains(notification) }
             .map { notification in (notification, observer.addNotification(notification, for: applicationElement)) }
-        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] = answered.subtracting(wanted)
+        let staleNotifications = answered.subtracting(wanted)
+        let removed: [(notification: NSAccessibility.Notification, answer: AXError)] =
+            staleNotifications
             .filter { notification in steps.running == 0 || notification == .mainThreadIdle }
             .map { notification in (notification, observer.removeNotification(notification, for: applicationElement)) }
         answered.formUnion(added.compactMap { entry in entry.answer == .cannotComplete ? nil : entry.notification })
@@ -381,10 +380,6 @@ package actor ApplicationSession {
         where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
             send(.failure(AutomationError(answer, subject: "\(notification.rawValue) of \(instance.displayName)", process: instance.process.pid)))
         }
-    }
-
-    func release() {
-        relinquish()
     }
 
     func relinquish() {
@@ -435,7 +430,8 @@ package actor ApplicationSession {
             return
         }
         let ordered: Bool = exchange(&reordered, with: false)
-        let blocking: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
+        let running: InstanceState.Activity? = state[case: \.running]
+        let blocking: Bool = running?.status.is(\.unresponsive) == true
         let before: [CGWindowID: InstanceState.Window] = Dictionary(windows(blocking: blocking).map { row in (row.number, row) }) { first, _ in first }
         rows = listed
         let numbered: Set<CGWindowID> = Set(listed.map(\.number))
@@ -532,12 +528,15 @@ package actor ApplicationSession {
         activation = now
         if marked.values.contains(where: { names in names.contains(.titleChanged) }) { windowUpdates.continuation.yield() }
         let read = Result { () throws(AutomationError) -> InstanceState.Activity in
-            let thread: MainThread = try Result { () throws(Errno) in try MainThread(of: instance.process) }
-                .mapError { error in AutomationError(subject: subject, reason: .system(error)) }
-                .get()
+            let thread: MainThread =
+                switch Result(catching: { () throws(Errno) in try MainThread(of: instance.process) }) {
+                    case .success(let thread): thread
+                    case .failure(let error): throw AutomationError(subject: subject, reason: .system(error))
+                }
             let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
-            let standing: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
+            let running: InstanceState.Activity? = state[case: \.running]
+            let standing: Bool = running?.status.is(\.unresponsive) == true
             let inFlight: Duration? = [unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
             let stalled: Bool =
                 switch (pending, inFlight) {
@@ -586,10 +585,12 @@ package actor ApplicationSession {
         }
         return rows.map { row in
             let held: [Container] = placed[row.number] ?? []
-            return row.described(
+            var described: InstanceState.Window = row.described(
                 by: held.first { container in container.parent == nil } ?? held.first,
-                blocking: blocking,
+                blocking: (blocking || quitSent) && row.onScreen && row.layer == CGWindowLevelForKey(.modalPanelWindow),
             )
+            described.prompting = described.prompting || held.contains(where: \.prompting)
+            return described
         }
     }
 
@@ -606,7 +607,8 @@ package actor ApplicationSession {
                     let sampled: Result<URL, DiagnosticError> = await Result { () async throws(DiagnosticError) -> URL in
                         try await ProcessSampler.sample(process, for: messagingTimeout)
                     }
-                    if self.state[case: \.running]?.status.is(\.unresponsive) == true { self.emit(sampled.map(InstanceEvent.Change.sampled(report:))) }
+                    let currentRunning: InstanceState.Activity? = self.state[case: \.running]
+                    if currentRunning?.status.is(\.unresponsive) == true { self.emit(sampled.map(InstanceEvent.Change.sampled(report:))) }
                     self.sampling = nil
                     _ = self.update()
                 },

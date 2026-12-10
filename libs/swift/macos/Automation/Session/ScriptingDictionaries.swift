@@ -14,11 +14,11 @@ package actor ScriptingDictionaries {
     }
 
     package func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        let processes: Set<ProcessInstance> = try Result { () throws(ApplicationError) -> Set<ProcessInstance> in
-            try Set(RunningApplication.all(matching: installation.runs).map(\.process))
-        }
-        .mapError(AutomationError.init)
-        .get()
+        let processes: Set<ProcessInstance> =
+            switch Result(catching: { () throws(ApplicationError) in try Set(RunningApplication.all(matching: installation.runs).map(\.process)) }) {
+                case .success(let processes): processes
+                case .failure(let error): throw AutomationError(error)
+            }
         let descriptor = DictionaryCache.Descriptor(
             url: installation.url,
             identifier: installation.identifier,

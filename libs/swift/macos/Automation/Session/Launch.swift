@@ -1,5 +1,5 @@
 import AppKit
-import AppleEvents
+package import AppleEvents
 package import Applications
 import AsyncAlgorithms
 import CasePaths
@@ -9,6 +9,7 @@ import Errors
 package import Foundation
 package import Processes
 import Trust
+import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,11 +34,11 @@ extension NSWorkspace {
         sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation,
     ) async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) {
-        let running = try Result { () throws(ApplicationError) -> [RunningApplication] in
-            try RunningApplication.all(matching: installation.runs)
-        }
-        .mapError(AutomationError.init)
-        .get()
+        let running: [RunningApplication] =
+            switch Result(catching: { () throws(ApplicationError) in try RunningApplication.all(matching: installation.runs) }) {
+                case .success(let apps): apps
+                case .failure(let error): throw AutomationError(error)
+            }
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
         let hold = try await ForegroundGrant.shared.holding(
@@ -54,11 +55,13 @@ extension NSWorkspace {
                     arguments: arguments,
                     environment: environment,
                 )
-                let instance: RunningApplication = try await Result { () async throws(ApplicationError) -> RunningApplication in
-                    try await ApplicationLaunch.open(installation, documents: documents, options: options)
-                }
-                .mapError(AutomationError.init)
-                .get()
+                let instance: RunningApplication =
+                    switch await Result(catching: { () async throws(ApplicationError) in
+                        try await ApplicationLaunch.open(installation, documents: documents, options: options)
+                    }) {
+                        case .success(let instance): instance
+                        case .failure(let error): throw AutomationError(error)
+                    }
                 let created: Bool = !before.contains(instance.process.pid)
                 let session = await sessions.session(for: instance)
                 let replacedOnDisk: Bool =

@@ -153,15 +153,19 @@ struct ImagingUnitTests {
             _ = try ImageThumbnail.file(remoteURL).properties()
         }
 
-        let cancelledTask = Task {
-            try await withTaskCancellationHandler {
-                try await Task.sleep(for: .milliseconds(5))
-                return try await dataSource.decode(maximumPixelDimension: 32)
-            } onCancel: {
-            }
+        let (entered, markEntered) = AsyncStream<Void>.makeStream()
+        let (release, markRelease) = AsyncStream<Void>.makeStream()
+        let cancelledTask = Task { () async throws -> CGImage in
+            markEntered.yield()
+            markEntered.finish()
+            for await _ in release { break }
+            return try await dataSource.decode(maximumPixelDimension: 32)
         }
+        for await _ in entered { break }
         cancelledTask.cancel()
-        await #expect(throws: (any Error).self) {
+        markRelease.yield()
+        markRelease.finish()
+        await #expect(throws: ImagingError(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) {
             _ = try await cancelledTask.value
         }
     }

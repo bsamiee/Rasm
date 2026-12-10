@@ -1,5 +1,5 @@
 import Accessibility
-public import Appearance
+import Appearance
 public import CasePaths
 import Concurrency
 public import Foundation
@@ -31,6 +31,15 @@ public enum OverlayControllerEvent: Equatable, Sendable {
     case invalidated
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private enum DialogLayout {
+    static let confirmWidth: ClosedRange<CGFloat> = 280...420
+    static let promptWidth: ClosedRange<CGFloat> = 300...440
+    static let choiceWidth: ClosedRange<CGFloat> = 280...460
+    static let choiceMaxHeight: CGFloat = 320
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor
@@ -47,6 +56,7 @@ public final class OverlayPresentationContext: Identifiable {
     @ObservationIgnored private let onDismiss: @MainActor () -> Void
     @ObservationIgnored private let onDismissUnlessBeingReplaced: @MainActor () -> Void
     @ObservationIgnored private let onReadingHeld: @MainActor (Bool) -> Void
+    @ObservationIgnored private let onDisarmEscape: @MainActor () -> Void
 
     init(
         id: UUID,
@@ -58,6 +68,7 @@ public final class OverlayPresentationContext: Identifiable {
         onDismiss: @escaping @MainActor () -> Void,
         onDismissUnlessBeingReplaced: @escaping @MainActor () -> Void,
         onReadingHeld: @escaping @MainActor (Bool) -> Void,
+        onDisarmEscape: @escaping @MainActor () -> Void,
     ) {
         self.id = id
         self.lane = lane
@@ -68,6 +79,7 @@ public final class OverlayPresentationContext: Identifiable {
         self.onDismiss = onDismiss
         self.onDismissUnlessBeingReplaced = onDismissUnlessBeingReplaced
         self.onReadingHeld = onReadingHeld
+        self.onDisarmEscape = onDisarmEscape
     }
 
     public func dismiss() {
@@ -80,6 +92,10 @@ public final class OverlayPresentationContext: Identifiable {
 
     public func setReadingHeld(_ held: Bool) {
         onReadingHeld(held)
+    }
+
+    public func disarmEscape() {
+        onDisarmEscape()
     }
 }
 
@@ -97,15 +113,19 @@ public final class OverlayHandle<Output: Sendable>: Identifiable {
     @ObservationIgnored fileprivate var committedState: OverlayLifecyclePhase = .queued {
         didSet {
             switch committedState {
+                case .presenting:
+                    if case .awaitingCloseVeto = oldValue { resolvedOutcome = nil }
                 case .presented:
+                    if case .awaitingCloseVeto = oldValue { resolvedOutcome = nil }
                     _ = presentation.resolve(.presented)
                 case .dismissing(let reason):
-                    _ = presentation.resolve(.endedBeforePresentation(.ended(reason)))
+                    let outcome = resolvedOutcome ?? .ended(reason)
+                    _ = presentation.resolve(.endedBeforePresentation(outcome))
                 case .finished(let reason):
                     let outcome = resolvedOutcome ?? .ended(reason)
                     _ = presentation.resolve(.endedBeforePresentation(outcome))
                     _ = finish.resolve(outcome)
-                case .queued, .presenting, .awaitingCloseVeto:
+                case .queued, .awaitingCloseVeto:
                     break
             }
         }
@@ -159,7 +179,7 @@ public final class OverlayHandle<Output: Sendable>: Identifiable {
     }
 }
 
-public struct SurfaceLease: ~Copyable {
+public struct SurfaceLease: ~Copyable, Sendable {
     public nonisolated let id: UUID
     public let lane: OverlayLane
     public let priority: Int
@@ -180,10 +200,9 @@ public struct SurfaceLease: ~Copyable {
 
     @MainActor
     public consuming func release() {
-        if !isReleased {
-            isReleased = true
-            releaseAction(id)
-        }
+        guard !isReleased else { return }
+        isReleased = true
+        releaseAction(id)
     }
 
     deinit {
@@ -229,16 +248,22 @@ private final class OverlayEventBroadcast: Sendable {
 @MainActor
 @Observable
 public final class OverlayController {
+    // --- [TYPES]
+
+    private struct Registration {
+        let entry: OverlayEntry
+        let publishPhase: @MainActor (OverlayLifecyclePhase) -> Void
+        let resolveOutcome: @MainActor (OverlayEndReason) -> Void
+    }
+
     // --- [STATE]
 
     public let clock: OverlayClock
     public var windowSpaceBinder: WindowSpaceBinder
+    public var panelHost: OverlayPanelHost
 
     @ObservationIgnored private var reducerState: OverlayReducerState
-    @ObservationIgnored private var entries: [UUID: OverlayEntry] = [:]
-    @ObservationIgnored private var contexts: [UUID: OverlayPresentationContext] = [:]
-    @ObservationIgnored private var phasePublishers: [UUID: @MainActor (OverlayLifecyclePhase) -> Void] = [:]
-    @ObservationIgnored private var outcomeResolvers: [UUID: @MainActor (OverlayEndReason) -> Void] = [:]
+    @ObservationIgnored private var registrations: [UUID: Registration] = [:]
     @ObservationIgnored private var panels: [UUID: SurfacePanel<OverlayEntryHostView>] = [:]
     @ObservationIgnored private var laneRegistrars: [OverlayLane: ObservationRegistrar] = [:]
     @ObservationIgnored private var canvasVersion: UInt64 = 0
@@ -253,9 +278,11 @@ public final class OverlayController {
         refillDelay: Duration = .zero,
         clock: OverlayClock = .continuous,
         windowSpaceBinder: @escaping WindowSpaceBinder = { _ in },
+        panelHost: OverlayPanelHost = .live,
     ) {
         self.clock = clock
         self.windowSpaceBinder = windowSpaceBinder
+        self.panelHost = panelHost
         self.reducerState = OverlayReducerState(defaultQueue: defaultQueue, defaultRefillDelay: refillDelay)
     }
 
@@ -264,12 +291,12 @@ public final class OverlayController {
         wakeup?.task.cancel()
         for task in vetoTasks.values { task.cancel() }
         vetoTasks.removeAll()
+        dispatch(.ownerReleased(now: clock.now))
         for panel in panels.values {
             panel.onDismiss = nil
             panel.dismiss(reason: .programmatic, animated: false)
         }
         panels.removeAll()
-        dispatch(.ownerReleased(now: clock.now))
         broadcast.finishAll()
     }
 
@@ -280,7 +307,7 @@ public final class OverlayController {
         return reducerState.mountID
     }
 
-    var activationID: UUID? {
+    var activationID: UInt64? {
         access(keyPath: \.canvasVersion)
         return reducerState.activationID
     }
@@ -297,7 +324,7 @@ public final class OverlayController {
 
     var backdropState: (owner: OverlayEntry?, disablesAnimations: Bool) {
         access(keyPath: \.canvasVersion)
-        let owner = reducerState.currentBackdropOwner.flatMap { slot in entries[slot.id] }
+        let owner = reducerState.currentBackdropOwner.flatMap { slot in registrations[slot.id]?.entry }
         return (owner, reducerState.backdropDisablesAnimations)
     }
 
@@ -311,32 +338,28 @@ public final class OverlayController {
         return reducerState.topInteractiveEntry?.id
     }
 
-    var activeBands: [OverlayBand] {
-        access(keyPath: \.canvasVersion)
-        return OverlayBand.allCases.filter { band in
-            !entries(in: band).isEmpty || (band == .backdrop && reducerState.currentBackdropOwner != nil)
-        }
-    }
-
     func slots(in lane: OverlayLane) -> [OverlaySlotEntry] {
         laneRegistrar(for: lane).access(self, keyPath: \.laneVersion)
-        return Array(reducerState.lanes[lane]?.slots.values.joined() ?? [])
+        return reducerState.lanes[lane].map { laneState in Array(laneState.slots.values.joined()) } ?? []
     }
 
     func entries(in band: OverlayBand) -> [(slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)] {
         access(keyPath: \.canvasVersion)
         return reducerState.lanes
             .flatMap { lane, laneState -> [(slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)] in
-                laneRegistrar(for: lane).access(self, keyPath: \.laneVersion)
-                return laneState.slots.flatMap { slotID, slotEntries in
-                    slotEntries.compactMap { slotEntry in
+                let bandMatches = laneState.slots.flatMap { slotID, slotEntries in
+                    slotEntries.compactMap { slotEntry -> (slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)? in
                         guard slotEntry.request.band == band,
                             slotEntry.request.backend == .inWindow,
-                            let entry = entries[slotEntry.id]
+                            let entry = registrations[slotEntry.id]?.entry
                         else { return nil }
                         return (slotID, entry, slotEntry)
                     }
                 }
+                if !bandMatches.isEmpty {
+                    laneRegistrar(for: lane).access(self, keyPath: \.laneVersion)
+                }
+                return bandMatches
             }
             .sorted { lhs, rhs in
                 lhs.state.request.position < rhs.state.request.position
@@ -344,15 +367,11 @@ public final class OverlayController {
     }
 
     func entry(for id: UUID) -> OverlayEntry? {
-        entries[id]
+        registrations[id]?.entry
     }
 
     func context(for id: UUID) -> OverlayPresentationContext? {
-        contexts[id]
-    }
-
-    func slotEntry(for id: UUID) -> OverlaySlotEntry? {
-        reducerState.entry(id: id)
+        registrations[id]?.entry.context
     }
 
     var canAttach: Bool {
@@ -377,10 +396,12 @@ public final class OverlayController {
     }
 
     public func invalidate() {
+        guard !reducerState.isInvalidated else { return }
         sleepGateTask?.cancel()
         sleepGateTask = nil
         dispatch(.invalidate(now: clock.now))
         broadcast.yield(.invalidated)
+        broadcast.finishAll()
     }
 
     public func snapshot() -> OverlaySnapshot {
@@ -388,7 +409,9 @@ public final class OverlayController {
     }
 
     public func events() -> AsyncStream<OverlayControllerEvent> {
-        broadcast.stream()
+        reducerState.isInvalidated
+            ? AsyncStream { continuation in continuation.finish() }
+            : broadcast.stream()
     }
 
     public func setSuspended(_ suspended: Bool) {
@@ -529,6 +552,7 @@ public final class OverlayController {
             onDismiss: { [weak self] in self?.dismiss(id: handle.id, reason: .programmatic) },
             onDismissUnlessBeingReplaced: { [weak self] in self?.dismissUnlessBeingReplaced(id: handle.id) },
             onReadingHeld: { [weak self] held in self?.setReadingHeld(held, for: handle.id) },
+            onDisarmEscape: { [weak self] in self?.disarmEscape(id: handle.id) },
         )
         let entry = OverlayEntry(
             id: handle.id,
@@ -548,15 +572,16 @@ public final class OverlayController {
         ) {
             content(handle)
         }
-        entries[handle.id] = entry
-        contexts[handle.id] = context
-        phasePublishers[handle.id] = { [weak handle, weak context] phase in
-            handle?.applyPhase(phase)
-            context?.phase = phase
-        }
-        outcomeResolvers[handle.id] = { [weak handle] reason in
-            handle?.resolveOutcome(reason)
-        }
+        registrations[handle.id] = Registration(
+            entry: entry,
+            publishPhase: { [weak handle, weak context] phase in
+                handle?.applyPhase(phase)
+                context?.phase = phase
+            },
+            resolveOutcome: { [weak handle] reason in
+                handle?.resolveOutcome(reason)
+            },
+        )
 
         let request = OverlayRequestState(
             id: handle.id,
@@ -567,6 +592,7 @@ public final class OverlayController {
             priority: descriptor.priority,
             queue: descriptor.queue,
             interaction: descriptor.interaction,
+            delay: descriptor.delay,
             debounceKey: descriptor.debounceKey,
             debounce: descriptor.debounce,
             refillDelay: descriptor.refillDelay,
@@ -578,9 +604,7 @@ public final class OverlayController {
             replacement: replacement,
             hasRefreshSource: refreshSource != nil,
         )
-        var submitRequest = request
-        submitRequest.eligibleAt = OverlayInstant(offset: descriptor.delay)
-        dispatch(.submit(submitRequest, now: clock.now))
+        dispatch(.submit(request, now: clock.now))
         return handle
     }
 
@@ -615,7 +639,10 @@ public final class OverlayController {
         guard let refreshSource = entry.refreshSource else { return true }
         let result = refreshSource(slotEntry.installation)
         dispatch(.refreshResolved(id: entry.id, result: result, now: clock.now))
-        return result == .current(disablesAnimations: false) || result == .current(disablesAnimations: true)
+        return switch result {
+            case .current: true
+            case .deferred, .withdrawn: false
+        }
     }
 
     func install(_ entry: OverlayEntry, mountID: UUID) {
@@ -649,12 +676,10 @@ public final class OverlayController {
 
     func handleEscape(mountID: UUID) {
         dispatch(.escapePressed(mountID: mountID, now: clock.now))
-        syncEscapeArmedStates()
     }
 
     func disarmEscape(id: UUID) {
         dispatch(.disarmEscape(id: id))
-        syncEscapeArmedStates()
     }
 
     func hover(_ isHovered: Bool, over entry: OverlayEntry, mountID: UUID) {
@@ -670,6 +695,7 @@ public final class OverlayController {
     }
 
     private func releaseLease(id: UUID, lane: OverlayLane) {
+        guard reducerState.leases[id] != nil else { return }
         dispatch(.releaseLease(id: id, now: clock.now))
         broadcast.yield(.leaseReleased(id: id, lane: lane))
     }
@@ -681,19 +707,19 @@ public final class OverlayController {
         for effect in effects {
             switch effect {
                 case .publishPhase(let id, let phase):
-                    phasePublishers[id]?(phase)
-                    if phase == .presented, let lane = entries[id]?.lane {
+                    if case .dismissing = phase {
+                        vetoTasks.removeValue(forKey: id)?.cancel()
+                    }
+                    let wasPresenting = registrations[id]?.entry.context.phase == .presenting
+                    registrations[id]?.publishPhase(phase)
+                    if phase == .presented, wasPresenting, let lane = registrations[id]?.entry.lane {
                         broadcast.yield(.presented(id: id, lane: lane))
                     }
                 case .resolveHandle(let id, let outcome):
-                    let lane = entries[id]?.lane
-                    outcomeResolvers[id]?(outcome)
+                    let registration = registrations.removeValue(forKey: id)
+                    registration?.resolveOutcome(outcome)
                     vetoTasks.removeValue(forKey: id)?.cancel()
-                    entries.removeValue(forKey: id)
-                    contexts.removeValue(forKey: id)
-                    phasePublishers.removeValue(forKey: id)
-                    outcomeResolvers.removeValue(forKey: id)
-                    if let lane {
+                    if let lane = registration?.entry.lane {
                         broadcast.yield(.finished(id: id, lane: lane, reason: outcome))
                     }
                 case .publishLane(let lane):
@@ -703,17 +729,17 @@ public final class OverlayController {
                     canvasVersion &+= 1
                     withMutation(keyPath: \.canvasVersion) {}
                 case .refreshSource(let id, let installation):
-                    let result = entries[id]?.refreshSource?(installation) ?? .current(disablesAnimations: false)
+                    let result = registrations[id]?.entry.refreshSource?(installation) ?? .current(disablesAnimations: false)
                     dispatch(.refreshResolved(id: id, result: result, now: clock.now))
                 case .presentBackend(let id, let backend, let placement):
                     presentPanelBackend(id: id, backend: backend, placement: placement)
                 case .dismissBackend(let id, let animated):
-                    if let panel = panels.removeValue(forKey: id) {
-                        panel.onDismiss = nil
-                        panel.dismiss(reason: .programmatic, animated: animated)
-                    }
+                    dismissPanelBackend(id: id, animated: animated)
                 case .postAnnouncement(let announcement):
                     AccessibilityNotification.Announcement(announcement).post()
+                case .announceEscapeArmed:
+                    let prompt = AttributedString(localized: "Press Escape again to dismiss", bundle: .module)
+                    AccessibilityNotification.Announcement(prompt).post()
                 case .scheduleWakeup(let deadline):
                     scheduleWakeup(at: deadline)
                 case .evaluateCloseVeto(let id, let reason):
@@ -724,10 +750,10 @@ public final class OverlayController {
     }
 
     private func syncEscapeArmedStates() {
-        for (id, context) in contexts {
+        for (id, registration) in registrations {
             let armed = reducerState.entry(id: id)?.isEscapeArmed ?? false
-            if context.isEscapeArmed != armed {
-                context.isEscapeArmed = armed
+            if registration.entry.context.isEscapeArmed != armed {
+                registration.entry.context.isEscapeArmed = armed
             }
         }
     }
@@ -740,19 +766,22 @@ public final class OverlayController {
                 target,
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    do {
+                    do throws(CancellationError) {
                         try await clock.sleep(until: target)
-                        try Task.checkCancellation()
-                        wakeup = nil
-                        dispatch(.wakeupFired(now: clock.now))
-                    } catch {}
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled, wakeup?.deadline == target else { return }
+                    wakeup = nil
+                    dispatch(.wakeupFired(now: clock.now))
                 },
             )
         }
     }
 
     private func startCloseVeto(id: UUID, reason: OverlayCloseReason) {
-        guard let veto = entries[id]?.closeVeto else {
+        guard let veto = registrations[id]?.entry.closeVeto else {
+            broadcast.yield(.vetoEvaluated(id: id, reason: reason, decision: .allow))
             dispatch(.closeVetoResolved(id: id, reason: reason, decision: .allow, now: clock.now))
             return
         }
@@ -761,57 +790,75 @@ public final class OverlayController {
             let decision = await veto(reason)
             guard !Task.isCancelled, let self else { return }
             vetoTasks.removeValue(forKey: id)
+            guard reducerState.entry(id: id)?.phase == .awaitingCloseVeto(reason) else { return }
+            broadcast.yield(.vetoEvaluated(id: id, reason: reason, decision: decision))
             dispatch(.closeVetoResolved(id: id, reason: reason, decision: decision, now: clock.now))
         }
     }
 
     private func presentPanelBackend(id: UUID, backend: OverlayBackend, placement: OverlayPlacement) {
-        guard let entry = entries[id] else { return }
-        panels.removeValue(forKey: id)?.dismiss(reason: .programmatic, animated: false)
-        let (archetype, panelPlacement): (PanelArchetype, PanelPlacement) =
+        guard let entry = registrations[id]?.entry else { return }
+        let panelConfig: (PanelArchetype, PanelPlacement)? =
             switch backend {
                 case .inWindow:
-                    return
+                    nil
                 case .panel(let archetype, let explicitPlacement):
-                    (archetype, explicitPlacement ?? defaultPanelPlacement(for: placement))
+                    (archetype, explicitPlacement ?? placement.defaultPanelPlacement)
                 case .notch(let geometry, let bleed):
                     (.notch, .notch(geometry: geometry, bleed: bleed))
             }
-        let panel = SurfacePanel(
-            archetype: archetype,
-            profileOverride: entry.panelProfileOverride,
-            spaceBinder: windowSpaceBinder,
-        ) {
-            OverlayEntryHostView(entry: entry)
-        }
-        panel.onDismiss = { [weak self] dismissReason in
-            guard let self else { return }
-            let closeReason: OverlayCloseReason =
-                switch dismissReason {
-                    case .programmatic: .programmatic
-                    case .resignedKey: .resignedKey
-                    case .outsideClick: .outsideClick
-                    case .escapeKey: .escape
-                    case .closed: .invalidated
+        guard let (archetype, panelPlacement) = panelConfig else { return }
+
+        switch panelHost {
+            case .headless(let onPresent, _):
+                onPresent?(id, archetype, panelPlacement)
+            case .live:
+                if let existing = panels.removeValue(forKey: id) {
+                    existing.onDismiss = nil
+                    existing.dismiss(reason: .programmatic, animated: false)
                 }
-            panels.removeValue(forKey: id)
-            dispatch(.requestDismiss(id: id, reason: closeReason, disablesAnimations: false, now: clock.now))
+                var profile = entry.panelProfileOverride ?? archetype.profile
+                if entry.panelProfileOverride == nil, !entry.allowsInteractiveDismissal {
+                    profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false, dismissOnEscape: false)
+                }
+                let panel = SurfacePanel(
+                    archetype: archetype,
+                    profileOverride: profile,
+                    spaceBinder: windowSpaceBinder,
+                ) {
+                    OverlayEntryHostView(entry: entry, controller: self)
+                }
+                panel.onDismiss = { [weak self] dismissReason in
+                    guard let self else { return }
+                    let closeReason: OverlayCloseReason =
+                        switch dismissReason {
+                            case .programmatic: .programmatic
+                            case .resignedKey: .resignedKey
+                            case .outsideClick: .outsideClick
+                            case .escapeKey: .escape
+                            case .closed: .invalidated
+                        }
+                    panels.removeValue(forKey: id)
+                    if closeReason.isInteractive, !entry.allowsInteractiveDismissal {
+                        presentPanelBackend(id: id, backend: backend, placement: placement)
+                        return
+                    }
+                    dispatch(.requestDismiss(id: id, reason: closeReason, disablesAnimations: false, now: clock.now))
+                }
+                panels[id] = panel
+                panel.show(at: panelPlacement, size: entry.layout.panelSize)
         }
-        panels[id] = panel
-        panel.show(at: panelPlacement, size: entry.layout.panelSize)
     }
 
-    private func defaultPanelPlacement(for placement: OverlayPlacement) -> PanelPlacement {
-        switch placement {
-            case .center: .center()
-            case .top: .screenEdge(edge: .top)
-            case .bottom: .screenEdge(edge: .bottom)
-            case .leading: .screenEdge(edge: .leading)
-            case .trailing: .screenEdge(edge: .trailing)
-            case .topLeading: .corner(horizontal: .leading, vertical: .top)
-            case .topTrailing: .corner(horizontal: .trailing, vertical: .top)
-            case .bottomLeading: .corner(horizontal: .leading, vertical: .bottom)
-            case .bottomTrailing: .corner(horizontal: .trailing, vertical: .bottom)
+    private func dismissPanelBackend(id: UUID, animated: Bool) {
+        switch panelHost {
+            case .headless(_, let onDismiss):
+                onDismiss?(id, animated)
+            case .live:
+                if let panel = panels.removeValue(forKey: id) {
+                    panel.onDismiss = nil
+                    panel.dismiss(reason: .programmatic, animated: animated)
+                }
         }
     }
 }
@@ -820,19 +867,22 @@ public final class OverlayController {
 
 private struct OverlayEntryHostView: View {
     let entry: OverlayEntry
+    weak var controller: OverlayController?
 
     var body: some View {
         entry.renderedContent
             .environment(\.overlayContext, entry.context)
+            .environment(controller)
     }
 }
 
 private struct ConfirmDialogCard: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayConfirmConfiguration
     let handle: OverlayHandle<Bool>
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spacing.md) {
             Text(configuration.title)
                 .font(.headline)
             if let message = configuration.message {
@@ -840,25 +890,26 @@ private struct ConfirmDialogCard: View {
                     .font(.body)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spacing.sm) {
                 Spacer(minLength: 0)
                 Button(configuration.cancelLabel, role: .cancel) {
                     handle.complete(false)
                 }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(configuration.requiresTwoStageEscape ? nil : .cancelAction)
                 Button(configuration.confirmLabel, role: configuration.isDestructive ? .destructive : nil) {
                     handle.complete(true)
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
-        .frame(minWidth: 280, maxWidth: 420)
+        .padding(theme.spacing.lg)
+        .frame(minWidth: DialogLayout.confirmWidth.lowerBound, maxWidth: DialogLayout.confirmWidth.upperBound)
         .surface(.panel)
     }
 }
 
 private struct PromptDialogCard: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayPromptConfiguration
     let handle: OverlayHandle<String>
     @State private var text: String
@@ -870,7 +921,7 @@ private struct PromptDialogCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spacing.md) {
             Text(configuration.title)
                 .font(.headline)
             if let message = configuration.message {
@@ -884,11 +935,12 @@ private struct PromptDialogCard: View {
             ) {
                 Text(configuration.title)
             }
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.bordered)
+            .textInputBorderShape(.roundedRectangle)
             .onSubmit {
                 handle.complete(text)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spacing.sm) {
                 Spacer(minLength: 0)
                 Button(configuration.cancelLabel, role: .cancel) {
                     handle.dismiss()
@@ -900,25 +952,26 @@ private struct PromptDialogCard: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
-        .frame(minWidth: 300, maxWidth: 440)
+        .padding(theme.spacing.lg)
+        .frame(minWidth: DialogLayout.promptWidth.lowerBound, maxWidth: DialogLayout.promptWidth.upperBound)
         .surface(.panel)
     }
 }
 
 private struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayChoiceConfiguration<Item>
     let handle: OverlayHandle<Item>
     let row: @MainActor (Item) -> Row
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Text(configuration.title)
                 .font(.headline)
-                .padding(.horizontal, 8)
-                .padding(.top, 8)
+                .padding(.horizontal, theme.spacing.sm)
+                .padding(.top, theme.spacing.sm)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: theme.spacing.xs) {
                     ForEach(configuration.items) { item in
                         Button {
                             handle.complete(item)
@@ -930,27 +983,28 @@ private struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View 
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, theme.spacing.sm)
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: DialogLayout.choiceMaxHeight)
         }
-        .padding(.bottom, 8)
-        .frame(minWidth: 280, maxWidth: 460)
+        .padding(.bottom, theme.spacing.sm)
+        .frame(minWidth: DialogLayout.choiceWidth.lowerBound, maxWidth: DialogLayout.choiceWidth.upperBound)
         .surface(.panel)
     }
 }
 
 private struct OverlayHUDCard: View {
+    @Environment(\.theme) private var theme
     let configuration: OverlayHUDConfiguration
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: theme.spacing.sm) {
             if let systemImage = configuration.systemImage {
                 Image(systemName: systemImage)
                     .imageScale(.large)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
                 Text(configuration.title)
                     .font(.headline)
                 if let subtitle = configuration.subtitle {
@@ -960,8 +1014,8 @@ private struct OverlayHUDCard: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, theme.spacing.md)
+        .padding(.vertical, theme.spacing.sm)
         .surface(.panel, in: Capsule())
     }
 }

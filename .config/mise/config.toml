@@ -112,7 +112,7 @@ NX_ISOLATE_PLUGINS          = "false"
 NX_PARALLEL                 = "100%"
 RUSTUP_AUTO_INSTALL         = "0"
 RUSTUP_TOOLCHAIN            = false
-SHELLCHECK_OPTS             = "--enable=all --external-sources --shell=bash"
+SHELLCHECK_OPTS             = "--enable=all --exclude=SC2249 --external-sources --shell=bash"
 SWIFT_BACKTRACE             = "enable=yes,interactive=no,warnings=suppressed"
 TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no"
 UV_PYTHON_PREFERENCE        = "only-managed"

@@ -36,9 +36,11 @@ struct ChartAndSymbolTests {
         let activityCalendar = try #require(ActivityCalendar(start...end, calendar: calendar))
         #expect(activityCalendar.weekCount >= 2)
         #expect(activityCalendar.week(at: 0) != nil)
-        #expect(activityCalendar.week(at: activityCalendar.weekCount) == nil)
+        let weekCountOutOfBounds = activityCalendar.week(at: activityCalendar.weekCount) == nil
+        #expect(weekCountOutOfBounds)
 
-        #expect(ActivityCalendar(end...start, calendar: calendar) == nil)
+        let singleDay = try #require(ActivityCalendar(start...start, calendar: calendar))
+        expectNoDifference(singleDay.weekCount, 1)
     }
 
     @Test("SeriesChartModel disambiguates duplicate series names and bridges missing gaps")
@@ -58,14 +60,21 @@ struct ChartAndSymbolTests {
             ],
         )
 
-        let model = SeriesChartModel([first, duplicate], style: .line(), baseline: nil, showsExtrema: true)
-        expectNoDifference(model.observations.count, 3)
+        let existingSuffixed = ChartSeries(
+            "CPU (2)",
+            samples: [
+                .init(0.0, 25)
+            ],
+        )
+
+        let model = SeriesChartModel([first, duplicate, existingSuffixed], style: .line(), baseline: nil, showsExtrema: true)
+        expectNoDifference(model.observations.count, 4)
         expectNoDifference(model.gaps.count, 2)
-        expectNoDifference(Set(model.observations.map(\.series)), ["CPU", "CPU (2)"])
+        expectNoDifference(Set(model.observations.map(\.series)), ["CPU", "CPU (2)", "CPU (3)"])
     }
 
     @Test("FileIconCache resolves UTType hierarchy deterministically and evicts LRU entries")
-    func fileIconCacheHierarchyAndLRU() async {
+    func fileIconCacheHierarchyAndLRU() async throws {
         let resolvedTypes = Mutex<[UTType]>([])
         let cache = FileIconCache(capacity: 2) { request in
             switch request {
@@ -92,18 +101,34 @@ struct ChartAndSymbolTests {
 
         _ = await cache.icon(for: .json)
         _ = await cache.icon(for: .png)
-        expectNoDifference(await cache.count, 2)
+        let countAfterTwo = await cache.count
+        expectNoDifference(countAfterTwo, 2)
         expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png])
 
         _ = await cache.icon(for: .json)
         expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png])
 
         _ = await cache.icon(for: .pdf)
-        expectNoDifference(await cache.count, 2)
+        let countAfterEvict = await cache.count
+        expectNoDifference(countAfterEvict, 2)
         #expect(await cache.cachedIcon(for: .png) == nil)
         #expect(await cache.cachedIcon(for: .json) != nil)
         #expect(await cache.cachedIcon(for: .pdf) != nil)
         expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf])
+
+        try await withTemporaryDirectory { directory in
+            let firstJSON = directory.appending(path: "first.json")
+            let secondJSON = directory.appending(path: "second.json")
+            let folderURL = directory.appending(path: "folder", directoryHint: .isDirectory)
+            try Data("{}".utf8).write(to: firstJSON)
+            try Data("{}".utf8).write(to: secondJSON)
+            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            _ = await cache.icon(for: firstJSON)
+            _ = await cache.icon(for: secondJSON)
+            expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf])
+            _ = await cache.icon(for: folderURL)
+            expectNoDifference(resolvedTypes.withLock { list in list }, [.json, .png, .pdf, .folder])
+        }
     }
 
     @Test("GraphEdgeGeometry computes Bezier midpoint and orthogonal routing vertices")
@@ -115,8 +140,10 @@ struct ChartAndSymbolTests {
             endEdge: .leading,
             style: .bezier(),
         )
-        #expect(abs(bezier.midpoint.x - 50) < 1e-6)
-        #expect(abs(bezier.midpoint.y) < 1e-6)
+        let midpointMatchesX = abs(bezier.midpoint.x - 50) < 1e-6
+        let midpointMatchesY = abs(bezier.midpoint.y) < 1e-6
+        #expect(midpointMatchesX)
+        #expect(midpointMatchesY)
         #expect(!bezier.path.isEmpty)
 
         let orthogonal = GraphEdgeGeometry(

@@ -45,6 +45,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "GraphicsTests",
+        "name": "GraphicsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "InteractionTests",
         "name": "InteractionTests"
       }
@@ -66,8 +73,22 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "OverlaysTests",
+        "name": "OverlaysTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "PointerTests",
         "name": "PointerTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowHUDTests",
+        "name": "WindowHUDTests"
       }
     },
     {
@@ -236,6 +257,20 @@
         "containerPath": "container:../..",
         "identifier": "DarwinExportsTests",
         "name": "DarwinExportsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowControlTests",
+        "name": "WindowControlTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "RelayTests",
+        "name": "RelayTests"
       }
     }
   ],

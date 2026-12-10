@@ -1,4 +1,5 @@
-@unsafe @preconcurrency import ApplicationServices
+import AppKit
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePaths
 import CoreGraphics
 import Diagnostics
@@ -150,10 +151,6 @@ package struct InstanceEvent: Encodable, Sendable {
         case exited(termination: InstanceState.Termination)
     }
 
-    private enum CodingKeys: CodingKey {
-        case instance, sequence, at, change
-    }
-
     // --- [PROPERTIES]
 
     let instance: ProcessInstance
@@ -166,16 +163,6 @@ package struct InstanceEvent: Encodable, Sendable {
             case .title, .expanded, .moved, .window, .frontmost: false
             case .started, .opened, .closed, .prompting, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
         }
-    }
-
-    // --- [CODING]
-
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(instance, forKey: .instance)
-        try fields.encode(sequence, forKey: .sequence)
-        try fields.encode(at, forKey: .at)
-        try fields.encode(change, forKey: .change)
     }
 }
 

@@ -1,29 +1,20 @@
 # [TENSORS]
 
+Covers `MetalPerformancePrimitives` tensor operations, `MTLTensorExtents` ordering, `metal-package-builder`, and `MTL4MachineLearningCommandEncoder` passes.
+
 ## [01]-[TENSOR_OPERATIONS]
 
-`MetalPerformancePrimitives` tensor operations run inside a kernel, on GPUs without neural accelerators too. Extents, strides, and slice origins list the innermost dimension first, columns before rows for a row-major matrix:
+`MetalPerformancePrimitives` tensor operations run inside compute kernels on GPUs with or without dedicated neural accelerators. Extents, strides, and slice origins list the innermost dimension first, columns before rows for a row-major matrix:
 
 ```metal
-#include <metal_stdlib>
-#include <metal_tensor>
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
-
-using namespace metal;
-using namespace mpp::tensor_ops;
-
 using Matrix = tensor<device float, dextents<int, 2>>;
 
-[[kernel]] void multiply(
-    Matrix left [[buffer(0)]],
-    Matrix right [[buffer(1)]],
-    Matrix product [[buffer(2)]],
-    uint2 tile [[threadgroup_position_in_grid]]
-)
-{
+[[kernel]] void multiply(Matrix left [[buffer(0)]], Matrix right [[buffer(1)]],
+                         Matrix product [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]]) {
     constexpr int rows = 16;
     constexpr int columns = 32;
-    matmul2d<matmul2d_descriptor(rows, columns), execution_simdgroups<4>> operation;
+    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(rows, columns),
+                              execution_simdgroups<4>> operation;
     const int2 origin = int2(tile) * int2(columns, rows);
     auto band = left.slice(0, origin.y);
     auto strip = right.slice(origin.x, 0);
@@ -32,13 +23,10 @@ using Matrix = tensor<device float, dextents<int, 2>>;
 }
 ```
 
-Hosts view a row-major buffer as a tensor in the same order:
+Hosts view a row-major buffer as an `MTLTensor` in the same innermost-first dimension order:
 
 ```objcpp
-#import <Metal/Metal.h>
-
-inline id<MTLTensor> matrix(id<MTLBuffer> buffer, NSInteger rows, NSInteger columns, NSError** error)
-{
+auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger columns, NSError** error) -> id<MTLTensor> {
     NSInteger const extents[] = {columns, rows};
     NSInteger const strides[] = {1, columns};
     MTLTensorDescriptor* const descriptor = [MTLTensorDescriptor new];
@@ -51,33 +39,29 @@ inline id<MTLTensor> matrix(id<MTLBuffer> buffer, NSInteger rows, NSInteger colu
 }
 ```
 
-- Rows listed first compile and run to wrong products, and no layer reports them
-- Default mode overwrites its destination, and mode `multiply_accumulate` adds to it
-- `run` takes slices bound to locals, as a temporary fails to compile
-- Grids hold one threadgroup per product block, x over columns and y over rows, rounded up, as slices check edges against their source's extents
-- Threadgroups of `execution_simdgroups<N>` hold `N` times `threadExecutionWidth` threads, which a built pipeline state reports
-- `requiredThreadsPerThreadgroup` makes API Validation report a dispatch of any other size, and pipelines using cooperative tensors require it
-- Pipelines setting `requiredThreadsPerThreadgroup` read `threadExecutionWidth` from a build without it, which reports the same width
-- `[[required_threads_per_threadgroup]]` caps `maxTotalThreadsPerThreadgroup` alone, and stops no smaller dispatch
-- Kernels address an element as `t[column, row]` and read extents as `t.get_extent(0)` for columns
-- Argument tables bind a tensor with `setResource:atBufferIndex:` on its `gpuResourceID`, as `MTLComputeCommandEncoder` declares no tensor binding
+- Listing rows before columns compiles and runs to silent wrong products, with zero validation diagnostics
+- Default `matmul2d_descriptor` mode overwrites the destination; pass `multiply_accumulate` to accumulate into existing values
+- `operation.run(...)` requires slice objects bound to local variables (`auto band = ...`), rejecting temporary expressions
+- Launch one threadgroup per output block (`x` over columns, `y` over rows, rounded up) so slices match tensor extents cleanly
+- `execution_simdgroups<N>` requires `N * threadExecutionWidth` threads per threadgroup, and cooperative tensors need `requiredThreadsPerThreadgroup`
+- Kernels address elements as `t[column, row]` and query column count via `t.get_extent(0)`
+- Argument tables bind tensors via `setResource:atBufferIndex:` using `tensor.gpuResourceID` (and require residency via `MTLResidencySet`)
 
 ## [02]-[MACHINE_LEARNING_PASSES]
 
-Core ML programs run between other Metal 4 passes:
+Core ML models execute directly inside `MTL4MachineLearningCommandEncoder` passes between compute and render work:
 1. Convert: `xcrun metal-package-builder <name>.mlpackage -ml --mtargetos macos27.0 -o <name>.mtlpackage`
-2. Load that package folder with `newLibraryWithURL:error:`, its one function named `main`
-3. Create an `MTL4MachineLearningPipelineState` with `MTL4ShaderReflectionBindingInfo` and `setInputDimensions:atBufferIndex:` per dynamic input
-4. Read `name`, `index`, `dimensions`, and `tensorDataType` of each `reflection` binding, where outputs take the name of their operation
-5. Create each tensor in those dimensions with `MTLTensorUsageMachineLearning`, bind it at its index, and add it to a residency set
-6. Create an `MTLHeapTypePlacement` heap of `intermediatesHeapSize` or more and add it to the residency set
-7. Encode `dispatchNetworkWithIntermediatesHeap:` on `machineLearningCommandEncoder`, ordered by `MTLStageMachineLearning` barriers
+2. Load the compiled package URL via `newLibraryWithURL:error:`, selecting its `main` function
+3. Build an `MTL4MachineLearningPipelineState` requesting `MTL4ShaderReflectionBindingInfo` and call `setInputDimensions:atBufferIndex:` on inputs
+4. Read `name`, `index`, `dimensions`, and `tensorDataType` from `reflection` bindings (outputs take their operation name)
+5. Allocate tensors with `MTLTensorUsageMachineLearning`, bind at their indices, and add every tensor to a committed `MTLResidencySet`
+6. Allocate an `MTLHeapTypePlacement` heap of at least `intermediatesHeapSize` bytes and add it to the residency set
+7. Encode `dispatchNetworkWithIntermediatesHeap:` on `machineLearningCommandEncoder`, fenced by `MTLStageMachineLearning` barriers
 
-- Binding dimensions list the innermost dimension first, as a model input of shape `(2, 3)` reports `[3, 2]`
-- Dispatches with no tensor bound end the process under API Validation
-- Tensors of default `usage` (compute and render) end the process at dispatch, with validation or without it
+- Reflection binding dimensions list innermost axes first: a `(2, 3)` model tensor reports `[3, 2]`
+- Missing tensor bindings or default compute-only `MTLTensorUsage` abort the process at dispatch even without validation layers
 
-Step 1 answers `could not find coremlcompiler` where its Metal toolchain was downloaded, as no `XcodeDefault.xctoolchain` sits beside it. A copy of the tool in a folder holding both toolchains runs:
+When downloaded Metal toolchains lack a co-located `XcodeDefault.xctoolchain` and `metal-package-builder` fails with `could not find coremlcompiler`, pair both toolchains under a temporary link folder:
 
 ```bash
 builder="$(xcrun -f metal-package-builder)"

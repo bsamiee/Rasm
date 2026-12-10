@@ -60,10 +60,9 @@ public enum FocusTrap {
     public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
         let candidates = keyViews(inside: root)
         guard !candidates.isEmpty else { return false }
-        let current = FocusRestoreStack.unwrapResponder(window.firstResponder)
-        let activeCurrent = current.flatMap { candidate in candidates.contains(where: { view in view === candidate }) ? candidate : nil }
         let ordered = candidates.map(ObjectIdentifier.init)
-        guard let nextID = nextTarget(in: ordered, current: activeCurrent.map(ObjectIdentifier.init), backward: backward),
+        let currentID = FocusRestoreStack.unwrapResponder(window.firstResponder).map(ObjectIdentifier.init)
+        guard let nextID = nextTarget(in: ordered, current: currentID, backward: backward),
             let nextView = candidates.first(where: { view in ObjectIdentifier(view) == nextID })
         else { return false }
         return window.makeFirstResponder(nextView)
@@ -157,6 +156,9 @@ private struct FocusTrapRepresentable: NSViewRepresentable {
         }
 
         func configure(isActive: Bool, restoresFocus: Bool, stack: FocusRestoreStack) {
+            if self.stack !== stack || !restoresFocus, let id = capturedID.take() {
+                _ = self.stack?.popAndRestore(id: id)
+            }
             self.restoresFocus = restoresFocus
             self.stack = stack
             let changed = self.isActive != isActive
@@ -205,10 +207,9 @@ private struct FocusTrapRepresentable: NSViewRepresentable {
         }
 
         private func tearDownMonitor() {
-            if let monitor {
+            if let monitor = monitor.take() {
                 NSEvent.removeMonitor(monitor)
             }
-            monitor = nil
         }
     }
 }

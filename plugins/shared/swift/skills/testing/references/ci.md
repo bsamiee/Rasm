@@ -1,45 +1,37 @@
 # [CI]
 
-Covers `xcodebuild test` runs on a Mac and in a CI job on a hosted macOS runner.
+`swift test` and `xcodebuild test` invocation patterns, Release parity builds, test plan selection, cached-skip hazards, `.xcresult` inspection, and flake reproduction hunts. Use `../SKILL.md` for suite structure and `performance.md` for benchmark plan separation.
 
-## [01]-[SELECTION]
+## [01]-[SELECTION_AND_PLANS]
 
-`xcodebuild test` runs the tests its scheme, test plan, and selection options name (`xcodebuild -help`):
-- Runs naming no `-testPlan` take the scheme's default plan alone, and `-testPlan <name>` takes another plan the scheme references
-- `-only-testing` reaches no target outside the selected plan or marked skipped in the scheme, failing with "isn't a member of the specified test plan or scheme"
-- `-only-testing` and `-skip-testing` also take `@<path>`, a file of newline-delimited identifiers composing with inline ones
-- `-enumerate-tests` lists the tests the same command selects, as identifiers `-only-testing` takes, and runs none, `-test-enumeration-format json` for machine output
-- Test plans select or skip tests by identifier (`selectedTests`, `skippedTests`) and by Swift Testing tag (`selectedTags`, `skippedTags`), keys of Xcode's `IDEFoundation`
+Select the runner matching target shape: pure Swift packages run fastest under `swift test -c release` or `swift test --parallel`, while app/framework targets with test plans or UI bundles run under `xcodebuild test`:
+- Unspecified `xcodebuild test` runs the scheme's default `.xctestplan`; pass `-testPlan <name>` for specialized suites
+- `-only-testing:<id>` and `-skip-testing:<id>` accept `@<path>` newline lists; omitted targets in a plan fail selection immediately
+- `-enumerate-tests -test-enumeration-format json` outputs the exact resolved identifier tree without executing tests
+- Configure `.xctestplan` `selectedTags` and `skippedTags` directly via Swift Testing `@Tag` definitions rather than duplicating string lists
 
-## [02]-[SKIPS]
+## [02]-[CACHED_SKIP_HAZARDS]
 
-Task caches keying a test run by its inputs store a skipped test as a pass:
-- Cache inputs (workspace files, `Package.resolved`, `xcodebuild -version`, compiler and SDK builds) hold no workflow file and no machine state a skip condition reads
-- Skipped green results restore on every later run with those inputs
+Build-system task caches (`xcodebuild` / CI artifact caches) key runs on workspace inputs alone, not external machine state evaluated inside `.enabled(if:)` or `XCTSkip`:
+- Any test skipped under `.enabled(if:)` on a headless CI host gets cached as green across future runs matching workspace hashes
+- Separate capability-gated E2E tests into explicit test plans (`references/entitlements.md`) instead of runtime skipping in unit plans
 
 ## [03]-[RESULT_BUNDLES]
 
-Each `xcodebuild test` run writes a result bundle:
-- `-resultBundlePath` writes build logs, test results, coverage, attachments, and diagnostic logs, creating its parent folders (`man xcodebuild`)
-- Bundles take one path per run, named by scheme, test plan, and configuration, under `<artifacts>`
-- `xcodebuild` exits with an error where the path exists (`man xcodebuild`), so each run first removes a bundle a checkout or cache restore left
-- Cached runs declare the bundles as outputs, so a cache hit restores the bundle of the run it replays
-- CI jobs upload `<artifacts>/**/*.xcresult` in a step under `if: always()`, which runs past a red test step
-- `upload-artifact` uploads a matched folder with every descendant and skips names opening with `.` below its search root (`@actions/glob`)
+Pass `-resultBundlePath <path>` to capture logs, coverage, failures, and attachments (`Attachment.record`):
 
-`gh run download <run> -n <artifact>` fetches a run's uploaded bundles, and `xcrun xcresulttool` reads each bundle (`xcresulttool help`):
+| [INDEX] | [XCRESULTTOOL_COMMAND]                                                      | [EXTRACTS]                            |
+| :-----: | :-------------------------------------------------------------------------- | :------------------------------------ |
+|  [01]   | `xcrun xcresulttool get test-results summary --path <bundle>`               | Pass/fail/skip counts and errors      |
+|  [02]   | `xcrun xcresulttool get test-results tests --path <bundle>`                 | Per-test outcome hierarchy            |
+|  [03]   | `xcrun xcresulttool export attachments --path <bundle> --output-path <dir>` | Images, binaries, and logs from cases |
 
-| [INDEX] | [SUBCOMMAND]                                                             | [PRINTS]                                |
-| :-----: | :----------------------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | `get test-results summary --path <bundle>`                               | Result, counts, skipped count, failures |
-|  [02]   | `get test-results tests --path <bundle>`                                 | Each test with its result               |
-|  [03]   | `export attachments --path <bundle> --output-path <dir> --only-failures` | Attachments of failing tests            |
+- Always remove any stale `.xcresult` bundle path before invoking `xcodebuild test`; existing bundles cause an immediate launch error
+- Upload `.xcresult` bundles under CI `if: always()` steps so failing runs preserve full attachments and crash reports
 
-## [04]-[FLAKES]
+## [04]-[FLAKE_HUNTS]
 
-CI runs pass no repetition or retry option to `xcodebuild test`:
-- Hunts reproduce a red CI test on a Mac: `xcodebuild test -workspace <workspace> -scheme <scheme> -only-testing:<id> -test-iterations <n> -run-tests-until-failure`
-- `-run-tests-until-failure` stops at the first failure, after 100 iterations where `-test-iterations` is absent (`xcodebuild -help`)
-- `-test-repetition-relaunch-enabled YES` starts each repetition in a new process, so a failure it ends names process state one repetition leaves
-- `-collect-test-diagnostics on-failure` adds sysdiagnoses and log archives to a hunt's bundle (`man xcodebuild`)
-- `-retry-tests-on-failure` excludes `-run-tests-until-failure` (`man xcodebuild`) and stays out of CI runs and hunts
+Keep retry flags out of CI runs (`-retry-tests-on-failure` masks races). Reproduce intermittent failures locally with deterministic iteration flags:
+- `xcodebuild test -workspace <ws> -scheme <scheme> -only-testing:<id> -test-iterations 100 -run-tests-until-failure`
+- Add `-test-repetition-relaunch-enabled YES` to spawn a fresh runner process per repetition, isolating cross-test global state leaks
+- Pass `-collect-test-diagnostics on-failure` to capture sysdiagnoses and logs immediately upon failure

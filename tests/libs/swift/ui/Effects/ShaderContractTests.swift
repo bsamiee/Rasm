@@ -1,5 +1,4 @@
 import CoreGraphics
-import Effects
 @testable import Effects
 import Foundation
 @unsafe @preconcurrency import Metal
@@ -61,7 +60,7 @@ struct ShaderContractTests {
     @Test("ShaderABI uniform layouts match Metal4Effects compute reflection")
     func verifyShaderABIComputeContracts() throws {
         let harness = try MetalOracleHarness()
-        let metal4Library = try #require(EffectLibrary.makeMetal4EffectsLibrary(device: harness.device))
+        let metal4Library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
 
         let clearGlassBindings = try harness.reflectComputeBindings(in: metal4Library, functionName: "clear_glass_effect")
         let clearGlassUniforms = try #require(clearGlassBindings.first { binding in binding.index == 0 })

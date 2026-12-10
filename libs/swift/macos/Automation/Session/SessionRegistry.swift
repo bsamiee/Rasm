@@ -1,5 +1,5 @@
 package import AppKit
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 package import Applications
 import AsyncAlgorithms
 import CasePathsCore
@@ -7,7 +7,7 @@ import Concurrency
 import Desktop
 package import Diagnostics
 import Encoding
-package import Errors
+import Errors
 import Files
 package import Foundation
 package import OrderedCollections
@@ -28,27 +28,11 @@ package actor SessionRegistry {
     }
 
     package struct DiagnosticsReport: Encodable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case reports, samples, logs, unified, unreadable
-        }
-
         let reports: [CrashReport]
         let samples: [URL]
         let logs: [LogLine]
         let unified: EncodedResult<[LogEntry]>
-        let unreadable: [any ModuleError]
-
-        package func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(reports, forKey: .reports)
-            try fields.encode(samples, forKey: .samples)
-            try fields.encode(logs, forKey: .logs)
-            try fields.encode(unified, forKey: .unified)
-            var failures = fields.nestedUnkeyedContainer(forKey: .unreadable)
-            for error in unreadable {
-                try failures.encode(EncodedError(error: error))
-            }
-        }
+        let unreadable: [EncodedError]
     }
 
     package struct Update: Sendable {
@@ -91,9 +75,11 @@ package actor SessionRegistry {
             guard timed == .success else {
                 throw AutomationError(timed, subject: "system-wide AX messaging timeout", process: nil)
             }
-            return try Result { () throws(WindowServerError) in try ServerConnection() }
-                .mapError(AutomationError.init)
-                .get()
+            do throws(WindowServerError) {
+                return try ServerConnection()
+            } catch {
+                throw AutomationError(error)
+            }
         }
         staleTableRemoval =
             switch Result(catching: { () throws -> Void in
@@ -134,27 +120,23 @@ package actor SessionRegistry {
                     let events = connection.notifications(for: slsKinds)
                     for await event in events {
                         guard let parsed = WindowNotification.parse(event), notifications.contains(parsed.notification) else { continue }
-                        if let window = parsed.window {
-                            if let owner {
+                        switch (parsed.window, parsed.owner, owner) {
+                            case (let window?, _, let expected?):
                                 let windowOwner = catalog.window(id: window)?.ownerPID
-                                if windowOwner == owner || parsed.notification == .destroyed {
-                                    if parsed.notification == .created {
-                                        connection.scheduleWindowNotifications(for: [window])
-                                    }
-                                    continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: windowOwner)))
-                                }
-                            } else {
-                                if parsed.notification == .created {
-                                    connection.scheduleWindowNotifications(for: [window])
-                                }
+                                guard windowOwner == expected || parsed.notification == .destroyed else { continue }
+                                if parsed.notification == .created { connection.scheduleWindowNotifications(for: [window]) }
+                                continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: windowOwner)))
+                            case (let window?, _, nil):
+                                if parsed.notification == .created { connection.scheduleWindowNotifications(for: [window]) }
                                 continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: nil)))
-                            }
-                        } else if let eventOwner = parsed.owner {
-                            if owner == nil || owner == eventOwner {
+                            case (nil, let eventOwner?, let expected?) where eventOwner == expected:
                                 continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
-                            }
-                        } else {
-                            continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: nil)))
+                            case (nil, let eventOwner?, nil):
+                                continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
+                            case (nil, _?, _?):
+                                continue
+                            case (nil, nil, _):
+                                continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: nil)))
                         }
                     }
                     continuation.finish()
@@ -167,21 +149,21 @@ package actor SessionRegistry {
     // --- [SESSIONS]
 
     func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(AutomationError) -> Instance {
-        let running: Instance?
-        do throws(AutomationError) {
-            running =
-                if let session = held[process] {
-                    session.instance
-                } else {
-                    try Result { () throws(ApplicationError) -> Instance? in
-                        try RunningApplication.all { application in application.processIdentifier == process.pid }.first
-                    }
-                    .mapError(AutomationError.init)
-                    .get()
+        let lookup: Result<Instance?, AutomationError> =
+            if let session = held[process] {
+                .success(session.instance)
+            } else {
+                Result { () throws(ApplicationError) -> Instance? in
+                    try RunningApplication.all { application in application.processIdentifier == process.pid }.first
                 }
-        } catch  where error.reason == .system(.noSuchProcess) {
-            running = nil
-        }
+                .mapError(AutomationError.init)
+            }
+        let running: Instance? =
+            switch lookup {
+                case .success(let found): found
+                case .failure(let error) where error.reason == .system(.noSuchProcess): nil
+                case .failure(let error): throw error
+            }
         guard let found = running, found.process == process, !found.isTerminated else {
             throw AutomationError(subject: "process \(process.pid)", reason: .absent)
         }
@@ -276,20 +258,16 @@ package actor SessionRegistry {
         let predicate = matching()
         let running: Instance? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
         let bundle: Bundle? =
-            if running == nil {
-                if let application {
-                    Bundle(
-                        url: try Result { () throws(ApplicationError) in
-                            try Installation(at: application.url, matching: predicate).url
-                        }
-                        .mapError(AutomationError.init)
-                        .get()
-                    )
-                } else {
+            switch (running, application) {
+                case (nil, let app?):
+                    switch Result(catching: { () throws(ApplicationError) in try Installation(at: app.url, matching: predicate).url }) {
+                        case .success(let url): Bundle(url: url)
+                        case .failure(let error): throw AutomationError(error)
+                    }
+                case (nil, nil):
                     Bundle.main
-                }
-            } else {
-                nil
+                case (.some, _):
+                    nil
             }
         let owns: (CrashReport) -> Bool =
             switch (running?.process, bundle) {
@@ -319,7 +297,13 @@ package actor SessionRegistry {
             return try await LogEntry.history(of: source, since: earliest ?? .distantPast, limit: limit, containing: find)
         }
         let unreadable: [[any ModuleError]] = [reports.failures, logs.failures, unsampled]
-        return DiagnosticsReport(reports: reports.reports, samples: samples, logs: logs.lines, unified: EncodedResult(unified), unreadable: unreadable.flatMap(\.self))
+        return DiagnosticsReport(
+            reports: reports.reports,
+            samples: samples,
+            logs: logs.lines,
+            unified: EncodedResult(unified),
+            unreadable: unreadable.flatMap(\.self).map { error in EncodedError(error: error) },
+        )
     }
 
     private func report() async {
@@ -352,7 +336,7 @@ package actor SessionRegistry {
                     guard matching(session.instance.application), followed[session.instance.process] == nil else { continue }
                     followed[session.instance.process] = session
                     group.addTask {
-                        let language: Locale.Language = session.language
+                        let language: Locale.Language = await session.language
                         let messages = await session.messages().map(Optional.some)
                         for await message in chain(messages, [nil].async) {
                             delivery.yield(Update(instance: session.instance, message: message, language: language))
@@ -440,11 +424,13 @@ package actor SessionRegistry {
             }
             let counts: Result<[pid_t: Int], AutomationError> = held.counts
             let running: Result<(instances: [Instance], windows: [pid_t: [InstanceState.Window]]), AutomationError> = Result { () throws(AutomationError) in
-                let instances: [Instance] = try Result { () throws(ApplicationError) in
-                    try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
-                }
-                .mapError(AutomationError.init)
-                .get()
+                let instances: [Instance] =
+                    switch Result(catching: { () throws(ApplicationError) in
+                        try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
+                    }) {
+                        case .success(let apps): apps
+                        case .failure(let error): throw AutomationError(error)
+                    }
                 let windows: [InstanceState.Window] = try listing.get()
                 return (instances, Dictionary(grouping: windows, by: \.owner))
             }
@@ -455,11 +441,13 @@ package actor SessionRegistry {
                             let read = Result { () throws(AutomationError) -> InstanceState.Activity in
                                 let serial: ProcessSerial? = ProcessSerial(process: instance.process.pid)
                                 let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
-                                let thread = try Result { () throws(Errno) -> MainThread.Status? in
-                                    try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }
-                                }
-                                .mapError { error in AutomationError(subject: instance.displayName, reason: .system(error)) }
-                                .get()
+                                let thread: MainThread.Status? =
+                                    switch Result(catching: { () throws(Errno) -> MainThread.Status? in
+                                        try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }
+                                    }) {
+                                        case .success(let status): status
+                                        case .failure(let error): throw AutomationError(subject: instance.displayName, reason: .system(error))
+                                    }
                                 let status: InstanceState.Activity.Status =
                                     switch (thread, instance.isFinishedLaunching) {
                                         case (let thread?, _): .unresponsive(thread: thread)

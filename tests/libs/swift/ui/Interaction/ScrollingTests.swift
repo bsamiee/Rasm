@@ -32,6 +32,9 @@ struct ScrollingTests {
 
         let mayBegin = WheelSample(delta: -5, isPrecise: true, phase: .mayBegin, timestamp: 2.0)
         expectNoDifference(mayBegin.startsSequence, false)
+        let ignoredMayBegin = sequence.receiving(mayBegin, position: 0, advance: { pos in pos + 1 }, settle: { pos in pos })
+        let isMayBeginIgnored = ignoredMayBegin == nil
+        #expect(isMayBeginIgnored)
     }
 
     @Test
@@ -67,6 +70,7 @@ struct ScrollingTests {
         expectNoDifference(projection.clampedOffset(for: -40, viewportLength: 200, contentLength: 400, allowsElasticity: false), 0)
         let rubber = projection.clampedOffset(for: -40, viewportLength: 200, contentLength: 400, allowsElasticity: true)
         #expect(rubber < 0 && rubber > -40)
+        expectNoDifference(projection.clampedOffset(for: 20, viewportLength: .nan, contentLength: 400, allowsElasticity: false), 0)
     }
 
     @Test

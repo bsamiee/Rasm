@@ -1,14 +1,14 @@
+use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::ops::ControlFlow;
-use core::{convert, iter, mem};
+use core::{iter, mem};
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::vec::IntoIter;
 
 use acadrust::entities::{
     AttributeEntity, EntityCommon, EntityType, Hatch, HatchPattern, HatchPatternLine, HatchPatternType, HorizontalAlignment, Insert, MText, Text, TextHorizontalAlignment, TextVerticalAlignment,
-    VerticalAlignment, Viewport,
+    VerticalAlignment, Viewport, WipeoutClipType,
 };
 use acadrust::objects::{KnownXRecordKind, ObjectType, XRecordValue};
 use acadrust::plot_style::PlotStyleTable;
@@ -63,8 +63,8 @@ pub(crate) struct Context<'source> {
     pub(crate) view_height: f64,
 }
 
-struct Expansion {
-    entities: VecDeque<EntityType>,
+struct Expansion<E = EntityType> {
+    entities: Vec<E>,
     name: Option<String>,
 }
 
@@ -138,23 +138,57 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             .map(|length| (length >= 0.0, length.abs() * scale))
             .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) })
             .collect::<Vec<_>>();
-        let (wrapped, lead) = runs.split_at(match &runs {
-            [(false, _), ..] => 1,
-            [(true, _), .., (true, _)] => runs.len() - 1,
-            _ => runs.len(),
-        });
-        let mut rotated = iter::chain(lead, wrapped)
-            .copied()
-            .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) });
-        match (rotated.next(), rotated.map(|(_, length)| length).collect::<Vec<_>>()) {
-            (None, _) | (Some((true, _)), []) => Ok(None),
-            (Some((true, head)), rest) => Dashes::try_new(NEVec::from((head, rest))).map(|dashes| Some((dashes, lead.iter().fold(0.0, |offset, (_, length)| offset + length)))),
-            (Some((false, _)), _) => Err(DashesError::PredicateViolated),
+        let rotated = |(wrapped, lead): (&[(bool, f64)], &[(bool, f64)])| {
+            let pattern = iter::chain(lead, wrapped)
+                .copied()
+                .coalesce(|(left_on, left), (right_on, right)| if left_on == right_on { Ok((left_on, left + right)) } else { Err(((left_on, left), (right_on, right))) })
+                .map(|(_, length)| length)
+                .collect();
+            NEVec::try_from_vec(pattern).map(|pattern| Dashes::try_new(pattern).map(|dashes| (dashes, lead.iter().fold(0.0, |offset, (_, length)| offset + length)))).transpose()
+        };
+        match &runs {
+            [] | [(true, _)] => Ok(None),
+            [(false, _)] => Err(DashesError::PredicateViolated),
+            [(false, _), ..] => rotated(runs.split_at(1)),
+            [(true, _), .., (true, _)] => rotated(runs.split_at(runs.len() - 1)),
+            [(true, _), .., (false, _)] => rotated(runs.split_at(runs.len())),
         }
     }
-    struct Frame {
-        source: Either<IntoIter<Arc<EntityType>>, (Expansion, Subject)>,
-        layers: Validated<Vec<pages::Layer>, CadError> = Validated::Good(Vec::new()),
+    #[stacksafe::stacksafe]
+    fn walked(
+        drew: &impl Fn(&mut CadDocument, &EntityType, &mut Vec<pages::Layer>, &HashSet<String>, &Subject) -> Result<ControlFlow<Expansion, Vec<pages::Layer>>, NEVec<CadError>>,
+        drawing: &mut CadDocument,
+        chain: &mut HashSet<String>,
+        inherited: Option<&Subject>,
+        Expansion { entities, name }: Expansion<impl Borrow<EntityType>>,
+    ) -> Validated<Vec<pages::Layer>, CadError> {
+        chain.extend(name.clone());
+        let layers = entities.iter().map(Borrow::borrow).fold(Validated::Good(Vec::new()), |mut layers, entity: &EntityType| {
+            let own = Subject::Record { handle: entity.common().handle, kind: entity.as_entity().entity_type() };
+            let subject = inherited.unwrap_or(&own);
+            let earlier = match &mut layers {
+                Validated::Good(layers) => layers,
+                Validated::Fail(_) => &mut Vec::new(),
+            };
+            let more = match drew(drawing, entity, earlier, chain, subject) {
+                Ok(ControlFlow::Continue(more)) => Validated::Good(more),
+                Ok(ControlFlow::Break(expansion)) => walked(drew, drawing, chain, Some(subject), expansion),
+                Err(errors) => Validated::Fail(errors),
+            };
+            layers.map2(more, |mut layers, more| {
+                let last = layers.pop();
+                layers.extend(last.into_iter().chain(more).coalesce(|last, added| match (last, added) {
+                    (mut last, added) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => {
+                        last.elements.extend(added.elements);
+                        Ok(last)
+                    }
+                    pair => Err(pair),
+                }));
+                layers
+            })
+        });
+        name.map(|name| chain.remove(&name));
+        layers
     }
     let attributed = |attribute: &AttributeEntity| Text {
         value: attribute.value.clone(),
@@ -186,10 +220,11 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     let ordered = |document: &CadDocument, block: &str| -> Vec<Arc<EntityType>> {
         let record = document.block_records.get(block);
         let entities = record.into_iter().flat_map(|record| &record.entity_handles).filter_map(|&handle| document.get_entity_arc(handle));
-        match document.objects.values().find_map(|object| match object {
+        let table = document.objects.values().find_map(|object| match object {
             ObjectType::SortEntitiesTable(table) if record.is_some_and(|record| record.handle == table.block_owner_handle) => Some(table),
             _ => None,
-        }) {
+        });
+        match table {
             Some(table) => entities.sorted_by_key(|entity| table.effective_sort_handle(entity.common().handle)).collect(),
             None => entities.collect(),
         }
@@ -218,9 +253,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                     entry.color.map(|[r, g, b]| OpaqueColor::from_rgb8(r, g, b)),
                     match entry.lineweight {
                         0 | u8::MAX => None,
-                        style => table.lineweights.get(usize::from(style - 1)),
-                    }
-                    .map(|weight| table.apply_factor.then_some(table.scale_factor.max(0.0)).map_or(*weight, |factor| weight * factor)),
+                        style if table.apply_factor => table.lineweights.get(usize::from(style - 1)).map(|weight| weight * table.scale_factor.max(0.0)),
+                        style => table.lineweights.get(usize::from(style - 1)).copied(),
+                    },
                     f32::from(entry.screening.min(100)) / 100.0,
                 )
             }),
@@ -232,7 +267,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     let drew = |document: &mut CadDocument,
                 entity: &EntityType,
                 earlier: &mut Vec<pages::Layer>,
-                chain: &mut HashSet<String>,
+                chain: &HashSet<String>,
                 subject: &Subject|
      -> Result<ControlFlow<Expansion, Vec<pages::Layer>>, NEVec<CadError>> {
         let plot_pen = |common: &EntityCommon, layer: &Layer| -> Result<Pen, Refusal> {
@@ -285,7 +320,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         };
 
         let common = entity.common();
-        let layer = document.layers.get(&common.layer).cloned().unwrap_or_else(|| Layer::new(common.layer.clone()));
+        let layer = document.layers.get(&common.layer).map_or_else(|| Cow::Owned(Layer::new(common.layer.clone())), Cow::Borrowed);
         let (frame, tolerance) = (context.frame, projection.tolerance);
         let name = Arc::<str>::from(layer.name.as_str());
         let print = if layer.is_plottable && !layer.name.eq_ignore_ascii_case("DEFPOINTS") { Visibility::Visible } else { Visibility::Hidden };
@@ -293,15 +328,18 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let piece = |elements: Vec<Element>| vec![pages::Layer { name: Arc::clone(&name), print, view, elements }];
         let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
         let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
-        let mut inserted = |insert: &Insert| -> Result<Expansion, NEVec<CadError>> {
+        let inserted = |insert: &Insert| -> Result<Expansion, NEVec<CadError>> {
             let block_key = normalize_name(&insert.block_name);
             let record = document
                 .block_records
                 .get(&insert.block_name)
                 .ok_or(Refusal::Undefined)
-                .and_then(|record| chain.insert(block_key.clone()).then_some(record).ok_or(Refusal::Cycle))
+                .and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle))
                 .map_err(|reason| NEVec::new(refusing(reason)))?;
-            let base = if let Some(EntityType::Block(block)) = document.get_entity(record.block_entity_handle) { block.base_point } else { record.base_point };
+            let base = match document.get_entity(record.block_entity_handle) {
+                Some(EntityType::Block(block)) => block.base_point,
+                _ => record.base_point,
+            };
             let block = ordered(document, &insert.block_name)
                 .into_iter()
                 .map(|member| {
@@ -310,11 +348,8 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                     member
                 })
                 .collect::<Vec<_>>();
-            match (insert.explode(&block), block.as_slice()) {
-                ([], [_, ..]) => {
-                    chain.remove(&block_key);
-                    Err(NEVec::new(refusing(Refusal::Unsupported)))
-                }
+            match (insert.explode(&block), &block) {
+                ([], [_, ..]) => Err(NEVec::new(refusing(Refusal::Unsupported))),
                 (parts, _) => {
                     let entities = parts
                         .into_iter()
@@ -424,7 +459,11 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                     iter::chain(figure.into_iter().flatten().flatten(), circle.into_iter().flatten()).chain(square.into_iter().flatten()).map(|element| frame * element).collect::<BezPath>();
                 stroked((!elements.is_empty()).then_some(elements))
             }
-            EntityType::Wipeout(wipeout) => polygon(&if wipeout.is_rectangular() { wipeout.corners().to_vec() } else { wipeout.world_boundary_vertices() }, frame).map(|region| {
+            EntityType::Wipeout(wipeout) => match wipeout.clip_type {
+                WipeoutClipType::Rectangular => polygon(&wipeout.corners(), frame),
+                WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), frame),
+            }
+            .map(|region| {
                 mem::take(earlier)
                     .into_iter()
                     .map(|shown| pages::Layer { elements: vec![Element::Clip { region: region.clone(), keep: Side::Outside, elements: shown.elements.into() }], ..shown })
@@ -449,7 +488,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             | EntityType::Body(_)
             | EntityType::Surface(_) => match document.explode_entity(entity) {
                 [] => Err(NEVec::new(refusing(Refusal::Unsupported))),
-                parts => return Ok(ControlFlow::Break(Expansion { entities: parts.into(), name: None })),
+                parts => return Ok(ControlFlow::Break(Expansion { entities: parts, name: None })),
             },
             EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(Vec::new()),
             EntityType::RasterImage(_)
@@ -467,49 +506,8 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         .map(ControlFlow::Continue)
     };
 
-    let mut chain = HashSet::from([normalize_name(space)]);
-    let mut frame = Frame { source: Either::Left(ordered(drawing, space).into_iter()), .. };
-    let mut parents = Vec::<Frame>::new();
-    let merge = |earlier: Validated<Vec<pages::Layer>, CadError>, more: Validated<Vec<pages::Layer>, CadError>| {
-        earlier.map2(more, |mut earlier, more| {
-            let last = earlier.pop();
-            earlier.extend(last.into_iter().chain(more).coalesce(|last, added| match (last, added) {
-                (mut last, added) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => {
-                    last.elements.extend(added.elements);
-                    Ok(last)
-                }
-                pair => Err(pair),
-            }));
-            earlier
-        })
-    };
-    loop {
-        let next = frame.source.as_mut().map_either(Iterator::next, |(expansion, _)| expansion.entities.pop_front()).factor_none();
-        let Some(entity) = next else {
-            if let Either::Right((Expansion { name: Some(name), .. }, _)) = frame.source {
-                chain.remove(&name);
-            }
-            let Some(parent) = parents.pop() else { return frame.layers.ok() };
-            frame = Frame { layers: merge(parent.layers, frame.layers), ..parent };
-            continue;
-        };
-        let entity = entity.as_ref().either(Arc::as_ref, convert::identity);
-        let own = Subject::Record { handle: entity.common().handle, kind: entity.as_entity().entity_type() };
-        let subject = frame.source.as_ref().right().map_or(&own, |(_, subject)| subject);
-        let mut discarded = Vec::new();
-        let earlier = match &mut frame.layers {
-            Validated::Good(layers) => layers,
-            Validated::Fail(_) => &mut discarded,
-        };
-        match drew(drawing, entity, earlier, &mut chain, subject) {
-            Ok(ControlFlow::Continue(more)) => frame.layers = merge(frame.layers, Validated::Good(more)),
-            Err(errors) => frame.layers = merge(frame.layers, Validated::Fail(errors)),
-            Ok(ControlFlow::Break(expansion)) => {
-                let source = Either::Right((expansion, subject.clone()));
-                parents.push(mem::replace(&mut frame, Frame { source, .. }));
-            }
-        }
-    }
+    let space = Expansion { entities: ordered(drawing, space), name: Some(normalize_name(space)) };
+    walked(&drew, drawing, &mut HashSet::new(), None, space).ok()
 }
 
 pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages::Layer>, unit: PositiveLength, authoring: &Authoring) -> Result<Vec<Handle>, NEVec<CadError>> {

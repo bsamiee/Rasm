@@ -1,12 +1,17 @@
-public import Appearance
-public import Charts
-public import Foundation
+internal import Appearance
+internal import Charts
+internal import Foundation
 internal import Pointer
 public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct Histogram: View {
+    private struct PlotBounds: Equatable {
+        let plot: CGRect
+        let container: CGRect
+    }
+
     private let bins: [HistogramBin]
     private let showsHover: Bool
 
@@ -14,7 +19,7 @@ public struct Histogram: View {
     @Environment(\.suppressesPointerHover) private var suppressesPointerHover
     @Environment(\.theme) private var theme
     @State private var selectedBinID: Double?
-    @State private var plotBounds: (plot: CGRect, container: CGRect)?
+    @State private var plotBounds: PlotBounds?
 
     public init(_ samples: [Double], binCount: Int? = nil, showsHover: Bool = true) {
         bins = HistogramBin.counts(samples, binCount: binCount)
@@ -42,15 +47,15 @@ public struct Histogram: View {
                     RuleMark(x: .value(valueLabel, midpoint))
                         .foregroundStyle(theme.colors.secondary)
                         .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                            VStack(alignment: .leading, spacing: theme.spacing.tight) {
-                                Text("\(Text(selected.lowerBound, format: .number))–\(Text(selected.upperBound, format: .number))")
+                            VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                                Text(verbatim: "\(selected.lowerBound.formatted(.number))–\(selected.upperBound.formatted(.number))")
                                     .fontWeight(.semibold)
                                     .foregroundStyle(theme.colors.primary)
                                 Text(selected.count, format: .number)
                                     .foregroundStyle(theme.colors.secondary)
                             }
                             .font(.caption.monospacedDigit())
-                            .padding(theme.spacing.compact)
+                            .padding(theme.spacing.sm)
                             .surface(.panel, in: tooltipShape)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -81,9 +86,9 @@ public struct Histogram: View {
                                     selectedBinID = nil
                             }
                         }
-                        .onGeometryChange(for: (plot: CGRect, container: CGRect)?.self) { geometry in
-                            proxy.plotFrame.map { anchor in
-                                (geometry[anchor], geometry[proxy.plotContainerFrame ?? anchor])
+                        .onGeometryChange(for: PlotBounds?.self) { [plotAnchor = proxy.plotFrame, containerAnchor = proxy.plotContainerFrame] geometry in
+                            plotAnchor.map { anchor in
+                                PlotBounds(plot: geometry[anchor], container: geometry[containerAnchor ?? anchor])
                             }
                         } action: { bounds in
                             plotBounds = bounds

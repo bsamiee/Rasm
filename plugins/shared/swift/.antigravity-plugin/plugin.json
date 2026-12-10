@@ -3,7 +3,7 @@
     "name": "swift",
     "displayName": "Swift",
     "version": "0.1.0",
-    "description": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
+    "description": "Swift value types, ownership, typed throws, structured concurrency, deterministic Swift Testing and Release benchmarking, and debugging",
     "author": {
         "name": "Bardia Samiee"
     }

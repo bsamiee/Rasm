@@ -51,6 +51,12 @@ public struct ScrubSession<Value: Equatable & Sendable>: Equatable, Sendable {
 }
 
 public enum ValueScrubbingMath: Sendable {
+    private static let defaultPointsPerStep: CGFloat = 16
+
+    private static func resolvedDivisor(pointsPerStep: CGFloat) -> Double {
+        Double(max(1, pointsPerStep.isFinite ? pointsPerStep : defaultPointsPerStep))
+    }
+
     public static func directionalSign(axis: Axis, layoutDirection: LayoutDirection) -> Double {
         axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1
     }
@@ -62,11 +68,25 @@ public enum ValueScrubbingMath: Sendable {
         layoutDirection: LayoutDirection,
         modifiers: EventModifiers,
     ) -> Double {
-        let divisor = max(1, pointsPerStep.isFinite ? pointsPerStep : 16)
+        let divisor = resolvedDivisor(pointsPerStep: pointsPerStep)
         let rawDistance = axis == .horizontal ? Double(translation.width) : Double(-translation.height)
         let sign = directionalSign(axis: axis, layoutDirection: layoutDirection)
         let precision = ScrubPrecision(modifiers: modifiers).multiplier
-        return (rawDistance * sign / Double(divisor)) * precision
+        return (rawDistance * sign / divisor) * precision
+    }
+
+    static func wheelStepDelta(
+        delta: CGFloat,
+        isPrecise: Bool,
+        axis: Axis,
+        pointsPerStep: CGFloat,
+        layoutDirection: LayoutDirection,
+        modifiers: EventModifiers,
+    ) -> Double {
+        let precision = ScrubPrecision(modifiers: modifiers).multiplier
+        let sign = directionalSign(axis: axis, layoutDirection: layoutDirection)
+        let divisor = resolvedDivisor(pointsPerStep: pointsPerStep)
+        return sign * (isPrecise ? Double(delta) / divisor : Double(delta)) * precision
     }
 
     public static func signedPlanarStepDelta(
@@ -206,7 +226,7 @@ private struct ScalarValueScrubbingModifier: ViewModifier {
                 } catch {
                     return
                 }
-                if wheel == handoff { wheel = .idle }
+                if !Task.isCancelled, wheel == handoff { wheel = .idle }
             }
             .onChange(of: isEnabled) { _, enabled in
                 if !enabled {
@@ -282,10 +302,14 @@ private struct ScalarValueScrubbingModifier: ViewModifier {
     private func handleScroll(_ event: NSEvent) -> Bool {
         guard isEnabled, session == nil, let sample = WheelSample(event, axis: axis) else { return false }
         if sample.startsSequence { wheel = .idle }
-        let precision = ScrubPrecision(modifiers: EventModifiers(appKitFlags: event.modifierFlags)).multiplier
-        let sign = ValueScrubbingMath.directionalSign(axis: axis, layoutDirection: layoutDirection)
-        let divisor = max(1, pointsPerStep.isFinite ? Double(pointsPerStep) : 16)
-        let steps = sign * (sample.isPrecise ? Double(sample.delta) / divisor : Double(sample.delta)) * precision
+        let steps = ValueScrubbingMath.wheelStepDelta(
+            delta: sample.delta,
+            isPrecise: sample.isPrecise,
+            axis: axis,
+            pointsPerStep: pointsPerStep,
+            layoutDirection: layoutDirection,
+            modifiers: EventModifiers(appKitFlags: event.modifierFlags),
+        )
         let fresh = WheelAnchor(value: value, cursor: scale.clamp(value))
         let current = wheel.unsettledPosition.flatMap { anchor in anchor.value.bitPattern == fresh.value.bitPattern ? anchor : nil } ?? fresh
         guard

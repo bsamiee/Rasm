@@ -63,6 +63,7 @@ class _HookInput(msgspec.Struct, frozen=True, kw_only=True):
     root_conversation_id: str
     agent_name: str
     model_name: str
+    invocation_num: int | None
     artifact_dir: Path | None
     cwd: Path | None
     tool_name: str
@@ -102,12 +103,14 @@ def _parse_input(raw: str) -> _HookInput:
     tool_call = _as_mapping(data.get("toolCall"))
     tool_args = _as_mapping(tool_call.get("args"))
     conv_id = _text(data, "conversationId")
+    raw_invocation = data.get("invocationNum")
     raw_result = data.get("result")
     return _HookInput(
         conversation_id=conv_id,
         root_conversation_id=_text(data, "rootConversationId") or conv_id,
-        agent_name=_text(data, "agentName"),
+        agent_name=_text(data, "agentName", "subagentName", "agentType"),
         model_name=_text(data, "modelName"),
+        invocation_num=raw_invocation if isinstance(raw_invocation, int) and not isinstance(raw_invocation, bool) else None,
         artifact_dir=_path_from(_text(data, "artifactDirectoryPath")),
         cwd=_path_from(_text(data, "cwd")),
         tool_name=_text(tool_call, "name"),
@@ -203,7 +206,7 @@ def _handle_pre_orchestrate(hook: _HookInput) -> Mapping[str, object]:
 
 
 def _handle_pre_invocation(hook: _HookInput) -> Mapping[str, object]:
-    if not hook.conversation_id or not hook.model_name or _is_teamwork(hook.agent_name):
+    if hook.invocation_num not in {None, 0} or not hook.conversation_id or not hook.model_name or hook.model_name.lower() == "auto" or _is_teamwork(hook.agent_name):
         return {}
     state_file = _state_path(hook.artifact_dir, f"model_{hook.conversation_id}")
     state = _read_json(state_file)
@@ -212,8 +215,8 @@ def _handle_pre_invocation(hook: _HookInput) -> Mapping[str, object]:
         return {}
     raw_initial = state.get("initial")
     initial = raw_initial if isinstance(raw_initial, str) else hook.model_name
-    downgraded = "neon" in initial.lower() and "hydrogen" in hook.model_name.lower()
-    if downgraded and not bool(state.get("warned", False)):
+    changed = initial.lower() != hook.model_name.lower()
+    if changed and not bool(state.get("warned", False)):
         _write_json(state_file, {"initial": initial, "warned": True})
         return {
             "injectSteps": [
@@ -311,9 +314,9 @@ def _handle_post_edit(hook: _HookInput) -> Mapping[str, object]:
     raw_path = _text(hook.tool_args, "Path", "path", "TargetFile", "file_path")
     if not raw_path:
         return {}
-    workspace = hook.cwd or Path.cwd()
-    target = Path(raw_path) if Path(raw_path).is_absolute() else (workspace / raw_path)
-    if not target.is_file():
+    workspace = (hook.cwd or Path.cwd()).resolve()
+    target = (Path(raw_path) if Path(raw_path).is_absolute() else (workspace / raw_path)).resolve()
+    if not target.is_file() or not target.is_relative_to(workspace):
         return {}
     all_lines = (
         *_layout_findings(target, workspace),

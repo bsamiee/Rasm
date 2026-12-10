@@ -104,6 +104,10 @@ final class AccountStore {
         !model.isBusy && canAddAccount
     }
 
+    func canRemove(_ model: AccountModel) -> Bool {
+        !model.isBusy && (model.account.provider != .antigravity || !isManagingAntigravity)
+    }
+
     private func model(_ id: UUID) -> AccountModel? {
         accounts.first { model in model.account.id == id }
     }
@@ -118,16 +122,21 @@ final class AccountStore {
 
     // --- [CREDENTIAL_OWNERSHIP]
 
-    private func withStores(_ requested: @autoclosure () -> Set<CredentialStore>, owning: Set<CredentialStore> = [], _ work: (Set<CredentialStore>) async -> Void) async {
+    @discardableResult
+    private func withStores<Value>(
+        _ requested: @autoclosure () -> Set<CredentialStore>,
+        owning: Set<CredentialStore> = [],
+        _ work: (Set<CredentialStore>) async -> Value,
+    ) async -> Value? {
         for await _ in Observations({ self.reservedStores }) {
             let needed = requested().subtracting(owning)
             guard needed.isDisjoint(with: reservedStores) else { continue }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return nil }
             reservedStores.formUnion(needed)
             defer { reservedStores.subtract(needed) }
-            await work(owning.union(needed))
-            return
+            return await work(owning.union(needed))
         }
+        return nil
     }
 
     private func stores(of model: AccountModel) -> Set<CredentialStore> {
@@ -151,7 +160,7 @@ final class AccountStore {
     }
 
     private func run(_ model: AccountModel, _ operation: AccountOperation, _ work: @escaping (Set<CredentialStore>) async -> Void) {
-        perform(operation, on: model) { [self] in await withStores(stores(of: model), work) }
+        perform(operation, on: model) { [self] in _ = await withStores(stores(of: model), work) }
     }
 
     // --- [LIFECYCLE]
@@ -402,8 +411,8 @@ final class AccountStore {
                     await withStores(Set(matching.map { model in .privateAccount(model.account.id) }), owning: stores) { _ in
                         if let identity { register(identity) } else { apply(active: nil) }
                     }
-                } catch let error where error.isCancellation {
                 } catch {
+                    guard !error.isCancellation else { return }
                     logger.error("active account read failed", error: error, metadata: ["provider": "\(provider.name, privacy: .public)"])
                 }
             }
@@ -444,7 +453,7 @@ final class AccountStore {
             return
         }
         perform(.activate, on: model) { [self] in
-            await withStores([.active(account.provider)]) { active in
+            _ = await withStores([.active(account.provider)]) { active in
                 await readActiveAccount(account.provider, owning: active)
                 guard !model.isActive else {
                     logger.notice("account already active in store", metadata: account.metadata())
@@ -500,7 +509,11 @@ final class AccountStore {
         run(model, .remove) { [self] stores in
             do throws(AccountError) {
                 if let client = client(for: account.provider) {
-                    do throws(AccountError) { try await client.signOut(account, isActive: model.isActive) } catch let error where error.signIn != nil {}
+                    do throws(AccountError) {
+                        try await client.signOut(account, isActive: model.isActive)
+                    } catch {
+                        guard error.signIn != nil else { throw error }
+                    }
                     try await client.deletePrivateStore(id: id)
                 } else {
                     try await observations.forget(account.identity)
@@ -648,7 +661,8 @@ final class AccountStore {
                 let model = await confirmAntigravity(reading.identity)
                 accept(reading, for: model)
             }
-        } catch  where !error.isCancellation && !Task.isCancelled {
+        } catch {
+            guard !error.isCancellation, !Task.isCancelled else { return }
             antigravityNotice = error.localizedDescription
             let tracked = accounts.filter { model in model.account.provider == .antigravity }
             let affected = previous ?? (error.signIn != nil && tracked.count == 1 ? tracked.first : nil)
@@ -658,34 +672,43 @@ final class AccountStore {
                 return
             }
             if let existing = affected.usage.usage, existing.observedAt >= startedAt { return }
-            let passive = try? observations.reading(for: affected.account.identity)
-            if let passive {
-                accept(passive, for: affected)
-                let age = Date.now.timeIntervalSince(passive.usage.observedAt)
-                if passive.usage.observedAt >= startedAt || error.signIn == nil && Duration.seconds(age) < AccountModel.usageReadSpacing.active { return }
+            switch Result(catching: { () throws(AccountError) in try observations.reading(for: affected.account.identity) }) {
+                case .success(let passive?):
+                    accept(passive, for: affected)
+                    let age = Date.now.timeIntervalSince(passive.usage.observedAt)
+                    if passive.usage.observedAt >= startedAt || error.signIn == nil && Duration.seconds(age) < AccountModel.usageReadSpacing.active { return }
+                case .success(nil):
+                    break
+                case .failure(let readError):
+                    logger.error("Antigravity snapshot read failed", error: readError)
             }
             affected.usage = affected.usage.usage.map(UsageState.stale) ?? .unavailable
             record(error, of: .refresh, for: affected)
-        } catch {}
+        }
     }
 
     private func activateAntigravity(_ model: AccountModel) {
         perform(.activate, on: model) { [self] in
             antigravityNotice = nil
-            var refresh = false
-            await withStores([.active(.antigravity)]) { _ in
-                do throws(AccountError) {
-                    try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
-                    selectAntigravity(model.account.id)
-                    _ = await confirmAntigravity(model.account.identity)
-                    refresh = true
-                } catch  where !error.isCancellation {
-                    record(error, of: .activate, for: model)
-                    refresh = error.reason.is(\.activeAccountChanged)
-                    if !refresh { antigravityNotice = error.localizedDescription }
-                } catch {}
-            }
-            if refresh { await refreshActiveAntigravity() }
+            let shouldRefresh =
+                await withStores([.active(.antigravity)]) { _ -> Bool in
+                    switch await Result(catching: { () async throws(AccountError) in
+                        try await antigravity.activate(model.account, outgoing: outgoingAntigravity)
+                    }) {
+                        case .success:
+                            selectAntigravity(model.account.id)
+                            _ = await confirmAntigravity(model.account.identity)
+                            return true
+                        case .failure(let error) where error.isCancellation:
+                            return false
+                        case .failure(let error):
+                            record(error, of: .activate, for: model)
+                            let changed = error.reason.is(\.activeAccountChanged)
+                            if !changed { antigravityNotice = error.localizedDescription }
+                            return changed
+                    }
+                } ?? false
+            if shouldRefresh { await refreshActiveAntigravity() }
         }
     }
 
@@ -746,9 +769,10 @@ final class AccountStore {
                 } else {
                     selected.isActive = false
                 }
-            } catch  where !error.isCancellation && !error.reason.is(\.activeAccountChanged) {
+            } catch {
+                guard !error.isCancellation, !error.reason.is(\.activeAccountChanged) else { return }
                 logger.error("Antigravity selection could not be restored", error: error, metadata: selected.account.metadata())
-            } catch {}
+            }
         }
     }
 
@@ -854,8 +878,8 @@ final class AccountStore {
             logger.log(level: operation.level, "account operation succeeded", metadata: model.account.metadata(["operation": "\(operation.name, privacy: .public)"]))
             saves.continuation.yield()
             refreshWake?.yield()
-        } catch let error where error.isCancellation {
         } catch {
+            guard !error.isCancellation else { return }
             model.usage = model.usage.usage.map(UsageState.stale) ?? .unavailable
             record(error, of: operation, for: model)
             guard error.signIn != nil || error.cause.reason.is(\.activeAccountChanged), owning.contains(.active(model.account.provider)) else { return }

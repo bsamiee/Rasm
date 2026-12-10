@@ -1,5 +1,5 @@
 import CasePathsCore
-import CoreServices
+import CoreServices.AE
 import Files
 package import Foundation
 import Logging

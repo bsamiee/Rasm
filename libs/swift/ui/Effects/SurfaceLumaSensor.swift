@@ -1,5 +1,6 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import Metal
+internal import MetalPipeline
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -60,9 +61,13 @@ public final class SurfaceLumaSensor: Sendable {
     public init?(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()) {
         guard
             let resolvedDevice = device,
-            let library = EffectLibrary.makeMetalLibrary(device: resolvedDevice),
+            case .success(let library) = Result(catching: { () throws(MetalPipelineError) in
+                try EffectLibrary.makeMetalLibrary(device: resolvedDevice)
+            }),
             let function = library.makeFunction(name: "surface_luma_reduce"),
-            let pipeline = try? resolvedDevice.makeComputePipelineState(function: function),
+            case .success(let pipeline) = Result(catching: {
+                try resolvedDevice.makeComputePipelineState(function: function)
+            }),
             let queue = resolvedDevice.makeCommandQueue(),
             let buffer = resolvedDevice.makeBuffer(length: MemoryLayout<LumaReduceResult>.stride, options: .storageModeShared)
         else { return nil }

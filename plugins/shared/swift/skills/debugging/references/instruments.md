@@ -1,48 +1,52 @@
 # [INSTRUMENTS]
 
-Covers `xcrun xctrace`, the command line of Instruments: recording, reading, and hang triage of a Swift process.
+Headless `xcrun xctrace` recording/triage, Release (`-O`) SIL/OSSA inspection for optimizer verification, and SwiftUI redraw diagnostics. Use `../SKILL.md` for live LLDB breakpoints and sanitizers.
 
-## [01]-[RECORD]
+## [01]-[RECORD_AND_READ]
 
-Recordings run headless and end at their time limit or the program's exit:
+Record traces headlessly with `--time-limit`, then inspect from `toc` down to filtered call trees:
 
 ```bash
 xcrun xctrace record --template 'Swift Concurrency' --no-prompt --time-limit 10s --output <dir>/<name>.trace --launch -- <bin>/<product> <args>
 xcrun xctrace record --template 'Time Profiler' --no-prompt --time-limit 10s --output <dir>/<name>.trace --attach <pid>
 ```
 
-| [INDEX] | [QUESTION]                               | [TEMPLATE]                     |
-| :-----: | :--------------------------------------- | :----------------------------- |
-|  [01]   | Task states, actors, executor queues     | `Swift Concurrency`            |
-|  [02]   | Where time goes, busy hang               | `Time Profiler`                |
-|  [03]   | Blocked thread, system calls, scheduling | `System Trace`                 |
-|  [04]   | Who allocates                            | `Allocations`                  |
-|  [05]   | Interface redraw cost                    | `SwiftUI`, `Animation Hitches` |
+| [INDEX] | [QUESTION]                                | [TEMPLATE]                     |
+| :-----: | :---------------------------------------- | :----------------------------- |
+|  [01]   | Task states, actors, executor queues      | `Swift Concurrency`            |
+|  [02]   | Where time goes, busy hang                | `Time Profiler`                |
+|  [03]   | Blocked thread, system calls, scheduling  | `System Trace`                 |
+|  [04]   | Heap allocations and retain stacks        | `Allocations`                  |
+|  [05]   | SwiftUI body invalidations, frame hitches | `SwiftUI`, `Animation Hitches` |
 
-- `Swift Concurrency` records Swift Tasks, Swift Actors, Swift Executors, Time Profiler, Hangs, and Points of Interest tracks
-- `xcrun xctrace list templates` and `list instruments` name what the installed Xcode holds, and `--instrument <name>` adds one
-- `--env <VAR>=<value>` sets a variable of the launched process, and `--launch --` passes the program its arguments
-- `OSSignposter` intervals of the program appear under Points of Interest
+- Run `xcrun xctrace toc <trace> --format markdown` for tracks, then `xcrun xctrace show <trace> --track 'Time Profiler' --calltree 'Profile'`
+- Pass `--function invert-calltree` to rank hot leaf functions first, and `xcrun xctrace symbolicate --input <trace> --dsym <dSYM>` for symbols
+- Run `xcrun xctrace triage <trace> --style hangs --format markdown` for main-thread hangs (`High CPU` -> profiler; `Low CPU` -> System Trace)
 
-## [02]-[READ]
+## [02]-[SWIFTUI_REDRAW_DIAGNOSTICS]
 
-Reads go from the table of contents down:
-1. `xcrun xctrace toc <trace> --format markdown` lists tracks with each summary, list, and call tree they hold
-2. `xcrun xctrace show <trace> --track 'Swift Tasks' --summary 'Summary: Task States'` prints time per state and task name
-3. `xcrun xctrace show <trace> --track 'Time Profiler' --calltree 'Profile' --include-source-info --format markdown` prints the call tree with lines
-4. Same read with `--function invert-calltree` prints callees first
+Verify AttributeGraph stability without altering view architecture by combining environment launch flags with `Self._printChanges()`:
+- Launch under `-LogForEachSlowPath YES` to catch non-unary `ForEach` builders that disable row templating
+- Insert `let _ = Self._printChanges()` temporarily inside `View.body` to print exact `@State` / `@Observable` / `@Environment` triggers per redraw
+- Pair `SwiftUI` and `Animation Hitches` Instruments templates to correlate invalidation bursts against missed vsync deadlines
 
-- Track and detail names come from `toc`, and `show` refuses a name the track lacks
-- Summaries print as text alone, and call trees also as markdown
-- `--time-start <time>` with `--duration <time>` restricts a read to one window
-- Frames without names -> `xcrun xctrace symbolicate --input <trace> --dsym <dSYM> --output <trace>`, the dSYM matching the recorded binary's UUID
-- Time Profiler samples, so its weights are time and never call counts
+## [03]-[RELEASE_SIL_AND_OSSA_INSPECTION]
 
-## [03]-[HANGS]
+Inspect Release SIL (`-O`) rather than `-Onone` SIL when verifying whether the optimizer removed ARC traffic, existential boxes, or closures:
 
-`xcrun xctrace triage <trace> --style hangs --format markdown` reports main-thread hangs of one process, longest first, each with its main thread's work:
-- Traces need the Hangs and Time Profiler instruments, which `Swift Concurrency` records
-- `--process <pid|name>` picks a process, and `--run <n>` a run, where the trace holds more than one
-- High CPU during a hang -> busy, and the call tree names the work
-- Low CPU -> blocked, and a `System Trace` recording names the wait
-- Comparisons after a fix record the same input, template, and time window again
+```bash
+swiftc -O -emit-sil -module-name Engine Sources/*.swift -o optimized.sil
+swiftc -O -emit-sil Sources/Parser.swift -Xllvm -sil-print-function='$s6Engine6ParserV5parseySiAA7RawSpanVF'
+swift-demangle '$s6Engine6ParserV5parseySiAA7RawSpanVF'
+```
+
+| [INDEX] | [SIL_INSTRUCTION]                | [OPTIMIZER_SIGNAL]                       |
+| :-----: | :------------------------------- | :--------------------------------------- |
+|  [01]   | `alloc_ref` / `alloc_box`        | Heap object or mutable capture survived  |
+|  [02]   | `partial_apply`                  | Escaping closure context allocation      |
+|  [03]   | `strong_retain`/`strong_release` | Retain-release pair uneliminated in loop |
+|  [04]   | `init_existential_*`             | Unspecialized existential boxing         |
+|  [05]   | `hop_to_executor`                | Executor boundary switch in async frame  |
+
+- Match module boundaries, SDK, `-O`, and whole-module flags; single-file `swiftc` runs miss cross-file devirtualization
+- Inspect `specialized ...` clones and witness thunks before concluding an optimization failed, then confirm gains via `swift:testing` benchmarks

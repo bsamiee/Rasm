@@ -1,4 +1,5 @@
 import AVFoundation
+import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
@@ -6,9 +7,10 @@ package import CoreGraphics
 import CoreMedia
 import Encoding
 package import Foundation
-import Logging
 import Privacy
+import Processes
 @unsafe @preconcurrency import ScreenCaptureKit
+import Synchronization
 import UniformTypeIdentifiers
 @unsafe @preconcurrency import VideoToolbox
 
@@ -35,9 +37,10 @@ package enum Recording {
     // --- [KEY_FRAME]
 
     package struct KeyFrame: Encodable, Sendable {
+        @TaggedEncodable
         enum Marker: Sendable {
-            case event(InstanceEvent)
             case step(index: Int, at: Date)
+            case event(InstanceEvent)
 
             var at: Date {
                 switch self {
@@ -53,7 +56,7 @@ package enum Recording {
         }
 
         private enum CodingKeys: CodingKey {
-            case at, changed, cropped, frame, markers
+            case at, changed, markers
         }
 
         private struct SelectionState: Sendable {
@@ -63,12 +66,13 @@ package enum Recording {
             func appendingMarker(_ marker: Marker) -> Self {
                 guard let last = kept.indices.last else { return self }
                 var next = kept
-                next[last] = next[last].appendingMarker(marker)
+                next[last] = next[last].with { frame in frame.markers.append(marker) }
                 return Self(kept: next, pending: pending)
             }
 
             func flushing(screenshotBase: Capture, limit: KeyFrameLimit) -> Self {
                 guard let completed = pending, let last = kept.indices.last else { return self }
+                guard !completed.changed.isNull, !completed.changed.isEmpty else { return Self(kept: kept, pending: nil) }
                 let split = kept[last].markers.firstIndex { marker in marker.at >= completed.at } ?? kept[last].markers.endIndex
                 let retained = Array(kept[last].markers[..<split])
                 let following = Array(kept[last].markers[split...])
@@ -82,12 +86,12 @@ package enum Recording {
                     recognized: nil,
                 )
                 var next = kept
-                next[last] = next[last].withMarkers(retained)
+                next[last] = next[last].with { frame in frame.markers = retained }
                 next.append(KeyFrame(at: completed.at, changed: completed.changed, screenshot: screenshot, markers: following))
                 guard next.count > limit.rawValue else { return Self(kept: next, pending: nil) }
                 if limit.rawValue == 1 {
                     let dropped = next.removeFirst()
-                    next[0] = next[0].prependingMarkers(dropped.markers)
+                    next[0] = next[0].with { frame in frame.markers = dropped.markers + frame.markers }
                     return Self(kept: next, pending: nil)
                 }
                 let areas: [CGFloat] = next.map { frame in frame.changed.map { rect in rect.width * rect.height } ?? 0 }
@@ -95,9 +99,9 @@ package enum Recording {
                     return Self(kept: next, pending: nil)
                 }
                 let merged = next.remove(at: dropped)
-                next[dropped - 1] = next[dropped - 1].appendingMarkers(merged.markers)
+                next[dropped - 1] = next[dropped - 1].with { frame in frame.markers += merged.markers }
                 let combinedChanged = [merged.changed, next[dropped].changed].compactMap(\.self).reduce(CGRect.null) { joint, region in joint.union(region) }
-                next[dropped] = next[dropped].withChanged(combinedChanged)
+                next[dropped] = next[dropped].with { frame in frame.changed = combinedChanged }
                 return Self(kept: next, pending: nil)
             }
 
@@ -106,22 +110,23 @@ package enum Recording {
                     case .marked(let marker):
                         return appendingMarker(marker)
                     case .drawn(let frame):
-                        let flushed = frame.dirty.isEmpty ? self : flushing(screenshotBase: screenshotBase, limit: limit)
-                        let changed = frame.dirty.reduce(flushed.pending?.changed ?? CGRect.null) { joint, region in joint.union(region) }
-                        guard !changed.isNull, !changed.isEmpty else {
-                            return Self(kept: flushed.kept, pending: flushed.pending)
-                        }
-                        let image = frame.image ?? flushed.pending?.image
-                        let updatedPending = image.map { resolved in (image: resolved, at: flushed.pending?.at ?? frame.at, changed: changed) } ?? flushed.pending
-                        return Self(kept: flushed.kept, pending: updatedPending)
+                        let changed = frame.dirty.reduce(pending?.changed ?? CGRect.null) { joint, region in joint.union(region) }
+                        let nextPending: (image: CGImage, at: Date, changed: CGRect)? =
+                            if frame.status == .complete, let image = frame.image {
+                                (image, frame.at, changed)
+                            } else {
+                                pending.map { held in (held.image, held.at, changed) }
+                            }
+                        let updated = Self(kept: kept, pending: nextPending)
+                        return frame.status == .idle ? updated.flushing(screenshotBase: screenshotBase, limit: limit) : updated
                 }
             }
         }
 
         let at: Date
-        let changed: CGRect?
-        let screenshot: Capture
-        let markers: [Marker]
+        var changed: CGRect?
+        var screenshot: Capture
+        var markers: [Marker]
 
         init(at: Date, changed: CGRect?, screenshot: Capture, markers: [Marker] = []) {
             self.at = at
@@ -130,35 +135,17 @@ package enum Recording {
             self.markers = markers
         }
 
-        private func withMarkers(_ updated: [Marker]) -> Self {
-            Self(at: at, changed: changed, screenshot: screenshot, markers: updated)
-        }
-
-        private func appendingMarker(_ marker: Marker) -> Self {
-            withMarkers(markers + CollectionOfOne(marker))
-        }
-
-        private func appendingMarkers(_ extra: [Marker]) -> Self {
-            withMarkers(markers + extra)
-        }
-
-        private func prependingMarkers(_ prefix: [Marker]) -> Self {
-            withMarkers(prefix + markers)
-        }
-
-        private func withChanged(_ updated: CGRect?) -> Self {
-            Self(at: at, changed: updated, screenshot: screenshot, markers: markers)
+        consuming func with(_ edit: (inout Self) -> Void) -> Self {
+            edit(&self)
+            return self
         }
 
         package func encode(to encoder: any Encoder) throws {
+            try screenshot.encode(to: encoder)
             var fields = encoder.container(keyedBy: CodingKeys.self)
             try fields.encode(at, forKey: .at)
             try fields.encodeIfPresent(changed, forKey: .changed)
-            try fields.encodeIfPresent(changed.map { _ in true }, forKey: .cropped)
-            try fields.encode(screenshot, forKey: .frame)
-            if !markers.isEmpty {
-                try fields.encode(markers, forKey: .markers)
-            }
+            try fields.encode(markers, forKey: .markers)
         }
 
         static func select(
@@ -260,7 +247,7 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
             }
         let listed: [Any] = info?[.dirtyRects] as? [Any] ?? []
         let rects: [CGRect] = listed.compactMap { entry in
-            CGRect(dictionaryRepresentation: entry as CFTypeRef as? CFDictionary ?? [:] as CFDictionary)
+            (entry as? [String: Any]).flatMap { dict in CGRect(dictionaryRepresentation: dict as CFDictionary) }
         }
         let drawn: [CGRect] = rects.filter { rect in !rect.isEmpty }
         let dirty: [CGRect] = placing.map { placing in drawn.map { rect in rect.applying(placing) } } ?? []
@@ -310,24 +297,21 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
     }
 }
 
-extension Recording.KeyFrame.Marker: Encodable {
-    private enum CodingKeys: CodingKey {
-        case at, event, step
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(at, forKey: .at)
-        switch self {
-            case .event(let event): try fields.encode(event, forKey: .event)
-            case .step(let index, _): try fields.encode(index, forKey: .step)
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
+    private func resolveStreamPlan(for source: Capture.Source) async throws(AutomationError) -> (plan: CapturePlan, content: SCShareableContent?) {
+        let initial = try await capturePlan(source, showing: true)
+        if initial.plans.count == 1, let only = initial.plans.first {
+            return (only, initial.content)
+        }
+        let area = initial.plans.map(\.frame).reduce(CGRect.null) { joint, next in joint.union(next) }
+        guard !area.isNull, !area.isEmpty else { throw AutomationError(subject: "window", reason: .absent) }
+        let merged = try await capturePlan(.region(frame: area), showing: false, reusing: initial.content)
+        guard let only = merged.plans.first else { throw AutomationError(subject: "window", reason: .absent) }
+        return (only, merged.content)
+    }
+
     func stream<Value: Sendable>(
         _ source: Capture.Source,
         longestSide: Capture.LongestSide? = nil,
@@ -338,25 +322,14 @@ extension ApplicationSession {
             throw AutomationError(subject: "record of \(instance.displayName)", reason: .privacy(missing))
         }
         return try await presenting(source.ref) { () async throws(AutomationError) -> Value in
-            let initial = try await capturePlan(source, showing: true)
-            let resolved: (plan: CapturePlan, content: SCShareableContent?) =
-                if initial.plans.count == 1, let only = initial.plans.first {
-                    (only, initial.content)
-                } else {
-                    let area = initial.plans.map(\.frame).reduce(CGRect.null) { joint, next in joint.union(next) }
-                    guard !area.isNull, !area.isEmpty else { throw AutomationError(subject: "window", reason: .absent) }
-                    let merged = try await capturePlan(.region(frame: area), showing: [], reusing: initial.content)
-                    guard let only = merged.plans.first else { throw AutomationError(subject: "window", reason: .absent) }
-                    (only, merged.content)
-                }
+            let resolved: (plan: CapturePlan, content: SCShareableContent?) = try await resolveStreamPlan(for: source)
             let joint = resolved.plan
             let subject = "\(SCStream.self) of \(joint.subject)"
             let unshown = AutomationError(subject: "window for \(subject)", reason: .absent)
             let content: SCShareableContent =
-                if let cached = resolved.content {
-                    cached
-                } else {
-                    try await CapturePlan.shareable()
+                switch resolved.content {
+                    case let cached?: cached
+                    case nil: try await CapturePlan.shareable()
                 }
             guard let display = content.displays.first(where: { display in display.frame.intersects(joint.frame) }) else {
                 throw unshown
@@ -389,22 +362,22 @@ extension ApplicationSession {
             let recorder: SCRecordingOutput? = movie.map { _ in SCRecordingOutput(configuration: file, delegate: output) }
             let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: subject)
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            try Result { () throws -> Void in
+            do {
                 try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: nil)
                 if let recorder {
                     try stream.addRecordingOutput(recorder)
                 }
+            } catch {
+                throw AutomationError(subject: subject, reason: .foundation(error as NSError))
             }
-            .mapError { error in AutomationError(subject: subject, reason: .foundation(error as NSError)) }
-            .get()
             let ran: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
-                try await Result { () async throws -> Void in
+                do {
                     try await stream.startCapture()
+                } catch is CancellationError {
+                    throw cancelled
+                } catch {
+                    throw AutomationError(subject: subject, reason: .foundation(error as NSError))
                 }
-                .mapError { error in
-                    error is CancellationError ? cancelled : AutomationError(subject: subject, reason: .foundation(error as NSError))
-                }
-                .get()
                 let start: CaptureStreamDelegate.Frame = try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) -> CaptureStreamDelegate.Frame in
                     let first: Result<CaptureStreamDelegate.Frame, AutomationError> = await output.first.stream.first { _ in true } ?? .failure(cancelled)
                     return try first.get()
@@ -428,18 +401,26 @@ extension ApplicationSession {
                 }
             }
             let ended: Result<Void, AutomationError> = await withTaskCancellationShield {
-                guard recorder != nil else { return .success(()) }
-                return await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
-                    let outcome: Result<Void, AutomationError> = await output.outcomes.stream.first { _ in true } ?? .failure(cancelled)
-                    try outcome.get()
+                await Result { () async throws(AutomationError) in
+                    guard recorder != nil else { return }
+                    try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in
+                        let outcome: Result<Void, AutomationError> = await output.outcomes.stream.first { _ in true } ?? .failure(cancelled)
+                        try outcome.get()
+                    }
                 }
             }
-            let detachErrors: [AutomationError] = [
-                recorder.flatMap { active in
-                    Result { try stream.removeRecordingOutput(active) }.failure.map { error in AutomationError(subject: subject, cause: error) }
-                },
-                Result { try stream.removeStreamOutput(output, type: .screen) }.failure.map { error in AutomationError(subject: subject, cause: error) },
-            ].compactMap(\.self)
+            let recordDetachError: AutomationError? = recorder.flatMap { active in
+                switch Result(catching: { try stream.removeRecordingOutput(active) }) {
+                    case .success: nil
+                    case .failure(let error): AutomationError(subject: subject, cause: error)
+                }
+            }
+            let streamDetachError: AutomationError? =
+                switch Result(catching: { try stream.removeStreamOutput(output, type: .screen) }) {
+                    case .success: nil
+                    case .failure(let error): AutomationError(subject: subject, cause: error)
+                }
+            let detachErrors: [AutomationError] = [recordDetachError, streamDetachError].compactMap(\.self)
             output.close()
             let value: Value = try ran.get()
             try stopping.get()
@@ -461,7 +442,7 @@ extension ApplicationSession {
     ) async -> (value: Result<Value, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?) {
         let state = Mutex<(ran: Result<Value, AutomationError>?, unrestored: AutomationError?)>((nil, nil))
         let frames: Result<[Recording.KeyFrame], AutomationError> = await Result { () async throws(AutomationError) -> [Recording.KeyFrame] in
-            let documents: [CGWindowID: URL] = await self.documents()
+            let documents: [CGWindowID: URL] = self.documents()
             let (keyFrames, activation, unrestored) = try await stream(source, longestSide: longestSide, movie: movie) { shown, image, output in
                 let document: URL? = shown.windows.lazy.compactMap { number in documents[number] }.first
                 let screenshot = Capture(image: image, frame: shown.frame, windows: shown.windows, backingStore: false, document: document, activation: nil, recognized: nil)
@@ -482,16 +463,7 @@ extension ApplicationSession {
             }
             state.withLock { held in held.unrestored = unrestored }
             if let first = keyFrames.first {
-                let withActivation = Capture(
-                    image: first.screenshot.image,
-                    frame: first.screenshot.frame,
-                    windows: first.screenshot.windows,
-                    backingStore: first.screenshot.backingStore,
-                    document: first.screenshot.document,
-                    activation: activation,
-                    recognized: first.screenshot.recognized,
-                )
-                return [Recording.KeyFrame(at: first.at, changed: first.changed, screenshot: withActivation, markers: first.markers)] + keyFrames.dropFirst()
+                return [first.with { frame in frame.screenshot = frame.screenshot.with { shot in shot.activation = activation } }] + keyFrames.dropFirst()
             }
             return keyFrames
         }

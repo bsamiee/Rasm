@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    has:
+        nthChild: 1
+        pattern: $FN
+        regex: '^(ObjectiveC(\.|::))?objc_(setAssociatedObject|getAssociatedObject|removeAssociatedObjects)$'
+message: '`$FN` attaches untyped state through the Objective-C runtime, hold per-object state in a weak-key `NSMapTable` or an owning Swift coordinator instead'

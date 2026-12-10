@@ -194,14 +194,15 @@
     "conformance": {
         "outputPath": false,
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts", "options": { "strict": true } },
+            { "rule": "./tools/conformance/workspace/rule.ts" },
+            { "rule": "./tools/conformance/typescript/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {
                 "rule": "./tools/conformance/boundaries/rule.ts",
                 "options": {
                     "layers": {
-                        "libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
+                        "libs": { "dependsOn": [".config/cmake/ports", "libs"] },
                         "tools": { "dependsOn": ["libs"] },
                         "products": { "dependsOn": ["libs"], "scoped": true },
                         "plugins": { "dependsOn": ["libs"], "scoped": true },

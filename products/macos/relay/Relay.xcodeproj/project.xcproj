@@ -20,6 +20,7 @@
     { "path": "../../../.artifacts/swift/Relay/AppIcon.icon", "target-membership": [ "Relay/resources" ] },
     { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },
     { "path": "Helpers/AntigravityCapture.swift", "target-membership": [ "relay-antigravity-capture/compile-sources" ] },
+    { "path": "RelayMain.swift", "target-membership": [ "Relay/compile-sources" ] },
     {
       "kind": "group",
       "name": "Products",

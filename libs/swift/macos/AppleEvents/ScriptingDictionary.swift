@@ -1,6 +1,6 @@
 import Carbon.OpenScripting
 import CasePathsCore
-package import CoreServices
+package import CoreServices.AE
 import Encoding
 package import Errors
 package import Foundation

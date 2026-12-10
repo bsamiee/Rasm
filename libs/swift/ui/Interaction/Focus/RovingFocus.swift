@@ -67,7 +67,7 @@ public enum RovingFocus: Sendable {
         else {
             return switch delta {
                 case .end: flat.last
-                default: flat.first
+                case .up, .down, .left, .right, .home, .pageUp, .pageDown: flat.first
             }
         }
         let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
@@ -117,8 +117,8 @@ public enum RovingFocus: Sendable {
                 let dx = item.frame.midX - origin.x
                 let dy = item.frame.midY - origin.y
                 let primary = dx * axisVector.dx + dy * axisVector.dy
-                guard primary > 0.5 else { return nil }
                 let orthogonal = abs(dx * (-axisVector.dy) + dy * axisVector.dx)
+                guard primary.isFinite, orthogonal.isFinite, primary > 0.5 else { return nil }
                 return (item.id, primary + orthogonal * 2.5)
             }
             .min { lhs, rhs in lhs.score < rhs.score }?.id

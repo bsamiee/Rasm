@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    any:
+        - kind: type_identifier
+          regex: '^(NSLayoutManager|NSRulerView)$'
+        - kind: call_expression
+          has: { nthChild: 1, regex: '^(AppKit(\.|::))?(NSLayoutManager|NSRulerView)(\.init)?$' }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(AppKit(\.|::))?(NSLayoutManager|NSRulerView)$' }
+              - not: { has: { field: suffix, regex: '^\.init$' } }
+        - kind: navigation_expression
+          has: { field: suffix, kind: navigation_suffix, regex: '^\.layoutManager$' }
+message: 'TextKit 1 `NSLayoutManager` and `NSRulerView` trigger legacy layout fallback, use `NSTextLayoutManager` (TextKit 2) and a layer-backed sibling gutter view instead'

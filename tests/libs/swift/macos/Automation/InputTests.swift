@@ -185,10 +185,16 @@ struct InputTests {
             let gaps: [Duration] = zip(pressed.dropFirst(), pressed).map { (later: (offset: Duration, event: CGEvent), earlier: (offset: Duration, event: CGEvent)) -> Duration in
                 later.offset - earlier.offset
             }
-            let states: [Int64] = gaps.reduce(into: [Int64(1)]) { (states: inout [Int64], gap: Duration) in
-                let chained: Bool = gap < host.interval
-                states.append(chained ? states[states.count - 1] + 1 : 1)
-            }
+            let states: [Int64] =
+                [Int64(1)]
+                + Array(
+                    Swift.sequence(state: (index: gaps.startIndex, current: Int64(1))) { state in
+                        guard state.index < gaps.endIndex else { return nil }
+                        let next: Int64 = gaps[state.index] < host.interval ? state.current + 1 : 1
+                        state = (gaps.index(after: state.index), next)
+                        return next
+                    }
+                )
             expectNoDifference(field(.mouseEventClickState, of: pressed.map(\.event)), states)
             expectNoDifference(field(.mouseEventClickState, of: released), states)
         }

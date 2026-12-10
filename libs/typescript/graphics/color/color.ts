@@ -31,7 +31,7 @@ import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
 import { adjust, constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
-import { interpolate, toPrecision } from 'colorjs.io/src/util.js';
+import { interpolate, spow, toPrecision } from 'colorjs.io/src/util.js';
 import { blend, modeRgb, useMode } from 'culori/fn';
 import { Array, Boolean, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import { ColorError } from '#/errors';
@@ -55,7 +55,7 @@ const CONTRAST_HANDLERS = {
         const bgY = contrastMetrics(bg).apcaY;
         const fgY = contrastMetrics(fg).apcaY;
         const raw = (bgY > fgY ? bgY ** 0.56 - fgY ** 0.57 : bgY ** 0.65 - fgY ** 0.62) * 1.14;
-        return Math.abs(bgY - fgY) < 0.0005 || Math.abs(raw) < 0.1 ? 0 : (raw - Number.sign(raw) * 0.027) * 100;
+        return Math.min(bgY, fgY) < 0 || Math.abs(bgY - fgY) < 0.0005 || Math.abs(raw) < 0.1 ? 0 : (raw - Number.sign(raw) * 0.027) * 100;
     },
     ...Record.map({ Michelson: contrastMichelson, Weber: contrastWeber, Lstar: contrastLstar, DeltaPhi: contrastDeltaPhi }, (fn) => (bg: Color, fg: Color) => fn(bg.toPlain(), fg.toPlain())),
 } as const satisfies Record<Algorithms, (bg: Color, fg: Color) => number>;
@@ -209,37 +209,29 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const end = filled(into, from);
         const at = progression(ratio);
         const alpha = interpolate(start.alpha, end.alpha, at);
-        const departure = start.coords[space.hueIndex] ?? null;
-        const arrival = end.coords[space.hueIndex] ?? null;
-        const [first, last] = departure === null || arrival === null ? [departure, arrival] : adjust(hue, [departure, arrival]);
-        const lift = (value: number | null, opacity: number | null) => (value === null || opacity === null || !premultiplied ? value : value * opacity);
+        const [first, last] = adjust(hue, [start.coords[space.hueIndex] ?? Number.Number.NaN, end.coords[space.hueIndex] ?? Number.Number.NaN]);
+        const [own, others] = Boolean.match(premultiplied, { onTrue: () => [(start.alpha ?? 1) / ((alpha ?? 1) || 1), (end.alpha ?? 1) / ((alpha ?? 1) || 1)] as const, onFalse: () => [1, 1] as const });
         return sanitized(
             space,
-            start.coords.map((coord, index) => {
-                const value = index === space.hueIndex ? interpolate(first, last, at) : interpolate(lift(coord, start.alpha), lift(end.coords[index] ?? null, end.alpha), at);
-                return index === space.hueIndex || value === null || alpha === null || alpha === 0 || !premultiplied ? value : value / alpha;
-            }),
+            start.coords.map((coord, index) => Boolean.match(index === space.hueIndex, { onTrue: () => interpolate(first, last, at), onFalse: () => interpolate((coord ?? Number.Number.NaN) * own, (end.coords[index] ?? Number.Number.NaN) * others, at) })),
             alpha,
         );
     }
 
-    compositeOver(backdrop?: Color): Color {
+    compositeOver(background?: Color): Color {
         const alpha = this.alpha ?? 1;
-        return UndefinedOr.match(alpha < 1 ? backdrop : undefined, {
+        return UndefinedOr.match(alpha < 1 ? background : undefined, {
             onUndefined: () => this.withAlpha(1),
-            onDefined: (under) => {
-                const rgbSpace = Option.getOrElse(
-                    Array.findFirst([this.space, under.space], (space) => space instanceof RGBColorSpace),
-                    () => spaces.sRGB,
-                );
-                return Boolean.match(this.coords.every(Predicate.isNotNull) && under.coords.every(Predicate.isNotNull), {
+            onDefined: (backdrop) => {
+                const rgbSpace = Array.findFirst([this.space, backdrop.space], (space) => space instanceof RGBColorSpace).pipe(Option.getOrElse(Function.constant(spaces.sRGB)));
+                return Boolean.match(this.coords.every(Predicate.isNotNull) && backdrop.coords.every(Predicate.isNotNull), {
                     onTrue: () =>
                         sanitized(
                             rgbSpace,
-                            Array.zipWith(under.space.to(rgbSpace, [...under.coords]), this.space.to(rgbSpace, [...this.coords]), (base, layer) => (base ?? 0) * (1 - alpha) + (layer ?? 0) * alpha),
+                            Array.zipWith(backdrop.space.to(rgbSpace, [...backdrop.coords]), this.space.to(rgbSpace, [...this.coords]), (base, layer) => interpolate(base, layer, alpha)),
                             1,
                         ),
-                    onFalse: () => under.withAlpha(1).mix(this.withAlpha(1), { ratio: alpha, premultiplied: false, space: rgbSpace }),
+                    onFalse: () => backdrop.withAlpha(1).mix(this.withAlpha(1), { ratio: alpha, premultiplied: false, space: rgbSpace }),
                 });
             },
         });
@@ -304,7 +296,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     inGamut(space: ColorSpace = this.space, epsilon?: number): boolean {
         return space.inGamut(
             this.space.to(space, [...this.coords]),
-            UndefinedOr.map(epsilon, (bound) => ({ epsilon: bound })),
+            UndefinedOr.map(epsilon, (tolerance) => ({ epsilon: tolerance })),
         );
     }
 
@@ -317,7 +309,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     deltaE(other: Color, method: Methods = '2000'): number {
-        return method === 'OK' ? Math.hypot(...Array.zipWith(oklabCoords(this), oklabCoords(other), Number.subtract)) : deltaE(this.toPlain(), other.toPlain(), method);
+        return Boolean.match(method === 'OK', { onTrue: () => Math.hypot(...Array.zipWith(oklabCoords(this), oklabCoords(other), Number.subtract)), onFalse: () => deltaE(this.toPlain(), other.toPlain(), method) });
     }
 
     luminance(): number {
@@ -325,26 +317,24 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     chromaticity(): { readonly xy: readonly [number, number]; readonly uv: readonly [number, number] } {
-        const source = Number.sumAll(this.toXyz100()) > 0 ? this.toPlain() : { space: spaces.XYZ_D65, coords: getWhite('D65'), alpha: 1 };
+        const source = Boolean.match(Number.sumAll(this.toXyz100()) > 0, { onTrue: () => this.toPlain(), onFalse: () => ({ space: spaces.XYZ_D65, coords: getWhite('D65'), alpha: 1 }) });
         return { xy: xy(source), uv: uv(source) };
     }
 
     contrast(background: Color, algorithm: Algorithms = 'WCAG21', view: (color: Color) => Color = Function.identity): number {
-        const base = background.withAlpha(1);
-        return CONTRAST_HANDLERS[algorithm](view(base), view((this.alpha ?? 1) === 1 ? this : this.compositeOver(base)));
+        return CONTRAST_HANDLERS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 
     margin(backdrops: readonly Color[], level: Contrast, view: (color: Color) => Color = Function.identity): number {
         const checks = Array.filterMap(Struct.keys(level), (algorithm) => Result.map(Result.fromNullishOr(level[algorithm], Function.constVoid), (minimum) => [algorithm, minimum] as const));
-        return Boolean.match(Array.isReadonlyArrayNonEmpty(checks) && Array.isReadonlyArrayNonEmpty(backdrops), {
-            onFalse: () => Number.ReducerMin.initialValue,
-            onTrue: () => {
+        return Array.match(checks, {
+            onEmpty: () => Number.ReducerMin.initialValue,
+            onNonEmpty: () => {
                 const viewedSelf = (this.alpha ?? 1) === 1 ? view(this) : undefined;
                 return Array.reduce(backdrops, Number.ReducerMin.initialValue, (lowest, backdrop) => {
-                    const base = backdrop.withAlpha(1);
-                    const viewedBg = view(base);
-                    const fgColor = viewedSelf ?? view(this.compositeOver(base));
-                    return checks.reduce((best, [algorithm, minimum]) => Number.ReducerMin.combine(best, Math.abs(CONTRAST_HANDLERS[algorithm](viewedBg, fgColor)) / minimum), lowest);
+                    const viewedBg = view(backdrop.withAlpha(1));
+                    const fgColor = viewedSelf ?? view(this.compositeOver(backdrop));
+                    return checks.reduce((least, [algorithm, minimum]) => Number.ReducerMin.combine(least, Math.abs(CONTRAST_HANDLERS[algorithm](viewedBg, fgColor)) / minimum), lowest);
                 });
             },
         });
@@ -354,12 +344,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return this.margin(backdrops, level, view) >= 1;
     }
 
-    conformance(background: Color, size: 'normal' | 'large' = 'normal'): Option.Option<'AAA' | 'AA'> {
+    conformance(background: Color) {
         const { body, text, large } = Color.levels;
-        return Option.map(
-            Record.findFirst<'AAA' | 'AA', { readonly WCAG21: number }>({ normal: { AAA: body, AA: text }, large: { AAA: text, AA: large } }[size], ({ WCAG21 }) => this.contrast(background) >= WCAG21),
-            ([grade]) => grade,
-        );
+        const ratio = this.contrast(background);
+        return Record.map({ normal: { AAA: body, AA: text }, large: { AAA: text, AA: large } }, (grades) => Array.findFirst(Struct.keys(grades), (grade) => ratio >= grades[grade].WCAG21));
     }
 
     nearest(
@@ -375,7 +363,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                 distance: effective.deltaE(color, method),
                 margin: Math.min(color.margin(backdrops, level), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))),
             })),
-            (candidate) => [candidate.margin < 1, candidate.margin >= 1 ? candidate.distance : -candidate.margin] as const,
+            (candidate) => [candidate.margin < 1, Boolean.match(candidate.margin >= 1, { onTrue: () => candidate.distance, onFalse: () => -candidate.margin })] as const,
             Order.Tuple([Order.Boolean, Number.Order]),
         );
     }
@@ -401,35 +389,35 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const [lightness, chroma, hue] = this.to(spaces.OKLCH).coords;
         const targetL = Color.clampUnit(toLightness(lightness ?? 0));
         const targetC = Math.max(0, toChroma(chroma ?? 0));
-        const targetH = hue === null ? null : constrain(toHue(hue));
-        const numericHue = targetH ?? 0;
-        const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, numericHue]), { epsilon: 0 });
+        const targetH = Option.map(Option.fromNullOr(hue), (angle) => constrain(toHue(angle)));
+        const fits = (candidate: number) => gamut.inGamut(spaces.OKLCH.to(gamut, [targetL, candidate, Option.getOrNull(targetH)]), { epsilon: 0 });
         const [mappedL, mappedC, mappedH] = Boolean.match(fits(targetC), {
-            onTrue: () => [targetL, targetC, targetH],
-            onFalse: () => toGamut({ space: spaces.OKLCH, coords: [targetL, targetC === 0 || targetH === null ? 0 : bisectChroma({ steps: 20, low: 0, high: targetC, accepts: fits }), numericHue], alpha: this.alpha }, { method: 'clip', space: gamut }).coords,
+            onTrue: () => [targetL, targetC, Option.getOrNull(targetH)],
+            onFalse: () =>
+                toGamut({ space: spaces.OKLCH, coords: [targetL, Option.match(targetH, { onNone: Function.constant(0), onSome: () => bisect({ pass: 0, fail: targetC, best: 0, curve: Function.identity, accepts: fits }) }), Option.getOrNull(targetH)], alpha: this.alpha }, { method: 'clip', space: gamut }).coords,
         });
-        return powerless(sanitized(spaces.OKLCH, [mappedL ?? targetL, mappedC ?? 0, targetH === null ? null : (mappedH ?? numericHue)], this.alpha));
+        return powerless(sanitized(spaces.OKLCH, [mappedL ?? targetL, mappedC ?? 0, Option.match(targetH, { onNone: Function.constNull, onSome: (angle) => mappedH ?? angle })], this.alpha));
     }
 
     round(): Color {
         return sanitized(
             this.space,
-            this.coords.map((coord) => (coord === null ? null : toPrecision(coord, defaults.precision))),
-            this.alpha === null ? null : toPrecision(this.alpha, defaults.precision),
+            this.coords.map((coord) => toPrecision(coord ?? Number.Number.NaN, defaults.precision)),
+            Option.match(Option.fromNullOr(this.alpha), { onNone: Function.constNull, onSome: (alpha) => toPrecision(alpha, defaults.precision) }),
         );
     }
 
     // --- [SOLVING]
 
     static readonly solve = (curve: (t: number) => Color, accepts: (color: Color) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<Color> =>
-        Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (reached) => bisectSolve({ remaining: Math.ceil(defaults.precision * Math.log2(10)), pass: end, fail: start, best: reached, curve, accepts })));
+        Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (reached) => bisect({ pass: end, fail: start, best: reached, curve, accepts })));
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, prefer, view }: { readonly level: Contrast; readonly gamut?: ColorSpace; readonly prefer?: 'darker' | 'lighter'; readonly view?: (color: Color) => Color }): Color {
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: Contrast; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
         const oklch = this.to(spaces.OKLCH);
         const start = Color.clampUnit(oklch.coords[0] ?? 0);
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);
-        const extremes: Array.NonEmptyReadonlyArray<number> = UndefinedOr.match(prefer, { onUndefined: () => [0, 1], onDefined: (side) => [{ darker: 0, lighter: 1 }[side]] });
-        return Array.match(Array.getSomes(Array.map(extremes, (extreme) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end: extreme }))), {
+        const extremes = UndefinedOr.match(extreme, { onUndefined: () => Array.make(0, 1), onDefined: Array.of });
+        return Array.match(Array.getSomes(Array.map(extremes, (end) => Color.solve(curve, (color) => color.meetsMinimum(backdrops, level, view), { start, end }))), {
             onEmpty: () =>
                 Array.max(
                     Array.map(extremes, curve),
@@ -446,12 +434,10 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linearizeSrgb = (channel: number) => Number.sign(channel) * Math.abs(channel) ** 2.4;
-
 const contrastMetrics = Function.memoize((color: Color) => {
     const xyzCoords = color.space.to(spaces.XYZ_D65, [...color.coords]);
     const srgbCoords = color.space === spaces.sRGB ? color.coords : spaces.XYZ_D65.to(spaces.sRGB, xyzCoords);
-    const rawLum = linearizeSrgb(srgbCoords[0] ?? 0) * 0.2126729 + linearizeSrgb(srgbCoords[1] ?? 0) * 0.7151522 + linearizeSrgb(srgbCoords[2] ?? 0) * 0.072175;
+    const rawLum = spow(srgbCoords[0] ?? 0, 2.4) * 0.2126729 + spow(srgbCoords[1] ?? 0, 2.4) * 0.7151522 + spow(srgbCoords[2] ?? 0, 2.4) * 0.072175;
     return {
         lum: Math.max(xyzCoords[1] ?? 0, 0),
         apcaY: rawLum >= 0.022 ? rawLum : rawLum + (0.022 - rawLum) ** (1414 / 1000),
@@ -460,18 +446,12 @@ const contrastMetrics = Function.memoize((color: Color) => {
 
 const oklabCoords = Function.memoize((color: Color) => color.space.to(spaces.OKLab, [...color.coords]).map((coord) => coord ?? 0));
 
-const bisectChroma = ({ steps, low, high, accepts }: { readonly steps: number; readonly low: number; readonly high: number; readonly accepts: (chroma: number) => boolean }): number => {
-    const mid = (low + high) / 2;
-    const next = accepts(mid) ? { steps: steps - 1, low: mid, high, accepts } : { steps: steps - 1, low, high: mid, accepts };
-    return steps <= 1 ? next.low : bisectChroma(next);
-};
-
-const bisectSolve = ({ remaining, pass, fail, best, curve, accepts }: { readonly remaining: number; readonly pass: number; readonly fail: number; readonly best: Color; readonly curve: (t: number) => Color; readonly accepts: (color: Color) => boolean }): Color => {
-    const middle = (pass + fail) / 2;
-    const probe = curve(middle);
-    const next = accepts(probe) ? { remaining: remaining - 1, pass: middle, fail, best: probe, curve, accepts } : { remaining: remaining - 1, pass, fail: middle, best, curve, accepts };
-    return remaining <= 1 ? next.best : bisectSolve(next);
-};
+const bisect = <A>({ pass, fail, best, curve, accepts }: { readonly pass: number; readonly fail: number; readonly best: A; readonly curve: (t: number) => A; readonly accepts: (value: A) => boolean }): A =>
+    Array.reduce(Array.range(1, Math.ceil(defaults.precision * Math.log2(10))), { pass, fail, best }, (bounds) => {
+        const middle = (bounds.pass + bounds.fail) / 2;
+        const probe = curve(middle);
+        return Boolean.match(accepts(probe), { onTrue: () => ({ pass: middle, fail: bounds.fail, best: probe }), onFalse: () => ({ ...bounds, fail: middle }) });
+    }).best;
 
 [...Record.values(spaces), ...Record.values(Color.gamuts).flatMap(({ oklch, okhsl, okhsv }) => [oklch, okhsl, okhsv])]
     .filter((space) => !Record.has(ColorSpace.registry, space.id))
@@ -501,12 +481,13 @@ const polarBounds = Function.memoize((space: ColorSpace): readonly [number, numb
     return [whole, reach];
 });
 
-const analogues = (space: ColorSpace): readonly string[] =>
+const analogues = Function.memoize((space: ColorSpace): readonly string[] =>
     Match.value(space.hueIndex).pipe(
-        Match.when(0, () => (space === spaces.HWB ? ['hue', 'whiteness', 'blackness'] : ['hue', 'colorfulness', 'lightness'])),
+        Match.when(0, () => Boolean.match(space === spaces.HWB, { onTrue: () => ['hue', 'whiteness', 'blackness'], onFalse: () => ['hue', 'colorfulness', 'lightness'] })),
         Match.when(2, () => ['lightness', 'colorfulness', 'hue']),
-        Match.orElse(() => (space instanceof RGBColorSpace || XYZ_SPACES.has(space) ? ['red', 'green', 'blue'] : ['lightness', 'a', 'b'])),
-    );
+        Match.orElse(() => Boolean.match(space instanceof RGBColorSpace || XYZ_SPACES.has(space), { onTrue: () => ['red', 'green', 'blue'], onFalse: () => ['lightness', 'a', 'b'] })),
+    ),
+);
 
 const powerless = (color: Color): Color => {
     const {
@@ -515,18 +496,11 @@ const powerless = (color: Color): Color => {
         alpha,
     } = color;
     const [whole, reach] = polarBounds(space);
-    const share = space === spaces.HWB ? (whole - (second ?? 0) - (third ?? 0)) / whole : (second ?? 0) / whole;
-    const ends = HSL_SPACES.has(space) && Math.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS;
-    const blackness = third === null ? third : Math.max(third, whole - (second ?? 0));
-    const whiteness = second === null ? second : Math.max(second, whole - (blackness ?? 0));
-    const reduced = second === null ? second : Math.min(second, 0);
-    return (share <= POWERLESS || ends) && space.isPolar
-        ? sanitized(
-              space,
-              (space === spaces.HWB ? [first, whiteness, blackness] : [first, reduced, third]).map((coord, index) => (index === space.hueIndex ? null : coord)),
-              alpha,
-          )
-        : color;
+    const blackness = Math.max(third ?? Number.Number.NaN, whole - (second ?? 0));
+    return Boolean.match((Boolean.match(space === spaces.HWB, { onTrue: () => whole - (second ?? 0) - (third ?? 0), onFalse: () => second ?? 0 }) / whole <= POWERLESS || (HSL_SPACES.has(space) && Math.min(Math.abs(third ?? 0), Math.abs(reach - (third ?? 0))) <= reach * POWERLESS)) && space.isPolar, {
+        onTrue: () => sanitized(space, Boolean.match(space === spaces.HWB, { onTrue: () => [first, Math.max(second ?? Number.Number.NaN, whole - (blackness || 0)), blackness], onFalse: () => [first, Math.min(second ?? Number.Number.NaN, 0), third] }).with(space.hueIndex, null), alpha),
+        onFalse: () => color,
+    });
 };
 
 const carried = (color: Color, space: ColorSpace): Color => {
@@ -537,7 +511,7 @@ const carried = (color: Color, space: ColorSpace): Color => {
     const { coords, alpha } = color.to(space);
     return sanitized(
         space,
-        target.map((axis, index) => ((source.includes(axis) ? color.coords[source.indexOf(axis)] === null : absent) ? null : coords[index])),
+        target.map((axis, index) => Boolean.match(color.coords[source.indexOf(axis)] === null || (absent && !source.includes(axis)), { onTrue: () => null, onFalse: () => coords[index] })),
         alpha,
     );
 };

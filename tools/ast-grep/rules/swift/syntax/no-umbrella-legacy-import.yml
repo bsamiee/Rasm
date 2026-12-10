@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: import_declaration
+    has:
+        kind: identifier
+        pattern: $MODULE
+        regex: '^(CoreServices|ApplicationServices|Carbon)$'
+message: 'Umbrella legacy import `$MODULE` pulls obsolete C headers into module scope, import the narrow submodule (such as `CoreServices.AE`, `CoreServices.FSEvents`, `ApplicationServices.HIServices`, or `Carbon.HIToolbox`) instead'

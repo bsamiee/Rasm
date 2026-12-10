@@ -1,8 +1,9 @@
 import type { ConformanceRule } from '@nx/conformance';
+import { conformanceRulesRunner } from '@nx/conformance/rules-runner';
 import { convertToReadOnly, convertToWritable, createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
-import type { ProjectConfiguration, ProjectGraphExternalNode } from '@nx/devkit';
+import type { ProjectConfiguration, ProjectGraphExternalNode, ProjectGraphProjectNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Effect, Formatter, Predicate, Record } from 'effect';
+import { Effect, Formatter, Predicate, Record, UndefinedOr } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,10 +13,20 @@ const reported =
         projects,
         files = {},
         externalNodes = {},
+        setup,
     }: {
-        readonly projects: Record.ReadonlyRecord<string, Omit<ProjectConfiguration, 'root'> & { readonly root?: string; readonly projectFiles?: readonly string[]; readonly depsItCreates?: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] }>;
+        readonly projects: Record.ReadonlyRecord<
+            string,
+            Omit<ProjectConfiguration, 'root'> & {
+                readonly root?: string;
+                readonly type?: ProjectGraphProjectNode['type'];
+                readonly projectFiles?: readonly string[];
+                readonly depsItCreates?: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'];
+            }
+        >;
         readonly files?: Record.ReadonlyRecord<string, unknown>;
         readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>;
+        readonly setup?: (root: string) => void;
     }) =>
         Effect.gen(function* () {
             const { tree } = yield* Effect.acquireRelease(
@@ -27,21 +38,39 @@ const reported =
                     }),
             );
             const writable = convertToWritable(tree);
-            Record.toEntries(files).forEach(([file, content]) => {
-                writable.write(file, Predicate.isString(content) ? content : Formatter.formatJson(content));
-            });
             const { projectGraph, fileMapCache } = yield* Effect.promise(() =>
                 createStubbedProjectGraphAndFileMapCache(
                     writable,
-                    Record.collect(projects, (name, { projectFiles = ['project.json'], depsItCreates = [], ...data }): ProjectNodesWithFiles => ({
-                        projectNode: { name, type: 'lib', data: { root: `libs/${name}`, ...data } },
+                    Record.collect(projects, (name, { type = 'lib', projectFiles = ['project.json'], depsItCreates = [], ...data }): ProjectNodesWithFiles => ({
+                        projectNode: { name, type, data: { root: `libs/${name}`, ...data } },
                         projectFiles: projectFiles.map((file, at) => ({ projectRootRelativeFile: file, depsItCreates: at === 0 ? depsItCreates : [] })),
                     })),
                 ),
             );
+            Record.toEntries(files).forEach(([file, content]) => {
+                writable.write(file, Predicate.isString(content) ? content : Formatter.formatJson(content));
+            });
             flushChanges(writable.root, writable.listChanges());
-            const { details } = yield* Effect.promise(() => rule.implementation({ tree: convertToReadOnly(writable), projectGraph: { ...projectGraph, externalNodes }, fileMapCache, ruleOptions }));
-            return details.violations.map(({ sourceProject, file, message }) => ({
+            UndefinedOr.map(setup, (run) => run(writable.root));
+            const { ruleResults } = yield* Effect.promise(() =>
+                conformanceRulesRunner({
+                    tree: convertToReadOnly(writable),
+                    projectGraph: { ...projectGraph, externalNodes },
+                    fileMapCache,
+                    loadedRules: [
+                        {
+                            ruleSpecifier: rule.name,
+                            ruleModule: {
+                                ...rule,
+                                implementation: (context) => rule.implementation({ ...context, ruleOptions }),
+                            },
+                        },
+                    ],
+                    applyFixGenerators: false,
+                }),
+            );
+            const [result] = ruleResults;
+            return (result?.details.violations ?? []).map(({ sourceProject, file, message }) => ({
                 ...(sourceProject !== undefined && { sourceProject }),
                 ...(file !== undefined && { file }),
                 message,

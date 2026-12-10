@@ -1,5 +1,6 @@
-public import Appearance
-public import Charts
+internal import Algorithms
+internal import Appearance
+internal import Charts
 public import Foundation
 internal import OrderedCollections
 public import SwiftUI
@@ -28,25 +29,30 @@ public struct ActivityHeatmap: View {
         dateFormat = Date.FormatStyle(locale: calendar.locale ?? .autoupdatingCurrent, calendar: calendar, timeZone: calendar.timeZone)
         let weekdays = calendar.shortStandaloneWeekdaySymbols
         self.weekdays = weekdays
-        weekdayOrder = weekdays.indices.map { index in (index + calendar.firstWeekday - 1) % weekdays.count + 1 }
+        weekdayOrder = (0..<weekdays.count).map { index in (index + calendar.firstWeekday - 1) % weekdays.count + 1 }
         let dates = ActivityCalendar(range, calendar: calendar)
         self.dates = dates
         daysByDate =
-            dates.map { calendarRange -> [Date: ActivityDay] in
-                days.reduce(into: [:]) { index, day in
-                    if calendarRange.days.contains(day.date) { index[calendar.startOfDay(for: day.date)] = day }
-                }
+            dates.map { calendarRange in
+                Dictionary(
+                    days.lazy
+                        .filter { day in calendarRange.days.contains(day.date) }
+                        .map { day in (calendar.startOfDay(for: day.date), day) },
+                    uniquingKeysWith: { _, latest in latest },
+                )
             } ?? [:]
     }
 
     private var intensityRamp: [Color] {
-        if let customColors { return customColors }
-        let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
-        let base = resolved[.surface]
-        let accent = resolved[.accent]
-        return [0.0, 0.25, 0.5, 0.75, 1.0].map { ratio in
-            base.mixed(with: accent, ratio: ratio, in: .oklab).swiftUIColor
-        }
+        customColors
+            ?? {
+                let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
+                let base = resolved[.surface]
+                let accent = resolved[.accent]
+                return [0.0, 0.25, 0.5, 0.75, 1.0].map { ratio in
+                    base.mixed(with: accent, ratio: ratio, in: .oklab).swiftUIColor
+                }
+            }()
     }
 
     // --- [VIEWPORT]
@@ -58,38 +64,39 @@ public struct ActivityHeatmap: View {
     ) -> (cells: [ActivityCell], months: OrderedDictionary<Double, Date>) {
         let calendar = dates.calendar
         let dayFormat = dateFormat.month().day().year()
-        let initialMonth = dates.week(at: weeks.lowerBound - 1).flatMap { priorWeek in
-            calendar.dateInterval(of: .month, for: priorWeek.lowerBound)?.start
+        func monthStart(for week: Range<Date>?) -> Date? {
+            week.flatMap { range in calendar.dateInterval(of: .month, for: range.lowerBound)?.start }
         }
-        let initialState = (
-            cells: [ActivityCell](),
-            months: OrderedDictionary<Double, Date>(),
-            previousMonth: initialMonth,
-        )
-        let built = weeks.reduce(into: initialState) { state, index in
-            guard let week = dates.week(at: index) else { return }
-            let month = calendar.dateInterval(of: .month, for: week.lowerBound)?.start
-            if month != state.previousMonth { state.months[Double(index) + 0.5] = week.lowerBound }
-            state.previousMonth = month
+        let weekRanges = weeks.map { index in (index: index, range: dates.week(at: index)) }
+        let priorWeek = (index: weeks.lowerBound - 1, range: dates.week(at: weeks.lowerBound - 1))
+        let monthEntries = chain(CollectionOfOne(priorWeek), weekRanges)
+            .adjacentPairs()
+            .compactMap { previous, current -> (Double, Date)? in
+                guard let week = current.range else { return nil }
+                let month = monthStart(for: week)
+                guard month != monthStart(for: previous.range) else { return nil }
+                return (Double(current.index) + 0.5, week.lowerBound)
+            }
+        let cells = weekRanges.flatMap { entry -> [ActivityCell] in
+            guard let week = entry.range else { return [] }
             let weekDates = sequence(first: week.lowerBound) { (date: Date) -> Date? in
                 guard let end = calendar.dateInterval(of: .day, for: date)?.end, end > date, week.contains(end) else { return nil }
                 return end
             }
-            let weekCells = weekDates.map { date in
+            return weekDates.map { date in
                 let input = daysByDate[date]
                 let level = min(colors.count - 1, max(0, input?.level ?? 0))
                 let label = input?.accessibilityLabel.map(Text.init(verbatim:)) ?? Text(date, format: dayFormat)
                 return ActivityCell(
-                    week: Double(index),
+                    week: Double(entry.index),
                     weekday: calendar.component(.weekday, from: date),
                     color: colors[level],
                     label: label,
                     value: Text(level, format: .number),
                 )
             }
-            state.cells.append(contentsOf: weekCells)
         }
-        return (built.cells, built.months)
+        return (cells, OrderedDictionary(uniqueKeysWithValues: monthEntries))
     }
 
     // --- [VIEW]
@@ -147,7 +154,7 @@ public struct ActivityHeatmap: View {
                 scrollWeek = min(scrollWeek, Double(updatedLastScrollWeek))
             }
         return viewport.chartXAxis {
-            AxisMarks(values: Array(months.keys)) { tick in
+            AxisMarks(values: [Double](months.keys)) { tick in
                 if let week = tick.as(Double.self), let date = months[week] {
                     AxisValueLabel { Text(date, format: dateFormat.month(.abbreviated)) }
                 }
@@ -165,7 +172,7 @@ public struct ActivityHeatmap: View {
     private func legend(colors: [Color]) -> some View {
         HStack(spacing: 2) {
             Text("Less", bundle: .module)
-            ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
+            ForEach(colors.enumerated(), id: \.offset) { _, color in
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
             }
             Text("More", bundle: .module)

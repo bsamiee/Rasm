@@ -53,21 +53,21 @@ struct AccessibilitySnapshot: Sendable {
 
     func undescribed(excluding described: Set<CGWindowID>, opaque: [CGWindowID: Int]) -> [InstanceState.Window] {
         let mainMenuLevel: CGWindowLevel = CGWindowLevelForKey(.mainMenuWindow)
+        let popUpMenuLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
         return windows.filter { row in
             row.onScreen
                 && !described.contains(row.number)
-                && (row.layer == mainMenuLevel || opaque[row.number] != nil)
+                && (row.container == nil || opaque[row.number] != nil)
+                && (row.layer < mainMenuLevel || row.layer == popUpMenuLevel)
         }
     }
 
     static func isPopUpLevel(_ layer: CGWindowLevel) -> Bool {
-        layer >= CGWindowLevelForKey(.popUpMenuWindow)
+        layer == CGWindowLevelForKey(.modalPanelWindow) || layer == CGWindowLevelForKey(.popUpMenuWindow)
     }
 
     var popUpWindows: [InstanceState.Window] {
-        let described = described
-        return windows.filter { row in
-            row.onScreen && !described.contains(row.number) && Self.isPopUpLevel(row.layer)
-        }
+        let described: Set<CGWindowID> = self.described
+        return undescribed(excluding: described, opaque: opaqueContainers(excluding: described)).filter { row in Self.isPopUpLevel(row.layer) }
     }
 }

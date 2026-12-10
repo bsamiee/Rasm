@@ -59,16 +59,19 @@ public struct GPUCircuitBreaker: Equatable, Sendable {
 
     public mutating func recordCommitDuration(_ duration: TimeInterval) {
         guard duration.isFinite, duration >= 0 else { return }
-        if duration > frameBudgetSeconds {
-            totalOverruns += 1
-            consecutiveOverruns += 1
-            if consecutiveOverruns >= tripConsecutiveOverruns || phase == .halfOpen {
-                phase = .open(remainingSkips: cooldownFrames)
+        let isOverrun = duration > frameBudgetSeconds
+        let nextOverruns = isOverrun ? consecutiveOverruns + 1 : 0
+        totalOverruns += isOverrun ? 1 : 0
+        consecutiveOverruns = nextOverruns
+        phase =
+            switch (isOverrun, phase, nextOverruns >= tripConsecutiveOverruns) {
+                case (true, .halfOpen, _), (true, _, true):
+                    .open(remainingSkips: cooldownFrames)
+                case (true, _, false):
+                    phase
+                case (false, _, _):
+                    .closed
             }
-        } else {
-            consecutiveOverruns = 0
-            phase = .closed
-        }
     }
 
     public mutating func reset() {
@@ -170,6 +173,7 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
     private var displayLink: CAMetalDisplayLink?
     private var circuitBreaker: GPUCircuitBreaker
     private var lastSubmittedSize: CGSize = .zero
+    public private(set) var lastPipelineError: MetalPipelineError?
 
     // --- [INITIALIZATION]
 
@@ -198,6 +202,10 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
         fatalError("init(coder:) is unavailable")
     }
 
+    isolated deinit {
+        tearDown()
+    }
+
     public override func makeBackingLayer() -> CALayer {
         CAMetalLayer()
     }
@@ -218,11 +226,15 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
         encoder: @escaping MetalSurfaceEncoder,
     ) {
         let needsLayerUpdate = self.configuration != configuration
+        let budgetChanged = self.configuration.frameBudgetSeconds != configuration.frameBudgetSeconds
         self.configuration = configuration
         self.context = context
         self.budget = budget
         self.renderActivity = renderActivity
         self.encoder = encoder
+        if budgetChanged {
+            circuitBreaker = GPUCircuitBreaker(frameBudgetSeconds: configuration.frameBudgetSeconds)
+        }
         if needsLayerUpdate {
             configureLayer()
         }
@@ -242,6 +254,13 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
         updateDrawableSize()
     }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            stopDisplayLink()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if isAttachedToWindow {
@@ -249,6 +268,19 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
             syncDisplayLink()
         } else {
             stopDisplayLink()
+        }
+    }
+
+    public override func viewDidHide() {
+        super.viewDidHide()
+        stopDisplayLink()
+    }
+
+    public override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if isAttachedToWindow {
+            updateDrawableSize()
+            syncDisplayLink()
         }
     }
 
@@ -264,7 +296,7 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
     // --- [PRIVATE]
 
     private var isAttachedToWindow: Bool {
-        unsafe window != nil
+        !isHiddenOrHasHiddenAncestor && (unsafe window != nil)
     }
 
     private func configureLayer() {
@@ -281,14 +313,20 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
     private func configurePipeline() {
         guard let metalLayer, let device = metalLayer.device ?? MTLCreateSystemDefaultDevice() else { return }
         metalLayer.device = device
-        guard let ring = try? FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface") else { return }
-        try? ring.residency.attachLayer(metalLayer, to: ring.commandQueue, owner: self, evictable: false)
-        self.frameRing = ring
+        do throws(MetalPipelineError) {
+            let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
+            try ring.residency.attachLayer(metalLayer, to: ring.commandQueue, owner: self, evictable: false)
+            self.frameRing = ring
+            self.lastPipelineError = nil
+        } catch {
+            self.lastPipelineError = error
+        }
     }
 
     private func updateDrawableSize() {
         guard let metalLayer else { return }
         let scale = unsafe window?.backingScaleFactor ?? 2.0
+        guard bounds.width.isFinite, bounds.height.isFinite, scale.isFinite, scale > 0 else { return }
         metalLayer.contentsScale = scale
         let pixelSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if lastSubmittedSize != pixelSize {
@@ -334,27 +372,45 @@ public final class MetalSurfaceView: NSView, CAMetalDisplayLinkDelegate {
     }
 
     private func renderFrame(drawable: any CAMetalDrawable, targetTimestamp: CFTimeInterval) {
-        guard isAttachedToWindow, !renderActivity.isPaused, budget.permitsShaders else { return }
+        guard isAttachedToWindow, !renderActivity.isPaused, budget.permitsShaders, !budget.isPaused else { return }
         guard circuitBreaker.shouldAttemptFrame() else { return }
         guard let frameRing else { return }
-        guard let slot = try? frameRing.tryAcquireSlot() else { return }
+        let frameBudget = configuration.frameBudgetSeconds
         let drawableSize = CGSize(width: drawable.texture.width, height: drawable.texture.height)
         let activeContext = context
         let activeBudget = budget
         let activeEncoder = encoder
-        let submission = try? frameRing.submit(
-            slot,
-            drawable: drawable,
-            presentation: configuration.presentation,
-            label: "Effects.MetalSurface",
-        ) { graph throws(MetalPipelineError) in
-            try activeEncoder(&graph, drawable, drawableSize, targetTimestamp, activeContext, activeBudget)
-        }
-        guard let submissionID = submission else { return }
-        Task { @MainActor [weak self] in
-            guard let metrics = try? await frameRing.awaitCompletion(submissionID) else { return }
-            let elapsed = max(0, metrics.gpuEndTime - metrics.gpuStartTime)
-            self?.circuitBreaker.recordCommitDuration(elapsed)
+        do throws(MetalPipelineError) {
+            guard let slot = try frameRing.tryAcquireSlot() else { return }
+            let submissionID = try frameRing.submit(
+                slot,
+                drawable: drawable,
+                presentation: configuration.presentation,
+                label: "Effects.MetalSurface",
+            ) { graph throws(MetalPipelineError) in
+                try activeEncoder(&graph, drawable, drawableSize, targetTimestamp, activeContext, activeBudget)
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let outcome = await Result { () async throws(MetalPipelineError) in
+                    try await frameRing.awaitCompletion(submissionID)
+                }
+                switch outcome {
+                    case .success(let metrics):
+                        let elapsed = max(0, metrics.gpuEndTime - metrics.gpuStartTime)
+                        circuitBreaker.recordCommitDuration(elapsed)
+                    case .failure(let error) where error.reason != .cancelled:
+                        lastPipelineError = error
+                        circuitBreaker.recordCommitDuration(frameBudget + 1)
+                    case .failure:
+                        break
+                }
+            }
+        } catch {
+            if error.reason != .cancelled {
+                lastPipelineError = error
+                circuitBreaker.recordCommitDuration(frameBudget + 1)
+            }
         }
     }
 }

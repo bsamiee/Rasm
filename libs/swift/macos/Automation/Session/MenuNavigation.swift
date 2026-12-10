@@ -1,7 +1,9 @@
 import AppKit
 import Applications
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import AsyncAlgorithms
+import CasePathsCore
+import Concurrency
 import CoreGraphics
 import Foundation
 import OrderedCollections
@@ -29,10 +31,7 @@ extension ApplicationSession {
         let (answer, itemElement) = try read(item)
         if answer == .apiDisabled { throw item.failure(answer, reading: "menu item") }
         let children: [Int] = itemElement.values[.children]?.elements ?? []
-        let menus: [Int] = Array(
-            children.filter { child in handles[child]?.role == .menu }.prefix(1)
-        )
-        guard let menuID = menus.first else { throw stale(ref) }
+        guard let menuID = children.first(where: { child in handles[child]?.role == .menu }) else { throw stale(ref) }
         let (elements, truncated) = try walk([(id: menuID, reach: .menu, depth: 2)], page: nil)
         let snap = AccessibilitySnapshot(
             elements: Array(elements.values),
@@ -49,7 +48,7 @@ extension ApplicationSession {
         locate(tree)
         for container in tree.containers {
             open[container.ref] = container
-            try observe(container, opener: (controls[ref]?.control, controls[ref]?.container ?? container.ref).control.map { control in (control, controls[ref]?.container ?? container.ref) })
+            try observe(container, opener: controls[ref])
         }
         return tree
     }
@@ -64,7 +63,7 @@ extension ApplicationSession {
             .first { row in row.number == menu.drawingWindow(using: windowRecords) }
         let listing: Int? = owners[id].flatMap { ref in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.element.values[.parent]?.element.flatMap { parentID in owners[parentID] }
-        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in controls[ref] } }.first ?? pressed
+        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in controls[ref] } }.first
         let (elements, truncated) = try walk([(id: id, reach: .menu, depth: 2)], page: nil)
         let shown: [Element] = elements.values.map { element in
             guard element.id == id, let row else { return element }
@@ -115,11 +114,14 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
         let frontPID: pid_t? = try ProcessSerial.frontProcess()
-        let front = try Result { () throws(ApplicationError) -> RunningApplication? in
-            try frontPID.flatMap { pid in try RunningApplication.all { app in app.processIdentifier == pid }.first }
-        }
-        .mapError(AutomationError.init)
-        .get()
+        let front: RunningApplication? =
+            switch Result(catching: { () throws(ApplicationError) -> RunningApplication? in
+                guard let frontPID else { return nil }
+                return try RunningApplication.all { app in app.processIdentifier == frontPID }.first
+            }) {
+                case .success(let app): app
+                case .failure(let error): throw AutomationError(error)
+            }
         func presentAndRun(
             _ remaining: ArraySlice<Int>,
             opened: [(container: Container?, activation: ActivationState?, keeping: Bool)],
@@ -231,11 +233,13 @@ extension ApplicationSession {
         let anchored: [Container] = open.values.filter { held in
             held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
         }
-        if !terminal, let standing = try anchored.first(where: { held throws(AutomationError) in try usable(held) }) {
-            if index + 1 < openers.count {
-                return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock)
+        if !terminal {
+            for standing in anchored where try usable(standing) {
+                if index + 1 < openers.count {
+                    return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock)
+                }
+                return (standing, nil, kept)
             }
-            return (standing, nil, kept)
         }
         let element: AXUIElement = try await resolve(opener.ref)
         let (answer, shown) = try read(element)
@@ -265,7 +269,7 @@ extension ApplicationSession {
                 let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(AutomationError) -> Opening in
                     let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, AutomationError>?.none }
                     for await wake in chain([Result<AXError, AutomationError>?.none].async, merge(states, replies.map(Optional.some))) {
-                        if let resolved = try self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) {
+                        if let resolved = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) {
                             return resolved
                         }
                         if case .some(.failure(let error)) = wake { throw error }
@@ -281,24 +285,28 @@ extension ApplicationSession {
         if let released = hold.released { throw released }
         let (readback, pressedTask) = try hold.value.get()
         let activation: ActivationState = instance.isActive ? .foreground : .background
-        let container: Container?
-        switch readback {
-            case .container(let opened):
-                container = opened
-            case .menu(let menu):
-                try track(menu, openedBy: opener)
-                container = open.values.first { held in located[held.ref].flatMap { id in handles[id] } == menu }
-            case .window:
-                _ = try await pressedTask.value.get()
-                container = nil
-            case nil:
-                _ = try await pressedTask.value.get()
-                container = nil
-        }
+        let container: Container? = try await resolveOpenedContainer(readback, opener: opener, pressedTask: pressedTask)
         if index + 1 < openers.count {
             return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock)
         }
         return (container, activation, kept)
+    }
+
+    private func resolveOpenedContainer(
+        _ readback: Opening?,
+        opener: Control,
+        pressedTask: Task<Result<AXError, AutomationError>, Never>,
+    ) async throws(AutomationError) -> Container? {
+        switch readback {
+            case .container(let opened):
+                return opened
+            case .menu(let menu):
+                try track(menu, openedBy: opener)
+                return open.values.first { held in located[held.ref].flatMap { id in handles[id] } == menu }
+            case .window, nil:
+                _ = try await pressedTask.value.get()
+                return nil
+        }
     }
 
     private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(AutomationError) -> Opening? {
@@ -311,7 +319,10 @@ extension ApplicationSession {
         let trackResults: [Result<Void, AutomationError>] = children.compactMap { childID in handles[childID] }.map { child in
             Result { () throws(AutomationError) in try track(child, openedBy: opener) }
         }
-        if let nonTimeoutError = trackResults.lazy.compactMap(\.failure).first(where: { error in error.reason != .unanswered }) {
+        let trackFailures: [AutomationError] = trackResults.compactMap { result in
+            if case .failure(let error) = result { error } else { nil }
+        }
+        if let nonTimeoutError = trackFailures.first(where: { error in error.reason != .unanswered }) {
             throw nonTimeoutError
         }
         let fresh = open.values.filter { held in !existing.contains(held.ref) }
@@ -320,11 +331,12 @@ extension ApplicationSession {
             let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
             return addressed || children.contains(id) || linked.contains(id)
         }
-        if let scope = try attached.first(where: { scope throws(AutomationError) in try usable(scope) }) {
+        for scope in attached where try usable(scope) {
             return .container(scope)
         }
-        let appeared: [Container] = try fresh.filter { held throws(AutomationError) in try usable(held) }
-        if let scope = appeared.first { return .container(scope) }
+        for held in fresh where try usable(held) {
+            return .container(held)
+        }
         let expanded: Bool? = shown.flag(.expanded)
         if collapsed, expanded == true, let menuID = children.first(where: { child in handles[child]?.role == .menu }), let menu = handles[menuID] {
             return .menu(menu)
@@ -334,7 +346,7 @@ extension ApplicationSession {
         if let opened = currentWindows.first(where: { row in !windows.contains(row.number) }) {
             return .window(opened.number)
         }
-        if let timeoutError = trackResults.lazy.compactMap(\.failure).first(where: { error in error.reason == .unanswered }) {
+        if let timeoutError = trackFailures.first(where: { error in error.reason == .unanswered }) {
             throw timeoutError
         }
         return nil
@@ -398,9 +410,8 @@ extension ApplicationSession {
             }
             if let element = live() { return element }
         }
-        let row: (control: Control, container: Int)? = controls[ref].flatMap { held in
-            held.control.kind == .row ? held : held.control.parent.flatMap { parent in controls[parent] }
-        }
+        let rowRef: Int? = controls[ref].flatMap { held in held.control.kind == .row ? ref : held.control.parent }
+        let row: (control: Control, container: Int)? = rowRef.flatMap { rowRef in controls[rowRef] }
         let collection: Int? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.controls[list]?.control.role == .list ? nil : list }
         let list: AXUIElement? = collection.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
         if let row, let index = row.control.index, let list {
@@ -422,7 +433,7 @@ extension ApplicationSession {
         return (element.drawingWindow(using: records), frame)
     }
 
-    private func stale(_ ref: Int) -> AutomationError {
+    func stale(_ ref: Int) -> AutomationError {
         let steps: [Locator.Step] = locators.indices.contains(ref) ? locators[ref].steps : []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
         let control: Control? = controls[ref]?.control
@@ -434,7 +445,7 @@ extension ApplicationSession {
 
 extension Control {
     fileprivate var controlDescription: String {
-        let roleName = role.description(with: subrole)
+        let roleName = role.description(with: subrole) ?? role.rawValue
         return label.map { text in "\(roleName) \(String(reflecting: text.text))" } ?? roleName
     }
 }

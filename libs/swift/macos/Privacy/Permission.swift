@@ -1,4 +1,4 @@
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import AsyncAlgorithms
 import CoreGraphics
 import Darwin

@@ -24,7 +24,7 @@ Performance optimization, code-depth telemetry, anti-gaming ratchets, and Duo-Di
 |  [02]   | TypeScript  | Vitest `*.bench.ts` (`tinybench`)                             | `vitest bench` or workspace bench target              |
 |  [03]   | .NET        | BenchmarkDotNet (`--join --artifacts <dir>`)                  | `dotnet run -c Release` and `ResultsComparer`         |
 |  [04]   | Python      | `pytest-benchmark` (`--benchmark-save`/`--compare`)           | `pytest --benchmark-only`                             |
-|  [05]   | Swift       | XCTest or Swift Testing `measure(metrics:)`                   | `swift test -c release` or performance build          |
+|  [05]   | Swift       | `ordo-one/benchmark` (`package-benchmark`, Release `-O`)      | `swift package benchmark` or `nx bench`               |
 |  [06]   | C++         | Google Benchmark or Catch2 `BENCHMARK` (Release preset)       | CMake Release benchmark target                        |
 |  [07]   | CLI / Build | `hyperfine --warmup 3 --metrics time_wall_clock,instructions` | JSON export `--export-json` for cross-session history |
 

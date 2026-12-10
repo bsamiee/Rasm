@@ -1,5 +1,5 @@
 package import AppleEvents
-import ApplicationServices
+import ApplicationServices.HIServices
 import Applications
 package import CasePaths
 import CoreGraphics
@@ -81,10 +81,21 @@ package struct AutomationError: ModuleError, Equatable {
         switch reason {
             case .privacy(let error): error.recoverySuggestion
             case .event(let error): error.recoverySuggestion
+            case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
+            case .frontElsewhere(let owner):
+                owner.map { name in "Bring the target application in front of \(name) before sending system input." }
+                    ?? "Bring the target application to the front before sending system input."
+            case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
             case .notOnConsole: "Switch the macOS session back to the active console."
             case .screenLocked: "Unlock the macOS screen before running desktop automation."
             case .displayAsleep: "Wake the display before running desktop automation."
-            default: nil
+            case .closedToCapture: "Allow screen recording for the window or choose an eligible capture source."
+            case .spansDisplays: "Move the window onto a single display or capture a single-display region."
+            case .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack,
+                .noChangeSeen, .refused, .undelivered, .systemShortcut, .keyFocusElsewhere, .covered, .invalidValue,
+                .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent, .outsideDisplays, .noEncoder,
+                .accessibility, .windowServer, .process, .attempts, .system, .foundation, .cancelled, .unmatched:
+                nil
         }
     }
 }
@@ -112,7 +123,7 @@ extension AutomationError {
     init(_ error: WindowServerError) {
         let reason: Reason =
             switch error.reason {
-                case .privacy(let cause): Permission.accessibility.missing.map(Reason.privacy) ?? .foundation(cause)
+                case .privacy(let cause): (cause as? PrivacyError).map(Reason.privacy) ?? Permission.accessibility.missing.map(Reason.privacy) ?? .foundation(cause)
                 case .accessibility(let status): .accessibility(status)
                 case .windowServer(let status): .windowServer(status)
                 case .system(let code): .system(code)

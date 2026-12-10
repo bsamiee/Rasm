@@ -10,7 +10,8 @@ Covers Swift executables, test bundles, and apps on macOS, debugged under the `l
 [REFERENCES]:
 - [01]-[CONCURRENCY](references/concurrency.md): Task trees, hung tasks, executor violations, and races
 - [02]-[MEMORY](references/memory.md): Leaks, retain cycles, growth, and allocation stacks
-- [03]-[INSTRUMENTS](references/instruments.md): Traces recorded and read with `xctrace`
+- [03]-[INSTRUMENTS](references/instruments.md): `xctrace` traces, Release SIL/OSSA inspection, SwiftUI slow paths
+- [04]-[GPU_AND_INTEROPERABILITY](references/gpu-and-interoperability.md): Metal 4 validation, GPU capture, mixed C++ ABI symbols
 
 ## [01]-[GATE]
 
@@ -34,18 +35,20 @@ done
 
 One route per question:
 
-| [INDEX] | [QUESTION]                                              | [ROUTE]                     |
-| :-----: | :------------------------------------------------------ | :-------------------------- |
-|  [01]   | Executable computes a wrong value or exits wrong        | Program launch              |
-|  [02]   | XCTest case or Swift Testing test fails or crashes      | Test runner launch          |
-|  [03]   | Error thrown, origin unknown                            | Filter `swift_throw`        |
-|  [04]   | Trap, `fatalError`, force unwrap, index out of range    | Launch with no breakpoint   |
-|  [05]   | Race in unsafe code, memory error, off-main UI call     | Sanitizer or checker launch |
-|  [06]   | Crash in a shell or test run with no session            | `SWIFT_BACKTRACE`           |
-|  [07]   | Installed app crashed, or a binary lacks debug info     | Archived dSYM               |
-|  [08]   | Task hangs, actor stalls, executor violation, data race | `references/concurrency.md` |
-|  [09]   | Memory grows or leaks                                   | `references/memory.md`      |
-|  [10]   | Interface hangs, work is slow, timing decides           | `references/instruments.md` |
+| [INDEX] | [QUESTION]                                              | [ROUTE]                                  |
+| :-----: | :------------------------------------------------------ | :--------------------------------------- |
+|  [01]   | Executable computes a wrong value or exits wrong        | Program launch                           |
+|  [02]   | XCTest case or Swift Testing test fails or crashes      | Test runner launch                       |
+|  [03]   | Error thrown, origin unknown                            | Filter `swift_throw`                     |
+|  [04]   | Trap, `fatalError`, force unwrap, index out of range    | Launch with no breakpoint                |
+|  [05]   | Race in unsafe code, memory error, off-main UI call     | Sanitizer or checker launch              |
+|  [06]   | Crash in a shell or test run with no session            | `SWIFT_BACKTRACE`                        |
+|  [07]   | Installed app crashed, or a binary lacks debug info     | Archived dSYM                            |
+|  [08]   | Task hangs, actor stalls, executor violation, data race | `references/concurrency.md`              |
+|  [09]   | Memory grows or leaks                                   | `references/memory.md`                   |
+|  [10]   | Interface hangs, Release SIL/OSSA, SwiftUI redraws      | `references/instruments.md`              |
+|  [11]   | GPU fault, Metal 4 capture, shader validation           | `references/gpu-and-interoperability.md` |
+|  [12]   | Mixed Swift, C++, or Objective-C++ symbol/ABI fault     | `references/gpu-and-interoperability.md` |
 
 ## [03]-[PROGRAMS]
 
@@ -75,8 +78,8 @@ PLATFORM="$(xcrun --show-sdk-platform-path)"
 - Whole-bundle runs run XCTest cases first, then Swift Testing tests in parallel, and `-XCTest` selection runs no Swift Testing test
 - `--filter` matches the ids `swift test list` prints (`<Target>.<Suite>/<test>()`)
 - `$HELPER` launches take `env` `DYLD_FRAMEWORK_PATH` `$PLATFORM/Developer/Library/Frameworks` and `DYLD_LIBRARY_PATH` `$PLATFORM/Developer/usr/lib`
-- Missing `DYLD_FRAMEWORK_PATH` -> `Fatal error: Failed to open test bundle` naming `XCTest.framework`
-- Missing `DYLD_LIBRARY_PATH` -> `Fatal error: Failed to open test bundle` naming `libXCTestSwiftSupport.dylib`
+- Missing `DYLD_FRAMEWORK_PATH` yields `Fatal error: Failed to open test bundle` naming `XCTest.framework`
+- Missing `DYLD_LIBRARY_PATH` yields `Fatal error: Failed to open test bundle` naming `libXCTestSwiftSupport.dylib`
 
 Failure stops take `function`:
 - `failureBreakpoint` stops on each failed Swift Testing expectation and `_XCTFailureBreakpoint` on each XCTest failure, above the test's frame
@@ -134,7 +137,7 @@ Off-main AppKit and UIKit calls stop through Main Thread Checker:
 Swift's runtime prints a crash of a process with no session attached:
 - `SWIFT_BACKTRACE=enable=yes,interactive=no` prints the crashed thread with file and line, `format=json` as one JSON object
 - Default `enable=tty` prints only the `Fatal error` line without a terminal, and traps exit with status 133
-- `xcodebuild` starts test runners without shell variables, and `TEST_RUNNER_SWIFT_BACKTRACE=<value>` reaches each runner as `SWIFT_BACKTRACE`
+- Capture programmatic traces in process via `Runtime.Backtrace.capture(algorithm: .auto)` and symbolicate lazily off hot paths
 
 ## [09]-[SYMBOLS]
 

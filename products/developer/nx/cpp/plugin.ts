@@ -11,10 +11,11 @@ import { CMakeLists } from '#/cmake-lists';
 
 const SOURCES = ['default', '^default'] as const;
 const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }] as const;
+const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'baselinesPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,6 +97,7 @@ const plugin = Plugin({
                                 const roots = new Set(kept.map(Struct.get('root')));
                                 const portOf = new Map(ports.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
                                 const ownById = new Map(reply.targets.map((target) => [target.id, target] as const));
+                                const benchmarkIds = new Set(reply.imported.filter(({ name }) => BENCHMARK_TARGETS.has(name)).map(Struct.get('id')));
                                 const portById = new Map(
                                     reply.imported.flatMap((target) =>
                                         Option.toArray(Array.findFirst([...(target.artifacts ?? []).map(({ path }) => reply.built(path)), ...target.backtraceGraph.files.map(reply.source)], (path) => Option.fromUndefinedOr(portOf.get(path)))).map(
@@ -117,6 +119,7 @@ const plugin = Plugin({
                                 return {
                                     preset,
                                     folder,
+                                    buildType: reply.buildType,
                                     inputs,
                                     failed: reply.failed,
                                     recorded: reply.recorded,
@@ -144,6 +147,12 @@ const plugin = Plugin({
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
+                                                executables: Array.dedupe(
+                                                    buildable
+                                                        .filter(({ type, linkLibraries = [] }) => type === 'EXECUTABLE' && linkLibraries.some(({ id = '' }) => benchmarkIds.has(id)))
+                                                        .flatMap(({ artifacts = [] }) => artifacts)
+                                                        .map(({ path }) => reply.built(path)),
+                                                ),
                                                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                                                 hasAbstractTargets: own.length > buildable.length,
                                                 artifacts: [...member.artifacts, ...Array.dedupe(buildable.flatMap(({ artifacts = [] }) => artifacts).map(({ path }) => reply.built(path)))],
@@ -205,6 +214,7 @@ const plugin = Plugin({
                         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
                         const tested = contained.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
+                        const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = building.filter(({ member }) => member.install);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && paths.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
                         const packing = Array.dedupeWith(
@@ -301,6 +311,34 @@ const plugin = Plugin({
                                     },
                                 },
                             ]),
+                            ...emit(benchmarking, (held) => {
+                                const base = configured(held, ({ builtStep, member }) => {
+                                    const outputDir = options.outputPath === undefined ? posix.join(member.directory, 'bench') : posix.join(context.resolveOutput(options.outputPath, root, name), 'bench');
+                                    const baselinesDir = options.baselinesPath === undefined ? undefined : context.resolveOutput(options.baselinesPath, root, name);
+                                    return {
+                                        tree,
+                                        presets: [builtStep],
+                                        executables: member.executables,
+                                        outputDir,
+                                        ...(baselinesDir !== undefined && { baselinesDir }),
+                                    };
+                                });
+                                return [
+                                    {
+                                        verb: 'bench',
+                                        standalone: true,
+                                        target: {
+                                            executor: context.executor('bench'),
+                                            parallelism: false,
+                                            cache: false,
+                                            ...base,
+                                            configurations: { ...base.configurations, update: { updateBaseline: true } },
+                                            inputs: hashed(owned(held)),
+                                            metadata: describe(`Runs Release Google Benchmark executables of ${name} with Mann-Whitney U-test regression gating`, 'cmake --build', '--updateBaseline'),
+                                        },
+                                    },
+                                ];
+                            }),
                             ...emit(installing, (held) => [
                                 {
                                     verb: 'install',

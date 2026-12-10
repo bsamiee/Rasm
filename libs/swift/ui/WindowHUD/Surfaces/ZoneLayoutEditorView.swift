@@ -1,7 +1,7 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
 public import Foundation
-public import OrderedCollections
+internal import OrderedCollections
 public import SwiftUI
 public import WindowLayout
 public import Windowing
@@ -29,14 +29,37 @@ public enum ZoneEditorMode: Equatable, Sendable {
 
 public struct ZoneEditorModel: Equatable, Sendable {
     public let id: UUID
-    public let name: String
-    public let mode: ZoneEditorMode
-    public let showSpacing: Bool
-    public let spacing: Double
-    public let sensitivityRadius: Double
-    public let quickHotkey: Int?
-    public let overlappingAlgorithm: OverlappingZonesAlgorithm
-    public let selectedZoneIndices: Set<Int>
+    public private(set) var name: String
+    public private(set) var mode: ZoneEditorMode
+    public private(set) var showSpacing: Bool
+    public private(set) var spacing: Double
+    public private(set) var sensitivityRadius: Double
+    public private(set) var quickHotkey: Int?
+    public private(set) var overlappingAlgorithm: OverlappingZonesAlgorithm
+    public private(set) var selectedZoneIndices: Set<Int>
+
+    public var isCanvasMode: Bool {
+        switch mode {
+            case .canvas: true
+            case .grid: false
+        }
+    }
+
+    public var zoneCount: Int {
+        switch mode {
+            case .grid(let model):
+                Set(
+                    (0..<min(model.rows, model.cellChildMap.count)).flatMap { row in
+                        (0..<min(model.columns, model.cellChildMap[row].count)).compactMap { col in
+                            let value = model.cellChildMap[row][col]
+                            return value >= 0 ? value : nil
+                        }
+                    }
+                ).count
+            case .canvas(let model):
+                model.referenceSize.width > 0 && model.referenceSize.height > 0 ? model.zones.count : 0
+        }
+    }
 
     public init(
         name: String,
@@ -78,7 +101,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: layout.showSpacing,
                             spacing: layout.spacing,
                             sensitivityRadius: layout.sensitivityRadius,
-                        ),
+                        )
                     )
                 case .focus:
                     .canvas(
@@ -88,7 +111,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: layout.showSpacing,
                             spacing: layout.spacing,
                             sensitivityRadius: layout.sensitivityRadius,
-                        ),
+                        )
                     )
                 case .columns(let count, let localSpacing):
                     .grid(
@@ -98,7 +121,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: layout.showSpacing,
                             spacing: localSpacing,
                             sensitivityRadius: layout.sensitivityRadius,
-                        ),
+                        )
                     )
                 case .rows(let count, let localSpacing):
                     .grid(
@@ -108,7 +131,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: layout.showSpacing,
                             spacing: localSpacing,
                             sensitivityRadius: layout.sensitivityRadius,
-                        ),
+                        )
                     )
                 case .grid(let model):
                     .grid(model)
@@ -123,7 +146,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: layout.showSpacing,
                             spacing: localSpacing,
                             sensitivityRadius: layout.sensitivityRadius,
-                        ),
+                        )
                     )
                 case .canvas(let model):
                     .canvas(model)
@@ -155,7 +178,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: showSpacing,
                             spacing: spacing,
                             sensitivityRadius: sensitivityRadius,
-                        ),
+                        )
                     )
                 case .canvas(let model):
                     .canvas(
@@ -165,7 +188,7 @@ public struct ZoneEditorModel: Equatable, Sendable {
                             showSpacing: showSpacing,
                             spacing: spacing,
                             sensitivityRadius: sensitivityRadius,
-                        ),
+                        )
                     )
             }
 
@@ -186,33 +209,32 @@ public struct ZoneEditorModel: Equatable, Sendable {
     }
 
     public func withName(_ updatedName: String) -> Self {
-        updating(name: updatedName)
+        updating { copy in copy.name = updatedName }
     }
 
     public func withQuickHotkey(_ key: Int?) -> Self {
-        updating(quickHotkey: .some(key.map { value in min(max(value, 0), 9) }))
+        updating { copy in copy.quickHotkey = key.map { value in min(max(value, 0), 9) } }
     }
 
     public func withSpacing(_ updatedSpacing: Double, showSpacing updatedShow: Bool) -> Self {
-        updating(showSpacing: updatedShow, spacing: max(0, updatedSpacing))
+        updating { copy in
+            copy.showSpacing = updatedShow
+            copy.spacing = max(0, updatedSpacing)
+        }
     }
 
     public func withSensitivityRadius(_ radius: Double) -> Self {
-        updating(sensitivityRadius: max(0, radius))
+        updating { copy in copy.sensitivityRadius = max(0, radius) }
     }
 
     public func withOverlappingAlgorithm(_ algorithm: OverlappingZonesAlgorithm) -> Self {
-        updating(overlappingAlgorithm: algorithm)
+        updating { copy in copy.overlappingAlgorithm = algorithm }
     }
 
     public func togglingZoneSelection(_ index: Int) -> Self {
-        var next = selectedZoneIndices
-        if next.contains(index) {
-            next.remove(index)
-        } else {
-            next.insert(index)
+        updating { copy in
+            copy.selectedZoneIndices.formSymmetricDifference([index])
         }
-        return updating(selectedZoneIndices: next)
     }
 
     public func splittingGridZone(
@@ -229,7 +251,10 @@ public struct ZoneEditorModel: Equatable, Sendable {
             fraction: fraction,
             axis: effectiveAxis,
         )
-        return updating(mode: .grid(updated), selectedZoneIndices: [])
+        return updating { copy in
+            copy.mode = .grid(updated)
+            copy.selectedZoneIndices = []
+        }
     }
 
     public func mergingSelectedGridZones() -> Self {
@@ -239,7 +264,10 @@ public struct ZoneEditorModel: Equatable, Sendable {
     public func mergingGridZones(_ indices: Set<Int>) -> Self {
         guard case .grid(let grid) = mode, indices.count > 1 else { return self }
         let merged = ZoneGridOperations.mergeZones(in: grid, zoneIndices: indices)
-        return updating(mode: .grid(merged), selectedZoneIndices: [])
+        return updating { copy in
+            copy.mode = .grid(merged)
+            copy.selectedZoneIndices = []
+        }
     }
 
     public func movingGridDivider(
@@ -254,40 +282,22 @@ public struct ZoneEditorModel: Equatable, Sendable {
             dividerIndex: index,
             normalizedPosition: normalizedPosition,
         )
-        return updating(mode: .grid(updated))
+        return updating { copy in copy.mode = .grid(updated) }
     }
 
     public func addingCanvasZone(_ rect: CGRect) -> Self {
         guard case .canvas(let canvas) = mode else { return self }
         let clamped = ZoneGridOperations.clampedCanvasRect(rect, referenceSize: canvas.referenceSize)
-        return updating(
-            mode: .canvas(
-                CanvasZoneModel(
-                    referenceSize: canvas.referenceSize,
-                    zones: canvas.zones + [clamped],
-                    showSpacing: showSpacing,
-                    spacing: spacing,
-                    sensitivityRadius: sensitivityRadius,
-                ),
-            ),
-        )
+        return updatingCanvas(referenceSize: canvas.referenceSize, zones: canvas.zones + [clamped])
     }
 
     public func updatingCanvasZone(at index: Int, rect: CGRect) -> Self {
         guard case .canvas(let canvas) = mode, canvas.zones.indices.contains(index) else { return self }
-        var zones = canvas.zones
-        zones[index] = ZoneGridOperations.clampedCanvasRect(rect, referenceSize: canvas.referenceSize)
-        return updating(
-            mode: .canvas(
-                CanvasZoneModel(
-                    referenceSize: canvas.referenceSize,
-                    zones: zones,
-                    showSpacing: showSpacing,
-                    spacing: spacing,
-                    sensitivityRadius: sensitivityRadius,
-                ),
-            ),
-        )
+        let clamped = ZoneGridOperations.clampedCanvasRect(rect, referenceSize: canvas.referenceSize)
+        let updatedZones = canvas.zones.enumerated().map { offset, existing in
+            offset == index ? clamped : existing
+        }
+        return updatingCanvas(referenceSize: canvas.referenceSize, zones: updatedZones)
     }
 
     public func duplicatingCanvasZone(at index: Int) -> Self {
@@ -305,20 +315,10 @@ public struct ZoneEditorModel: Equatable, Sendable {
         guard case .canvas(let canvas) = mode, canvas.zones.indices.contains(index), canvas.zones.count > 1 else {
             return self
         }
-        var zones = canvas.zones
-        zones.remove(at: index)
-        return updating(
-            mode: .canvas(
-                CanvasZoneModel(
-                    referenceSize: canvas.referenceSize,
-                    zones: zones,
-                    showSpacing: showSpacing,
-                    spacing: spacing,
-                    sensitivityRadius: sensitivityRadius,
-                ),
-            ),
-            selectedZoneIndices: [],
-        )
+        let updatedZones = canvas.zones.enumerated().compactMap { offset, existing in
+            offset == index ? nil : existing
+        }
+        return updatingCanvas(referenceSize: canvas.referenceSize, zones: updatedZones, clearSelection: true)
     }
 
     public func switchingMode(
@@ -328,57 +328,48 @@ public struct ZoneEditorModel: Equatable, Sendable {
         switch (mode, toCanvas) {
             case (.grid, true):
                 let rects = resolvedRects(in: CGRect(origin: .zero, size: referenceSize))
-                return updating(
-                    mode: .canvas(
-                        CanvasZoneModel(
-                            referenceSize: referenceSize,
-                            zones: rects,
-                            showSpacing: showSpacing,
-                            spacing: spacing,
-                            sensitivityRadius: sensitivityRadius,
-                        ),
-                    ),
-                    selectedZoneIndices: [],
-                )
+                return updatingCanvas(referenceSize: referenceSize, zones: rects, clearSelection: true)
             case (.canvas, false):
-                return updating(
-                    mode: .grid(
-                        ZoneGridOperations.uniformGrid(
-                            rows: 1,
-                            columns: 2,
-                            showSpacing: showSpacing,
-                            spacing: spacing,
-                            sensitivityRadius: sensitivityRadius,
-                        ),
-                    ),
-                    selectedZoneIndices: [],
+                let uniform = ZoneGridOperations.uniformGrid(
+                    rows: 1,
+                    columns: 2,
+                    showSpacing: showSpacing,
+                    spacing: spacing,
+                    sensitivityRadius: sensitivityRadius,
                 )
-            default:
+                return updating { copy in
+                    copy.mode = .grid(uniform)
+                    copy.selectedZoneIndices = []
+                }
+            case (.grid, false), (.canvas, true):
                 return self
         }
     }
 
-    private func updating(
-        name: String? = nil,
-        mode: ZoneEditorMode? = nil,
-        showSpacing: Bool? = nil,
-        spacing: Double? = nil,
-        sensitivityRadius: Double? = nil,
-        quickHotkey: Int?? = nil,
-        overlappingAlgorithm: OverlappingZonesAlgorithm? = nil,
-        selectedZoneIndices: Set<Int>? = nil,
+    private func updatingCanvas(
+        referenceSize: CGSize,
+        zones: [CGRect],
+        clearSelection: Bool = false,
     ) -> Self {
-        Self(
-            name: name ?? self.name,
-            mode: mode ?? self.mode,
-            id: id,
-            showSpacing: showSpacing ?? self.showSpacing,
-            spacing: spacing ?? self.spacing,
-            sensitivityRadius: sensitivityRadius ?? self.sensitivityRadius,
-            quickHotkey: quickHotkey ?? self.quickHotkey,
-            overlappingAlgorithm: overlappingAlgorithm ?? self.overlappingAlgorithm,
-            selectedZoneIndices: selectedZoneIndices ?? self.selectedZoneIndices,
+        let model = CanvasZoneModel(
+            referenceSize: referenceSize,
+            zones: zones,
+            showSpacing: showSpacing,
+            spacing: spacing,
+            sensitivityRadius: sensitivityRadius,
         )
+        return updating { copy in
+            copy.mode = .canvas(model)
+            if clearSelection {
+                copy.selectedZoneIndices = []
+            }
+        }
+    }
+
+    private func updating(_ transform: (inout Self) -> Void) -> Self {
+        var copy = self
+        transform(&copy)
+        return copy
     }
 }
 
@@ -415,10 +406,10 @@ public struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiab
 
 public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
     public let snapshotID: UUID
-    public let name: String
+    public private(set) var name: String
     public let displays: [DisplayFrame]
-    public let candidates: [DesktopCaptureCandidate<WindowID>]
-    public let selectedID: WindowID?
+    public private(set) var candidates: [DesktopCaptureCandidate<WindowID>]
+    public private(set) var selectedID: WindowID?
 
     public init(
         name: String,
@@ -443,7 +434,7 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
         let matched = windows.map { item in
             let zoneIndex = activeLayout?.selectZone(
                 at: CGPoint(x: item.frame.midX, y: item.frame.midY),
-                in: item.displayFrame.visibleBounds,
+                in: item.displayFrame.usableBounds,
             )
             return DesktopCaptureCandidate(
                 id: item.id,
@@ -460,19 +451,16 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
     }
 
     public func withName(_ updatedName: String) -> Self {
-        Self(
-            name: updatedName,
-            displays: displays,
-            candidates: candidates,
-            snapshotID: snapshotID,
-            selectedID: selectedID,
-        )
+        updating { copy in copy.name = updatedName }
+    }
+
+    public func selecting(_ id: WindowID?) -> Self {
+        updating { copy in copy.selectedID = id }
     }
 
     public func togglingInclusion(id: WindowID) -> Self {
-        let updated = candidates.map { item in
-            guard item.id == id else { return item }
-            return DesktopCaptureCandidate(
+        updatingCandidate(id: id) { item in
+            DesktopCaptureCandidate(
                 id: item.id,
                 bundleID: item.bundleID,
                 title: item.title,
@@ -483,19 +471,11 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
                 matchedZoneIndex: item.matchedZoneIndex,
             )
         }
-        return Self(
-            name: name,
-            displays: displays,
-            candidates: updated,
-            snapshotID: snapshotID,
-            selectedID: selectedID,
-        )
     }
 
     public func updatingLaunchTarget(id: WindowID, target: WorkspaceLaunchTarget) -> Self {
-        let updated = candidates.map { item in
-            guard item.id == id else { return item }
-            return DesktopCaptureCandidate(
+        updatingCandidate(id: id) { item in
+            DesktopCaptureCandidate(
                 id: item.id,
                 bundleID: item.bundleID,
                 title: item.title,
@@ -506,13 +486,23 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
                 matchedZoneIndex: item.matchedZoneIndex,
             )
         }
-        return Self(
-            name: name,
-            displays: displays,
-            candidates: updated,
-            snapshotID: snapshotID,
-            selectedID: selectedID,
-        )
+    }
+
+    private func updatingCandidate(
+        id: WindowID,
+        transform: (DesktopCaptureCandidate<WindowID>) -> DesktopCaptureCandidate<WindowID>,
+    ) -> Self {
+        updating { copy in
+            copy.candidates = copy.candidates.map { item in
+                item.id == id ? transform(item) : item
+            }
+        }
+    }
+
+    private func updating(_ transform: (inout Self) -> Void) -> Self {
+        var copy = self
+        transform(&copy)
+        return copy
     }
 
     public func snapshot() -> WorkspaceLayoutSnapshot {
@@ -520,7 +510,7 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
             WorkspaceAppSnapshot(
                 bundleID: item.bundleID,
                 displayUUID: item.displayFrame.uuid,
-                normalizedFrame: DisplayFrame.normalizedRect(item.frame, within: item.displayFrame.visibleBounds),
+                normalizedFrame: DisplayFrame.normalizedRect(item.frame, within: item.displayFrame.usableBounds),
                 zoneIndex: item.matchedZoneIndex,
                 launchTarget: item.launchTarget,
             )
@@ -546,6 +536,8 @@ public struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatabl
 
 private enum ZoneGridOperations {
     private static let minimumTrackFraction = 0.05
+    private static let edgeSnapFraction = 0.08
+    private static let minimumCanvasZoneDimension = 48.0
 
     static func uniformGrid(
         rows: Int,
@@ -579,90 +571,42 @@ private enum ZoneGridOperations {
         fraction: Double,
         axis: ZoneSplitAxis,
     ) -> GridZoneModel {
-        guard let bounds = cellBounds(for: zoneIndex, in: grid) else { return grid }
+        guard let bounds = cellBounds(matching: [zoneIndex], in: grid) else { return grid }
         let clampedFraction = min(max(fraction, minimumTrackFraction), 1 - minimumTrackFraction)
+        let isHorizontal = axis == .horizontal
+        let span = isHorizontal ? bounds.rows : bounds.cols
+        let track = splitAxisTrack(
+            percents: isHorizontal ? grid.rowsPercents : grid.columnsPercents,
+            span: span,
+            fraction: clampedFraction,
+        )
+        let expandedMap = expandCellMap(grid.cellChildMap, insertedAt: track.insertedAt, horizontal: isHorizontal)
+        let nextZoneID = (expandedMap.lazy.flatMap(\.self).max() ?? -1) + 1
+        let splitEnd = span.upperBound + (track.insertedAt == nil ? 0 : 1)
+        let affectedRows = isHorizontal ? (track.splitIndex...splitEnd) : bounds.rows
+        let affectedCols = isHorizontal ? bounds.cols : (track.splitIndex...splitEnd)
+        let nextMap = assignZoneID(nextZoneID, in: expandedMap, rows: affectedRows, cols: affectedCols)
 
-        switch axis {
-            case .vertical:
-                let track = splitAxisTrack(
-                    percents: grid.columnsPercents,
-                    span: bounds.cols,
-                    fraction: clampedFraction,
-                )
-                var nextMap = grid.cellChildMap.map { row in
-                    row.enumerated().flatMap { colIndex, value in
-                        track.insertedAt == colIndex ? [value, value] : [value]
-                    }
-                }
-                let nextZoneID = (nextMap.flatMap(\.self).max() ?? -1) + 1
-                let splitStart = track.splitIndex
-                for row in bounds.rows {
-                    for col in splitStart...(bounds.cols.upperBound + (track.insertedAt == nil ? 0 : 1)) {
-                        nextMap[row][col] = nextZoneID
-                    }
-                }
-                return renumberGrid(
-                    GridZoneModel(
-                        rows: grid.rows,
-                        columns: track.percents.count,
-                        rowsPercents: grid.rowsPercents,
-                        columnsPercents: track.percents,
-                        cellChildMap: nextMap,
-                        showSpacing: grid.showSpacing,
-                        spacing: grid.spacing,
-                        sensitivityRadius: grid.sensitivityRadius,
-                    ),
-                )
-
-            case .horizontal:
-                let track = splitAxisTrack(
-                    percents: grid.rowsPercents,
-                    span: bounds.rows,
-                    fraction: clampedFraction,
-                )
-                var nextMap = grid.cellChildMap.enumerated().flatMap { rowIndex, row in
-                    track.insertedAt == rowIndex ? [row, row] : [row]
-                }
-                let nextZoneID = (nextMap.flatMap(\.self).max() ?? -1) + 1
-                let splitStart = track.splitIndex
-                for row in splitStart...(bounds.rows.upperBound + (track.insertedAt == nil ? 0 : 1)) {
-                    for col in bounds.cols {
-                        nextMap[row][col] = nextZoneID
-                    }
-                }
-                return renumberGrid(
-                    GridZoneModel(
-                        rows: track.percents.count,
-                        columns: grid.columns,
-                        rowsPercents: track.percents,
-                        columnsPercents: grid.columnsPercents,
-                        cellChildMap: nextMap,
-                        showSpacing: grid.showSpacing,
-                        spacing: grid.spacing,
-                        sensitivityRadius: grid.sensitivityRadius,
-                    ),
-                )
-        }
+        return renumberGrid(
+            GridZoneModel(
+                rows: isHorizontal ? track.percents.count : grid.rows,
+                columns: isHorizontal ? grid.columns : track.percents.count,
+                rowsPercents: isHorizontal ? track.percents : grid.rowsPercents,
+                columnsPercents: isHorizontal ? grid.columnsPercents : track.percents,
+                cellChildMap: nextMap,
+                showSpacing: grid.showSpacing,
+                spacing: grid.spacing,
+                sensitivityRadius: grid.sensitivityRadius,
+            )
+        )
     }
 
     static func mergeZones(in grid: GridZoneModel, zoneIndices: Set<Int>) -> GridZoneModel {
-        let cells = grid.cellChildMap.enumerated().flatMap { rowIndex, row in
-            row.enumerated().compactMap { colIndex, value in
-                zoneIndices.contains(value) ? (row: rowIndex, col: colIndex) : nil
-            }
+        guard let targetID = zoneIndices.min(), let bounds = cellBounds(matching: zoneIndices, in: grid) else {
+            return grid
         }
-        guard !cells.isEmpty, let targetID = zoneIndices.min() else { return grid }
-        let minRow = cells.map(\.row).min() ?? 0
-        let maxRow = cells.map(\.row).max() ?? 0
-        let minCol = cells.map(\.col).min() ?? 0
-        let maxCol = cells.map(\.col).max() ?? 0
+        let nextMap = assignZoneID(targetID, in: grid.cellChildMap, rows: bounds.rows, cols: bounds.cols)
 
-        var nextMap = grid.cellChildMap
-        for row in minRow...maxRow {
-            for col in minCol...maxCol {
-                nextMap[row][col] = targetID
-            }
-        }
         return renumberGrid(
             GridZoneModel(
                 rows: grid.rows,
@@ -673,7 +617,7 @@ private enum ZoneGridOperations {
                 showSpacing: grid.showSpacing,
                 spacing: grid.spacing,
                 sensitivityRadius: grid.sensitivityRadius,
-            ),
+            )
         )
     }
 
@@ -683,22 +627,27 @@ private enum ZoneGridOperations {
         dividerIndex: Int,
         normalizedPosition: Double,
     ) -> GridZoneModel {
-        var percents = axis == .horizontal ? grid.rowsPercents : grid.columnsPercents
+        let percents = axis == .horizontal ? grid.rowsPercents : grid.columnsPercents
         guard dividerIndex >= 0, dividerIndex + 1 < percents.count else { return grid }
 
-        let prefix = percents[0..<dividerIndex].reduce(0, +)
+        let prefix = percents.prefix(dividerIndex).reduce(0, +)
         let pairTotal = percents[dividerIndex] + percents[dividerIndex + 1]
         let minLeading = minimumTrackFraction
         let maxLeading = max(minLeading, pairTotal - minimumTrackFraction)
         let updatedLeading = min(max(normalizedPosition - prefix, minLeading), maxLeading)
-        percents[dividerIndex] = updatedLeading
-        percents[dividerIndex + 1] = pairTotal - updatedLeading
+        let updatedPercents = percents.enumerated().map { offset, value in
+            switch offset {
+                case dividerIndex: updatedLeading
+                case dividerIndex + 1: pairTotal - updatedLeading
+                default: value
+            }
+        }
 
         return GridZoneModel(
             rows: grid.rows,
             columns: grid.columns,
-            rowsPercents: axis == .horizontal ? percents : grid.rowsPercents,
-            columnsPercents: axis == .vertical ? percents : grid.columnsPercents,
+            rowsPercents: axis == .horizontal ? updatedPercents : grid.rowsPercents,
+            columnsPercents: axis == .vertical ? updatedPercents : grid.columnsPercents,
             cellChildMap: grid.cellChildMap,
             showSpacing: grid.showSpacing,
             spacing: grid.spacing,
@@ -707,29 +656,65 @@ private enum ZoneGridOperations {
     }
 
     static func clampedCanvasRect(_ rect: CGRect, referenceSize: CGSize) -> CGRect {
-        let minDim = 48.0
-        let width = min(max(rect.width, minDim), referenceSize.width)
-        let height = min(max(rect.height, minDim), referenceSize.height)
+        let width = min(max(rect.width, minimumCanvasZoneDimension), referenceSize.width)
+        let height = min(max(rect.height, minimumCanvasZoneDimension), referenceSize.height)
         let x = min(max(rect.minX, 0), max(0, referenceSize.width - width))
         let y = min(max(rect.minY, 0), max(0, referenceSize.height - height))
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    private static func expandCellMap(
+        _ cellChildMap: [[Int]],
+        insertedAt: Int?,
+        horizontal: Bool,
+    ) -> [[Int]] {
+        if horizontal {
+            return cellChildMap.enumerated().flatMap { rowIndex, row in
+                insertedAt == rowIndex ? [row, row] : [row]
+            }
+        }
+        return cellChildMap.map { row in
+            row.enumerated().flatMap { colIndex, value in
+                insertedAt == colIndex ? [value, value] : [value]
+            }
+        }
+    }
+
+    private static func assignZoneID(
+        _ zoneID: Int,
+        in cellChildMap: [[Int]],
+        rows: ClosedRange<Int>,
+        cols: ClosedRange<Int>,
+    ) -> [[Int]] {
+        cellChildMap.enumerated().map { rowIndex, row in
+            guard rows.contains(rowIndex) else { return row }
+            return row.enumerated().map { colIndex, value in
+                cols.contains(colIndex) ? zoneID : value
+            }
+        }
+    }
+
     private static func cellBounds(
-        for zoneIndex: Int,
+        matching zoneIndices: Set<Int>,
         in grid: GridZoneModel,
     ) -> (rows: ClosedRange<Int>, cols: ClosedRange<Int>)? {
         let matching = grid.cellChildMap.enumerated().flatMap { rowIndex, row in
             row.enumerated().compactMap { colIndex, value in
-                value == zoneIndex ? (row: rowIndex, col: colIndex) : nil
+                zoneIndices.contains(value) ? (row: rowIndex, col: colIndex) : nil
             }
         }
-        guard !matching.isEmpty else { return nil }
-        let minRow = matching.map(\.row).min() ?? 0
-        let maxRow = matching.map(\.row).max() ?? 0
-        let minCol = matching.map(\.col).min() ?? 0
-        let maxCol = matching.map(\.col).max() ?? 0
-        return (minRow...maxRow, minCol...maxCol)
+        guard let first = matching.first else { return nil }
+        let extents = matching.dropFirst().reduce(
+            (minRow: first.row, maxRow: first.row, minCol: first.col, maxCol: first.col)
+        ) { current, cell in
+            (
+                min(current.minRow, cell.row),
+                max(current.maxRow, cell.row),
+                min(current.minCol, cell.col),
+                max(current.maxCol, cell.col),
+            )
+        }
+        return (extents.minRow...extents.maxRow, extents.minCol...extents.maxCol)
     }
 
     private static func splitAxisTrack(
@@ -737,43 +722,46 @@ private enum ZoneGridOperations {
         span: ClosedRange<Int>,
         fraction: Double,
     ) -> (percents: [Double], insertedAt: Int?, splitIndex: Int) {
-        let totalSpan = span.map { index in percents[index] }.reduce(0, +)
+        let spanTracks = span.map { index in (index: index, size: percents[index]) }
+        let totalSpan = spanTracks.reduce(0) { partial, entry in partial + entry.size }
         let targetOffset = totalSpan * fraction
-        var accumulated = 0.0
-        for index in span {
-            let trackSize = percents[index]
-            let endOffset = accumulated + trackSize
-            if targetOffset <= endOffset || index == span.upperBound {
-                let localFraction = trackSize > 0 ? (targetOffset - accumulated) / trackSize : 0.5
-                if localFraction < 0.08, index > span.lowerBound {
-                    return (percents, nil, index)
-                }
-                if localFraction > 0.92, index < span.upperBound {
-                    return (percents, nil, index + 1)
-                }
-                let clampedLocal = min(max(localFraction, minimumTrackFraction), 1 - minimumTrackFraction)
-                var nextPercents = percents
-                nextPercents[index] = trackSize * clampedLocal
-                nextPercents.insert(trackSize * (1 - clampedLocal), at: index + 1)
-                return (nextPercents, index, index + 1)
+        let scannedTracks = Array(
+            sequence(state: (position: 0, offset: 0.0)) { state -> (index: Int, start: Double, size: Double)? in
+                guard state.position < spanTracks.count else { return nil }
+                let entry = spanTracks[state.position]
+                let start = state.offset
+                state.offset += entry.size
+                state.position += 1
+                return (entry.index, start, entry.size)
             }
-            accumulated = endOffset
+        )
+        guard
+            let target = scannedTracks.first(where: { item in
+                targetOffset <= item.start + item.size || item.index == span.upperBound
+            })
+        else {
+            return (percents, nil, span.upperBound)
         }
-        return (percents, nil, span.upperBound)
+        let localFraction = target.size > 0 ? (targetOffset - target.start) / target.size : 0.5
+        if localFraction < edgeSnapFraction, target.index > span.lowerBound {
+            return (percents, nil, target.index)
+        }
+        if localFraction > 1 - edgeSnapFraction, target.index < span.upperBound {
+            return (percents, nil, target.index + 1)
+        }
+        let clampedLocal = min(max(localFraction, minimumTrackFraction), 1 - minimumTrackFraction)
+        let firstHalf = target.size * clampedLocal
+        let secondHalf = target.size - firstHalf
+        let nextPercents = percents.enumerated().flatMap { (offset: Int, size: Double) -> [Double] in
+            offset == target.index ? [firstHalf, secondHalf] : [size]
+        }
+        return (nextPercents, target.index, target.index + 1)
     }
 
     private static func renumberGrid(_ grid: GridZoneModel) -> GridZoneModel {
-        var mapping: [Int: Int] = [:]
-        var nextID = 0
+        let orderedIDs = OrderedSet(grid.cellChildMap.lazy.flatMap(\.self))
         let normalizedMap = grid.cellChildMap.map { row in
-            row.map { value in
-                if let existing = mapping[value] {
-                    return existing
-                }
-                mapping[value] = nextID
-                defer { nextID += 1 }
-                return nextID
-            }
+            row.map { value in orderedIDs.firstIndex(of: value) ?? 0 }
         }
         return GridZoneModel(
             rows: grid.rows,
@@ -789,6 +777,35 @@ private enum ZoneGridOperations {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+private struct ZoneCanvasLayout: Layout {
+    private static let defaultSize = CGSize(width: 480, height: 260)
+    private static let minimumTileDimension: CGFloat = 24
+
+    let model: ZoneEditorModel
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        CGSize(
+            width: proposal.width ?? Self.defaultSize.width,
+            height: proposal.height ?? Self.defaultSize.height,
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let rects = model.resolvedRects(in: CGRect(origin: .zero, size: bounds.size))
+        for (subview, rect) in zip(subviews, rects) {
+            let tileSize = CGSize(
+                width: max(rect.width, Self.minimumTileDimension),
+                height: max(rect.height, Self.minimumTileDimension),
+            )
+            subview.place(
+                at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(tileSize),
+            )
+        }
+    }
+}
 
 public struct ZoneLayoutEditorView: View {
     @Environment(\.theme) private var theme
@@ -822,14 +839,12 @@ public struct ZoneLayoutEditorView: View {
                     set: { updated in model = model.withName(updated) },
                 ),
             )
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.bordered)
 
             Picker(
                 "Mode",
                 selection: Binding(
-                    get: {
-                        if case .canvas = model.mode { true } else { false }
-                    },
+                    get: { model.isCanvasMode },
                     set: { isCanvas in model = model.switchingMode(toCanvas: isCanvas) },
                 ),
             ) {
@@ -856,59 +871,61 @@ public struct ZoneLayoutEditorView: View {
     }
 
     private var zoneCanvas: some View {
-        GeometryReader { proxy in
-            let canvasBounds = CGRect(origin: .zero, size: proxy.size)
-            let rects = model.resolvedRects(in: canvasBounds)
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(theme.surface.fill.opacity(0.35))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(theme.surface.stroke, lineWidth: 1),
-                    )
+        let count = model.zoneCount
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(theme.colors.panel)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.colors.border, lineWidth: 1)
+                }
 
-                ForEach(Array(rects.enumerated()), id: \.offset) { index, rect in
-                    zoneTile(index: index, rect: rect, canvasBounds: canvasBounds)
+            ZoneCanvasLayout(model: model) {
+                ForEach(0..<count, id: \.self) { index in
+                    zoneTile(index: index)
                 }
             }
         }
     }
 
-    private func zoneTile(index: Int, rect: CGRect, canvasBounds: CGRect) -> some View {
+    private func zoneTile(index: Int) -> some View {
         let isSelected = model.selectedZoneIndices.contains(index)
         let haloRadius = min(max(model.sensitivityRadius, 0), 40)
+        let haloStyle = isSelected ? theme.colors.accent : theme.colors.borderSubtle
+        let tileFill = isSelected ? theme.colors[.selected] : theme.colors.surface
+        let tileStroke = isSelected ? theme.colors.accent : theme.colors.border
+        let titleLabel = "Zone \(index + 1)"
+        let splitSubtitle = shiftHeld ? "Split Horizontal" : "Split Vertical"
 
         return ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    theme.palette.accent.opacity(isSelected ? 0.45 : 0.16),
-                    style: StrokeStyle(lineWidth: 1, dash: [4, 4]),
-                )
+                .strokeBorder(haloStyle, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .padding(-haloRadius * 0.35)
 
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isSelected ? theme.palette.accent.opacity(0.28) : theme.surface.fill.opacity(0.75))
-                .overlay(
+                .fill(tileFill)
+                .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(isSelected ? theme.palette.accent : theme.surface.stroke, lineWidth: isSelected ? 2 : 1),
-                )
+                        .strokeBorder(tileStroke, lineWidth: isSelected ? 2 : 1)
+                }
 
             VStack(spacing: 4) {
-                Text("Zone \(index + 1)")
+                Text(titleLabel)
                     .font(.headline.monospacedDigit())
-                Text(shiftHeld ? "Split Horizontal" : "Split Vertical")
+                Text(splitSubtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: max(rect.width, 24), height: max(rect.height, 24))
-        .position(x: rect.midX, y: rect.midY)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onTapGesture(count: 2) {
             model =
-                if case .grid = model.mode {
-                    model.splittingGridZone(index, fraction: 0.5, axis: .vertical, shiftPressed: shiftHeld)
-                } else {
-                    model.duplicatingCanvasZone(at: index)
+                switch model.mode {
+                    case .grid:
+                        model.splittingGridZone(index, fraction: 0.5, axis: .vertical, shiftPressed: shiftHeld)
+                    case .canvas:
+                        model.duplicatingCanvasZone(at: index)
                 }
         }
         .onTapGesture {
@@ -916,7 +933,14 @@ public struct ZoneLayoutEditorView: View {
         }
         .accessibilityAddTraits(.isButton)
         .contextMenu {
-            if case .grid = model.mode {
+            zoneContextMenu(index: index)
+        }
+    }
+
+    @ViewBuilder
+    private func zoneContextMenu(index: Int) -> some View {
+        switch model.mode {
+            case .grid:
                 Button("Split Vertical") {
                     model = model.splittingGridZone(index, fraction: 0.5, axis: .vertical)
                 }
@@ -928,19 +952,16 @@ public struct ZoneLayoutEditorView: View {
                         model = model.mergingSelectedGridZones()
                     }
                 }
-            } else {
+            case .canvas:
                 Button("Duplicate") {
                     model = model.duplicatingCanvasZone(at: index)
                 }
                 Button("Remove", role: .destructive) {
                     model = model.removingCanvasZone(at: index)
                 }
-            }
-            if canvasBounds.width > 0 {
-                Button("Toggle Selection") {
-                    model = model.togglingZoneSelection(index)
-                }
-            }
+        }
+        Button("Toggle Selection") {
+            model = model.togglingZoneSelection(index)
         }
     }
 
@@ -1023,23 +1044,15 @@ public struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                     set: { updated in model = model.withName(updated) },
                 ),
             )
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.bordered)
 
             if let primaryDisplay = model.displays.first {
                 WindowArrangementPreview(
-                    displayFrame: primaryDisplay.visibleBounds,
+                    displayFrame: primaryDisplay.usableBounds,
                     windows: model.arrangementItems(on: primaryDisplay),
                     selectedID: Binding(
                         get: { model.selectedID },
-                        set: { selected in
-                            model = DesktopCaptureEditorModel(
-                                name: model.name,
-                                displays: model.displays,
-                                candidates: model.candidates,
-                                snapshotID: model.snapshotID,
-                                selectedID: selected,
-                            )
-                        },
+                        set: { selected in model = model.selecting(selected) },
                     ),
                 )
                 .frame(height: 180)

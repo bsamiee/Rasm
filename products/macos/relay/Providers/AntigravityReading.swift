@@ -15,8 +15,11 @@ nonisolated struct AntigravityReading: Sendable {
             let resetInSeconds: TimeInterval?
 
             func resetsAt(observedAt: Date) -> Date? {
-                if let resetTime { return resetTime.timeIntervalSince1970 == 0 ? nil : resetTime }
-                return resetInSeconds.flatMap { seconds in seconds >= 0 ? observedAt.addingTimeInterval(seconds) : nil }
+                switch (resetTime, resetInSeconds) {
+                    case (let time?, _): time.timeIntervalSince1970 == 0 ? nil : time
+                    case (nil, let seconds?) where seconds >= 0: observedAt.addingTimeInterval(seconds)
+                    case (nil, _): nil
+                }
             }
         }
 

@@ -1,4 +1,3 @@
-import CoreFoundation
 import CryptoKit
 import Encoding
 import Files
@@ -8,6 +7,8 @@ import System
 // --- [MODELS] --------------------------------------------------------------------------
 
 nonisolated struct AntigravityObservation: Sendable {
+    // --- [STATE]
+
     private struct CaptureTime: Decodable {
         enum CodingKeys: String, CodingKey { case capturedAt = "captured_at" }
         let capturedAt: Date
@@ -17,10 +18,10 @@ nonisolated struct AntigravityObservation: Sendable {
     private let settings: URL
     private let helper: URL
 
-    init(locations: FileLocations) {
+    init(locations: FileLocations, helper: URL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/relay-antigravity-capture")) {
         directory = locations.stateDirectory.appending(path: "Antigravity", directoryHint: .isDirectory)
         settings = locations.home.appending(path: ".gemini/antigravity-cli/settings.json")
-        helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/relay-antigravity-capture")
+        self.helper = helper
     }
 
     // --- [TRACKING]
@@ -55,7 +56,8 @@ nonisolated struct AntigravityObservation: Sendable {
             let entries = try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) }
             return entries?.filter { entry in
                 let name = entry.lastPathComponent.utf8
-                return name.count == SHA256.byteCount * 2 && name.allSatisfy { byte in (48...57).contains(byte) || (97...102).contains(byte) }
+                return name.count == SHA256.byteCount * 2
+                    && name.allSatisfy { byte in (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte) }
             } ?? []
         } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
     }
@@ -103,6 +105,12 @@ private nonisolated struct StatusLineSettings {
         func owns(_ value: String?) -> Bool { value == command || value != nil && value == previousCommand }
     }
 
+    private static let jsonEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+
     let file: URL
     let receipt: URL
 
@@ -112,39 +120,56 @@ private nonisolated struct StatusLineSettings {
         let before = try file.contents()
         var settings = try fields(in: before)
         let raw = settings["statusLine"]
-        let object = raw as? [String: Any]
-        let flag = (raw as? NSNumber).flatMap { number in CFGetTypeID(number) == CFBooleanGetTypeID() ? number.boolValue : nil }
-        guard raw == nil || object != nil || flag != nil || raw is NSNull else { throw refused(.antigravityInvalidStatusLine) }
+        let (object, flag): ([String: JSONValue]?, Bool?) =
+            switch raw {
+                case nil, .null: (nil, nil)
+                case .object(let fields): (fields, nil)
+                case .bool(let value): (nil, value)
+                case .integer, .unsignedInteger, .number, .string, .array: throw refused(.antigravityInvalidStatusLine)
+            }
         var line = object ?? [:]
-        guard line["command"] == nil || line["command"] is String || line["command"] is NSNull else { throw refused(.antigravityInvalidStatusLine) }
-        let enabled = line["enabled"] as? Bool ?? flag
+        let current: String? =
+            switch line["command"] {
+                case nil, .null: nil
+                case .string(let value): value
+                case .bool, .integer, .unsignedInteger, .number, .array, .object: throw refused(.antigravityInvalidStatusLine)
+            }
+        let enabled: Bool? =
+            switch line["enabled"] {
+                case .bool(let value): value
+                case nil, .null, .integer, .unsignedInteger, .number, .string, .array, .object: flag
+            }
         guard enabled != false else { throw refused(.antigravitySettingsDisabled) }
         guard FileManager.default.isExecutableFile(atPath: helper.path(percentEncoded: false)) else { throw refused(.antigravityHelperMissing) }
-        let current = line["command"] as? String
         let prior = try savedReceipt().flatMap { saved in saved.owns(current) ? saved : nil }
-        let original: Any? =
+        let original: JSONValue? =
             if let prior {
                 try prior.original.map { bytes throws(AccountError) in try decode(bytes) }
             } else if let object {
-                object.filter { name, _ in name == "command" || name == "stack_with_default" }
+                .object(object.filter { name, _ in name == "command" || name == "stack_with_default" })
             } else {
                 raw
             }
-        let oldCommand = (original as? [String: Any])?["command"] as? String
+        let oldCommand: String? =
+            if case .object(let saved) = original, case .string(let value) = saved["command"], !value.isEmpty {
+                value
+            } else {
+                nil
+            }
         let program = shellWord(helper.path(percentEncoded: false))
         let target = shellWord(directory.path(percentEncoded: false))
         let source = "RELAY_ANTIGRAVITY_PID=\"$PPID\""
-        let command: String
-        if let configured = oldCommand, !configured.isEmpty {
-            command = "if [ -x \(program) ]; then \(source) \(program) --pass-through \(target); else /bin/cat; fi | /bin/sh -c \(shellWord(configured))"
-        } else {
-            command = "if [ -x \(program) ]; then \(source) exec \(program) \(target); else exec /bin/cat >/dev/null; fi"
-            if prior == nil { line["stack_with_default"] = true }
-        }
+        let command =
+            if let configured = oldCommand {
+                "if [ -x \(program) ]; then \(source) \(program) --pass-through \(target); else /bin/cat; fi | /bin/sh -c \(shellWord(configured))"
+            } else {
+                "if [ -x \(program) ]; then \(source) exec \(program) \(target); else exec /bin/cat >/dev/null; fi"
+            }
+        if oldCommand == nil, prior == nil { line["stack_with_default"] = .bool(true) }
         guard current != command else { return }
-        line["command"] = command
-        settings["statusLine"] = line
-        let next = try encode(settings)
+        line["command"] = .string(command)
+        settings["statusLine"] = .object(line)
+        let next = try encode(.object(settings))
         let originalData = try original.map { value throws(AccountError) in try encode(value) }
         let saved = try JSONEncoder().encode(Receipt(command: command, previousCommand: prior == nil ? nil : current, original: originalData), subject: receipt.lastPathComponent)
         try saved.writeAtomically(to: receipt, permissions: .ownerReadWrite)
@@ -155,15 +180,17 @@ private nonisolated struct StatusLineSettings {
         guard let old = try savedReceipt() else { return }
         let before = try file.contents()
         var settings = try fields(in: before)
-        if var line = settings["statusLine"] as? [String: Any], old.owns(line["command"] as? String) {
+        if case .object(var line) = settings["statusLine"], case .string(let command) = line["command"], old.owns(command) {
             let original = try old.original.map { bytes throws(AccountError) in try decode(bytes) }
-            let options = original as? [String: Any] ?? [:]
+            let options: [String: JSONValue] =
+                if case .object(let saved) = original { saved } else { [:] }
             line["command"] = options["command"]
-            if (options["command"] as? String)?.isEmpty != false, line["stack_with_default"] as? Bool == true {
+            let hadCommand = if case .string(let value) = options["command"] { !value.isEmpty } else { false }
+            if !hadCommand, line["stack_with_default"] == .bool(true) {
                 line["stack_with_default"] = options["stack_with_default"]
             }
-            settings["statusLine"] = line.isEmpty ? original : line
-            try replace(before, with: encode(settings))
+            settings["statusLine"] = line.isEmpty ? original : .object(line)
+            try replace(before, with: encode(.object(settings)))
         }
         try receipt.remove()
     }
@@ -193,11 +220,17 @@ private nonisolated struct StatusLineSettings {
         }
         guard expected != nil else { return }
         preserve = true
-        if case .success(let previous) = Result(catching: { try temporary.contents() }), previous == expected, (try? permissions(of: staged, present: true)) == mode {
+        if case .success(true) = Result(catching: { () throws -> Bool in
+            try temporary.contents() == expected && permissions(of: staged, present: true) == mode
+        }) {
             preserve = false
             return
         }
-        if (try? file.contents()) == replacement, (try? staged.rename(to: target, options: .swap)) != nil, (try? temporary.contents()) == replacement {
+        if case .success(true) = Result(catching: { () throws -> Bool in
+            guard try file.contents() == replacement else { return false }
+            try staged.rename(to: target, options: .swap)
+            return try temporary.contents() == replacement
+        }) {
             preserve = false
         }
         throw refused(.antigravitySettingsChanged(preserve ? temporary : nil))
@@ -210,22 +243,18 @@ private nonisolated struct StatusLineSettings {
 
     // --- [SETTINGS_FIELDS]
 
-    private func fields(in data: Data?) throws(AccountError) -> [String: Any] {
+    private func fields(in data: Data?) throws(AccountError) -> [String: JSONValue] {
         guard let data else { return [:] }
-        guard let object = try decode(data) as? [String: Any] else { throw refused(.antigravityInvalidDocument) }
+        guard case .object(let object) = try decode(data) else { throw refused(.antigravityInvalidDocument) }
         return object
     }
 
-    private func decode(_ data: Data) throws(AccountError) -> Any {
-        do { return try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) } catch {
-            throw AccountError(subject: file.lastPathComponent, reason: .unreadable(error as NSError))
-        }
+    private func decode(_ data: Data) throws(AccountError) -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: data, subject: file.lastPathComponent)
     }
 
-    private func encode(_ value: Any) throws(AccountError) -> Data {
-        do { return try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) } catch {
-            throw AccountError(subject: file.lastPathComponent, reason: .unreadable(error as NSError))
-        }
+    private func encode(_ value: JSONValue) throws(AccountError) -> Data {
+        try Self.jsonEncoder.encode(value, subject: file.lastPathComponent)
     }
 
     private func refused(_ reason: AccountError.Reason) -> AccountError {

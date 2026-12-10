@@ -15,6 +15,51 @@ public enum PanelDismissReason: Hashable, Sendable {
     case closed
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+@MainActor
+public struct SurfacePanelPresenter {
+    public var activateApplication: @MainActor () -> NSRunningApplication?
+    public var yieldActivation: @MainActor (NSRunningApplication) -> Void
+    public var present: @MainActor (SurfacePanelWindow, PanelProfile) -> Void
+    public var dismiss: @MainActor (SurfacePanelWindow) -> Void
+
+    public static let live = Self(
+        activateApplication: {
+            let previous = NSWorkspace.shared.frontmostApplication
+            NSApp.activate()
+            return previous
+        },
+        yieldActivation: { application in
+            NSApp.yieldActivation(to: application)
+        },
+        present: { panel, profile in
+            if profile.allowsKeyWindow {
+                panel.makeKeyAndOrderFront(nil)
+            } else {
+                panel.orderFrontRegardless()
+            }
+        },
+        dismiss: { panel in
+            panel.orderOut(nil)
+        },
+    )
+
+    public static let headless = Self()
+
+    public init(
+        activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil },
+        yieldActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in },
+        present: @escaping @MainActor (SurfacePanelWindow, PanelProfile) -> Void = { _, _ in },
+        dismiss: @escaping @MainActor (SurfacePanelWindow) -> Void = { _ in },
+    ) {
+        self.activateApplication = activateApplication
+        self.yieldActivation = yieldActivation
+        self.present = present
+        self.dismiss = dismiss
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 open class SurfacePanelWindow: NSPanel {
@@ -141,6 +186,7 @@ public final class SurfacePanel<Content: View> {
     private let contentBox: SurfacePanelContentBox<Content>
     private let makePanel: @MainActor () -> SurfacePanelWindow
     private let spaceBinder: WindowSpaceBinder
+    private let presenter: SurfacePanelPresenter
     private let transitionAnimator = SurfaceTransitionAnimator()
     private let transitionConfiguration: SurfaceTransitionConfiguration
     private var hostingView: RegionHostingView<SurfacePanelRootView<Content>>?
@@ -160,6 +206,7 @@ public final class SurfacePanel<Content: View> {
         notchBehavior: NotchBehavior? = nil,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
         @ViewBuilder content: () -> Content,
     ) {
         let resolvedProfile = profileOverride ?? archetype.profile
@@ -169,6 +216,7 @@ public final class SurfacePanel<Content: View> {
         self.notchBehavior = notchBehavior ?? (resolvedProfile.archetype == .notch ? NotchBehavior() : nil)
         self.makePanel = makePanel
         self.spaceBinder = spaceBinder
+        self.presenter = presenter
         self.contentBox = SurfacePanelContentBox(content: content())
     }
 
@@ -245,7 +293,7 @@ public final class SurfacePanel<Content: View> {
         let effectiveConfiguration = animated ? transitionConfiguration : .instant
         transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: effectiveConfiguration) { [weak self] in
             guard let self else { return }
-            panelWindow.orderOut(nil)
+            presenter.dismiss(panelWindow)
             sleepGate.stopMonitoring()
             sleepGate.setOccluded(true)
             restorePreviousApplicationActivation()
@@ -266,12 +314,7 @@ public final class SurfacePanel<Content: View> {
         panel.setFrame(frame, display: false)
         spaceBinder(panel)
 
-        if profile.activatesApplication {
-            previousActiveApplication = NSWorkspace.shared.frontmostApplication
-            NSApp.activate()
-        } else {
-            previousActiveApplication = nil
-        }
+        previousActiveApplication = profile.activatesApplication ? presenter.activateApplication() : nil
 
         let windowObserver = WindowObserver.for(panel)
         observer = windowObserver
@@ -283,11 +326,7 @@ public final class SurfacePanel<Content: View> {
         attachLifecycleMonitors(observer: windowObserver)
         isPresented = true
 
-        if profile.allowsKeyWindow {
-            panel.makeKeyAndOrderFront(nil)
-        } else {
-            panel.orderFrontRegardless()
-        }
+        presenter.present(panel, profile)
 
         windowObserver.synchronize()
         sleepGate.attach(to: windowObserver)
@@ -413,7 +452,7 @@ public final class SurfacePanel<Content: View> {
             let previousActiveApplication,
             previousActiveApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
-        NSApp.yieldActivation(to: previousActiveApplication)
+        presenter.yieldActivation(previousActiveApplication)
         self.previousActiveApplication = nil
     }
 

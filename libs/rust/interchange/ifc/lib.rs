@@ -17,7 +17,7 @@ use serde::de::value::{BorrowedStrDeserializer, MapAccessDeserializer, MapDeseri
 use serde::de::{IntoDeserializer, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::base64::Base64;
-use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
+use serde_with::{DefaultOnNull, DeserializeFromStr, DisplayFromStr, SerializeDisplay};
 use uom::si;
 use url::Url;
 
@@ -26,7 +26,7 @@ use url::Url;
 // --- [PATHS]
 
 #[nutype::nutype(
-    validate(with = |name: &Arc<str>| -> Result<(), IfcError> { (!name.is_empty() && !name.contains('/')).ok_or_else(|| IfcError::Constrained(Constraint::Name(Arc::clone(name)))) }, error = IfcError),
+    validate(with = |name: &Arc<str>| -> Result<(), IfcError> { (!name.is_empty() && !name.contains('/')).ok_or_else(|| IfcError::Name { name: Arc::clone(name) }) }, error = IfcError),
     derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, AsRef, Deref, Borrow, Serialize, Deserialize)
 )]
 pub struct Name(Arc<str>);
@@ -86,26 +86,21 @@ pub enum IfcxVersion {
     Alpha,
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Import {
     pub uri: Box<str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity: Option<Box<str>>,
 }
 
-#[serde_as]
+#[serde_with::apply(IndexMap => #[serde_as(as = "DefaultOnNull")] #[serde(default, skip_serializing_if = "IndexMap::is_empty")])]
+#[serde_with::serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(bound(serialize = "V: Serialize", deserialize = "V: Deserialize<'de>"))]
 pub struct Node<V = serde_json::Value> {
     pub path: Path,
-    #[serde_as(as = "DefaultOnNull")]
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub children: IndexMap<Name, Option<Path>>,
-    #[serde_as(as = "DefaultOnNull")]
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub inherits: IndexMap<Name, Option<Path>>,
-    #[serde_as(as = "DefaultOnNull")]
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub attributes: IndexMap<Box<str>, Option<V>>,
 }
 
@@ -114,9 +109,9 @@ impl<V> Node<V> {
     pub fn new(path: Path) -> Self { Self { path, children: IndexMap::new(), inherits: IndexMap::new(), attributes: IndexMap::new() } }
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schema {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uri: Option<Box<str>>,
     pub value: ValueDescription,
 }
@@ -131,14 +126,12 @@ pub struct ValueDescription {
     pub inherits: Vec<Box<str>>,
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
-#[serde(tag = "dataType")]
+#[serde(tag = "dataType", rename_all_fields = "camelCase")]
 pub enum DataType {
     #[display("a real number")]
-    Real {
-        #[serde(rename = "quantityKind", default, skip_serializing_if = "Option::is_none")]
-        quantity_kind: Option<QuantityKind>,
-    },
+    Real { quantity_kind: Option<QuantityKind> },
     #[display("a boolean")]
     Boolean,
     #[display("an integer")]
@@ -159,7 +152,7 @@ pub enum DataType {
     },
     #[display("an object")]
     Object {
-        #[serde(rename = "objectRestrictions", default, skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "objectRestrictions")]
         restrictions: Option<ObjectRestrictions>,
     },
     #[display("a node path")]
@@ -173,11 +166,10 @@ pub struct EnumRestrictions {
     pub options: Vec<Box<str>>,
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArrayRestrictions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<usize>,
     pub value: ValueDescription,
 }
@@ -236,7 +228,7 @@ quantities! {
 
 // --- [VALUES]
 
-#[serde_as]
+#[serde_with::serde_as]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
@@ -314,19 +306,15 @@ pub struct Composed {
 }
 
 impl PartialEq for Composed {
-    fn eq(&self, other: &Self) -> bool {
+    fn eq<'node>(&'node self, other: &'node Self) -> bool {
         let matched = |(left, right): (&Self, Option<&Self>)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len());
-        reached(
-            [(self, Some(other))],
-            |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
-            |(left, right): (&Self, Option<&Self>)| {
-                right
-                    .into_iter()
-                    .flat_map(move |right| left.children.iter().map(move |(name, child)| (child.as_ref(), right.children.get(name).map(Arc::as_ref))))
-                    .filter(move |&pair @ (child, _)| !child.children.is_empty() || !matched(pair))
-            },
-        )
-        .all(matched)
+        let next = move |(left, right): (&'node Self, Option<&'node Self>)| {
+            left.children
+                .iter()
+                .map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref)))
+                .filter(move |&pair @ (child, _)| !child.children.is_empty() || !matched(pair))
+        };
+        matched((self, Some(other))) && reached(next((self, Some(other))), |(left, right)| (ptr::from_ref(left), right.map_or(ptr::null(), ptr::from_ref)), next).all(matched)
     }
 }
 
@@ -377,11 +365,12 @@ impl Model {
         })
         .collect::<Vec<_>>();
         let relevant = reachable.iter().copied().map(ptr::from_ref).collect::<HashSet<_>>();
-        let mut names = Vec::new();
-        let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
         gen move {
+            let mut names = Vec::new();
+            let mut pending = reachable.into_iter().filter(|node| !self.holders.contains_key(&node.path)).rev().map(|node| (node, &node.path, 0, None)).collect::<Vec<_>>();
             while let Some((node, root, depth, step)) = pending.pop() {
-                names.splice(depth.., step);
+                names.truncate(depth);
+                names.extend(step);
                 pending.extend(node.children.iter().rev().filter(|(_, child)| relevant.contains(&Arc::as_ptr(child))).map(|(name, child)| (child.as_ref(), root, names.len(), Some(name))));
                 yield (node.path == *path).then(|| Path(root.0.nonempty_iter().chain(names.iter().copied()).cloned().collect()));
             }
@@ -430,12 +419,6 @@ pub enum Fault {
     Underdetermined,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
-pub enum Constraint {
-    #[display("node name {_0} is empty or holds a slash")]
-    Name(Arc<str>),
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum IfcError {
     #[error("{} holds no IFCX layer", .url.as_ref().map_or("input", Url::as_str))]
@@ -458,8 +441,8 @@ pub enum IfcError {
     Attribute { node: Path, attribute: Box<str>, reason: Fault },
     #[error("{node} holds {attribute} outside its schema")]
     Invalid { node: Path, attribute: Box<str>, source: serde_path_to_error::Error<serde_json::Error> },
-    #[error("{0}")]
-    Constrained(Constraint),
+    #[error("node name {name} is empty or holds a slash")]
+    Name { name: Arc<str> },
     #[error("{node} names {attribute} with no EPSG code")]
     Epsg { node: Path, attribute: Box<str>, source: ParseIntError },
     #[error("{node} holds a curve of {count} vertices, past the u32 vertex count range")]
@@ -481,10 +464,9 @@ pub enum IfcError {
 
 pub fn read(bytes: &[u8], url: Option<&Url>) -> Result<Layer, IfcError> {
     let mut json = serde_json::Deserializer::from_slice(bytes);
-    let mut track = serde_path_to_error::Track::new();
-    Layer::deserialize(serde_path_to_error::Deserializer::new(&mut json, &mut track))
-        .and_then(|layer| json.end().map(|()| layer))
-        .map_err(|source| IfcError::Decode { url: url.cloned(), source: serde_path_to_error::Error::new(track.path(), source) })
+    serde_path_to_error::deserialize(&mut json)
+        .and_then(|layer| json.end().map(|()| layer).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
+        .map_err(|source| IfcError::Decode { url: url.cloned(), source })
 }
 
 fn descend<'nodes>(heads: &'nodes IndexMap<Name, Arc<Composed>>, path: &Path) -> Option<&'nodes Arc<Composed>> {
@@ -503,8 +485,8 @@ where
         let mut seen = HashSet::new();
         while let Some(node) = pending.pop() {
             if seen.insert(key(node)) {
-                pending.extend(next(node));
                 yield node;
+                pending.extend(next(node));
             }
         }
     }

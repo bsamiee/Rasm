@@ -1,10 +1,10 @@
-public import Appearance
 public import CoreGraphics
 internal import Effects
-public import Foundation
-internal import Metal
+internal import Foundation
+public import Metal
 internal import MetalPipeline
-public import Motion
+internal import Motion
+internal import OrderedCollections
 internal import os
 public import SwiftUI
 public import WindowLayout
@@ -145,12 +145,13 @@ public struct ProxyAnimatorConfiguration: Equatable, Sendable {
 @Observable
 @MainActor
 public final class ProxyAnimatorController {
-    private static let logger = Logger(subsystem: "com.rasm.WindowHUD", category: "ProxyAnimator")
+    private static let logger = Logger(subsystem: "WindowHUD", category: "ProxyAnimator")
 
     public var configuration: ProxyAnimatorConfiguration
     public var strategy: ProxyAnimatorStrategy
     public var items: [ProxyAnimationItem]
     public var proxyTexture: (any MTLTexture)?
+    public var canvasBounds: CGRect?
     public private(set) var lastTransactionError: String?
 
     private var connection: ServerConnection?
@@ -160,12 +161,14 @@ public final class ProxyAnimatorController {
         strategy: ProxyAnimatorStrategy = .hybrid,
         items: [ProxyAnimationItem] = [],
         proxyTexture: (any MTLTexture)? = nil,
+        canvasBounds: CGRect? = nil,
         connection: ServerConnection? = nil,
     ) {
         self.configuration = configuration
         self.strategy = strategy
         self.items = items
         self.proxyTexture = proxyTexture
+        self.canvasBounds = canvasBounds
         self.connection = connection
     }
 
@@ -174,8 +177,11 @@ public final class ProxyAnimatorController {
         if let proxyTexture {
             self.proxyTexture = proxyTexture
         }
-        if strategy == .windowServerTransform || strategy == .hybrid {
-            applyWindowServerTransforms(items)
+        switch strategy {
+            case .windowServerTransform, .hybrid:
+                applyWindowServerTransforms(items)
+            case .metalProxyShader:
+                break
         }
     }
 
@@ -209,15 +215,21 @@ public final class ProxyAnimatorController {
     public func clear() {
         items = []
         proxyTexture = nil
+        canvasBounds = nil
     }
 
     public func makeSurfacePanel(
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
     ) -> SurfacePanel<ProxyAnimatorOverlayView> {
         let controller = self
         return SurfacePanel(
             archetype: .hud,
+            profileOverride: .hudOverlay(),
+            makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             ProxyAnimatorOverlayView(controller: controller)
         }
@@ -227,7 +239,8 @@ public final class ProxyAnimatorController {
         panel: SurfacePanel<ProxyAnimatorOverlayView>,
         on displayFrame: CGRect,
     ) {
-        panel.show(at: .frame(displayFrame), size: displayFrame.size)
+        canvasBounds = displayFrame
+        panel.presentOrUpdate(frame: displayFrame)
     }
 
     private func resolveConnection() throws(WindowServerError) -> ServerConnection {
@@ -242,10 +255,9 @@ public final class ProxyAnimatorController {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum ProxyTransformGeometry {
+public enum ProxyTransformGeometry: Sendable {
     public static func clampedProgress(_ raw: Float) -> Float {
-        guard raw.isFinite else { return 1 }
-        return min(max(raw, 0), 1)
+        raw.isFinite ? min(max(raw, 0), 1) : 1
     }
 
     public static func normalizedShaderProgress(
@@ -283,8 +295,8 @@ public enum ProxyTransformGeometry {
 
         let transform =
             item.reduceMotion
-                ? CGAffineTransform.identity
-                : CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scaleX, y: scaleY)
+            ? CGAffineTransform.identity
+            : CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scaleX, y: scaleY)
 
         return ProxyServerEvaluation(
             windowID: item.id,
@@ -296,7 +308,7 @@ public enum ProxyTransformGeometry {
     }
 
     public static func makeTransactionOperations(
-        _ evaluations: [ProxyServerEvaluation],
+        _ evaluations: [ProxyServerEvaluation]
     ) -> [WindowTransactionOperation] {
         evaluations.flatMap { evaluation in
             [
@@ -306,21 +318,30 @@ public enum ProxyTransformGeometry {
         }
     }
 
-    public static func makeInstanceInput(_ item: ProxyAnimationItem) -> WindowProxyInstanceInput {
-        let shaderProgress = normalizedShaderProgress(item.progress, direction: item.direction)
-        let flags: WindowProxyPassFlags = [
-            .continuousCorners,
-            item.hovered ? .hovered : [],
-            item.selected ? .selected : [],
-            item.reduceMotion ? .reduceMotion : [],
-            item.reduceTransparency ? .reduceTransparency : [],
-        ].reduce(into: WindowProxyPassFlags()) { accumulated, element in
-            accumulated.formUnion(element)
+    public static func boundingRect(for items: [ProxyAnimationItem]) -> CGRect? {
+        items.first.map { first in
+            items.dropFirst().reduce(first.bounds.union(first.targetBounds)) { partial, item in
+                partial.union(item.bounds).union(item.targetBounds)
+            }
         }
+    }
+
+    public static func makeInstanceInput(
+        _ item: ProxyAnimationItem,
+        in canvasBounds: CGRect? = nil,
+    ) -> WindowProxyInstanceInput {
+        let shaderProgress = normalizedShaderProgress(item.progress, direction: item.direction)
+        let flags = WindowProxyPassFlags.continuousCorners
+            .union(item.hovered ? .hovered : [])
+            .union(item.selected ? .selected : [])
+            .union(item.reduceMotion ? .reduceMotion : [])
+            .union(item.reduceTransparency ? .reduceTransparency : [])
+        let resolvedBounds = canvasBounds.map { canvas in item.bounds.flippedTopLeft(in: canvas) } ?? item.bounds
+        let resolvedTargetBounds = canvasBounds.map { canvas in item.targetBounds.flippedTopLeft(in: canvas) } ?? item.targetBounds
 
         return WindowProxyInstanceInput(
-            bounds: item.bounds,
-            targetBounds: item.targetBounds,
+            bounds: resolvedBounds,
+            targetBounds: resolvedTargetBounds,
             progress: shaderProgress,
             uvBounds: item.uvBounds,
             cornerRadii: item.cornerRadii,
@@ -337,17 +358,19 @@ public enum ProxyTransformGeometry {
     public static func makePassInput(
         items: [ProxyAnimationItem],
         viewport: HUDOverlayViewport,
+        canvasBounds: CGRect? = nil,
         configuration: ProxyAnimatorConfiguration = ProxyAnimatorConfiguration(),
         modeOverride: WindowProxyMode? = nil,
     ) -> WindowProxyPassInput {
-        let resolvedMode = modeOverride ?? items.first?.mode ?? .card
+        let resolvedMode: WindowProxyMode = modeOverride ?? items.first?.mode ?? .card
+        let mappedInstances = items.map { item in makeInstanceInput(item, in: canvasBounds) }
         return WindowProxyPassInput(
             viewport: viewport,
             rimColor: configuration.rimColor,
             shadowColor: configuration.shadowColor,
             burnColor: configuration.burnColor,
             mode: resolvedMode,
-            instances: items.map(makeInstanceInput),
+            instances: mappedInstances,
             shadowFeather: configuration.shadowFeather,
             rimWidth: configuration.rimWidth,
             hdrBoost: configuration.hdrBoost,
@@ -370,37 +393,46 @@ public struct ProxyAnimatorOverlayView: View {
         let activeItems = controller.items
         let activeTexture = controller.proxyTexture
         let activeConfiguration = controller.configuration
-        let renderActivity: RenderActivity = activeItems.isEmpty ? .idle : .active
+        let activeCanvasBounds = controller.canvasBounds
+        let rendersMetalProxy = controller.strategy != .windowServerTransform && !activeItems.isEmpty
+        let displayBoundsSize =
+            activeCanvasBounds?.size
+            ?? ProxyTransformGeometry.boundingRect(for: activeItems)?.size
+            ?? CGSize(width: 1, height: 1)
+        let renderActivity: RenderActivity = rendersMetalProxy ? .active : .paused
 
-        HUDMetalCanvas(renderActivity: renderActivity) { context, graph in
-            guard !activeItems.isEmpty else { return }
+        HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(MetalPipelineError) in
+            guard rendersMetalProxy else { return }
+            let target = drawable.texture
+            let pixelFormat = target.pixelFormat
+            let device = target.device
             let viewport = HUDOverlayViewport(
-                drawableSize: CGSize(width: context.target.width, height: context.target.height),
-                pointSize: context.pointSize,
+                drawableSize: drawableSize,
+                pointSize: displayBoundsSize,
             )
-            let grouped = Dictionary(grouping: activeItems, by: \.mode)
-            for (mode, modeItems) in grouped {
-                guard
-                    let pipeline = HUDPipelineRegistry.shared.cachedPipeline(
+            let batches: [(mode: WindowProxyMode, items: [ProxyAnimationItem], pipeline: any MTLRenderPipelineState)] =
+                OrderedDictionary(grouping: activeItems, by: \.mode).compactMap { mode, modeItems in
+                    HUDPipelineRegistry.shared.cachedPipeline(
                         for: .windowProxy(mode: mode),
-                        pixelFormat: context.target.pixelFormat,
-                        device: graph.device,
-                    )
-                else {
-                    continue
+                        pixelFormat: pixelFormat,
+                        device: device,
+                    ).map { pipeline in (mode: mode, items: modeItems, pipeline: pipeline) }
                 }
+            for (index, batch) in batches.enumerated() {
                 let passInput = ProxyTransformGeometry.makePassInput(
-                    items: modeItems,
+                    items: batch.items,
                     viewport: viewport,
+                    canvasBounds: activeCanvasBounds,
                     configuration: activeConfiguration,
-                    modeOverride: mode,
+                    modeOverride: batch.mode,
                 )
                 try HUDPasses.encodeWindowProxies(
                     passInput,
                     texture: activeTexture,
-                    pipeline: pipeline,
-                    target: context.target,
+                    pipeline: batch.pipeline,
+                    target: target,
                     into: &graph,
+                    loadAction: index == 0 ? .clear : .load,
                 )
             }
         }

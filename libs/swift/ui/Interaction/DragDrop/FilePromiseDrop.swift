@@ -25,7 +25,6 @@ public final class FilePromiseDropReceiver: NSView {
     private let promiseQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.rasm.interaction.file-promise"
-        queue.maxConcurrentOperationCount = 4
         return queue
     }()
 
@@ -80,11 +79,14 @@ public final class FilePromiseDropReceiver: NSView {
             classes: [NSFilePromiseReceiver.self, NSURL.self],
             searchOptions: [:],
         ) { item, index, _ in
-            if accepted.contains(index) {
-                if let preview = self.hiddenPreviews.removeValue(forKey: index) { item.imageComponentsProvider = preview }
-            } else if let preview = item.imageComponentsProvider {
-                self.hiddenPreviews[index] = preview
-                item.imageComponentsProvider = nil
+            switch (accepted.contains(index), item.imageComponentsProvider) {
+                case (true, _):
+                    if let preview = self.hiddenPreviews.removeValue(forKey: index) { item.imageComponentsProvider = preview }
+                case (false, let preview?):
+                    self.hiddenPreviews[index] = preview
+                    item.imageComponentsProvider = nil
+                case (false, nil):
+                    break
             }
         }
     }
@@ -93,11 +95,15 @@ public final class FilePromiseDropReceiver: NSView {
         defer { clearTarget() }
         guard isDropEnabled, sender.draggingSourceOperationMask.contains(.copy) else { return false }
 
+        let accepted = acceptedIndices(in: sender)
+        guard !accepted.isEmpty else { return false }
+
         let extracted = draggingCandidates(in: sender)
-        let acceptedPromises = acceptedPromiseReceivers(from: extracted.promises)
+        let acceptedURLs = extracted.urls.filter { entry in accepted.contains(entry.index) }
+        let acceptedPromises = extracted.promises.filter { entry in accepted.contains(entry.index) }
         let directHandled =
-            !extracted.urls.isEmpty
-            && policy.withAcceptedFiles(extracted.urls, url: \.url) { entries in
+            !acceptedURLs.isEmpty
+            && policy.withAcceptedFiles(acceptedURLs, url: \.url) { entries in
                 let urls = entries.map(\.url)
                 return !urls.isEmpty && (importFiles?(urls) == true)
             }

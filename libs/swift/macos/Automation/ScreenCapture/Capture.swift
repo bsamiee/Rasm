@@ -93,6 +93,11 @@ package struct Capture: Encodable, Sendable {
 
     // --- [UTILITIES]
 
+    consuming func with(_ edit: (inout Self) -> Void) -> Self {
+        edit(&self)
+        return self
+    }
+
     package static func scale(_ data: Data, longestSide: LongestSide) throws(AutomationError) -> CGImage {
         try data.scale(longestSide: longestSide)
     }
@@ -159,19 +164,16 @@ struct CapturePlan: Sendable {
 
     static func shareable() async throws(AutomationError) -> SCShareableContent {
         let subject = "ScreenCaptureKit"
-        let resolved: Result<SCShareableContent, AutomationError> = await Result { () async throws(AutomationError) in
-            do {
-                return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            } catch is CancellationError {
-                throw AutomationError(subject: subject, reason: .cancelled)
-            } catch {
-                if let missing = Permission.screenCapture.missing {
-                    throw AutomationError(subject: subject, reason: .privacy(missing))
-                }
-                throw AutomationError(subject: subject, reason: .foundation(error as NSError))
+        do {
+            return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        } catch is CancellationError {
+            throw AutomationError(subject: subject, reason: .cancelled)
+        } catch {
+            if let missing = Permission.screenCapture.missing {
+                throw AutomationError(subject: subject, reason: .privacy(missing))
             }
+            throw AutomationError(subject: subject, reason: .foundation(error as NSError))
         }
-        return try resolved.get()
     }
 
     static func displays() async throws(AutomationError) -> [Self] {
@@ -187,16 +189,13 @@ struct CapturePlan: Sendable {
         }
     }
 
-    private static func take(subject: String, _ work: @escaping @Sendable () async throws -> SCScreenshotOutput) async throws(AutomationError) -> CGImage {
-        let output: SCScreenshotOutput = try await Result { () async throws(AutomationError) in
-            do {
-                return try await work()
-            } catch is CancellationError {
-                throw AutomationError(subject: subject, reason: .cancelled)
-            } catch {
-                throw AutomationError(subject: subject, reason: .foundation(error as NSError))
+    private static func take(subject: String, _ work: () async throws -> SCScreenshotOutput) async throws(AutomationError) -> CGImage {
+        let output: SCScreenshotOutput =
+            switch await Result(catching: work) {
+                case .success(let output): output
+                case .failure(let error) where error is CancellationError: throw AutomationError(subject: subject, reason: .cancelled)
+                case .failure(let error): throw AutomationError(subject: subject, reason: .foundation(error as NSError))
             }
-        }.get()
         guard let image = output.sdrImage ?? output.hdrImage else { throw AutomationError(subject: subject, reason: .absent) }
         return image
     }
@@ -252,11 +251,11 @@ struct CapturePlan: Sendable {
                 rejectZeroAlphaBackingStore: true,
             ),
         )
-        let captured = try await Result { () async throws(WindowServerError) -> CapturedWindowFrame in
-            try await service.captureWindow(row.number)
-        }
-        .mapError(AutomationError.init)
-        .get()
+        let captured: CapturedWindowFrame =
+            switch await Result(catching: { () async throws(WindowServerError) in try await service.captureWindow(row.number) }) {
+                case .success(let frame): frame
+                case .failure(let error): throw AutomationError(error)
+            }
         return try captured.image.croppedAndScaled(
             to: frame,
             within: row.frame,
@@ -271,23 +270,14 @@ struct CapturePlan: Sendable {
         let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
         let across: CGFloat = CGFloat(size.width) / frame.width
         let down: CGFloat = CGFloat(size.height) / frame.height
-        let shots: [(image: CGImage, frame: CGRect)]
-        if parts.count == 1, let only = parts.first {
-            let configuration = Self.makeConfiguration(part: only.frame, filter: only.filter, across: across, down: down)
-            let image: CGImage = try await Self.take(subject: subject) {
-                try await SCScreenshotManager.captureScreenshot(contentFilter: only.filter, configuration: configuration)
+        let shots: [(image: CGImage, frame: CGRect)] = try await concurrentMap(parts) { part async throws(AutomationError) -> (image: CGImage, frame: CGRect) in
+            let configuration = Self.makeConfiguration(part: part.frame, filter: part.filter, across: across, down: down)
+            let image = try await Self.take(subject: subject) {
+                try await SCScreenshotManager.captureScreenshot(contentFilter: part.filter, configuration: configuration)
             }
-            if only.frame == frame { return image }
-            shots = [(image, only.frame)]
-        } else {
-            shots = try await concurrentTryMap(parts) { part async throws(AutomationError) -> (image: CGImage, frame: CGRect) in
-                let configuration = Self.makeConfiguration(part: part.frame, filter: part.filter, across: across, down: down)
-                let image = try await Self.take(subject: subject) {
-                    try await SCScreenshotManager.captureScreenshot(contentFilter: part.filter, configuration: configuration)
-                }
-                return (image, part.frame)
-            }
+            return (image, part.frame)
         }
+        if shots.count == 1, let only = shots.first, only.frame == frame { return only.image }
         return try CGImage.composite(shots, in: frame, size: size, subject: subject)
     }
 
@@ -302,6 +292,28 @@ struct CapturePlan: Sendable {
     }
 
     static func build(
+        from targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), AutomationError>],
+        content fetchedContent: SCShareableContent?,
+        parents: [CGWindowID: CGWindowID],
+        pid: pid_t,
+        menus: Bool,
+        connection: ServerConnection,
+        closed: AutomationError,
+    ) throws(AutomationError) -> [Self] {
+        try targets.map { target throws(AutomationError) -> Self in
+            try buildOne(
+                from: target,
+                content: fetchedContent,
+                parents: parents,
+                pid: pid,
+                menus: menus,
+                connection: connection,
+                closed: closed,
+            )
+        }
+    }
+
+    private static func buildOne(
         from target: Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), AutomationError>,
         content fetchedContent: SCShareableContent?,
         parents: [CGWindowID: CGWindowID],
@@ -331,26 +343,9 @@ struct CapturePlan: Sendable {
         let built: Content? =
             switch (windows.first, windows.dropFirst().isEmpty, displays.isEmpty) {
                 case (.some(let only), true, false) where !area.isEmpty:
-                    {
-                        let visible: CGRect = displays.map { display in area.intersection(display.frame) }.filter { rect in !rect.isEmpty }.reduce(CGRect.null) { acc, next in
-                            acc.union(next)
-                        }
-                        guard !visible.isEmpty else { return nil }
-                        let density: Float = displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1
-                        return .filter(SCContentFilter(desktopIndependentWindow: only), windows: [only.windowID], displays: displays, density: density)
-                    }()
+                    Self.singleWindowContent(only, area: area, displays: displays)
                 case (_, _, false):
-                    {
-                        let other = shown.windows.filter { window in window.owningApplication?.processID != pid }
-                        let parts =
-                            displays
-                            .map { display in
-                                let filter = SCContentFilter(display: display, excludingWindows: other)
-                                return (filter: filter, frame: area.intersection(filter.contentRect))
-                            }
-                            .filter { part in !part.frame.isEmpty }
-                        return parts.isEmpty ? nil : .regions(parts, windows: windows.map(\.windowID))
-                    }()
+                    Self.regionContent(shown: shown, area: area, displays: displays, pid: pid, windows: windows)
                 case (_, _, true):
                     nil
             }
@@ -359,6 +354,27 @@ struct CapturePlan: Sendable {
             return Self(content: .backingStore(row: row, connection: connection), frame: bounds, subject: subject)
         }
         return Self(content: built, frame: area, subject: subject)
+    }
+
+    private static func singleWindowContent(_ only: SCWindow, area: CGRect, displays: [SCDisplay]) -> Content? {
+        let visible: CGRect = displays.map { display in area.intersection(display.frame) }.filter { rect in !rect.isEmpty }.reduce(CGRect.null) { acc, next in
+            acc.union(next)
+        }
+        guard !visible.isEmpty else { return nil }
+        let density: Float = displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1
+        return .filter(SCContentFilter(desktopIndependentWindow: only), windows: [only.windowID], displays: displays, density: density)
+    }
+
+    private static func regionContent(shown: SCShareableContent, area: CGRect, displays: [SCDisplay], pid: pid_t, windows: [SCWindow]) -> Content? {
+        let other = shown.windows.filter { window in window.owningApplication?.processID != pid }
+        let parts =
+            displays
+            .map { display in
+                let filter = SCContentFilter(display: display, excludingWindows: other)
+                return (filter: filter, frame: area.intersection(filter.contentRect))
+            }
+            .filter { part in !part.frame.isEmpty }
+        return parts.isEmpty ? nil : .regions(parts, windows: windows.map(\.windowID))
     }
 }
 
@@ -400,24 +416,30 @@ extension ApplicationSession {
             if case .success(let resolved) = target { resolved.row?.onScreen != false } else { false }
         }
         let fetchedContent: SCShareableContent? =
-            if needsShareable {
-                if let cachedContent { cachedContent } else { try await CapturePlan.shareable() }
-            } else {
-                nil
+            switch (needsShareable, cachedContent) {
+                case (false, _): nil
+                case (true, let cached?): cached
+                case (true, nil): try await CapturePlan.shareable()
             }
         let pid = instance.process.pid
-        let plans: [CapturePlan] = try targets.map { target throws(AutomationError) -> CapturePlan in
-            try CapturePlan.build(
-                from: target,
-                content: fetchedContent,
-                parents: parents,
-                pid: pid,
-                menus: menus,
-                connection: connection,
-                closed: closed,
-            )
-        }
+        let plans: [CapturePlan] = try CapturePlan.build(
+            from: targets,
+            content: fetchedContent,
+            parents: parents,
+            pid: pid,
+            menus: menus,
+            connection: connection,
+            closed: closed,
+        )
         return (plans, fetchedContent)
+    }
+
+    func still(_ ref: Int) async throws(AutomationError) -> CGImage {
+        let plans = try await capturePlan(.element(ref: ref), showing: hasOpenMenus()).plans
+        guard let plan = plans.first else {
+            throw AutomationError(subject: "element ref \(ref)", reason: .absent)
+        }
+        return try await plan.capture(longestSide: nil)
     }
 
     package func capture(
@@ -478,7 +500,7 @@ extension ApplicationSession {
         }
         let plans = try await capturePlan(.windows(numbers: windows), showing: false).plans
         let targetLanguage = language
-        let recognized: [(CGWindowID, [RecognizedText]?)] = try await concurrentTryMap(Array(zip(windows, plans))) { window, plan async throws(AutomationError) in
+        let recognized: [(CGWindowID, [RecognizedText]?)] = try await concurrentMap(Array(zip(windows, plans))) { window, plan async throws(AutomationError) in
             do throws(AutomationError) {
                 let image = try await plan.capture(longestSide: nil)
                 let lines = try await Recognition.recognize(
@@ -488,7 +510,7 @@ extension ApplicationSession {
                     purpose: .labels(Set(labels)),
                 ).text
                 return (window, lines)
-            } catch where error.reason.is(\.absent) || error.reason.is(\.noBackingStore) {
+            } catch  where error.reason.is(\.absent) || error.reason.is(\.noBackingStore) {
                 return (window, nil)
             }
         }
@@ -500,32 +522,18 @@ extension ApplicationSession {
     }
 }
 
-private func concurrentMap<Input: Sendable, Output: Sendable>(
+private func concurrentMap<Input: Sendable, Output: Sendable, Failure: Error>(
     _ items: [Input],
-    transform: @escaping @Sendable (Input) async -> Output,
-) async -> [Output] {
+    transform: @escaping @Sendable (Input) async throws(Failure) -> Output,
+) async throws(Failure) -> [Output] {
     guard !items.isEmpty else { return [] }
-    return await withTaskGroup(of: (Int, Output).self) { group in
-        for (index, item) in items.enumerated() {
-            group.addTask { (index, await transform(item)) }
-        }
-        var ordered = [Output?](repeating: nil, count: items.count)
-        for await (index, output) in group {
-            ordered[index] = output
-        }
-        return ordered.compactMap(\.self)
+    if items.count == 1, let only = items.first {
+        return [try await transform(only)]
     }
-}
-
-private func concurrentTryMap<Input: Sendable, Output: Sendable>(
-    _ items: [Input],
-    transform: @escaping @Sendable (Input) async throws(AutomationError) -> Output,
-) async throws(AutomationError) -> [Output] {
-    guard !items.isEmpty else { return [] }
-    return try await withTaskGroup(of: (Int, Result<Output, AutomationError>).self) { group -> Result<[Output], AutomationError> in
+    return try await withTaskGroup(of: (Int, Result<Output, Failure>).self) { group -> Result<[Output], Failure> in
         for (index, item) in items.enumerated() {
             group.addTask {
-                (index, await Result { () async throws(AutomationError) in try await transform(item) })
+                (index, await Result { () async throws(Failure) in try await transform(item) })
             }
         }
         var ordered = [Output?](repeating: nil, count: items.count)

@@ -1,6 +1,6 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
-public import Foundation
+internal import Foundation
 internal import Pointer
 public import SwiftUI
 
@@ -56,7 +56,7 @@ public struct GraphPort<ID: Hashable & Sendable>: Equatable, Identifiable, Senda
     }
 }
 
-public struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey {
+public struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
     public static var defaultValue: [ID: Anchor<CGPoint>] { [:] }
 
     public static func reduce(value: inout [ID: Anchor<CGPoint>], nextValue: () -> [ID: Anchor<CGPoint>]) {

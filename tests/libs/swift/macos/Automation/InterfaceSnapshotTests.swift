@@ -90,6 +90,18 @@ struct InterfaceSnapshotTests {
 
     @Test
     func suppressesPasswordTextValueAndProjectsNonEmptyControlLabel() {
+        let window = AccessibilityElement(
+            id: 9,
+            values: [
+                .role: .text(value: NSAccessibility.Role.window.rawValue),
+                .children: .list(values: [.element(id: 10)]),
+            ],
+            actions: [],
+            window: 9,
+            descriptions: [:],
+            settable: nil,
+            rows: nil,
+        )
         let secureField = AccessibilityElement(
             id: 10,
             values: [
@@ -105,16 +117,24 @@ struct InterfaceSnapshotTests {
             settable: nil,
             rows: nil,
         )
-        let control = Control(
-            secureField,
-            ref: 1,
-            locator: Locator(steps: [Locator.Step(role: .element(.textField), key: .sole)]),
-            label: Control.Label(text: "Password", source: .title),
-            container: 0,
-            actions: [],
+        let snapshot = AccessibilitySnapshot(
+            elements: [window, secureField],
+            roots: [window.id],
+            windows: [],
+            documents: [],
+            regular: true,
+            focused: nil,
+            truncated: [],
+            extras: nil,
         )
+        var interned: [Locator] = []
+        let tree = InterfaceTree(snapshot, sequence: 0) { locator in
+            interned.append(locator)
+            return interned.count - 1
+        }
+        let control = tree.containers.flatMap(\.controls).first
         expectNoDifference(control?.kind, .text)
         expectNoDifference(control?.value, nil)
-        expectNoDifference(control?.label, Control.Label(text: "Password", source: .title))
+        expectNoDifference(control?.label, Control.Label(text: "Password", source: nil))
     }
 }

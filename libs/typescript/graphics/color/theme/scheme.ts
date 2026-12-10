@@ -178,7 +178,7 @@ class Roles extends Schema.Opaque<Roles>()(
         const inks = { pole, accent: hues.accent, danger: hues.danger };
         const layers = { ...grounds, ...Record.map(ROLES.washes, ({ ink, steps }) => wash(inks[ink], steps * distinction, Record.values(grounds))) };
         const behind = Array.map(backdrops(layers), ({ color }) => color);
-        const solve = (start: Color, level: Parameters<Color['margin']>[1]) => start.withContrast(behind, { level, gamut: space, prefer, view });
+        const solve = (start: Color, level: Parameters<Color['margin']>[1]) => start.withContrast(behind, { level, gamut: space, extreme: SIDES[prefer].extreme, view });
         const extreme = viewing.correlates({ darker: black, lighter: white }[prefer]).J;
         const hued = ({ J, M, h }: (typeof lines)[keyof Hues], level: typeof Color.Contrast.Type) => {
             const curve = (lightness: number) =>

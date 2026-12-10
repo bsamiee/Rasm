@@ -4,7 +4,6 @@ import Applications
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
-import Encoding
 import Foundation
 import Processes
 import System
@@ -14,8 +13,7 @@ import System
 extension ApplicationSession {
     // --- [QUIT]
 
-    @TaggedDecodable
-    package enum QuitMode: Sendable {
+    package enum QuitMode: String, Decodable, Sendable {
         case asking
         case saving
         case discarding
@@ -130,6 +128,7 @@ extension ApplicationSession {
                         return state
                     case (_, _, false):
                         sent = true
+                        await mark(quitSent: true)
                         ready.yield()
                     case (_, _, true):
                         continue
@@ -137,6 +136,7 @@ extension ApplicationSession {
             }
             return await update()
         }
+        await mark(quitSent: false)
         return try outcome.get()
     }
 
@@ -144,14 +144,18 @@ extension ApplicationSession {
         _ mode: QuitMode,
         dictionaries: ScriptingDictionaries,
     ) async throws(AutomationError) -> (state: InstanceState, released: AutomationError?) {
-        let installation = try Result { () throws(ApplicationError) in
-            try [.saving, .discarding].contains(mode) ? instance.bundleURL.map { url throws(ApplicationError) in try Installation(at: url) } : nil
-        }
-        .mapError(AutomationError.init)
-        .get()
-        let scriptable = try Result { () throws(ApplicationError) in try installation?.scriptable ?? false }
-            .mapError(AutomationError.init)
-            .get()
+        let installation: Installation? =
+            switch Result(catching: { () throws(ApplicationError) in
+                try [.saving, .discarding].contains(mode) ? instance.bundleURL.map { url throws(ApplicationError) in try Installation(at: url) } : nil
+            }) {
+                case .success(let found): found
+                case .failure(let error): throw AutomationError(error)
+            }
+        let scriptable: Bool =
+            switch Result(catching: { () throws(ApplicationError) in try installation?.scriptable ?? false }) {
+                case .success(let flag): flag
+                case .failure(let error): throw AutomationError(error)
+            }
         let dictionary: ScriptingDictionary? = if let installation, scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
         let pid = instance.process.pid
         let hold = try await ForegroundGrant.shared.holding(

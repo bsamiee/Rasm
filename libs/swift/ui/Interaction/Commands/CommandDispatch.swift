@@ -141,42 +141,77 @@ public struct CommandInventoryMenu<ID: Hashable & Sendable>: Commands {
 }
 
 private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModifier {
+    @MainActor
+    private final class MonitorHost {
+        var dispatcher: WindowCommandDispatch<ID>?
+        var isEnabled = true {
+            didSet {
+                if !isEnabled { dispatcher?.reset() }
+            }
+        }
+
+        private weak var window: NSWindow?
+        private var isAppeared = false
+        private var monitor: Any?
+
+        isolated deinit {
+            tearDown()
+        }
+
+        func sync(inventory: CommandInventory<ID>, isEnabled: Bool) {
+            self.isEnabled = isEnabled
+            dispatcher?.inventory = inventory
+        }
+
+        func setWindow(_ window: NSWindow?, inventory: CommandInventory<ID>) {
+            self.window = window
+            reconcile(inventory: inventory)
+        }
+
+        func setAppeared(_ appeared: Bool, inventory: CommandInventory<ID>) {
+            isAppeared = appeared
+            reconcile(inventory: inventory)
+        }
+
+        private func reconcile(inventory: CommandInventory<ID>) {
+            tearDown()
+            guard isAppeared, let window else {
+                dispatcher = nil
+                return
+            }
+            let nextDispatcher = WindowCommandDispatch(inventory, in: window)
+            dispatcher = nextDispatcher
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+                guard let self, isEnabled, let dispatcher else { return event }
+                return dispatcher.handle(event) ? nil : event
+            }
+        }
+
+        private func tearDown() {
+            if let monitor = monitor.take() {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+    }
+
     let inventory: CommandInventory<ID>
 
     @Environment(\.isEnabled) private var isEnabled
-    @State private var dispatcher: WindowCommandDispatch<ID>?
-    @State private var monitor: Any?
+    @State private var host = MonitorHost()
 
     func body(content: Content) -> some View {
-        dispatcher?.inventory = inventory
+        host.sync(inventory: inventory, isEnabled: isEnabled)
         return
             content
             .observeWindow { window in
-                tearDownMonitor()
-                guard let window else {
-                    dispatcher = nil
-                    return
-                }
-                let nextDispatcher = WindowCommandDispatch(inventory, in: window)
-                dispatcher = nextDispatcher
-                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
-                    isEnabled && nextDispatcher.handle(event) ? nil : event
-                }
+                host.setWindow(window, inventory: inventory)
             }
-            .onChange(of: isEnabled) { _, enabled in
-                if !enabled { dispatcher?.reset() }
+            .onAppear {
+                host.setAppeared(true, inventory: inventory)
             }
             .onDisappear {
-                tearDownMonitor()
-                dispatcher = nil
+                host.setAppeared(false, inventory: inventory)
             }
-    }
-
-    private func tearDownMonitor() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-        monitor = nil
     }
 }
 

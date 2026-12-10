@@ -1,5 +1,9 @@
 {
     "mcpServers": {
+        "awwwards": {
+            "url": "http://127.0.0.1:7492/awwwards-mcp",
+            "timeoutSeconds": 600
+        },
         "claudeCodeDocs": {
             "url": "https://code.claude.com/docs/mcp"
         },

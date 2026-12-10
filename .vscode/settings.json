@@ -9,6 +9,7 @@
 
     "files.associations": {
         "*.aepx": "xml",
+        "*.apinotes": "yaml",
         "*.entitlements": "xml",
         "*.ghx": "xml",
         "*.globalconfig": "properties",
@@ -20,6 +21,9 @@
         "*.uplugin": "json",
         "*.uproject": "json",
         "*.xcscheme": "xml",
+        "*.xcstrings": "json",
+        "*.xctestplan": "json",
+        "*.xcworkspacedata": "xml",
         "*.xfdf": "xml",
         "*.xmp": "xml",
         "Package.resolved": "json",
@@ -128,14 +132,27 @@
     "material-icon-theme.files.associations": {
         "*.gh": "3d",
         "*.ghz": "3d",
-        "*.globalconfig": "editorconfig",
+        "*.globalconfig": "tune",
         "*.ips": "log",
+        "*.metal": "shader",
+        "*.modulemap": "clangd",
+        "*.mq": "pipeline",
         "*.uasset": "3d",
         "*.umap": "3d",
         "*.xcconfig": "settings",
+        "*.xcstrings": "i18n",
         "Package.resolved": "lock",
         "project.xcproj": "swift"
     },
+    "material-icon-theme.files.customClones": [
+        {
+            "base": "json",
+            "color": "teal-400",
+            "fileExtensions": ["jq"],
+            "lightColor": "teal-700",
+            "name": "jq"
+        }
+    ],
 
     // --- [METAL] -----------------------------------------------------------------------
 

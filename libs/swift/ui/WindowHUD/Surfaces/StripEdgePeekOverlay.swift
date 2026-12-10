@@ -1,10 +1,9 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
 internal import Effects
-public import Foundation
 internal import MetalPipeline
-public import Motion
-public import Pointer
+internal import Motion
+internal import Pointer
 public import SwiftUI
 public import WindowLayout
 public import Windowing
@@ -131,22 +130,35 @@ public final class StripEdgePeekController<WindowID: Hashable & Sendable> {
     }
 
     public func makeSurfacePanel(
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
         onCentered: @escaping @MainActor (StripWorkspace<WindowID>) -> Void = { _ in },
     ) -> SurfacePanel<StripEdgePeekOverlayView<WindowID>> {
         let controller = self
-        return SurfacePanel(
+        let panel = SurfacePanel(
             archetype: .hud,
+            profileOverride: .hudOverlay(interactive: true),
+            makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             StripEdgePeekOverlayView(controller: controller, onCentered: onCentered)
         }
+        panel.setHitRegion { localPoint, _ in
+            StripEdgePeekGeometry.containsHit(
+                at: localPoint,
+                indicators: controller.indicators,
+                displayFrame: controller.displayFrame,
+            )
+        }
+        return panel
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum StripEdgePeekGeometry {
+public enum StripEdgePeekGeometry: Sendable {
     public static func indicators<WindowID: Hashable & Sendable>(
         workspace: StripWorkspace<WindowID>,
         displayFrame: CGRect,
@@ -161,7 +173,15 @@ public enum StripEdgePeekGeometry {
 
         let viewportWidth = Double(displayFrame.width)
         let widths = workspace.columnWidths(viewportWidth: viewportWidth, gap: gap)
-        let offsets = DisplayFrame.cumulativeOffsets(for: widths, gap: gap)
+        let offsets = Array(
+            sequence(state: (index: 0, cursor: 0.0)) { state -> Double? in
+                guard state.index < widths.count else { return nil }
+                let start = state.cursor
+                state.cursor += widths[state.index] + gap
+                state.index += 1
+                return start
+            }
+        )
         let peekWidth = CGFloat(configuration.peekSize)
         let insetY = displayFrame.height * CGFloat(configuration.verticalMarginRatio)
         let peekHeight = max(24, displayFrame.height - insetY * 2)
@@ -220,6 +240,23 @@ public enum StripEdgePeekGeometry {
         )
     }
 
+    public static func localPeekRect(for indicator: StripEdgePeekIndicator, in displayFrame: CGRect) -> CGRect {
+        indicator.peekRect.flippedTopLeft(in: displayFrame)
+    }
+
+    public static func containsHit(
+        at localPoint: CGPoint,
+        indicators: [StripEdgePeekIndicator],
+        displayFrame: CGRect,
+        margin: CGFloat = 6,
+    ) -> Bool {
+        indicators.contains { indicator in
+            localPeekRect(for: indicator, in: displayFrame)
+                .insetBy(dx: -margin, dy: -margin)
+                .contains(localPoint)
+        }
+    }
+
     public static func makePassInput(
         indicators: [StripEdgePeekIndicator],
         displayFrame: CGRect,
@@ -227,21 +264,20 @@ public enum StripEdgePeekGeometry {
         configuration: StripEdgePeekConfiguration = StripEdgePeekConfiguration(),
     ) -> WindowProxyPassInput {
         let instances = indicators.map { indicator in
-            let localRect = CGRect(
-                x: indicator.peekRect.minX - displayFrame.minX,
-                y: indicator.peekRect.minY - displayFrame.minY,
-                width: indicator.peekRect.width,
-                height: indicator.peekRect.height,
-            )
+            let localRect = localPeekRect(for: indicator, in: displayFrame)
+            let cornerRadius = max(1, configuration.peekSize * 0.5)
+            let peekOpacity: Float = indicator.isHovered ? 1 : 0.72
+            let peekExtent = Float(max(configuration.peekSize, 4))
+            let proxyFlags: WindowProxyPassFlags = indicator.isHovered ? [.hovered, .continuousCorners] : [.continuousCorners]
             return WindowProxyInstanceInput(
                 bounds: localRect,
                 targetBounds: localRect,
                 progress: 0,
-                cornerRadii: .uniform(Float(max(1, configuration.peekSize * 0.5))),
-                opacity: indicator.isHovered ? 1 : 0.72,
-                edgePeekExtent: Float(max(configuration.peekSize, 4)),
+                cornerRadii: .uniform(cornerRadius),
+                opacity: peekOpacity,
+                edgePeekExtent: peekExtent,
                 edge: indicator.side.overlayEdge,
-                flags: indicator.isHovered ? [.hovered, .continuousCorners] : [.continuousCorners],
+                flags: proxyFlags,
             )
         }
 
@@ -277,26 +313,29 @@ public struct StripEdgePeekOverlayView<WindowID: Hashable & Sendable>: View {
 
     public var body: some View {
         let activeIndicators = controller.indicators
-        let displayOrigin = controller.displayFrame.origin
+        let displayFrame = controller.displayFrame
+        let displaySize = displayFrame.size
+        let renderActivity: RenderActivity = activeIndicators.isEmpty ? .paused : .active
 
         ZStack(alignment: .topLeading) {
-            HUDMetalCanvas(renderActivity: activeIndicators.isEmpty ? .idle : .active) { context, graph in
+            HUDMetalCanvas(renderActivity: renderActivity) { graph, drawable, drawableSize, _, _, _ throws(MetalPipelineError) in
+                let target = drawable.texture
                 guard !activeIndicators.isEmpty,
                     let pipeline = HUDPipelineRegistry.shared.cachedPipeline(
                         for: .windowProxy(mode: .edgePeek),
-                        pixelFormat: context.target.pixelFormat,
-                        device: graph.device,
+                        pixelFormat: target.pixelFormat,
+                        device: target.device,
                     )
                 else {
                     return
                 }
                 let viewport = HUDOverlayViewport(
-                    drawableSize: CGSize(width: context.target.width, height: context.target.height),
-                    pointSize: context.pointSize,
+                    drawableSize: drawableSize,
+                    pointSize: displaySize,
                 )
                 let passInput = StripEdgePeekGeometry.makePassInput(
                     indicators: activeIndicators,
-                    displayFrame: controller.displayFrame,
+                    displayFrame: displayFrame,
                     viewport: viewport,
                     configuration: controller.configuration,
                 )
@@ -304,24 +343,28 @@ public struct StripEdgePeekOverlayView<WindowID: Hashable & Sendable>: View {
                     passInput,
                     texture: nil,
                     pipeline: pipeline,
-                    target: context.target,
+                    target: target,
                     into: &graph,
                 )
             }
             .allowsHitTesting(false)
 
             ForEach(activeIndicators) { indicator in
-                let localX = indicator.peekRect.midX - displayOrigin.x
-                let localY = indicator.peekRect.midY - displayOrigin.y
-                let visualWidth = indicator.isHovered ? max(indicator.peekRect.width * 4, 6) : max(indicator.peekRect.width, 1)
+                let localRect = StripEdgePeekGeometry.localPeekRect(for: indicator, in: displayFrame)
+                let visualWidth = indicator.isHovered ? max(localRect.width * 4, 6) : max(localRect.width, 1)
 
                 Capsule(style: .continuous)
-                    .fill(theme.palette.accent.opacity(indicator.isHovered ? 0.92 : 0.72))
-                    .frame(width: visualWidth, height: max(indicator.peekRect.height, 24))
+                    .fill(indicator.isHovered ? theme.colors.accent : theme.colors[.highlight])
+                    .frame(width: visualWidth, height: max(localRect.height, 24))
                     .contentShape(Rectangle().inset(by: -6))
-                    .position(x: localX, y: localY)
+                    .position(x: localRect.midX, y: localRect.midY)
                     .onAdmittedHover(dwell: .immediate) { admitted in
-                        controller.hoveredIndicatorID = admitted ? indicator.id : (controller.hoveredIndicatorID == indicator.id ? nil : controller.hoveredIndicatorID)
+                        controller.hoveredIndicatorID =
+                            switch (admitted, controller.hoveredIndicatorID == indicator.id) {
+                                case (true, _): indicator.id
+                                case (false, true): nil
+                                case (false, false): controller.hoveredIndicatorID
+                            }
                     }
                     .onTapGesture {
                         let centered = controller.clickToCenter(indicator)

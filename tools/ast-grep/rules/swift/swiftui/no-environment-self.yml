@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: attribute
+    all:
+        - has: { kind: user_type, regex: '^(SwiftUI(\.|::))?Environment$' }
+        - has:
+              kind: navigation_expression
+              all:
+                  - has: { field: target, kind: key_path_expression }
+                  - has: { field: suffix, kind: navigation_suffix, regex: '^\.self$' }
+message: '`@Environment(\.self)` subscribes the view body to every environment change in the window, read specific keys or resolve styles via `ShapeStyle.resolve(in:)` instead'

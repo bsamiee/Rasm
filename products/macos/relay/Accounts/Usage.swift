@@ -1,15 +1,22 @@
 import CasePaths
 import Foundation
+import OrderedCollections
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+nonisolated let readingSeparator: String = " · "
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 nonisolated enum RateLimitKind: Hashable, Codable, Sendable {
     case weekly
+    case secondaryWeekly
     case model(String)
 
     var name: String {
         switch self {
             case .weekly: "Weekly"
+            case .secondaryWeekly: "Secondary Weekly"
             case .model(let name): name
         }
     }
@@ -37,17 +44,97 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     var fraction: Double { percent / 100 }
     func hasReset(at now: Date) -> Bool { resetsAt.map { reset in reset <= now } ?? false }
     func blocks(at now: Date) -> Bool { !hasReset(at: now) && percent >= 100 }
+
+    static func moreRestrictive(_ lhs: Self, _ rhs: Self) -> Self {
+        (lhs.percent, lhs.resetsAt ?? .distantPast) >= (rhs.percent, rhs.resetsAt ?? .distantPast) ? lhs : rhs
+    }
+
+    func resetText(at now: Date) -> String? {
+        guard !hasReset(at: now), let resetsAt else { return nil }
+        let remaining = resetsAt.timeIntervalSince(now)
+        return switch remaining {
+            case ..<60: "<1m"
+            case ..<86_400: Duration.seconds(remaining).formatted(Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes], width: .narrow))
+            case ..<TimeInterval(6 * 86_400): resetsAt.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            default: resetsAt.formatted(.monthDay)
+        }
+    }
+
+    func reading(at now: Date) -> String {
+        let percentage: String? =
+            switch percent {
+                case 0: resetsAt == nil ? fraction.formatted(.percent) : nil
+                case ..<1: "<1%"
+                default: fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)))
+            }
+        return hasReset(at: now) ? "Reset" : [percentage, resetText(at: now)].compactMap(\.self).joined(separator: readingSeparator)
+    }
 }
 
 nonisolated struct AccountUsage: Codable, Equatable, Sendable {
-    let windows: [RateLimitWindow]
+    private enum CodingKeys: String, CodingKey {
+        case windows, ordinaryUsageAllowed, observedAt, signInExpiresAt
+    }
+
+    let windows: OrderedDictionary<RateLimitKind, RateLimitWindow>
     let ordinaryUsageAllowed: Bool?
     let observedAt: Date
     let signInExpiresAt: Date?
 
-    var weekly: RateLimitWindow? { windows.first { window in window.kind == .weekly } }
-    var nextReset: Date? { windows.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
-    func isBlocked(at now: Date) -> Bool { weekly?.blocks(at: now) == true || ordinaryUsageAllowed == false }
+    init(
+        windows: OrderedDictionary<RateLimitKind, RateLimitWindow>,
+        ordinaryUsageAllowed: Bool?,
+        observedAt: Date,
+        signInExpiresAt: Date?,
+    ) {
+        (self.windows, self.ordinaryUsageAllowed, self.observedAt, self.signInExpiresAt) = (windows, ordinaryUsageAllowed, observedAt, signInExpiresAt)
+    }
+
+    init(
+        windows: some Sequence<RateLimitWindow>,
+        ordinaryUsageAllowed: Bool?,
+        observedAt: Date,
+        signInExpiresAt: Date?,
+    ) {
+        self.init(
+            windows: OrderedDictionary(windows.map { window in (window.kind, window) }, uniquingKeysWith: RateLimitWindow.moreRestrictive),
+            ordinaryUsageAllowed: ordinaryUsageAllowed,
+            observedAt: observedAt,
+            signInExpiresAt: signInExpiresAt,
+        )
+    }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedWindows = try fields.decode([RateLimitWindow].self, forKey: .windows)
+        let ordinaryUsageAllowed = try fields.decodeIfPresent(Bool.self, forKey: .ordinaryUsageAllowed)
+        let observedAt = try fields.decode(Date.self, forKey: .observedAt)
+        let signInExpiresAt = try fields.decodeIfPresent(Date.self, forKey: .signInExpiresAt)
+        self.init(
+            windows: decodedWindows,
+            ordinaryUsageAllowed: ordinaryUsageAllowed,
+            observedAt: observedAt,
+            signInExpiresAt: signInExpiresAt,
+        )
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(Array(windows.values), forKey: .windows)
+        try fields.encodeIfPresent(ordinaryUsageAllowed, forKey: .ordinaryUsageAllowed)
+        try fields.encode(observedAt, forKey: .observedAt)
+        try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
+    }
+
+    var weekly: RateLimitWindow? { windows[.weekly] }
+    var nextReset: Date? { windows.values.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
+    func isBlocked(at now: Date) -> Bool { windows[.weekly]?.blocks(at: now) == true || windows[.secondaryWeekly]?.blocks(at: now) == true || ordinaryUsageAllowed == false }
+    func blockingReset(at now: Date) -> RateLimitWindow? {
+        let blocking = [windows[.weekly], windows[.secondaryWeekly]]
+            .compactMap(\.self)
+            .filter { window in window.blocks(at: now) }
+        return blocking.max { lhs, rhs in (lhs.resetsAt ?? .distantPast) < (rhs.resetsAt ?? .distantPast) } ?? weekly
+    }
 }
 
 @CasePathable

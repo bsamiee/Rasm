@@ -1,8 +1,8 @@
 internal import Algorithms
 public import Charts
 public import Foundation
-public import OrderedCollections
-public import SwiftUI
+package import OrderedCollections
+internal import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,10 +45,6 @@ public struct HistogramBin: Equatable, Identifiable, Sendable {
     public let upperBound: Double
     public let count: Int
     public var id: Double { lowerBound }
-
-    public var range: ChartBinRange<Double> {
-        ChartBinRange(range: lowerBound..<upperBound)
-    }
 
     public static func counts(_ samples: [Double], binCount: Int? = nil) -> [Self] {
         let finite = samples.filter(\.isFinite)
@@ -203,21 +199,19 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
                 case .line(_, _, let spacing): (true, spacing.flatMap { value in value.isFinite && value > 0 ? value : nil })
                 default: (false, nil)
             }
+        let hasMissing = series.lazy.flatMap(\.samples).contains { sample in sample.position != nil && sample.value == nil }
         let initial = (
             observations: [Observation](),
             isolated: [Observation](),
             gaps: [Gap](),
             seriesRanges: [Range<Int>](),
+            usedLabels: names,
             nextSuffix: [String: Int](),
-            hasMissing: false,
         )
         let built = series.reduce(into: initial) { state, item in
-            let runs = item.samples.split { sample in
-                state.hasMissing = state.hasMissing || (sample.position != nil && sample.value == nil)
-                return sample.value == nil
-            }
+            let runs = item.samples.split { sample in sample.value == nil }
             guard !runs.isEmpty else { return }
-            let label = Self.uniqueSeriesLabel(item.name, reserved: names, nextSuffix: &state.nextSuffix)
+            let label = Self.uniqueSeriesLabel(item.name, usedLabels: &state.usedLabels, nextSuffix: &state.nextSuffix)
             let start = state.observations.count
             var previous: Observation?
             for samples in runs {
@@ -242,7 +236,6 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
         var isolated = built.isolated
         let gaps = built.gaps
         let seriesRanges = built.seriesRanges
-        let hasMissing = built.hasMissing
         let verticalDomain = if case .horizontalBars = style { true } else { false }
         let isCategorical = verticalDomain || Self.isCategorical
         let supplied = series.lazy.flatMap(\.samples).compactMap { sample in sample.position?.primitivePlottable }
@@ -283,14 +276,12 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
         self.gaps = gaps
         self.verticalDomain = verticalDomain
         let viewportArea: Bool? = if scrollDomain != nil, case .line(nil, let area, _) = style { area } else { nil }
-        let extrema: (low: Observation, high: Observation)? = (viewportArea != nil || (showsExtrema && isLine) ? observations.first : nil).map { first in
-            observations.dropFirst().reduce(into: (low: first, high: first)) { extrema, observation in
-                if observation.value < extrema.low.value { extrema.low = observation }
-                if observation.value > extrema.high.value { extrema.high = observation }
-            }
-        }
+        let extrema =
+            viewportArea != nil || (showsExtrema && isLine)
+            ? observations.minAndMax { lhs, rhs in lhs.value < rhs.value }
+            : nil
         if showsExtrema, isLine, let extrema {
-            let endpoints: [Observation] = extrema.low.value == extrema.high.value ? [extrema.low] : [extrema.low, extrema.high]
+            let endpoints: [Observation] = extrema.min.value == extrema.max.value ? [extrema.min] : [extrema.min, extrema.max]
             let markedRuns = Set(isolated.lazy.map(\.run))
             isolated.append(contentsOf: endpoints.filter { point in !markedRuns.contains(point.run) })
         }
@@ -311,8 +302,8 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
                 return (indices, ascending)
             }
             let validBaseline = baseline.flatMap { value in value.isFinite ? value : nil }
-            let lower = min(extrema.low.value, validBaseline ?? extrema.low.value)
-            let upper = max(extrema.high.value, validBaseline ?? extrema.high.value)
+            let lower = min(extrema.min.value, validBaseline ?? extrema.min.value)
+            let upper = max(extrema.max.value, validBaseline ?? extrema.max.value)
             lineViewport = LineViewport(
                 positions: positions,
                 ranks: ranks,
@@ -336,13 +327,16 @@ package struct SeriesChartModel<Position: Plottable & Sendable> where Position.P
         }
     }
 
-    private static func uniqueSeriesLabel(_ name: String, reserved: Set<String>, nextSuffix: inout [String: Int]) -> String {
+    private static func uniqueSeriesLabel(_ name: String, usedLabels: inout Set<String>, nextSuffix: inout [String: Int]) -> String {
         guard var suffix = nextSuffix[name] else {
             nextSuffix[name] = 2
+            usedLabels.insert(name)
             return name
         }
-        while reserved.contains("\(name) (\(suffix))") { suffix += 1 }
+        while usedLabels.contains("\(name) (\(suffix))") { suffix += 1 }
+        let unique = "\(name) (\(suffix))"
+        usedLabels.insert(unique)
         nextSuffix[name] = suffix + 1
-        return "\(name) (\(suffix))"
+        return unique
     }
 }

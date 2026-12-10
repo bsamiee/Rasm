@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import CasePathsCore
 import Clocks
 import CustomDump
@@ -6,6 +7,7 @@ import Foundation
 import Processes
 import Synchronization
 import System
+import TestSupport
 import Testing
 
 @testable import Automation
@@ -15,7 +17,7 @@ import Testing
 @Suite
 struct LifetimeTests {
     @Test
-    func emitsSignaledExitAndStopsWhenNoCrashReportArrives() async {
+    func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
@@ -27,14 +29,14 @@ struct LifetimeTests {
             clock: clock,
         )
         let collected = Task {
-            await lifetime.reduce(into: [InstanceState]()) { states, state in states.append(state) }
+            await Array(lifetime)
         }
-        exitSink.yield(.success(.exited(.signaled(SIGTERM), detail: [])))
+        exitSink.yield(.success(.statusWithheld(detail: [.memory])))
         exitSink.finish()
         await clock.advance(by: .seconds(5))
         let states = await collected.value
         let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
-        expectNoDifference(ends, [.exited(.signaled(SIGTERM), detail: []), .exited(.signaled(SIGTERM), detail: [])])
+        expectNoDifference(ends, [.statusWithheld(detail: [.memory]), .statusWithheld(detail: [.memory])])
     }
 
     @Test
@@ -43,47 +45,36 @@ struct LifetimeTests {
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
         let polls = Mutex(0)
-        let sampleURL = URL(filePath: "/tmp/crash-sample.ips")
-        let report = CrashReport(
-            url: sampleURL,
-            kind: .crash,
-            date: Date(timeIntervalSince1970: 1_700_000_000),
-            pid: 501,
-            launched: nil,
-            name: "Worker",
-            executable: nil,
-            coalition: nil,
-            bundleIdentifier: "com.example.worker",
-            event: nil,
-            exception: nil,
-            termination: nil,
-            applicationSpecificInformation: nil,
-            virtualMemoryRegionInfo: nil,
-            faultingThread: nil,
-        )
-        let lifetime = InstanceState.lifetime(
-            exits: exits,
-            terminated: terminated,
-            subject: "worker",
-            reportLookup: {
-                let attempt = polls.withLock { count -> Int in
-                    count += 1
-                    return count
-                }
-                return attempt >= 2 ? .success(report) : nil
-            },
-            clock: clock,
-        )
-        let collected = Task {
-            await lifetime.reduce(into: [InstanceState]()) { states, state in states.append(state) }
+        try await withTemporaryDirectory { directory in
+            let reportURL = directory.appending(component: "crash.ips")
+            let body = #"{"pid":501,"captureTime":"2026-11-30 16:55:31.5000 -0600","procPath":"/Applications/Worker.app/Contents/MacOS/Worker"}"#
+            let written = #"{"bug_type":"309"}"# + "\n" + body
+            try Data(written.utf8).write(to: reportURL)
+            let report: CrashReport = try #require(try CrashReport(reportURL))
+            let lifetime = InstanceState.lifetime(
+                exits: exits,
+                terminated: terminated,
+                subject: "worker",
+                reportLookup: {
+                    let attempt = polls.withLock { count -> Int in
+                        count += 1
+                        return count
+                    }
+                    return attempt >= 2 ? .success(report) : nil
+                },
+                clock: clock,
+            )
+            let collected = Task {
+                await Array(lifetime)
+            }
+            exitSink.yield(.success(.statusWithheld(detail: [])))
+            exitSink.finish()
+            await clock.advance(by: .milliseconds(300))
+            let states = await collected.value
+            let reports: [Result<CrashReport, DiagnosticError>] = states.compactMap { state in state[case: \.exited]?.report }
+            let matched = try #require(reports.first)
+            expectNoDifference(try matched.get(), report)
         }
-        exitSink.yield(.success(.exited(.signaled(SIGABRT), detail: [])))
-        exitSink.finish()
-        await clock.advance(by: .milliseconds(300))
-        let states = await collected.value
-        let reports = states.compactMap { state in state[case: \.exited]?.report }
-        let matched = try #require(reports.first)
-        expectNoDifference(try matched.get(), report)
     }
 
     @Test
@@ -99,7 +90,7 @@ struct LifetimeTests {
             clock: clock,
         )
         let collected = Task {
-            await lifetime.reduce(into: [InstanceState]()) { states, state in states.append(state) }
+            await Array(lifetime)
         }
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
@@ -120,7 +111,7 @@ struct LifetimeTests {
             clock: clock,
         )
         let collected = Task {
-            await lifetime.reduce(into: [InstanceState]()) { states, state in states.append(state) }
+            await Array(lifetime)
         }
         termSink.yield(true)
         termSink.finish()

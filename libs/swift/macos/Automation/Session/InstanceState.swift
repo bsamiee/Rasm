@@ -11,6 +11,7 @@ package import Host
 import OrderedCollections
 package import Processes
 package import System
+import Trust
 import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,6 +47,7 @@ package enum InstanceState: Equatable, Sendable {
     // --- [TYPES]
 
     package struct Activity: Equatable, Sendable {
+        @CasePathable
         @TaggedEncodable
         enum Status: Equatable, Sendable {
             case launching
@@ -152,18 +154,16 @@ package enum InstanceState: Equatable, Sendable {
 
 extension RunningApplication {
     package struct Snapshot: Encodable, Sendable {
-        private enum CodingKeys: CodingKey {
-            case instance, identifier, name, url, language, launchDate, usage, powerAssertions, state, listeningPorts
-        }
-
-        let instance: RunningApplication
+        let instance: ProcessInstance
         let identifier: String
+        let name: String?
         let url: URL
-        let language: Locale.Language?
-        let usage: Result<ResourceUsage, Errno>?
-        let powerAssertions: Result<[String: [String]], HostError>?
+        let language: String?
+        let launchDate: Date?
+        let usage: EncodedResult<ResourceUsage>?
+        let powerAssertions: EncodedResult<[String: [String]]>?
         let state: InstanceState
-        let listeningPorts: Result<[in_port_t], Errno>
+        let listeningPorts: EncodedResult<[in_port_t]>
 
         package init(
             _ instance: RunningApplication,
@@ -180,35 +180,21 @@ extension RunningApplication {
             guard let identifier = instance.bundleIdentifier else {
                 throw AutomationError(subject: "bundle identifier of \(subject)", reason: .absent)
             }
-            self.instance = instance
-            self.identifier = identifier
-            self.url = url
-            self.language = language
-            self.usage = usage
-            self.powerAssertions = powerAssertions
-            self.state = state
-            self.listeningPorts =
+            let ports: Result<[in_port_t], Errno> =
                 listeningPorts
                 ?? (state.is(\.running)
                     ? Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() }
                     : .success([]))
-        }
-
-        package func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(instance.process, forKey: .instance)
-            try fields.encode(identifier, forKey: .identifier)
-            try fields.encodeIfPresent(instance.localizedName, forKey: .name)
-            try fields.encode(url, forKey: .url)
-            let minimal: String? = language?.minimalIdentifier
-            try fields.encodeIfPresent(minimal, forKey: .language)
-            try fields.encodeIfPresent(instance.launchDate, forKey: .launchDate)
-            let used: EncodedResult<ResourceUsage>? = usage.map { read in EncodedResult(read) }
-            try fields.encodeIfPresent(used, forKey: .usage)
-            let asserted: EncodedResult<[String: [String]]>? = powerAssertions.map { read in EncodedResult(read) }
-            try fields.encodeIfPresent(asserted, forKey: .powerAssertions)
-            try fields.encode(state, forKey: .state)
-            try fields.encode(EncodedResult(listeningPorts), forKey: .listeningPorts)
+            self.instance = instance.process
+            self.identifier = identifier
+            name = instance.localizedName
+            self.url = url
+            self.language = language?.minimalIdentifier
+            launchDate = instance.launchDate
+            self.usage = usage.map(EncodedResult.init)
+            self.powerAssertions = powerAssertions.map(EncodedResult.init)
+            self.state = state
+            self.listeningPorts = EncodedResult(ports)
         }
     }
 
@@ -227,11 +213,9 @@ extension RunningApplication {
         }
         terminating.onTermination = { _ in observation.invalidate() }
         let reportLookup: @Sendable () -> Result<CrashReport, DiagnosticError>? = { [process] in
-            do throws(DiagnosticError) {
-                return try CrashReport.newest(for: process.pid, executable: process.executable).map(Result.success)
-            } catch {
-                return .failure(error)
-            }
+            let read = CrashReport.reports(limit: 1) { report in report.isWritten(by: process) }
+            if let failure = read.failures.first { return .failure(failure) }
+            return read.reports.first.map(Result.success)
         }
         return InstanceState.lifetime(
             exits: process.exits(),
@@ -253,7 +237,8 @@ extension InstanceState.Window {
         else { return nil }
         let named: String? = row[kCGWindowName as String] as? String
         let onScreen: Bool = row[kCGWindowIsOnscreen as String] as? Bool ?? false
-        let shared = (row[kCGWindowSharingState as String] as? CGWindowSharingType.RawValue).flatMap(CGWindowSharingType.init(rawValue:)) != .none
+        let rawSharing = row[kCGWindowSharingState as String] as? CGWindowSharingType.RawValue
+        let shared = rawSharing.flatMap(CGWindowSharingType.init(rawValue:)) != CGWindowSharingType.none
         self.init(
             owner: owner,
             number: number,
@@ -275,7 +260,7 @@ extension InstanceState.Window {
 
     static func described(_ number: CGWindowID, catalog: WindowCatalog? = nil) throws(AutomationError) -> Self? {
         guard let row = try all(.optionIncludingWindow, relativeTo: number, catalog: catalog).first else { return nil }
-        return try catalog.map { resolvedCatalog in try querySpaces(of: [row], catalog: resolvedCatalog).first } ?? row
+        return if let catalog { try querySpaces(of: [row], catalog: catalog).first } else { row }
     }
 
     static func all(
@@ -288,20 +273,19 @@ extension InstanceState.Window {
         let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         let ownedFrames: Set<CGRect> = Set(rows.map(\.frame))
+        let byFrame: [CGRect: [Self]] = remote && owner != nil ? Dictionary(grouping: listing, by: \.frame) : [:]
         let candidates: [Self] =
-            if remote, owner != nil {
-                Dictionary(grouping: listing, by: \.frame)
-                    .filter { frame, group in ownedFrames.contains(frame) && group.count > 1 }
-                    .values
-                    .flatMap { group in group.filter { row in row.owner != owner } }
-            } else {
-                []
-            }
+            byFrame
+            .filter { frame, group in ownedFrames.contains(frame) && group.count > 1 }
+            .values
+            .flatMap { group in group.filter { row in row.owner != owner } }
         let pairs: [(pid_t, pid_t)?] = try Set(candidates.map(\.owner)).map { server throws(AutomationError) -> (pid_t, pid_t)? in
-            let served = try Result { () throws(Errno) in try ProcessInstance.responsible(for: server) }
-                .mapError { error in AutomationError(subject: "owner of process \(server)", reason: .system(error)) }
-                .get()
-            return served == owner ? (server, served) : nil
+            do throws(Errno) {
+                let served = try ProcessResponsibility.responsible(for: server)
+                return served == owner ? (server, served) : nil
+            } catch {
+                throw AutomationError(subject: "owner of process \(server)", reason: .system(error))
+            }
         }
         let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: pairs.compactMap(\.self))
         let served: [CGRect: [Self]] = Dictionary(grouping: candidates.filter { row in servers[row.owner] != nil }, by: \.frame)
@@ -326,24 +310,23 @@ extension InstanceState.Window {
                 presented: row.presented,
             )
         }
-        return try catalog.map { activeCatalog in try querySpaces(of: remapped, catalog: activeCatalog) } ?? remapped
+        return if let catalog { try querySpaces(of: remapped, catalog: catalog) } else { remapped }
     }
 
     static func querySpaces(of rows: [Self], catalog: WindowCatalog) throws(AutomationError) -> [Self] {
         guard !rows.isEmpty else { return rows }
         let displays = catalog.managedDisplays()
-        let spaceDisplays: [UInt64: Set<UUID>] = displays.reduce(into: [:]) { map, entry in
-            for space in entry.spaces {
-                map[space.id, default: []].insert(entry.displayUUID)
-            }
+        let displayPairs: [(UInt64, UUID)] = displays.flatMap { entry in
+            entry.spaces.map { space in (space.id, entry.displayUUID) }
         }
-        let spaceByID: [UInt64: Space] =
-            displays
-            .flatMap(\.spaces)
-            .reduce(into: [:]) { map, record in
+        let spaceDisplays: [UInt64: Set<UUID>] = Dictionary(grouping: displayPairs, by: \.0)
+            .mapValues { pairs in Set(pairs.map(\.1)) }
+        let spaceByID: [UInt64: Space] = Dictionary(
+            displays.flatMap(\.spaces).map { record in
                 let assigned = spaceDisplays[record.id, default: []]
-                map[record.id] = Space(record, display: assigned.count == 1 ? assigned.first : nil)
+                return (record.id, Space(record, display: assigned.count == 1 ? assigned.first : nil))
             }
+        ) { _, latest in latest }
         let records = Dictionary(
             catalog.allWindows(options: [.spaces]).map { record in (record.id, record) }
         ) { first, _ in first }
@@ -411,9 +394,7 @@ extension InstanceState.Activity {
                 return [:]
             }
         }
-        return counts.reduce(into: [:]) { merged, bar in
-            merged.merge(bar, uniquingKeysWith: max)
-        }
+        return Dictionary(counts.joined().map { entry in (entry.key, entry.value) }, uniquingKeysWith: max)
     }
 }
 
@@ -425,20 +406,22 @@ extension InstanceState.Termination: Encodable {
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
+        let decodeStatus: (String, [ProcessExit.Detail]) -> (CodingKeys, CodingKeys, any Encodable, [ProcessExit.Detail]) = { text, detail in
+            let matched: (CodingKeys, Int32)? =
+                switch true {
+                    case text.hasPrefix("exited(") && text.hasSuffix(")"): Int32(text.dropFirst(7).dropLast()).map { code in (.status, code) }
+                    case text.hasPrefix("signaled(") && text.hasSuffix(")"): Int32(text.dropFirst(9).dropLast()).map { signal in (.signal, signal) }
+                    default: nil
+                }
+            return matched.map { key, code in (key, key, code as any Encodable, detail) }
+                ?? (.unread, .failure, EncodedError(error: AutomationError(subject: "exit status", reason: .absent)), detail)
+        }
         let (tag, field, value, detail): (CodingKeys, CodingKeys, any Encodable, [ProcessExit.Detail]) =
             switch exit {
-                case .exited(.exited(let status), let detail):
-                    (.status, .status, status, detail)
-                case .exited(.signaled(let signal), let detail):
-                    (.signal, .signal, signal, detail)
-                case .unobserved(.exited(let status)?):
-                    (.status, .status, status, [])
-                case .unobserved(.signaled(let signal)?):
-                    (.signal, .signal, signal, [])
-                case .statusWithheld(let detail):
-                    (.unread, .failure, EncodedError(AutomationError(subject: "exit status", reason: .refused)), detail)
-                case .unobserved(nil):
-                    (.unread, .failure, EncodedError(AutomationError(subject: "exit status", reason: .absent)), [])
+                case .exited(let status, let detail): decodeStatus(String(describing: status), detail)
+                case .unobserved(let status?): decodeStatus(String(describing: status), [])
+                case .statusWithheld(let detail): (.unread, .failure, EncodedError(error: AutomationError(subject: "exit status", reason: .refused)), detail)
+                case .unobserved(nil): (.unread, .failure, EncodedError(error: AutomationError(subject: "exit status", reason: .absent)), [])
             }
         try fields.encode(tag.rawValue, forKey: .tag)
         try fields.encode(value, forKey: field)
@@ -461,10 +444,10 @@ extension InstanceState.Activity: Encodable {
         try fields.encode(status, forKey: .status)
         try fields.encode(active, forKey: .active)
         try fields.encode(windows, forKey: .windows)
-        let used: EncodedResult<ResourceUsage.Interval>? = usage.map { read in EncodedResult(read) }
-        try fields.encodeIfPresent(used, forKey: .usage)
-        let items: EncodedResult<Int>? = statusItems.map { read in EncodedResult(read) }
-        try fields.encodeIfPresent(items, forKey: .statusItems)
+        let encodedUsage: EncodedResult<ResourceUsage.Interval>? = usage.map { result in EncodedResult(result) }
+        let encodedStatusItems: EncodedResult<Int>? = statusItems.map { result in EncodedResult(result) }
+        try fields.encodeIfPresent(encodedUsage, forKey: .usage)
+        try fields.encodeIfPresent(encodedStatusItems, forKey: .statusItems)
     }
 }
 
@@ -489,15 +472,16 @@ extension InstanceState {
                     return .failed(failure: AutomationError(subject: subject, reason: .system(error)))
             }
         }
-        let observed = terminated.compactMap { isDone -> InstanceState? in
-            guard isDone else { return nil }
+        let observed = terminated.filter(\.self).map { _ -> InstanceState? in
             ending.yield(nil)
             ending.finish()
             return nil
         }
         let (stream, continuation) = AsyncStream<InstanceState>.makeStream()
         let task = Task {
-            let terminal = await merge(cut, observed)
+            let merged = merge(cut, observed)
+            let terminal =
+                await merged
                 .prefix { state in state != nil }
                 .compactMap(\.self)
                 .first { _ in true }

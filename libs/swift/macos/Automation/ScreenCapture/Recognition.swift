@@ -18,20 +18,9 @@ struct RecognizedText: Encodable, Hashable, Sendable {
 }
 
 struct RecognizedBarcode: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case payload, symbology, frame
-    }
-
     let payload: String?
-    let symbology: BarcodeSymbology
+    let symbology: String
     let frame: CGRect
-
-    func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(payload, forKey: .payload)
-        try fields.encode(String(describing: symbology), forKey: .symbology)
-        try fields.encode(frame, forKey: .frame)
-    }
 }
 
 struct RecognizedTable: Encodable, Sendable {
@@ -75,16 +64,13 @@ extension Recognition {
             barcodes: barcodes,
         )
         let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
-        let documents: [DocumentObservation.Container] = try await Result { () async throws -> [DocumentObservation.Container] in
-            try await request.perform(on: image).map(\.document)
-        }
-        .mapError { error throws(AutomationError) in
-            if error is CancellationError || (error as? VisionError) == .requestCancelled {
-                return AutomationError(subject: subject, reason: .cancelled)
+        let documents: [DocumentObservation.Container] =
+            switch await Result(catching: { try await request.perform(on: image).map(\.document) }) {
+                case .success(let docs): docs
+                case .failure(let error) where error is CancellationError: throw AutomationError(subject: subject, reason: .cancelled)
+                case .failure(VisionError.requestCancelled): throw AutomationError(subject: subject, reason: .cancelled)
+                case .failure(let error): throw AutomationError(subject: subject, reason: .foundation(error as NSError))
             }
-            return AutomationError(subject: subject, reason: .foundation(error as NSError))
-        }
-        .get()
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let trailing: Set<NormalizedRect> = Set(
             documents.flatMap(\.tables).flatMap(\.rows).flatMap { (cells: [DocumentObservation.Container.Table.Cell]) -> [NormalizedRect] in
@@ -104,7 +90,9 @@ extension Recognition {
             text: zip(rows, contrasts).map { row, contrast in
                 RecognizedText(text: row.text, frame: placed(row.box), imageFrame: row.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: row.trailing)
             },
-            barcodes: documents.flatMap(\.barcodes).map { code in RecognizedBarcode(payload: code.payloadString, symbology: code.symbology, frame: placed(code.boundingBox)) },
+            barcodes: documents.flatMap(\.barcodes).map { code in
+                RecognizedBarcode(payload: code.payloadString, symbology: String(describing: code.symbology), frame: placed(code.boundingBox))
+            },
             tables: documents.flatMap(\.tables).map { table in
                 RecognizedTable(
                     rows: table.rows.map { row in row.map { cell in RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox)) } },

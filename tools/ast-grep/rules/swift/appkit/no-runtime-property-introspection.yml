@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    has:
+        nthChild: 1
+        pattern: $FN
+        regex: '^(ObjectiveC(\.|::))?class_copy(Property|Ivar|Method)List$'
+message: '`$FN` inspects Objective-C runtime metadata dynamically, declare explicit Swift protocols, typed properties, or `@objc` interfaces instead'

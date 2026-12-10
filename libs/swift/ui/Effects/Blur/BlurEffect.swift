@@ -174,12 +174,14 @@ public struct DirectionalRadialBlur: LayerSurfaceEffect {
     }
 
     public func layerShader(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let scaled = Float(strength) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(
-            params0: SIMD4(scaled, Float(center.x), Float(center.y), Float(angle.radians)),
+        ShaderCatalog.directionalRadialBlur.scaledOffsetPass(
+            scale: strength,
+            budget: budget,
+            p1: center.x,
+            p2: center.y,
+            p3: angle.radians,
             mode: mode.rawValue,
         )
-        return (ShaderCatalog.directionalRadialBlur.shader(uniforms), CGSize(width: CGFloat(scaled), height: CGFloat(scaled)))
     }
 }
 
@@ -193,9 +195,7 @@ public struct SpectralRainbowBlur: LayerSurfaceEffect {
     }
 
     public func layerShader(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let scaled = Float(spread) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(params0: SIMD4(scaled, Float(angle.radians), 0, 0))
-        return (ShaderCatalog.spectralRainbowBlur.shader(uniforms), CGSize(width: CGFloat(scaled), height: CGFloat(scaled)))
+        ShaderCatalog.spectralRainbowBlur.scaledOffsetPass(scale: spread, budget: budget, p1: angle.radians)
     }
 }
 

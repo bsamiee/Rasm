@@ -13,12 +13,40 @@
                         "type": "array",
                         "items": { "type": "string" }
                     },
+                    "notDependsOn": {
+                        "description": "Workspace folders that projects in this layer must not depend on",
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
                     "scoped": {
                         "description": "Adds projects of the outermost project in this folder to those each project depends on",
                         "type": "boolean"
                     }
                 },
                 "required": ["dependsOn"],
+                "additionalProperties": false
+            }
+        },
+        "depConstraints": {
+            "description": "Additional tag-based dependency constraints passed through to @nx/conformance/enforce-project-boundaries",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "sourceTag": { "type": "string" },
+                    "allSourceTags": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "onlyDependOnProjectsWithTags": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "notDependOnProjectsWithTags": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    }
+                },
                 "additionalProperties": false
             }
         }

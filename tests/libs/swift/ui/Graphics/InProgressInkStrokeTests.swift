@@ -7,7 +7,7 @@ import PencilKit
 import TestSupport
 import Testing
 
-// --- [HELPERS] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 private struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
@@ -43,16 +43,22 @@ struct InProgressInkStrokeTests {
 
     @Test("FinitePoint and UnitInterval enforce domain invariants at construction")
     func valueGuardsRejectInvalidInputs() {
-        #expect(FinitePoint(x: 12.5, y: -4) != nil)
-        #expect(FinitePoint(x: .nan, y: 0) == nil)
-        #expect(FinitePoint(x: 0, y: .infinity) == nil)
+        let hasFinitePoint = FinitePoint(x: 12.5, y: -4) != nil
+        let rejectsNaNX = FinitePoint(x: .nan, y: 0) == nil
+        let rejectsInfY = FinitePoint(x: 0, y: .infinity) == nil
+        #expect(hasFinitePoint)
+        #expect(rejectsNaNX)
+        #expect(rejectsInfY)
 
-        #expect(UnitInterval(rawValue: 0) == .zero)
-        #expect(UnitInterval(rawValue: 1) == .one)
-        #expect(UnitInterval(rawValue: 0.42)?.rawValue == 0.42)
-        #expect(UnitInterval(rawValue: -0.01) == nil)
-        #expect(UnitInterval(rawValue: 1.01) == nil)
-        #expect(UnitInterval(rawValue: .nan) == nil)
+        expectNoDifference(UnitInterval(rawValue: 0), .zero)
+        expectNoDifference(UnitInterval(rawValue: 1), .one)
+        expectNoDifference(UnitInterval(rawValue: 0.42)?.rawValue, 0.42)
+        let rejectsBelowZero = UnitInterval(rawValue: -0.01) == nil
+        let rejectsAboveOne = UnitInterval(rawValue: 1.01) == nil
+        let rejectsNaNUnit = UnitInterval(rawValue: .nan) == nil
+        #expect(rejectsBelowZero)
+        #expect(rejectsAboveOne)
+        #expect(rejectsNaNUnit)
 
         let badTimePoint = PKStrokePoint(
             location: .zero,
@@ -63,65 +69,97 @@ struct InProgressInkStrokeTests {
             azimuth: 0,
             altitude: .pi / 2,
         )
-        #expect(ValidatedStrokePoint(badTimePoint) == nil)
-        #expect(ValidatedStrokePoint(sample(4, 5, at: 0.25)) != nil)
+        let rejectsBadTime = ValidatedStrokePoint(badTimePoint) == nil
+        let acceptsValidPoint = ValidatedStrokePoint(sample(4, 5, at: 0.25)) != nil
+        #expect(rejectsBadTime)
+        #expect(acceptsValidPoint)
     }
 
     @Test("Empty input update removes predicted stroke tail and finish commits confirmed points")
-    func emptyInputUpdateRemovesPredictedStrokeTail() throws {
+    func emptyInputUpdateRemovesPredictedStrokeTail() {
         var rng = SeededGenerator(seed: 42)
-        var stroke = try #require(InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &rng))
+        guard var stroke = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &rng) else {
+            Issue.record("Expected valid InProgressInkStroke")
+            return
+        }
 
         let actual = [sample(1, 2, at: 0), sample(3, 2, at: 0.1)]
         let predicted = sample(3, 4, at: 0.2)
-        #expect(stroke.append(actual: actual, predicted: CollectionOfOne(predicted)))
+        let didAppendPredicted = stroke.append(actual: actual, predicted: CollectionOfOne(predicted))
+        #expect(didAppendPredicted)
 
         let confirmed = actual.map(\.location)
-        let preview = stroke.preview
-        expectNoDifference(preview?.path.map(\.location), confirmed + [predicted.location])
+        guard let preview = stroke.preview else {
+            Issue.record("Expected preview stroke after appending points")
+            return
+        }
+        expectNoDifference(preview.path.map(\PKStrokePoint.location), confirmed + [predicted.location])
 
-        #expect(stroke.append(actual: EmptyCollection<PKStrokePoint>()))
-        let retracted = stroke.preview
-        let committed = stroke.finish()
-        expectNoDifference(retracted?.path.map(\.location), confirmed)
-        expectNoDifference(committed?.path.map(\.location), confirmed)
-        expectNoDifference(preview?.id, retracted?.id)
-        expectNoDifference(retracted?.id, committed?.id)
+        let didRetract = stroke.append(actual: EmptyCollection<PKStrokePoint>())
+        #expect(didRetract)
+        guard let retracted = stroke.preview, let committed = stroke.finish() else {
+            Issue.record("Expected retracted preview and committed stroke")
+            return
+        }
+        expectNoDifference(retracted.path.map(\PKStrokePoint.location), confirmed)
+        expectNoDifference(committed.path.map(\PKStrokePoint.location), confirmed)
+        expectNoDifference(preview.id, retracted.id)
+        expectNoDifference(retracted.id, committed.id)
     }
 
     @Test("Injectable RNG produces deterministic stroke randomSeed")
-    func injectableRNGDeterminism() throws {
+    func injectableRNGDeterminism() {
         var firstRNG = SeededGenerator(seed: 1_234_567)
         var secondRNG = SeededGenerator(seed: 1_234_567)
         var thirdRNG = SeededGenerator(seed: 7_654_321)
 
-        var first = try #require(InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &firstRNG))
-        var second = try #require(InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &secondRNG))
-        var third = try #require(InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &thirdRNG))
+        guard var first = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &firstRNG),
+            var second = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &secondRNG),
+            var third = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &thirdRNG)
+        else {
+            Issue.record("Expected valid InProgressInkStroke instances")
+            return
+        }
 
         _ = first.append(actual: CollectionOfOne(sample(10, 10, at: 0)))
         _ = second.append(actual: CollectionOfOne(sample(10, 10, at: 0)))
         _ = third.append(actual: CollectionOfOne(sample(10, 10, at: 0)))
 
-        let committedFirst = try #require(first.finish())
-        let committedSecond = try #require(second.finish())
-        let committedThird = try #require(third.finish())
+        guard let committedFirst = first.finish(),
+            let committedSecond = second.finish(),
+            let committedThird = third.finish()
+        else {
+            Issue.record("Expected finished strokes")
+            return
+        }
 
         expectNoDifference(committedFirst.randomSeed, committedSecond.randomSeed)
         #expect(committedFirst.randomSeed != committedThird.randomSeed)
     }
 
     @Test("Non-finite or decreasing-time batch is rejected atomically without mutating stroke")
-    func invalidBatchRejectedAtomically() throws {
-        var stroke = try #require(InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, randomSeed: 99))
+    func invalidBatchRejectedAtomically() {
+        guard var stroke = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, randomSeed: 99) else {
+            Issue.record("Expected valid InProgressInkStroke")
+            return
+        }
         let initial = [sample(0, 0, at: 0), sample(4, 4, at: 0.2)]
-        #expect(stroke.append(actual: initial))
+        let didAppendInitial = stroke.append(actual: initial)
+        #expect(didAppendInitial)
 
         let badBatch = [sample(8, 8, at: 0.3), sample(10, 10, at: 0.1)]
-        #expect(!stroke.append(actual: badBatch))
+        let didAppendBad = stroke.append(actual: badBatch)
+        #expect(!didAppendBad)
 
-        let committed = try #require(stroke.finish())
-        expectNoDifference(committed.path.map(\.location), initial.map(\.location))
+        let crossBatchRegression = [sample(8, 8, at: 0.1), sample(10, 10, at: 0.3)]
+        let didAppendRegressed = stroke.append(actual: crossBatchRegression)
+        #expect(!didAppendRegressed)
+
+        guard let committed = stroke.finish() else {
+            Issue.record("Expected committed stroke")
+            return
+        }
+        expectNoDifference(committed.path.map(\PKStrokePoint.location), initial.map(\.location))
         expectNoDifference(committed.randomSeed, 99)
     }
 }

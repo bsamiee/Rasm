@@ -1,7 +1,7 @@
-public import AppKit
-public import CoreGraphics
-internal import Effects
-public import Foundation
+internal import AppKit
+internal import CoreGraphics
+public import Effects
+internal import Foundation
 internal import Interaction
 internal import Motion
 public import SwiftUI
@@ -15,6 +15,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @State private var velocityEstimator = VelocityEstimator()
     @State private var inertia: (origin: CanvasViewport, curve: DecelerationCurve, startedAt: TimeInterval)?
     @State private var wheelSequence = CanvasWheelSequence.idle
+    @State private var globalOrigin: CGPoint = .zero
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.displayScale) private var displayScale
     @Environment(\.renderActivity) private var renderActivity
@@ -50,12 +51,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                         .contentShape(.interaction, Rectangle())
                         .gesture(navigationGesture, isEnabled: navigable)
                 }
-                .background {
-                    if navigable, !isNavigating {
-                        WheelInput(onScroll: handleScroll)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+                .onWheelScroll { event in
+                    navigable && !isNavigating && handleScroll(event)
                 }
                 .onChange(of: timeline.date) { _, date in
                     advanceInertia(at: date.timeIntervalSinceReferenceDate, allowsInertia: allowsInertia)
@@ -65,10 +62,11 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         .layoutDirectionBehavior(.fixed)
         .contentShape(Rectangle())
         .clipped()
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            viewport.resize(to: newSize, backingScale: displayScale)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            globalOrigin = frame.origin
+            viewport.resize(to: frame.size, backingScale: displayScale)
         }
         .onChange(of: displayScale) { _, scale in
             viewport.resize(to: viewport.viewportSize, backingScale: scale)
@@ -155,11 +153,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         let elapsed = max(0, timestamp - active.startedAt)
         var next = active.origin
         next.pan(by: active.curve.displacement(at: elapsed))
+        viewport = next
         if elapsed >= active.curve.duration {
-            viewport = next
             inertia = nil
-        } else {
-            viewport = next
         }
     }
 
@@ -190,12 +186,15 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             case .pan:
                 next.pan(by: CGSize(width: event.scrollingDeltaX * unit, height: vertical))
             case .zoom:
-                let anchor = event.window.map { window in
-                    CGPoint(
-                        x: event.locationInWindow.x,
-                        y: window.contentView.map { contentView in contentView.bounds.height - event.locationInWindow.y } ?? event.locationInWindow.y,
-                    )
-                } ?? CGPoint(x: current.viewportSize.width / 2, y: current.viewportSize.height / 2)
+                let anchor =
+                    event.window.map { window in
+                        let windowPoint =
+                            window.contentView.map { contentView in
+                                let point = contentView.convert(event.locationInWindow, from: nil)
+                                return contentView.isFlipped ? point : CGPoint(x: point.x, y: contentView.bounds.height - point.y)
+                            } ?? CGPoint(x: event.locationInWindow.x, y: window.frame.height - event.locationInWindow.y)
+                        return CGPoint(x: windowPoint.x - globalOrigin.x, y: windowPoint.y - globalOrigin.y)
+                    } ?? CGPoint(x: current.viewportSize.width / 2, y: current.viewportSize.height / 2)
                 let deviceDelta = event.isDirectionInvertedFromDevice ? -vertical : vertical
                 next.zoom(by: exp(deviceDelta / 100), anchoredAt: anchor)
         }
@@ -248,7 +247,7 @@ public struct CanvasDotGrid: View {
                     pattern: pattern,
                     spacing: step,
                     strokeWidth: strokeWidth,
-                    dotRadius: max(1.5, radius),
+                    dotRadius: radius,
                     color: color,
                     opacity: opacity,
                 )

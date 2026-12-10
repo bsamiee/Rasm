@@ -33,12 +33,13 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
 @Suite
 struct PointerTests {
     @Test(arguments: dragCases)
-    func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) {
+    func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) throws {
         let source = CursorSource(
             cursorLocation: { _ in CGPoint(x: 120, y: 210) },
             currentGlobalCursorDescriptor: { _ in nil },
         )
-        let controller = CursorController(connection: ServerConnection.shared, source: source)
+        let connection = try ServerConnection(transport: ServerTransport())
+        let controller = CursorController(connection: connection, source: source)
         let desktopCursor = controller.currentCursor(windows: [record])
         let pointer = InterfaceTree.Pointer(desktopCursor: desktopCursor)
         expectNoDifference(pointer?.draggingFrame, draggingFrame)

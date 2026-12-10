@@ -1,5 +1,5 @@
 public import AppKit
-public import CoreGraphics
+internal import CoreGraphics
 public import Foundation
 internal import Interaction
 public import SwiftUI
@@ -112,9 +112,11 @@ public struct RubberBandConstraint: Equatable, Sendable {
     }
 
     private func clampAxis(_ value: Double, min lower: Double, max upper: Double) -> Double {
-        if value < lower { return lower + displaced(for: value - lower) }
-        if value > upper { return upper + displaced(for: value - upper) }
-        return value
+        switch value {
+            case ..<lower: lower + displaced(for: value - lower)
+            case ...upper: value
+            default: upper + displaced(for: value - upper)
+        }
     }
 }
 
@@ -187,8 +189,9 @@ public struct VelocityEstimator: Equatable, Sendable {
         }
         samples.append((location, timestamp))
         let cutoff = timestamp - windowDuration
-        while samples.count > 2, let second = samples.dropFirst().first, second.timestamp < cutoff {
-            samples.removeFirst()
+        if samples.count > 2 {
+            let dropCount = samples.dropFirst().dropLast().prefix { sample in sample.timestamp < cutoff }.count
+            if dropCount > 0 { samples.removeFirst(dropCount) }
         }
     }
 

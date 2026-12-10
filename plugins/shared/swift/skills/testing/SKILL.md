@@ -1,125 +1,142 @@
 ---
 name: testing
-description: "Use when writing, running, or debugging Swift tests, covering Swift Testing traits, expectations, arguments, exit tests, attachments, generated inputs, privacy grants, XCTest performance metrics, and CI"
+description: "Use when writing, running, or reviewing Swift tests, covering Swift Testing suites, TestScoping, clocks, exit tests, snapshots, macro tests, Metal oracles, and CI"
 ---
 
 # [SWIFT_TESTING]
 
-Covers package and Xcode test targets `xcodebuild test` runs, with Swift Testing as runner and XCTest for measurement alone. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
+Swift 6.4 test suites under Swift Testing, `Clocks`, `CustomDump`, `PropertyBased`, `SnapshotTesting`, and `Benchmark`. Use `code:test` for oracle selection, test doubles, and test-first structure.
 
-Tests use each module below before a hand form:
+Select the owning module before hand-rolling assertions or doubles:
 
-| [INDEX] | [FIELD]                           | [MODULES]                                                                    |
-| :-----: | :-------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | Runner, expectations, attachments | `Testing`, with `AppKit`, `CoreGraphics`, `CoreImage`, `Foundation` overlays |
-|  [02]   | Structured comparison             | `CustomDump` (`expectNoDifference`)                                          |
-|  [03]   | Generated inputs                  | `PropertyBased`                                                              |
-|  [04]   | Controlled time                   | `Clocks` (`ImmediateClock`, `TestClock`)                                     |
-|  [05]   | Issues library code reports       | `IssueReportingTestSupport`                                                  |
-|  [06]   | Measurement                       | `XCTest` metrics                                                             |
+| [INDEX] | [CAPABILITY]                       | [MODULES]                                                            |
+| :-----: | :--------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | Suites, traits, exit tests, images | `Testing` (with `AppKit`, `CoreGraphics`, `CoreImage`, `Foundation`) |
+|  [02]   | Structural equality diffs          | `CustomDump` (`expectNoDifference`)                                  |
+|  [03]   | Shrinking property checks          | `PropertyBased`                                                      |
+|  [04]   | Deterministic clocks               | `Clocks` (`ImmediateClock`, `TestClock`)                             |
+|  [05]   | Library issue forwarding           | `IssueReportingTestSupport`                                          |
+|  [06]   | Macro AST expansion checks         | `SwiftSyntaxMacrosTestSupport`                                       |
+|  [07]   | Visual and text snapshot oracles   | `SnapshotTesting`                                                    |
+|  [08]   | Throughput and hardware counters   | `Benchmark`, `XCTest` (`XCTMetric` in dedicated performance plans)   |
 
 [REFERENCES]:
-- [01]-[GENERATED](references/generated.md): Generators, property checks, seeds, shrinking, and replayed counterexamples with `PropertyBased`
-- [02]-[PRIVACY](references/privacy.md): Privacy grants (TCC): services, responsible clients, missing-grant failures, and screen capture approvals
-- [03]-[PERFORMANCE](references/performance.md): XCTest metrics, baselines, the performance test plan, and operation counts hosted runs check
-- [04]-[CI](references/ci.md): Test selection and plans, cached skips, result bundles, and flaky-test hunts
+- [01]-[GENERATED](references/generated.md): `PropertyBased` generators, `.fixedSeed`, shrinking, `Xoshiro` random injection
+- [02]-[PERFORMANCE](references/performance.md): `Benchmark` P90 gates, `MTL4CounterHeap`, deterministic cost counts, `XCTMetric` plans
+- [03]-[CI](references/ci.md): `xcodebuild` test plans, `-enumerate-tests`, cached-skip hazards, `.xcresult` inspection, flake hunts
+- [04]-[ENTITLEMENTS](references/entitlements.md): Unit vs E2E separation, TCC preflight, `audit_token_t`, `AppIntentsTesting`
 
-## [01]-[RUNNING]
+## [01]-[SUITES_AND_TRAITS]
 
-`xcodebuild test -workspace <workspace> -scheme <scheme>` runs the scheme's default test plan, which lists every functional test target:
-- Bundles load one after another, each into its own `xctest` agent of the selected Xcode, and Swift Testing runs a bundle's tests in parallel
-- Builds before testing compile every scheme target, so one target that fails to compile fails every test
-- `-only-testing:<id>` and `-skip-testing:<id>` run or exclude a target, suite, or test (`-only-testing:<target>/<suite>/<test>()`)
-- Test targets depending on `IssueReportingTestSupport` make `expectNoDifference` and `reportIssue` record Swift Testing issues
-
-## [02]-[TRAITS]
-
-Traits state a test's conditions on its declaration:
-
-| [INDEX] | [TRAIT]                              | [USE]                                                       |
-| :-----: | :----------------------------------- | :---------------------------------------------------------- |
-|  [01]   | `.timeLimit(.minutes(<n>))`          | Hang guard on a suite waiting for a process or stream       |
-|  [02]   | `.serialized`                        | Suite whose tests share process-wide or window server state |
-|  [03]   | `.enabled(if:)`, `.disabled(if:)`    | Fact a correct run on a supported Mac lacks                 |
-|  [04]   | `.bug(<url>, id: <id>)`              | Issue tracking behavior a `withKnownIssue` body asserts     |
-|  [05]   | `TestScoping` conformance            | State each test scopes through a task local                 |
-|  [06]   | `.compactMapIssues`, `.filterIssues` | Context added to an issue, never a failure dropped          |
-
-- `TimeLimitTrait.Duration` marks `.seconds` and finer units unavailable, and a test past its limit records `timeLimitExceeded`
-- `.serialized` orders its suite's tests and nested suites, while separate suites run beside it
-
-## [03]-[EXPECTATIONS]
-
-Each fact takes the expectation that states it:
-
-| [INDEX] | [FACT]                              | [FORM]                                                    |
-| :-----: | :---------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Fact later steps need               | `try #require(<condition>)`, `try #require(<optional>)`   |
-|  [02]   | Fact checked, test continuing       | `#expect(<condition>, <comment>)`                         |
-|  [03]   | Structured value                    | `expectNoDifference(<got>, <want>)`                       |
-|  [04]   | Failure of a type                   | `#expect(throws: <Error>.self) { ... }` returning `E?`    |
-|  [05]   | Failure equal to a value            | `#expect(throws: <error>) { ... }` over `Equatable` error |
-|  [06]   | No failure                          | `#expect(throws: Never.self) { ... }`                     |
-|  [07]   | Process exit                        | `#expect(processExitsWith: <condition>) { ... }`          |
-|  [08]   | Cause caught outside an expectation | `Issue.record(<error>)`                                   |
-|  [09]   | Behavior known to be wrong          | `withKnownIssue { ... }` under `.bug(...)`                |
-
-- Typed reasons assert on the error `#expect(throws:)` returns, as its `performing:throws:` matcher overloads are deprecated in favor of that result
-- `#expect` prints the operands of a comparison it holds, and a `Bool` bound beforehand prints its name alone, so its `Comment` interpolates every value a reader needs
-- Comments interpolated inside `#require` exceed the scopes `-warn-long-expression-type-checking-scopes <n>` allows under warnings as errors, so tests pass a bound `Bool` and `Comment`
-- `withKnownIssue` passes while its body records an issue and records `knownIssueNotRecorded` once the behavior is fixed, with `isIntermittent` left `false`
-- `Test.cancel(_:)` and `Issue.record(_:severity: .warning)` end or mark a test with no failing verdict
-
-## [04]-[ARGUMENTS]
-
-`@Test(arguments:)` runs one case per element and reports each case alone:
-- One collection runs each element, a pair of collections runs their Cartesian product, and `zip(<first>, <second>)` pairs elements
-- Tuple elements spread across parameters of their arity
-- Arguments are `Sendable`, held in file-scope `private let` tables with each partition written out
-- Xcode reruns one case alone where its element is `Encodable`, `CustomTestArgumentEncodable`, or `Identifiable` or `RawRepresentable` over `Encodable`
-
-## [05]-[ASYNC]
-
-Async tests await each event they assert and observe absence by ending its source:
-- `confirmation(_:expectedCount:)` takes an `Int`, a range, or `0`, and counts confirmations before its body returns, so the body awaits a later callback
-- Spies are `AsyncStream.makeStream()` continuations a double yields to, finished after the act and reduced, so a count of zero is exact
-- Work that must not finish on its own sleeps an hour and yields to a stream once cancelled, making cancellation an asserted event
-- Members that wait take `some Clock<Duration>`: `ImmediateClock` returns each sleep at once and advances `now`, `TestClock` moves through `advance(by:)`
-- Asserted instants prove which path ran: a test of a 5-second timeout expects `ImmediateClock<Duration>.Instant(offset: .seconds(5))`
-
-## [06]-[FIXTURES]
-
-Suites launch no application, write no application bundle, change no session or window server state, and read no other process. Suites of file and process code can write inside a temporary folder they remove, or start and end a child process of their own. Tests own what they create, under a name no other test uses, and release it when their scope ends:
+Swift Testing constructs one fresh suite instance per `@Test` and executes tests concurrently. Prefer `struct` suites; use `final class` or `actor` strictly when synchronous `deinit` or `isolated deinit` cleanup is needed, and extract shared per-test fixtures into `TestScoping` traits bound to `@TaskLocal` storage:
 
 ```swift
-@Suite(.timeLimit(.minutes(1)))
-final class ArchiveTests {
-    let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
+enum TestWorkspace {
+    @TaskLocal static var root: URL = FileManager.default.temporaryDirectory
+}
 
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-
-    deinit {
-        do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
+struct TemporaryWorkspaceTrait: TestTrait, SuiteTrait, TestScoping {
+    @concurrent
+    func provideScope(
+        for test: Test,
+        testCase: Test.Case?,
+        performing function: @concurrent @Sendable () async throws -> Void,
+    ) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
+        try await TestWorkspace.$root.withValue(folder) { try await function() }
     }
 }
 ```
 
-`ArchiveTests` holds this shape over the folder its tests write into:
-- Swift Testing creates one suite instance per test, so each test writes its own folder, and `deinit` removes it once the test ends
-- Cleanup failures reach `Issue.record` in place of `try?`
-- Shared namespaces take a unique instance: a `UUID` folder under `temporaryDirectory`, or `.itemReplacementDirectory`
-- `@testable import` constructs internal inputs (records decoded from JSON rows), and assertions read members callers use
+| [INDEX] | [TRAIT]                               | [BEHAVIOR]                                                 |
+| :-----: | :------------------------------------ | :--------------------------------------------------------- |
+|  [01]   | `.timeLimit(.minutes(n))`             | Cancels hung tests and records `timeLimitExceeded`         |
+|  [02]   | `.serialized`                         | Orders suite tests sharing process-wide state              |
+|  [03]   | `.enabled(if:)` / `.disabled(if:)`    | Gates runs on missing capability outside test-code control |
+|  [04]   | `.bug("...", id: "...")`              | Links known defects asserted under `withKnownIssue`        |
+|  [05]   | `.tags(...)`                          | Filters groups via `@Tag static var` identifiers           |
+|  [06]   | `.compactMapIssues` / `.filterIssues` | Enriches diagnostic context; never drops real failures     |
 
-## [07]-[EXIT_TESTS]
+- Author unit tests with Swift Testing (`@Test`/`@Suite`), keeping `XCTestCase` in isolated `XCTMetric` plans (`references/performance.md`)
+- Keep unit suites free of live app launches, window-server mutations, or shared paths (`homeDirectoryForCurrentUser`) outside UUID temp folders
+- Add `@MainActor` strictly to UI/AppKit tests rather than entire suites so pure logic continues executing in parallel
+- Report teardown cleanup errors through `Issue.record(error)` in place of `try?`
 
-`#expect(processExitsWith:observing:)` runs its body in a child process of the test runner, for paths that end a process (`precondition`, `fatalError`, `exit`):
-- Conditions are `.success`, `.failure`, `.exitCode(<code>)`, and `.signal(<signal>)`
-- `observing: [\.standardOutputContent, \.standardErrorContent]` keeps output in the `ExitTest.Result` the macro returns, empty otherwise
-- Bodies take outside values through a capture list, each `Codable` and `Sendable`
+## [02]-[EXPECTATIONS_AND_ARGUMENTS]
 
-## [08]-[ATTACHMENTS]
+Select the expectation primitive matching failure continuation, structural comparison, and typed error inspection:
 
-`Attachment.record(<value>, named:)` adds a value to a test's results, which `xcodebuild` writes into the result bundle:
-- `Data`, `String`, and `[UInt8]` record as their bytes, an `Encodable` type declaring `Attachable` as JSON through the `Foundation` overlay
-- `Attachment(contentsOf: <url>)` reads a file the test wrote
-- `CGImage`, `NSImage`, and `CIImage` record with `as: .png`, `.jpeg(withEncodingQuality:)`, or `AttachableImageFormat(contentType:)`
+| [INDEX] | [ASSERTION]                                     | [BEHAVIOR]                                              |
+| :-----: | :---------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | `try #require(expr)` / `try #require(optional)` | Halts current test case immediately when false or `nil` |
+|  [02]   | `#expect(expr, comment)`                        | Records issue and evaluates remaining assertions        |
+|  [03]   | `expectNoDifference(got, want)`                 | Emits structural line-diff via `CustomDump`             |
+|  [04]   | `let err = #expect(throws: MyError.self) { }`   | Captures typed error value for `Reason` assertions      |
+|  [05]   | `#expect(throws: exactError) { }`               | Checks `Equatable` equality against exact thrown value  |
+|  [06]   | `withKnownIssue("...", isIntermittent: false)`  | Asserts known bug stays failing until resolved          |
+
+```swift
+@Test(arguments: [-10, -1])
+func rejectsNegativeOrderCounts(count: Int) {
+    let note = Comment("order count=\(count)")
+    let failure = #expect(throws: PricingError.self, note) {
+        try validateMinimumOrder(count: count)
+    }
+    #expect(failure?.code == "negativeCount", note)
+}
+```
+
+- Conform `@Test(arguments:)` values to `Sendable` and `CustomTestArgumentEncodable` so runners re-execute individual cases
+- Capture returned errors from `let err = #expect(throws: E.self) { ... }` in place of deprecated `performing:throws:` overloads
+- Bind complex booleans and `Comment` instances before `try #require` to keep compiler expression typechecking fast
+- Depend on `IssueReportingTestSupport` in test targets so library `reportIssue` calls record Swift Testing failures
+
+## [03]-[ASYNC_AND_CLOCKS]
+
+Async tests observe events directly through `confirmation`, `AsyncStream` spies, cancellation barriers, and injected `Clock<Duration>` values without arbitrary `Task.sleep` delays:
+
+```swift
+@Test func debouncedDispatchEmitsAfterClockAdvance() async throws {
+    let clock = TestClock()
+    let (stream, continuation) = AsyncStream<Int>.makeStream()
+
+    await confirmation("emits debounced count", expectedCount: 1) { confirm in
+        let worker = Task {
+            for await _ in stream.prefix(1) {
+                try await clock.sleep(for: .milliseconds(50))
+                confirm()
+            }
+        }
+        continuation.yield(1)
+        await clock.advance(by: .milliseconds(50))
+        _ = try? await worker.value
+    }
+}
+```
+
+- Pass `Date` and `some Clock<Duration>` over `Date.now` or `Task.sleep`, injecting `ImmediateClock` or `TestClock` (`advance(by:)`)
+- Model "work stays pending until cancelled" via `withCheckedContinuation` or indefinite `clock.sleep` with cancellation checks
+- Finish spy `AsyncStream` continuations after the act phase before reading collected counts so zero-event assertions stay exact
+
+## [04]-[EXIT_TESTS_ATTACHMENTS_AND_SPECIALS]
+
+Test crashing preconditions in isolated child processes with `#expect(processExitsWith:observing:)`, record artifacts into `.xcresult`, expand macros with `assertMacroExpansion`, snapshot views with `SnapshotTesting`, and verify Metal 4 kernels against CPU oracles under GPU validation flags:
+
+```swift
+@Test func capturesTrapDiagnosticAndBytesAttachment() async {
+    let result = await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) {
+        preconditionFailure("negative capacity")
+    }
+    let stderr = result.map { String(decoding: $0.standardErrorContent, as: UTF8.self) } ?? ""
+    #expect(stderr.contains("negative capacity"))
+    Attachment.record(Data(stderr.utf8), named: "trap-stderr.txt")
+}
+```
+
+- Capture only `Codable & Sendable` values inside `#expect(processExitsWith:)` closures; check `.exitCode(c)`, `.signal(s)`, `.failure`, or `.success`
+- Record `CGImage`, `NSImage`, `CIImage`, `Data`, or JSON `Encodable` attachments via `Attachment.record(_:named:as:)`
+- Verify custom `SwiftSyntaxMacros` expansions with `assertMacroExpansion` checking expanded AST text and `DiagnosticSpec` positions
+- Pair `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1` in Metal tests, comparing GPU readbacks against CPU oracles within tight tolerances
+- Separate host-permissioned UI/TCC suites into dedicated E2E targets (`references/entitlements.md`); keep unit packages fast under `swift test`

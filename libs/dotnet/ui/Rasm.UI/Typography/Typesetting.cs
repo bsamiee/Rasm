@@ -31,22 +31,21 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
     internal Option<(TextRange Range, SKColorF Color)> Selection { get; } = selection;
     internal TextBlock Source { get; } = source;
     internal Seq<Line> Lines { get; } = lines;
-    internal SKSize Size { get; } = new(lines.Fold(0f, static (widest, line) => float.MaxNumber(widest, line.Width)), lines.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f));
+    internal SKSize Size { get; } = new(lines.AsEnumerable().Aggregate(0f, static (widest, line) => float.MaxNumber(widest, line.Width)), lines.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f));
     internal bool Truncated { get; } = clipped;
-    internal Map<int, Seq<(Slice<int> Text, SKRect Bounds)>> Parts { get; } = toSeq(
+    internal Map<int, Seq<(Slice<int> Text, SKRect Bounds)>> Parts { get; } = (
         from line in lines.AsEnumerable()
-        let metrics = line.Metrics
         from run in line.Runs.AsEnumerable()
-        select (run.Run, Bounds: SKRect.Create(run.X, line.Y, run.Run.Width, metrics.Height)))
-        .Filter(static held => held.Run.Kind is FontRunKind.Normal)
-        .Fold(Map<int, Seq<(Slice<int>, SKRect)>>(), static (held, run) => run.Run.Style.Span.Map(head => held.AddOrUpdate(head, Some: runs => runs.Add((run.Run.Text, run.Bounds)), None: () => [(run.Run.Text, run.Bounds)])).IfNone(held));
+        where run.Run.Kind is FontRunKind.Normal
+        select (run.Run, Bounds: SKRect.Create(run.X, line.Y, run.Run.Width, line.Metrics.Height)))
+        .Aggregate(Map<int, Seq<(Slice<int>, SKRect)>>(), static (held, run) => run.Run.Style.Span.Map(head => held.AddOrUpdate(head, Some: runs => runs.Add((run.Run.Text, run.Bounds)), None: () => [(run.Run.Text, run.Bounds)])).IfNone(held));
 
     internal SKRect Overhang => GlyphBounds.Value switch {
         var bounds => new(float.Max(0f, -bounds.Left), float.Max(0f, -bounds.Top), float.Max(0f, bounds.Right - Size.Width), float.Max(0f, bounds.Bottom - Size.Height)),
     };
 
     internal Option<float> At(Baseline baseline) =>
-        from line in Lines.At(baseline.Line.GetOffset(Lines.Count))
+        from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
         from rise in (float)baseline.Rise switch {
             0f => Some(0f),
             var share => _capHeight.Value.Map(cap => cap * share),
@@ -60,8 +59,8 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
         };
 
     internal HitTestResult HitTest(SKPoint at) =>
-        (from row in toSeq(Lines.Map(static (line, index) => (Line: line, Index: index)).AsEnumerable().TakeUntil(row => at.Y < row.Line.Y + row.Line.Metrics.Height)).Last
-         let line = row.Line
+        (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
+         let line = row.Item
          let over = at.Y >= line.Y && at.Y < line.Y + line.Metrics.Height
          let hit = line.HitTest(at.X)
          select hit with {
@@ -97,8 +96,8 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
     }
 
     internal sealed record Line(Seq<(Run Run, float X)> Runs, int End, float Y) {
-        internal float Width => Typesetting.Width(Runs.Map(static held => held.Run));
-        internal (float Baseline, float Height) Metrics => Measure(Runs.Map(static held => held.Run));
+        internal float Width { get; } = Typesetting.Width(Runs.AsEnumerable().Select(static held => held.Run));
+        internal (float Baseline, float Height) Metrics { get; } = Measure(Runs.AsEnumerable().Select(static held => held.Run));
 
         internal HitTestResult HitTest(float x) => Runs[^1] switch {
             ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, float lastX) when last.Direction switch { TextDirection.LTR => x >= lastX + last.Width, _ => x < lastX } =>
@@ -123,8 +122,8 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
                     },
         };
 
-        internal static (float Baseline, float Height) Measure(Seq<Run> runs) =>
-            runs.Fold((Baseline: 0f, Descent: 0f), static (held, run) => {
+        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs) =>
+            runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
                 float leading = (((run.Metrics.Descent - run.Metrics.Ascent) * (run.Style.LineHeight - 1f)) + run.Metrics.Leading) / 2f;
                 return (float.MaxNumber(held.Baseline, -run.Metrics.Ascent + run.Rise + leading), float.MaxNumber(held.Descent, run.Metrics.Descent - run.Rise + leading));
             }) switch { var metrics => (metrics.Baseline, metrics.Baseline + metrics.Descent) };
@@ -201,9 +200,9 @@ internal static class Typesetting {
 
     private static Option<SKTypeface> Fallback(string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<int> points = toSeq(grapheme.EnumerateRunes()).Map(static rune => rune.Value).Strict();
-        Option<(string[] Tags, int Point)> wanted = Some(points).Filter(static held => !held.Exists(static point => point is TextPresentation)).Bind(Presenting).Map(static point => (Tags: s_emojiScript, Point: point))
-            | points.Head.Filter(_ => points.Exists(point => !primary.TryGetGlyph(point, out uint _))).Map(point => (Tags: new[] { style.Language.IfNone(culture).Name }, Point: point));
-        return wanted.Bind(held => Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright, held.Tags, held.Point)));
+        return (Some(points).Filter(static held => !held.Exists(static point => point is TextPresentation)).Bind(Presenting).Map(static point => (Tags: s_emojiScript, Point: point))
+            | Some(points).Filter(held => held.Exists(point => !primary.TryGetGlyph(point, out uint _))).Bind(static held => held.Head).Map(point => (Tags: new[] { style.Language.IfNone(culture).Name }, Point: point)))
+            .Bind(held => Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright, held.Tags, held.Point)));
     }
 
     private static Option<int> Presenting(Seq<int> points) =>
@@ -222,7 +221,7 @@ internal static class Typesetting {
         TextBlock source = new() { FontMapper = shaping.Mapper, BaseDirection = culture.TextInfo.IsRightToLeft ? TextDirection.RTL : TextDirection.LTR };
         text.Placeholder.Filter(_ => text.Edited.IsNone && text.Content.Length is 0).Match(
                 Some: placeholder => FaceRuns(shaping, placeholder, style with { TextColor = Colored(cascade, cascade.Resolve(StyleRole.Placeholder, cascade.Enclosing.States)) }, culture),
-                None: () => text.Spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) => held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))))
+                None: () => text.Spans.AsEnumerable().Aggregate(Seq<(Span Span, int Head)>(), static (held, span) => held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))))
                     .Bind(Seq<(string Text, TextStyle Style)> (held) => FaceRuns(shaping, held.Span.Text, SpanStyle(shaping, cascade, style, held.Span, held.Head), culture)))
             .Iter(run => source.AddText(run.Text, run.Style));
         Slice<int> context = source.CodePoints.AsSlice();
@@ -239,15 +238,16 @@ internal static class Typesetting {
             : breaks.AsEnumerable().Window(2, static pair => (Start: pair[0].End, pair[1].Measure))
                 .Select(segment => Width(Ranged(segment.Start, segment.Measure, segment.Measure))).Aggregate(0f, float.MaxNumber);
         float available = float.IsFinite(width) ? width : float.PositiveInfinity;
-        Seq<(int Start, int End, Seq<Typeset.Run> Runs)> chunks = toSeq(LanguageExt.List.unfold((0, 0f), (start, y) =>
-            from first in Some(start).Filter(_ => start < source.Length)
+        Seq<(int Start, int End, Seq<Typeset.Run> Runs)> chunks = toSeq(LanguageExt.List.unfold((0, 0f, 0), (start, y, count) =>
+            from first in Some(start)
+            where first < source.Length && text.MaxLines.ForAll(max => count < max)
             let limit = breaks.Find(stop => stop.End > first && stop.Required).Map(static stop => stop.End).IfNone(source.Length)
             let choices = breaks.Filter(stop => stop.End > first && stop.End <= limit)
             let chosen = choices.Rev().Map(stop => (stop.End, Runs: Ranged(first, stop.End, stop.Measure))).Find(held => Width(held.Runs) <= available)
                 .IfNone(() => Emergency(first, choices.Head.Map(static stop => stop.End).IfNone(limit)))
             let bottom = y + Typeset.Line.Measure(chosen.Runs).Height
             where !text.MaxHeight.Exists(max => bottom > max)
-            select ((first, chosen.End, chosen.Runs), chosen.End, bottom)).Take(text.MaxLines.IfNone(int.MaxValue))).Strict();
+            select ((first, chosen.End, chosen.Runs), chosen.End, bottom, count + 1))).Strict();
         bool clipped = chunks.Last.Map(static chunk => chunk.End).IfNone(0) < source.Length || (text.MaxLines.Exists(static max => max is 1) && chunks.Exists(chunk => Width(chunk.Runs) > available));
         Seq<(int Start, int End, Seq<Typeset.Run> Runs)> plans = clipped
             ? toSeq(chunks.Zip(chunks.Scan(0f, static (height, chunk) => height + Typeset.Line.Measure(chunk.Runs).Height)).AsEnumerable()
@@ -256,8 +256,8 @@ internal static class Typesetting {
                 .Find(held => text.MaxHeight.ForAll(max => held.Y + Typeset.Line.Measure(held.Plan.Runs).Height <= max))
                 .Map(held => chunks.Take(held.Count - 1).Add(held.Plan)).IfNone([])
             : chunks;
-        float box = float.IsFinite(available) ? available : plans.Fold(0f, static (widest, plan) => float.MaxNumber(widest, Width(plan.Runs)));
-        Seq<Typeset.Line> lines = plans.Scan(new Typeset.Line([], 0, 0f), (prior, plan) => Positioned(plan, prior.Y + prior.Metrics.Height)).Tail.Strict();
+        float box = float.IsFinite(available) ? available : plans.AsEnumerable().Aggregate(0f, static (widest, plan) => float.MaxNumber(widest, Width(plan.Runs)));
+        Seq<Typeset.Line> lines = plans.AsEnumerable().Aggregate(Seq<Typeset.Line>(), (held, plan) => held.Add(Positioned(plan, held.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f))));
         return new Typeset(shaping, text, style, width, minimum,
             from range in text.Selected
             let selection = cascade.Resolve(StyleRole.Selection, [])
@@ -310,10 +310,10 @@ internal static class Typesetting {
         Seq<Typeset.Run> Elided(Seq<Typeset.Run> entries, Typeset.Run marker, float space, float headShare) {
             float budget = float.Max(0f, space - marker.Width);
             float headBudget = headShare is 0f ? 0f : budget * headShare;
-            Seq<(int At, float Prefix, float Suffix)> stops = toSeq((entries.Take(1).Map(static run => run.Text.Start) + entries.Bind(static run => run.Stops)).Distinct().Order())
+            Seq<(int At, float Prefix, float Suffix)> stops = toSeq(entries.Bind(static run => run.Stops).Distinct().Order())
                 .Map(stop => (At: stop,
-                    Prefix: entries.Filter(run => run.Text.Start < stop).Fold(0f, (sum, run) => sum + run.Advance(run.Text.Start, Math.Min(stop, run.End))),
-                    Suffix: entries.Filter(run => run.End > stop).Fold(0f, (sum, run) => sum + run.Advance(Math.Max(stop, run.Text.Start), run.End)))).Strict();
+                    Prefix: entries.AsEnumerable().Where(run => run.Text.Start < stop).Aggregate(0f, (sum, run) => sum + run.Advance(run.Text.Start, Math.Min(stop, run.End))),
+                    Suffix: entries.AsEnumerable().Where(run => run.End > stop).Aggregate(0f, (sum, run) => sum + run.Advance(Math.Max(stop, run.Text.Start), run.End)))).Strict();
             return (from head in stops.Rev()
                     where head.Prefix <= headBudget
                     let prefix = entries.Filter(run => run.Text.Start < head.At).Map(run => run.Slice(run.Text.Start, Math.Min(head.At, run.End), run.Kind))
@@ -340,22 +340,19 @@ internal static class Typesetting {
         }
 
         Typeset.Line Positioned((int Start, int End, Seq<Typeset.Run> Runs) plan, float top) {
-            float advance = Width(plan.Runs);
-            float lean = Alignment(text.Alignment, source.BaseDirection);
-            float origin = (float.IsFinite(box) ? lean * (box - advance) : 0f) - (source.BaseDirection is TextDirection.RTL ? plan.Runs.Filter(static run => run.Kind is FontRunKind.TrailingWhitespace).Fold(0f, static (sum, run) => sum + run.Width) : 0f);
+            float origin = (float.IsFinite(box) ? Alignment(text.Alignment, source.BaseDirection) * (box - Width(plan.Runs)) : 0f) - (source.BaseDirection is TextDirection.RTL ? plan.Runs.AsEnumerable().Where(static run => run.Kind is FontRunKind.TrailingWhitespace).Aggregate(0f, static (sum, run) => sum + run.Width) : 0f);
             Seq<(TextDirection Direction, Seq<Typeset.Run> Runs, float Width)> groups = toSeq(plan.Runs.AsEnumerable().GroupAdjacent(static run => run.Direction,
                 static (direction, members) => (direction, toSeq(members), members.Aggregate(0f, static (sum, run) => sum + run.Width)))).Strict();
-            float extent = groups.Fold(0f, static (sum, group) => sum + group.Width);
-            Seq<(Typeset.Run Run, float X)> placed = toSeq(
+            float extent = groups.AsEnumerable().Aggregate(0f, static (sum, group) => sum + group.Width);
+            return new Typeset.Line(toSeq(
                 from runGroup in groups.Zip(groups.Scan(0f, static (sum, directional) => sum + directional.Width)).AsEnumerable()
                 let left = origin + (source.BaseDirection is TextDirection.LTR ? runGroup.Second : extent - runGroup.Second - runGroup.First.Width)
                 from held in runGroup.First.Runs.Zip(runGroup.First.Runs.Scan(0f, static (sum, run) => sum + run.Width)).AsEnumerable()
-                select (held.First, left + (runGroup.First.Direction is TextDirection.LTR ? held.Second : runGroup.First.Width - held.Second - held.First.Width)));
-            return new Typeset.Line(placed, plan.End, top);
+                select (held.First, left + (runGroup.First.Direction is TextDirection.LTR ? held.Second : runGroup.First.Width - held.Second - held.First.Width))), plan.End, top);
         }
     }
 
-    internal static float Width(Seq<Typeset.Run> runs) => runs.Fold(0f, static (sum, run) => run.Kind is FontRunKind.TrailingWhitespace ? sum : sum + run.Width);
+    internal static float Width(IEnumerable<Typeset.Run> runs) => runs.Aggregate(0f, static (sum, run) => run.Kind is FontRunKind.TrailingWhitespace ? sum : sum + run.Width);
 
     private static float Alignment(TextAlignment alignment, TextDirection direction) => (alignment, direction) switch {
         (TextAlignment.Center, _) => 0.5f,
@@ -377,12 +374,11 @@ internal static class Typesetting {
         bool same = unfeatured.Length == infos.Length;
         for (int index = 0; same && index < infos.Length; index++) same = unfeatured[index] == infos[index].Codepoint;
         float scale = PerUnit(typeface, style.FontSize);
-        Option<(float Em, float Rise)> synthetic = from value in variant
-                                                   where same
-                                                   from size in Position(font, value.Size)
-                                                   from rise in Position(font, value.Offset)
-                                                   select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale);
-        (float em, float raised) = synthetic.IfNone((Em: 1f, Rise: 0f));
+        (float em, float raised) = (from value in variant
+                                    where same
+                                    from size in Position(font, value.Size)
+                                    from rise in Position(font, value.Offset)
+                                    select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
         using SKFont native = new(typeface, style.FontSize * em);
         ushort[] glyphs = new ushort[infos.Length];
         SKPoint[] positions = new SKPoint[infos.Length];
@@ -402,17 +398,13 @@ internal static class Typesetting {
                 clusters[index] = cluster;
                 unsafeBreaks = infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak) ? unsafeBreaks.TryAdd(cluster) : unsafeBreaks;
                 positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
-                pen += at[index].XAdvance switch { 0 when text[cluster - text.Start] is 0x2029 => style.FontSize * 2f / 3f, var units => units * scale * em };
+                pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
             }
             float advance = pen + style.LetterSpacing - opened;
-            float snapped = (cellWidth, advance) switch { (float cell, > 0f) => float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell, _ => advance };
+            float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
             for (int glyph = first; glyph < end; glyph++) positions[glyph].X += (snapped - advance) / 2f;
             pen = opened + snapped;
-            int stop = (rtl, first, infos.Length - end) switch {
-                (true, 0, _) or (false, _, 0) => text.Start + text.Length,
-                (true, _, _) => (int)infos[first - 1].Cluster - offset + text.Start,
-                _ => (int)infos[end].Cluster - offset + text.Start,
-            };
+            int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
             carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
             first = end;
         }
@@ -507,10 +499,9 @@ internal static class Typesetting {
     private static IEnumerable<(Typeset.Run Run, SKPoint Origin)> GlyphRuns(Typeset set) {
         float lean = Alignment(set.Text.Alignment, set.Source.BaseDirection);
         return from line in set.Lines.AsEnumerable()
-               let metrics = line.Metrics
                from held in line.Runs.AsEnumerable()
                where held.Run.Kind is not FontRunKind.TrailingWhitespace && held.Run.Glyphs.Length > 0
-               select (held.Run, new SKPoint(held.X - held.Run.Origin + (held.Run.Style.LetterSpacing * lean), line.Y + metrics.Baseline));
+               select (held.Run, new SKPoint(held.X - held.Run.Origin + (held.Run.Style.LetterSpacing * lean), line.Y + line.Metrics.Baseline));
     }
 
     // --- [DRAWING]
@@ -527,7 +518,7 @@ internal static class Typesetting {
                     background.ColorF = run.Style.BackgroundColor;
                     canvas.DrawRect(SKRect.Create(x, line.Y, run.Width, height), background);
                 }
-                if (set.Selection.Case is not (TextRange range, SKColorF color) || run.Kind is FontRunKind.Ellipsis || range.Maximum <= run.Text.Start || range.Minimum >= run.End) continue;
+                if (set.Selection.ToNullable() is not (TextRange range, SKColorF color) || run.Kind is FontRunKind.Ellipsis || range.Maximum <= run.Text.Start || range.Minimum >= run.End) continue;
                 float from = x + run.Caret(int.Max(run.Text.Start, range.Minimum));
                 float to = x + run.Caret(int.Min(run.End, range.Maximum));
                 background.ColorF = color;

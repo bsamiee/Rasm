@@ -166,10 +166,6 @@ package struct InterfaceTree: Encodable, Sendable {
 
     // --- [OPERATIONS]
 
-    func withPointer(_ pointer: Pointer?) -> Self {
-        Self(sequence: sequence, containers: containers, located: located, drawn: drawn, pointer: pointer)
-    }
-
     package func encode(to encoder: any Encoder) throws {
         let refs = Set(containers.map(\.ref))
         let isNestedContainer: (Container) -> Bool = { each in each.parent.map { parent in parent != each.ref && refs.contains(parent) } == true }

@@ -1,3 +1,4 @@
+internal import AppKit
 public import CoreGraphics
 public import Effects
 internal import Foundation
@@ -7,6 +8,7 @@ public import Motion
 internal import ShaderABI
 public import SwiftUI
 public import WindowLayout
+internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -364,8 +366,8 @@ public struct ZoneInstanceInput: Equatable, Sendable {
 
     internal var abi: rasm_zone_instance {
         rasm_zone_instance(
-            bounds: HUDPassesMath.boundsVector(bounds),
-            corner_radii: HUDPassesMath.radiiVector(cornerRadii),
+            bounds: bounds.overlayBounds,
+            corner_radii: cornerRadii.overlayRadii,
             fill_color: fillColor,
             accent_color: accentColor,
             border_color: borderColor,
@@ -420,7 +422,8 @@ public struct ZonePassInput: Equatable, Sendable {
     }
 
     internal var abi: rasm_zone_pass_uniforms {
-        rasm_zone_pass_uniforms(
+        let safeOffset = min(Int(zoneOffset), instances.count)
+        return rasm_zone_pass_uniforms(
             viewport: viewport.abi,
             glow_color: glowColor,
             shadow_color: shadowColor,
@@ -428,8 +431,8 @@ public struct ZonePassInput: Equatable, Sendable {
             shadow_feather: shadowFeather,
             hdr_boost: hdrBoost,
             glass_rim_intensity: glassRimIntensity,
-            zone_offset: zoneOffset,
-            zone_count: UInt32(instances.count),
+            zone_offset: UInt32(safeOffset),
+            zone_count: UInt32(instances.count - safeOffset),
             appearance: rasm_zone_appearance(rawValue: appearance.rawValue),
             flags: rasm_zone_flags(rawValue: flags.rawValue),
         )
@@ -474,7 +477,7 @@ public struct TilingGuideInstanceInput: Equatable, Sendable {
 
     internal var abi: rasm_tiling_guide_instance {
         rasm_tiling_guide_instance(
-            bounds: HUDPassesMath.boundsVector(bounds),
+            bounds: bounds.overlayBounds,
             primary_color: primaryColor,
             secondary_color: secondaryColor,
             pointer: pointer,
@@ -535,8 +538,8 @@ public struct FocusBorderInstanceInput: Equatable, Sendable {
 
     internal var abi: rasm_focus_border_instance {
         rasm_focus_border_instance(
-            bounds: HUDPassesMath.boundsVector(bounds),
-            corner_radii: HUDPassesMath.radiiVector(cornerRadii),
+            bounds: bounds.overlayBounds,
+            corner_radii: cornerRadii.overlayRadii,
             primary_color: primaryColor,
             secondary_color: secondaryColor,
             glow_color: glowColor,
@@ -639,10 +642,10 @@ public struct WindowProxyInstanceInput: Equatable, Sendable {
 
     internal var abi: rasm_window_proxy_instance {
         rasm_window_proxy_instance(
-            bounds: HUDPassesMath.boundsVector(bounds),
-            target_bounds: HUDPassesMath.boundsVector(targetBounds),
-            uv_bounds: HUDPassesMath.boundsVector(uvBounds),
-            corner_radii: HUDPassesMath.radiiVector(cornerRadii),
+            bounds: bounds.overlayBounds,
+            target_bounds: targetBounds.overlayBounds,
+            uv_bounds: uvBounds.overlayBounds,
+            corner_radii: cornerRadii.overlayRadii,
             progress: progress,
             opacity: opacity,
             pixel_block_size: pixelBlockSize,
@@ -770,6 +773,7 @@ public final class HUDPipelineRegistry {
         device: any MTLDevice,
         reflection: MTL4ShaderReflection = [],
     ) -> (any MTLRenderPipelineState)? {
+        guard device.supportsFamily(.metal4) else { return nil }
         let key = HUDRenderPipelineKey(
             deviceID: ObjectIdentifier(device),
             pass: pass,
@@ -829,10 +833,7 @@ public final class HUDPipelineRegistry {
 public enum HUDFunctionConstants: Sendable {
     public static func uint(_ value: UInt32, at index: Int) -> MTLFunctionConstantValues {
         let constants = MTLFunctionConstantValues()
-        var stored = value
-        withUnsafePointer(to: &stored) { pointer in
-            unsafe constants.setConstantValue(pointer, type: .uint, index: index)
-        }
+        setConstant(value, type: .uint, at: index, on: constants)
         return constants
     }
 
@@ -840,18 +841,19 @@ public enum HUDFunctionConstants: Sendable {
         guard style != nil || glowEnabled != nil else { return nil }
         let constants = MTLFunctionConstantValues()
         if let style {
-            var styleValue = style.rawValue
-            withUnsafePointer(to: &styleValue) { pointer in
-                unsafe constants.setConstantValue(pointer, type: .uint, index: 0)
-            }
+            setConstant(style.rawValue, type: .uint, at: 0, on: constants)
         }
         if let glowEnabled {
-            var glowValue = glowEnabled
-            withUnsafePointer(to: &glowValue) { pointer in
-                unsafe constants.setConstantValue(pointer, type: .bool, index: 1)
-            }
+            setConstant(glowEnabled, type: .bool, at: 1, on: constants)
         }
         return constants
+    }
+
+    private static func setConstant<Value>(_ value: Value, type: MTLDataType, at index: Int, on constants: MTLFunctionConstantValues) {
+        var stored = value
+        withUnsafePointer(to: &stored) { pointer in
+            unsafe constants.setConstantValue(pointer, type: type, index: index)
+        }
     }
 }
 
@@ -861,23 +863,20 @@ public enum HUDPasses: Sendable {
         frameBudgetSeconds: TimeInterval = 0.008,
     ) -> MetalSurfaceConfiguration {
         MetalSurfaceConfiguration(
-            pixelFormat: .rgba16Float,
-            colorSpace: .extendedLinearDisplayP3,
-            wantsExtendedDynamicRangeContent: true,
             preferredMinimumFrameRate: min(80, preferredFrameRate),
             preferredMaximumFrameRate: preferredFrameRate,
             preferredFrameRate: preferredFrameRate,
-            presentsWithTransaction: false,
-            ringDepth: .triple,
-            presentation: .immediate,
             frameBudgetSeconds: frameBudgetSeconds,
         )
     }
 
-    public static func makeRenderPassDescriptor(for target: any MTLTexture) -> MTL4RenderPassDescriptor {
+    public static func makeRenderPassDescriptor(
+        for target: any MTLTexture,
+        loadAction: MTLLoadAction = .clear,
+    ) -> MTL4RenderPassDescriptor {
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.colorAttachments[0].texture = target
-        descriptor.colorAttachments[0].loadAction = .clear
+        descriptor.colorAttachments[0].loadAction = loadAction
         descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         descriptor.colorAttachments[0].storeAction = .store
         return descriptor
@@ -888,6 +887,7 @@ public enum HUDPasses: Sendable {
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
         into graph: inout PassGraph,
+        loadAction: MTLLoadAction = .clear,
     ) throws(MetalPipelineError) {
         try encodeOverlayPass(
             uniforms: input.abi,
@@ -897,6 +897,7 @@ public enum HUDPasses: Sendable {
             instanceCount: 1,
             pipeline: pipeline,
             target: target,
+            loadAction: loadAction,
             label: HUDShaderPass.radialMenu.label,
             into: &graph,
         )
@@ -908,6 +909,7 @@ public enum HUDPasses: Sendable {
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
         into graph: inout PassGraph,
+        loadAction: MTLLoadAction = .clear,
     ) throws(MetalPipelineError) {
         guard !input.instances.isEmpty else { return }
         let pass: HUDShaderPass = spannedField ? .zoneField(appearance: input.appearance) : .zoneQuad(appearance: input.appearance)
@@ -919,6 +921,7 @@ public enum HUDPasses: Sendable {
             instanceCount: spannedField ? 1 : input.instances.count,
             pipeline: pipeline,
             target: target,
+            loadAction: loadAction,
             label: pass.label,
             into: &graph,
         )
@@ -930,14 +933,22 @@ public enum HUDPasses: Sendable {
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
         into graph: inout PassGraph,
+        loadAction: MTLLoadAction = .clear,
     ) throws(MetalPipelineError) {
         guard !guides.isEmpty else { return }
-        let uniforms = ZonePassInput(
-            viewport: viewport,
-            glowColor: .zero,
-            shadowColor: .zero,
-            instances: [],
-        ).abi
+        let uniforms = rasm_zone_pass_uniforms(
+            viewport: viewport.abi,
+            glow_color: .zero,
+            shadow_color: .zero,
+            morph_k: 0,
+            shadow_feather: 0,
+            hdr_boost: 0,
+            glass_rim_intensity: 0,
+            zone_offset: 0,
+            zone_count: 0,
+            appearance: rasm_zone_appearance(rawValue: ZoneAppearance.system.rawValue),
+            flags: rasm_zone_flags(rawValue: 0),
+        )
         try encodeOverlayPass(
             uniforms: uniforms,
             instances: guides.map(\.abi),
@@ -946,6 +957,7 @@ public enum HUDPasses: Sendable {
             instanceCount: guides.count,
             pipeline: pipeline,
             target: target,
+            loadAction: loadAction,
             label: HUDShaderPass.tilingGuide(kind: guides.first?.kind).label,
             into: &graph,
         )
@@ -956,6 +968,7 @@ public enum HUDPasses: Sendable {
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
         into graph: inout PassGraph,
+        loadAction: MTLLoadAction = .clear,
     ) throws(MetalPipelineError) {
         guard !input.instances.isEmpty else { return }
         try encodeOverlayPass(
@@ -966,6 +979,7 @@ public enum HUDPasses: Sendable {
             instanceCount: input.instances.count,
             pipeline: pipeline,
             target: target,
+            loadAction: loadAction,
             label: HUDShaderPass.focusBorder(style: input.style, glowEnabled: nil).label,
             into: &graph,
         )
@@ -977,6 +991,7 @@ public enum HUDPasses: Sendable {
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
         into graph: inout PassGraph,
+        loadAction: MTLLoadAction = .clear,
     ) throws(MetalPipelineError) {
         guard !input.instances.isEmpty else { return }
         try encodeOverlayPass(
@@ -987,6 +1002,7 @@ public enum HUDPasses: Sendable {
             instanceCount: input.instances.count,
             pipeline: pipeline,
             target: target,
+            loadAction: loadAction,
             label: HUDShaderPass.windowProxy(mode: input.mode).label,
             into: &graph,
         )
@@ -1000,6 +1016,7 @@ public enum HUDPasses: Sendable {
         instanceCount: Int,
         pipeline: any MTLRenderPipelineState,
         target: any MTLTexture,
+        loadAction: MTLLoadAction,
         label: String,
         into graph: inout PassGraph,
     ) throws(MetalPipelineError) {
@@ -1023,8 +1040,14 @@ public enum HUDPasses: Sendable {
                 textureID: texture?.gpuResourceID,
             ),
         )
-        let descriptor = makeRenderPassDescriptor(for: target)
-        try graph.renderPass(descriptor: descriptor, label: label) { pass in
+        let descriptor = makeRenderPassDescriptor(for: target, loadAction: loadAction)
+        let targetResource = ResourceID(UInt32(truncatingIfNeeded: ObjectIdentifier(target).hashValue))
+        let targetAccess: ResourceAccess = loadAction == .load ? .readWrite(stages: .fragment) : .write(stages: .fragment)
+        try graph.renderPass(
+            descriptor: descriptor,
+            label: label,
+            usages: [PassResourceUsage(resource: targetResource, access: targetAccess)],
+        ) { pass in
             pass.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1))
             pass.setScissorRect(MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height))
             pass.setRenderPipelineState(pipeline)
@@ -1034,13 +1057,59 @@ public enum HUDPasses: Sendable {
     }
 }
 
-private enum HUDPassesMath {
-    static func boundsVector(_ rect: CGRect) -> SIMD4<Float> {
-        SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
+internal extension PanelProfile {
+    static func hudOverlay(
+        level: PanelWindowLevel = .floating,
+        glassStyle: SurfaceGlassStyle? = nil,
+        cornerPolicy: SurfaceCornerPolicy? = nil,
+        interactive: Bool = false,
+    ) -> Self {
+        var profile = PanelArchetype.hud.profile
+        profile.level = level
+        profile.constrainToVisibleFrame = false
+        profile.chrome.glassStyle = glassStyle
+        profile.chrome.hasShadow = false
+        if let cornerPolicy {
+            profile.chrome.cornerPolicy = cornerPolicy
+        }
+        if interactive {
+            profile.ignoresMouseEvents = false
+            profile.prefersMouseMovedEvents = true
+            profile.usesFirstMouse = true
+        }
+        return profile
+    }
+}
+
+@MainActor
+internal extension SurfacePanel {
+    func presentOrUpdate(frame: CGRect, referenceScreen: NSScreen? = nil) {
+        if isPresented {
+            updateFrame(at: .frame(frame), size: frame.size, referenceScreen: referenceScreen)
+        } else {
+            show(at: .frame(frame), size: frame.size, referenceScreen: referenceScreen)
+        }
+    }
+}
+
+internal extension CGRect {
+    var overlayBounds: SIMD4<Float> {
+        SIMD4(Float(minX), Float(minY), Float(width), Float(height))
     }
 
-    static func radiiVector(_ radii: BezelRadii) -> SIMD4<Float> {
-        SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomTrailing), Float(radii.bottomLeading))
+    func flippedTopLeft(in container: CGRect) -> CGRect {
+        CGRect(
+            x: minX - container.minX,
+            y: container.maxY - maxY,
+            width: width,
+            height: height,
+        )
+    }
+}
+
+private extension BezelRadii {
+    var overlayRadii: SIMD4<Float> {
+        SIMD4(Float(topLeading), Float(topTrailing), Float(bottomLeading), Float(bottomTrailing))
     }
 }
 
@@ -1048,12 +1117,12 @@ private enum HUDPassesMath {
 
 public struct HUDMetalCanvas: View {
     private let configuration: MetalSurfaceConfiguration
-    private let renderActivity: RenderActivity
+    private let renderActivity: RenderActivity?
     private let encoder: MetalSurfaceEncoder
 
     public init(
         configuration: MetalSurfaceConfiguration = HUDPasses.makeSurfaceConfiguration(),
-        renderActivity: RenderActivity = .active,
+        renderActivity: RenderActivity? = nil,
         encoder: @escaping MetalSurfaceEncoder,
     ) {
         self.configuration = configuration
@@ -1063,6 +1132,6 @@ public struct HUDMetalCanvas: View {
 
     public var body: some View {
         MetalSurface(configuration: configuration, encoder: encoder)
-            .renderActivity(renderActivity)
+            .renderActivity(renderActivity ?? .active)
     }
 }

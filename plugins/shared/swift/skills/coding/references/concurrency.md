@@ -1,193 +1,161 @@
 # [CONCURRENCY]
 
-## [01]-[ISOLATION]
+Swift 6.4 isolation selection, structured `withTaskGroup` shells, custom serial executors, task executor preferences, actor task coalescing, cancellation shields, continuations, and priority escalation.
 
-Targets state isolation once: app targets set `.defaultIsolation(MainActor.self)` in `swiftSettings`, libraries stay nonisolated, and `NonisolatedNonsendingByDefault` runs a nonisolated async function on its caller's actor. Steps leaving the caller's actor are `@concurrent`:
+## [01]-[ISOLATION_AND_TASK_GROUPS]
+
+Select isolation and synchronization primitives by whether state is shared and whether updates suspend:
+
+| [INDEX] | [STATE_SHAPE]                              | [FORM]                                           |
+| :-----: | :----------------------------------------- | :----------------------------------------------- |
+|  [01]   | Immutable or unshared values               | `Sendable` values and nonisolated functions      |
+|  [02]   | UI-bound observable or main-thread state   | `@MainActor` types and functions                 |
+|  [03]   | Shared mutable state whose updates suspend | `actor`                                          |
+|  [04]   | Shared state updated synchronously         | `Mutex` or `Atomic` in a `final class: Sendable` |
+|  [05]   | Synchronous shared state on copyable value | `OSAllocatedUnfairLock`                          |
+|  [06]   | CPU-bound work off caller actor            | `@concurrent` function                           |
+|  [07]   | Disconnected non-`Sendable` transfer       | `sending` parameter or result                    |
+
+Pure cores emit effects as data; shells execute them concurrently through injected value dependencies and typed `Result` outcomes inside `withTaskGroup`:
 
 ```swift
-extension InstalledApp {
-    @MainActor
-    static func listing(of query: NSMetadataQuery) async -> [Result<InstalledApp, AppFailure>] {
-        let bundles: [URL] = (0..<query.resultCount).compactMap { index in
-            (query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String).map { path in URL(filePath: path, directoryHint: .isDirectory) }
+struct Gateway: Sendable {
+    var charge: @Sendable (Order.ID, Decimal) async throws(Declined) -> Receipt
+}
+
+func settle(_ orders: [Order], through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
+    await withTaskGroup { group in
+        for order in orders {
+            group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order.id, order.total) }) }
         }
-        return await read(bundles)
-    }
-
-    @concurrent
-    private static func read(_ bundles: [URL]) async -> [Result<InstalledApp, AppFailure>] {
-        bundles.map { bundle in Result { () throws(AppFailure) in try InstalledApp(at: bundle) } }
+        return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
     }
 }
 ```
 
-`NSMetadataQuery` is main-actor host state read where it lives, and the `[URL]` crossing to `read` is `Sendable`. `InstalledApp(at:)` reads a bundle's Info.plist from disk and throws `AppFailure`, and the main actor stays free while every bundle reads:
-- Nonisolated async functions take non-`Sendable` arguments from the calling actor, as they run on it
-- `@concurrent` functions needing main-actor facts read them in one `await MainActor.run { (...) }` returning a tuple
-- `InferIsolatedConformances` isolates a `@MainActor` type's conformances to the main actor, and its requirement implementations read its state directly
-- `isolated deinit` releases actor or main-actor state on its executor
+- Throwing task groups fix their error type to `any Error`; wrap child throws in `Result { () async throws(E) in ... }` to preserve `E`
+- `Task.immediate` runs synchronously up to its first suspension before yielding to an executor
+- Ban `DispatchSemaphore.wait()` in async code and `DispatchQueue.main.sync`; coordinate with `await`, actors, `Mutex`, and `withTaskGroup`
 
-Non-`Sendable` values cross isolation once the compiler proves the sender keeps no reference to them:
-- Fresh values, `sending` parameters, and `sending` results each form a region of their own and cross whole
-- `Task`, `Task(executorPreference:)`, and `addTask` take `sending` closures, and a non-`Sendable` local they capture moves into the task
-- Functions moving a non-`Sendable` host value into a task take it `sending` (`send(_ event: sending NSAppleEventDescriptor)`)
-- Factories returning a class state a `sending` result, and the caller receives a value no other code reaches
-- Actor state leaves an actor as a `Sendable` copy, and a non-`Sendable` value built inside a method leaves as its `sending` result
-- Region and noncopyable-move errors come from SIL passes: `swiftc -typecheck` accepts code `swiftc -emit-sil` and a full build refuse
+## [02]-[CUSTOM_SERIAL_AND_TASK_EXECUTORS]
 
-## [02]-[TASK_HIERARCHY]
-
-Child tasks belong to the scope starting them: the scope returns after every child finishes, and cancelling it cancels every child. Loops ending together are children of one group, the first failure returns, and `defer` cancels the rest:
+Actors owning blocking C frameworks (`FSEvents`, `IONotificationPort`, `DispatchIO`, SQLite connections) isolate onto a private `DispatchSerialQueue` via `unownedExecutor` so callbacks invoke `assumeIsolated` without hopping onto the cooperative pool:
 
 ```swift
-let ended: Result<Void, any Error>? = await withTaskGroup(of: Result<Void, any Error>.self) { group in
-    group.addTask(name: "write") {
-        await Result { () async throws in try await replies.reduce(()) { _, line in try await write(line) } }
-    }
-    group.addTask(name: "read") {
-        defer { replies.finish() }
-        return await Result { () async throws in try await lines().reduce(()) { _, line in await server.receive(line) } }
-    }
-    defer { group.cancelAll() }
-    return await group.first { ending in ending.is(\.failure) }
-}
-```
-
-`lines` is a `@Sendable` function returning the request lines, `server.receive` starts one answer per request, `replies` is the `AsyncStream<Data>` of encoded answers, and `write` sends one to the transport. A failed write ends the read, where an `async let` writer beside a sequential read left the next reply and the close waiting on a stream nothing consumed:
-- `async let` binds a fixed number of steps of different result types, and one never awaited is cancelled and awaited at scope exit
-- `async let _ = connection.read(lines, handler: handler)` reads for as long as the scope's body runs
-- `withDiscardingTaskGroup` holds children whose results nobody reads (one answer per request, one observer per source), each given a `name:`
-- Owners store each `Task` outliving its scope and cancel it in their teardown, and a `Task` stored nowhere ends only when its own work does
-- Operations running one at a time on one model chain tasks: each new `Task` awaits the previous one's value and its cancel handler cancels it
-- `Task.immediate` runs on the caller's actor up to its first suspension, the form for a synchronous event handler that starts async work
-- Groups bounded to `width` children add the first `width` keys, then one pending key per finished child, and the parent alone writes the results
-
-## [03]-[DEADLINES]
-
-Steps with a time budget race the work against a sleep in one group, and the first outcome decides. One shared module declares the race for every module, as static members of `Task`:
-
-```swift
-extension Task where Success == Never, Failure == Never {
-    package static func withTimeout<Value: Sendable, E: Error>(
-        _ timeout: Duration,
-        expired: E,
-        clock: some Clock<Duration> = SuspendingClock(),
-        _ work: @escaping @Sendable () async throws(E) -> Value,
-    ) async throws(E) -> Value {
-        try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
-    }
-
-    private static func race<Value: Sendable, E: Error>(
-        _ work: @escaping @Sendable () async throws(E) -> Value,
-        against rival: @escaping @Sendable () async -> Result<Value, E>?,
-    ) async throws(E) -> Value {
-        try await withTaskGroup(of: Result<Value, E>?.self) { group in
-            group.addTask(name: "work") { await Result(catching: work) }
-            group.addTask(name: "rival") { await rival() }
-            defer { group.cancelAll() }
-            for await case let outcome? in group { return outcome }
-            preconditionFailure("Task group ended without a work outcome")
-        }
-        .get()
-    }
-}
-```
-
-`expired` is the caller's own failure (`ProcessFailure(subject: subject, reason: .timedOut(timeout))`), its reason holding the budget. `cancelAll()` stops the losing child, and the group returns once that child ends, so work that never suspends holds the group until it checks cancellation. Cancelling the caller ends the sleep with no outcome, and the cancelled work's own outcome decides. The work child always yields, and a fallback outcome naming `expired` in place of `preconditionFailure` reports a timeout that never happened:
-- Package `Task.race(_:against:)` takes a rival ending only by failing (a lock heartbeat), and the work's outcome ends the rival
-- Waits for one event pass the event's stream as the work (`replies.first { _ in true }`), in place of a `merge` with a timer mapped to `nil`
-- Deadlines handed down a call tree are one `C.Instant` every nested step sleeps `until:`, and a step with its own budget takes a `Duration`
-
-## [04]-[ACTORS]
-
-Actors serialize calls, each `await` inside an actor method lets another call run, and a method reads state again after an `await`. One actor per host process owns every non-`Sendable` handle of that host (`AXUIElement`, `AXObserver`, an event tap) with its tables, and values leaving it are `Sendable` records holding interned ids. Actors blocking on host calls run on their own serial executor:
-
-```swift
-actor Watcher {
-    private let queue = DispatchSerialQueue(label: String(reflecting: Watcher.self))
-
+actor QueueBoundHost {
+    private let queue: DispatchSerialQueue
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Watcher) -> Void) {
-        queue.async { [self] in assumeIsolated(work) }
+    init(label: String, qos: DispatchQoS = .userInitiated) {
+        self.queue = DispatchSerialQueue(label: label, qos: qos)
+    }
+
+    nonisolated func enqueueFromCallback(_ body: @escaping @Sendable (isolated QueueBoundHost) -> Void) {
+        queue.async { [self] in assumeIsolated(body) }
+    }
+}
+
+@concurrent
+func runOnQueueExecutor(_ queue: DispatchSerialQueue, work: @Sendable () -> Int) async -> Int {
+    await withTaskExecutorPreference(queue) { work() }
+}
+```
+
+- `DispatchSerialQueue` conforms to `SerialExecutor` and `TaskExecutor`; `asUnownedSerialExecutor()` requires `unsafe` under `.strictMemorySafety()`
+- Custom-executor actors execute on their own queue regardless of a caller's `withTaskExecutorPreference`
+- Nonisolated `@concurrent` functions inherit the enclosing `withTaskExecutorPreference` executor or `Task(executorPreference:)` queue
+- `UnownedTaskExecutor` is `Equatable`, `Hashable`, `Sendable`, and `BitwiseCopyable` for executor identity checks
+
+## [03]-[ACTOR_COALESCED_TASK_CACHES]
+
+Actors deduplicating concurrent I/O per key store in-flight `Task<Result<Value, E>, Never>` values before `await` so overlapping callers await one fetch. Stale-task checks protect failure eviction across re-entrant generations:
+
+```swift
+actor SharedResourceCache<Key: Hashable & Sendable, Value: Sendable, Failure: Error> {
+    private var inFlight: [Key: (generation: UInt64, task: Task<Result<Value, Failure>, Never>)] = [:]
+
+    func fetch(key: Key, generation: UInt64, loader: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let entry = switch inFlight[key] {
+            case .some(let hit) where hit.generation == generation: hit.task
+            case .some, .none: Task { await Result { () async throws(Failure) in try await loader() } }
+        }
+        inFlight[key] = (generation, entry)
+        let outcome = await entry.value
+        if case .failure = outcome, inFlight[key]?.task == entry { inFlight[key] = nil }
+        return try outcome.get()
     }
 }
 ```
 
-`FSEventStreamSetDispatchQueue` delivers the stream's callbacks on `queue`, and `enqueue` runs them inside the actor with no hop. Actors with their own executor run there whatever executor preference a caller's task holds. Default actors run where the calling task runs: on its `withTaskExecutorPreference` queue during a request, and on the cooperative pool for each `Task` the actor started once that task resumes, where each blocking call holds one pool thread:
-- Nonisolated blocking calls run in a `@concurrent` function under `withTaskExecutorPreference(<queue>)` (`OSACopyScriptingDefinitionFromURL`)
-- `Task(executorPreference:)` starts a blocking call without awaiting it, and its closure runs nonisolated on that executor
-- Functions taking an `isolated` actor parameter run inside the actor, and their reads and writes take one hop
+- Inserting `entry` into `inFlight` before `await entry.value` ensures immediate re-entrant callers join the same read
+- Comparing `inFlight[key]?.task == entry` after `await` prevents evicting a newer generation stored while `entry` ran
+- Wrapping `loader` inside `Result { () async throws(Failure) in ... }` preserves `Failure` through `Task<..., Never>`
+- Cancelling one caller's task does not cancel the shared `Task` when siblings still await `entry.value`
 
-Actors sharing one host read store the running `Task` per key, and callers arriving during the read await the same one:
+## [04]-[TYPED_TASK_GROUP_RACING_AND_DEADLINES]
 
-```swift
-actor ScriptingDictionaries {
-    private var held: [URL: (processes: Set<pid_t>, reading: Task<Result<ScriptingDictionary, ScriptFailure>, Never>)] = [:]
-
-    func dictionary(of app: InstalledApp) async throws(ScriptFailure) -> ScriptingDictionary {
-        let processes = Set(NSWorkspace.shared.runningApplications.filter { running in running.bundleURL == app.url }.map(\.processIdentifier))
-        let reading =
-            switch held[app.url] {
-                case .some(let hit) where hit.processes == processes: hit.reading
-                case .some, .none:
-                    Task { await Result { () async throws(ScriptFailure) in try ScriptingDictionary(definition: await app.scriptingDefinition()) } }
-            }
-        held[app.url] = (processes, reading)
-        let read = await reading.value
-        if read.is(\.failure), held[app.url]?.reading == reading { held[app.url] = nil }
-        return try read.get()
-    }
-}
-```
-
-`scriptingDefinition()` reads the application's sdef and throws `ScriptFailure`. Entries hold the fact keeping them valid, the running processes, and a changed set starts a new read. Entries written before the `await` serve the next caller. After the `await`, eviction compares the stored task with its own, and a newer task another caller stored stays. Cancelling one caller leaves the shared read running:
-- Callers holding the only interest in a shared read await it under `withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }`
-
-## [05]-[CANCELLATION_AND_CONTINUATIONS]
-
-Cancellation sets a flag on a task and every child, and code observes it where it checks:
-- `withTaskCancellationHandler` runs its handler before the operation in a task already cancelled, else on the cancelling thread beside the operation
-- Handlers call the host's cancel alone, and the typed form takes the handler `sending`
-- `withTaskCancellationShield` holds cleanup a cancelled task must finish: inside it `Task.isCancelled` reads `false`, sleeps finish, and handlers stay silent
-- Children started inside a shield begin uncancelled, their group's `cancelAll()` cancels them, and a `Task` handle reads the task's real flag
-- Cleanup that neither fails nor reports runs as `defer { await withTaskCancellationShield { await <cleanup> } }`
-
-Cleanup that can fail catches the body's outcome into a `Result`, runs under a shield, throws its own failure, then returns the body's outcome:
+`withTaskGroup` races concurrent operations against a clock deadline or rival heartbeat without spawning unmanaged tasks. Returning `Result<Value, E>?` keeps failure types exact across the group boundary:
 
 ```swift
-nonisolated func presenting<Value>(
-    _ ref: Int?,
+func raceWithDeadline<Value: Sendable, E: Error>(
+    timeout: Duration,
+    expired: E,
     clock: some Clock<Duration>,
-    _ body: ([MenuLevel]) async throws(AppFailure) -> Value,
-) async throws(AppFailure) -> Value {
-    var levels: [MenuLevel] = []
-    let value: Result<Value, AppFailure>
-    do throws(AppFailure) {
-        while let level = try await popUp(toward: ref, past: levels.count, clock: clock) { levels.append(level) }
-        value = .success(try await body(levels))
-    } catch {
-        value = .failure(error)
-    }
-    try await withTaskCancellationShield { () async throws(AppFailure) in try await cancel(levels.first?.ref, clock: clock) }
-    return try value.get()
+    operation: @escaping @Sendable () async throws(E) -> Value,
+) async throws(E) -> Value {
+    try await withTaskGroup(of: Result<Value, E>?.self) { group in
+        group.addTask(name: "work") { await Result { () async throws(E) in try await operation() } }
+        group.addTask(name: "deadline") {
+            do { try await clock.sleep(for: timeout); return .failure(expired) }
+            catch { return nil }
+        }
+        defer { group.cancelAll() }
+        for await case let outcome? in group { return outcome }
+        return .failure(expired)
+    }.get()
 }
 ```
 
-`popUp` opens the next menu level toward `ref`, and `cancel` sends `kAXCancelAction` and awaits the menu's closed event. Outside a shield a cancelled task's wait ends at once and `cancel` throws for an action it sent, and a `defer` body can neither throw nor report a menu left open.
+- `defer { group.cancelAll() }` cancels the losing child as soon as the winning child yields
+- Returning `nil` from the deadline child on cancellation guarantees a cancelled caller receives the work child's actual outcome
+- `addImmediateTask(name:operation:)` and `addImmediateTaskUnlessCancelled` start synchronous work up to the first suspension immediately
+- Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child via `for await`
 
-Callback APIs with one completion enter through `withContinuation(of:throwing:)`: its `Continuation` is noncopyable, `resume` consumes it, and its failure is typed. Escaping callbacks cannot consume a captured noncopyable value, and the continuation waits in a `Mutex` the callback takes it from:
+## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
+
+`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. Capture the body outcome into a `Result`, run shielded teardown, and rethrow in order:
 
 ```swift
-func completion<Value: Sendable, Failure: Error>(
-    _ start: (@escaping @Sendable (Result<Value, Failure>) -> Void) -> Void,
+func withShieldedTeardown<Value: Sendable, E: Error>(
+    body: () async throws(E) -> Value,
+    teardown: () async throws(E) -> Void,
+) async throws(E) -> Value {
+    let outcome = await Result { () async throws(E) in try await body() }
+    try await withTaskCancellationShield { () async throws(E) in try await teardown() }
+    return try outcome.get()
+}
+```
+
+- Inside `withTaskCancellationShield`, `Task.isCancelled` reads `false` and `clock.sleep` completes normally
+- Child tasks spawned directly inside a shield begin uncancelled; `group.cancelAll()` still cancels children inside that group
+- Non-throwing async cleanup uses `defer { await withTaskCancellationShield { await closeQuietly() } }`
+- `withTaskCancellationHandler` runs `onCancel` immediately before `operation` if the task is already cancelled
+
+## [06]-[CONTINUATIONS_AND_LOCK_ISOLATION]
+
+Callback-based host APIs bridge into `async throws(E)` through `withContinuation(of:throwing:)`. Because `Continuation<Value, E>` is `~Copyable`, store `Optional(continuation)` in a `Mutex` so escaping or racing callbacks resume it once via `take()`:
+
+```swift
+func awaitHostCallback<Value: Sendable, E: Error>(
+    errorType: E.Type = E.self,
+    start: (@escaping @Sendable (Result<Value, E>) -> Void) -> Void,
     cancel: @Sendable () -> Void,
-) async throws(Failure) -> Value {
+) async throws(E) -> Value {
     try await withTaskCancellationHandler(
-        operation: { () async throws(Failure) in
-            try await withContinuation(of: Value.self, throwing: Failure.self) { continuation in
-                let waiting = Mutex(Optional(continuation))
-                start { result in waiting.withLock { waiting in waiting.take() }?.resume(with: result) }
+        operation: { () async throws(E) in
+            try await withContinuation(of: Value.self, throwing: E.self) { continuation in
+                let mailbox = Mutex<Continuation<Value, E>?>(continuation)
+                start { result in mailbox.withLock { slot in slot.take() }?.resume(with: result) }
             }
         },
         onCancel: cancel,
@@ -195,4 +163,48 @@ func completion<Value: Sendable, Failure: Error>(
 }
 ```
 
-Callers write `try await completion({ host.lookup(key, then: $0) }, cancel: host.cancel)`, and the call throws the callback's typed failure. Hosts completing after a cancel, or twice, find `nil` on the second `take()`. Delegate APIs store the `Mutex<Continuation<Value, Failure>?>` in the delegate, and each completing delegate method resumes what `take()` returns.
+- Always resume outside `Mutex.withLock` by returning `slot.take()` first, preventing deadlocks if `resume` triggers synchronous callbacks
+- Delegate-based APIs hold `private let pending = Mutex<Continuation<Value, E>?>(nil)` directly on the delegate object
+- Store and register continuations before calling the asynchronous C start function so immediate synchronous callbacks never miss the slot
+- Never resume a `Continuation` twice; `take()` leaves `nil` so late completions become safe no-ops
+
+## [07]-[PRIORITY_ESCALATION_AND_REGION_ISOLATION]
+
+`withTaskPriorityEscalationHandler` reacts when a higher-priority caller awaits a background task, boosting underlying worker threads or Mach QoS bands dynamically. Region isolation checks run during SIL passes (`swiftc -emit-sil`), catching shared aliases missed by `-typecheck`:
+
+```swift
+func runEscalatableWork(
+    priorityBridge: @escaping @Sendable (TaskPriority) -> Void,
+    work: @Sendable () async -> Int,
+) async -> Int {
+    await withTaskPriorityEscalationHandler { await work() }
+        onPriorityEscalated: { _, newPriority in priorityBridge(newPriority) }
+}
+
+final class MutableBuffer { var payload: [UInt8] = [] }
+
+@concurrent
+func processIsolated(_ buffer: sending MutableBuffer) async -> Int { buffer.payload.count }
+```
+
+- `sending` transfers a non-`Sendable` class instance when the caller performs zero reads or writes after the call
+- Declare `: ~Sendable` on reference types that must never implicitly conform to `Sendable` across module boundaries
+- `isolated deinit` schedules synchronous teardown on the owning actor or `@MainActor` executor when the final reference drops
+- Enable `NoUseUnstructuredThrowingTask` as an error so unawaited `Task { try await ... }` calls never drop errors silently
+
+## [08]-[ISOLATION_AXES_AND_TARGET_SETTINGS]
+
+Compiler isolation depends on target-level `swiftSettings`; verify build settings before diagnosing actor-crossing errors:
+
+| [INDEX] | [SETTING]                  | [SWIFTPM_DECLARATION]                                      | [RUNTIME_EFFECT]                               |
+| :-----: | :------------------------- | :--------------------------------------------------------- | :--------------------------------------------- |
+|  [01]   | Swift 6 mode               | `.swiftLanguageMode(.v6)`                                  | Complete data-race and region isolation checks |
+|  [02]   | Nonisolated nonsending     | `.enableUpcomingFeature("NonisolatedNonsendingByDefault")` | Nonisolated `async` inherits caller actor      |
+|  [03]   | Infer isolated conformance | `.enableUpcomingFeature("InferIsolatedConformances")`      | Isolated types conform on their actor          |
+|  [04]   | Explicit Sendable error    | `.treatWarning("ExplicitSendable", as: .error)`            | Rejects missing `Sendable` on public types     |
+|  [05]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | App targets only; libraries stay nonisolated   |
+
+- Mark `nonisolated struct Model: nonisolated Codable` when apps with `.defaultIsolation(MainActor.self)` decode models off-main
+- Forward caller isolation explicitly via `isolated (any Actor)? = #isolation` in generic async adapters
+- `@concurrent` implies `nonisolated` and cannot combine with `@MainActor`, `isolated` parameters, or `@isolated(any)`
+- Static methods on actors do not inherit actor isolation unless explicitly annotated `@MainActor` or taking `isolated Self`

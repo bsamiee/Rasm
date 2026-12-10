@@ -29,7 +29,7 @@ Phased discovery, focused interview, zero-decision specification, and Elephant-G
 ## [03]-[CONCRETE_PLAN_AND_CONTRACTS]
 
 - Enforce Zero-Decision Rule: plans fail if implementers must invent schemas, public APIs, dependencies, file paths, or edge cases
-- Refuse contracts describing frozen snapshots, hardcoded library presentation, or behaviorless shells (`docs/research/typescript/AntiPatterns.md`)
+- Refuse frozen snapshots, hardcoded library presentation, or behaviorless shells (`docs/architecture/*.md`, `docs/typescript/Quality.md`)
 - Declare a `Create | Modify | Delete` allowlist: each `Create` proves no native host, CLI, or declarative tool eliminates it and fits folder layout
 - Specify exact symbol contracts, owning library vs product placement, and higher-order abstractions unifying sibling operations
 - Include Answer-Agnostic Pitfall Registry (constraints, invariants, refuted routes) and explicit `Out of scope`

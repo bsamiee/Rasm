@@ -17,6 +17,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 const DRIVE_ROOT = /^[A-Za-z]:$/u;
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
 const CLEANER = `${paths.library.name}:clean`;
+const MACHINE_ENV_VARS = new Set(['HOME', 'USER', 'USERNAME', 'USERPROFILE', 'LOGNAME', 'HOSTNAME', 'TMPDIR', 'TEMP', 'TMP', 'PWD', 'OLDPWD', 'SHELL', 'PATH', 'SSH_AUTH_SOCK']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,7 +46,7 @@ const literalFolder = (pattern: string) => posix.normalize(Array.takeWhile(posix
 const rule = createConformanceRule({
     name: 'tasks',
     category: 'reliability',
-    description: 'Checks tasks for dependencies on parameter-forwarding aggregates, and cacheable tasks for clean dependencies, untracked or overlapping outputs, workspace containment, executor input hashing, self-output contamination, and machine-specific paths.',
+    description: 'Checks tasks for dependencies on parameter-forwarding aggregates, and cacheable tasks for clean dependencies, untracked or overlapping outputs, workspace containment, executor input hashing, self-output contamination, and machine-specific paths or environment variables.',
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -85,7 +86,8 @@ const rule = createConformanceRule({
                         .map((base) => ({ owner: id, project: node.name, label, base })),
                 ),
             );
-            const writersByFolder = Array.groupBy(outputFolders, Struct.get('base'));
+            const uniqueOutputs = Array.dedupeWith(outputFolders, (left, right) => left.owner === right.owner && left.base === right.base);
+            const writersByFolder = Array.groupBy(uniqueOutputs, Struct.get('base'));
             const outputsByTask = Array.groupBy(outputFolders, Struct.get('label'));
             const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && paths.isContained(base));
             const cwds = configured.flatMap(({ node, configuration, label, options }) =>
@@ -134,6 +136,8 @@ const rule = createConformanceRule({
                         ).flat(),
                     ].map(([at, text]) => ({ project: name, at, text })),
                 );
+            const hashedEnv = inspected.flatMap(({ task: { id, target }, environment }) => Array.dedupe(environment).map((variable) => ({ id, project: target.project, variable })));
+            const [staticEnv, dynamicEnv] = Array.partition(hashedEnv, (item) => (MACHINE_ENV_VARS.has(item.variable) ? Result.succeed(item) : Result.fail(item)));
             const taskViolations = [
                 ...Array.filter(cleaning, ({ cache }) => cache).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` })),
                 ...tasks.flatMap(({ id, target }) =>
@@ -146,7 +150,7 @@ const rule = createConformanceRule({
                 ...outputFolders
                     .filter(({ base }) => paths.isContained(base) && (base === '.' || !isGitIgnored(base)))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
-                ...outputFolders
+                ...uniqueOutputs
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
                         [inner.base, ...paths.ancestors(inner.base)]
@@ -177,15 +181,14 @@ const rule = createConformanceRule({
                         ownedBases(id).flatMap((base) => selfInputs.filter((fileset) => paths.isContained(posix.relative(base, literalFolder(fileset)))).map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} inside its own output ${base}, exclude outputs from its inputs` }))),
                     ),
                 ]),
+                ...staticEnv.map(({ id, project, variable }) => ({ sourceProject: project, message: `${id} hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),
             ];
-            const envViolations = yield* Effect.filterMapEffect(
-                inspected.flatMap(({ task: { id, target }, environment }) => Array.dedupe(environment).map((variable) => ({ id, project: target.project, variable }))),
-                ({ id, project, variable }) =>
-                    Config.option(Config.String(variable)).pipe(
-                        Config.map(Option.filter((held) => matchesMachinePath(held) || outside(held))),
-                        Config.map(Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` }))),
-                        Config.map(Result.fromOption(Function.constVoid)),
-                    ),
+            const envViolations = yield* Effect.filterMapEffect(dynamicEnv, ({ id, project, variable }) =>
+                Config.option(Config.String(variable)).pipe(
+                    Config.map(Option.filter((held) => matchesMachinePath(held) || outside(held))),
+                    Config.map(Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` }))),
+                    Config.map(Result.fromOption(Function.constVoid)),
+                ),
             ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
             return { severity: 'high' as const, details: { violations: [...taskViolations, ...envViolations] } };
         }).pipe(Effect.runPromise),

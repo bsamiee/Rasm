@@ -1,5 +1,5 @@
 import Carbon.OpenScripting
-import CoreServices
+import CoreServices.AE
 package import Foundation
 import Processes
 

@@ -189,8 +189,8 @@ inline auto pbr_neutral_tonemap(const float3 color) -> float3 {
     }
     mean *= 0.125F;
     const float3 detail = float3(center.rgb) - mean;
-    const float midtone_w = 1.0F - metal::abs(float(swiftui_luma(center.rgb)) * 2.0F - 1.0F);
-    return half4(metal::saturate(center.rgb + half3(detail * (clarity * midtone_w))), center.a);
+    const float midtone_w = 1.0F - metal::abs(float(swiftui_luma(center.rgb / center.a)) * 2.0F - 1.0F);
+    return half4(metal::clamp(center.rgb + half3(detail * (clarity * midtone_w)), half3(0.0H), half3(center.a)), center.a);
 }
 
 [[stitchable]] half4 w3c_composite_blend(const float2, const half4 current_color, const float4, const device void* const ptr, const int size) {

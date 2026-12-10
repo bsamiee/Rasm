@@ -1,0 +1,10 @@
+{
+    "mcpServers": {
+        "excalidraw": {
+            "url": "https://mcp.excalidraw.com"
+        },
+        "figma": {
+            "url": "https://mcp.figma.com/mcp"
+        }
+    }
+}

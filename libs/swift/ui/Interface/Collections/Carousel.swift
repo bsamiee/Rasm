@@ -1,241 +1,167 @@
-import OrderedCollections
+internal import Appearance
+internal import Interaction
+internal import Motion
+internal import Pointer
 public import SwiftUI
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct Carousel<Items: RandomAccessCollection, Card: View>: View where Items.Element: Identifiable {
-    // --- [CONFIGURATION]
-    private let items: OrderedDictionary<Items.Element.ID, Items.Element>
+public struct Carousel<Items: RandomAccessCollection, ItemContent: View>: View where Items.Element: Identifiable {
+    // --- [STATE]
+
+    private let items: [Items.Element]
+    @Binding private var selection: Int
+    private let axis: Axis
     private let spacing: CGFloat
-    private let autoplay: Duration?
-    private let card: (Items.Element) -> Card
+    private let showsIndicator: Bool
+    private let itemContent: (Items.Element) -> ItemContent
 
-    @Binding private var selection: Items.Element.ID?
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.interfaceTheme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.theme) private var theme
+    @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.motionPreference) private var motionPreference
-    @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var focused: Bool
-    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    @State private var viewportExtent: CGFloat = 0
+    @State private var dragOffset: CGFloat = 0
 
     public init(
         _ items: Items,
-        selection: Binding<Items.Element.ID?>,
-        spacing: CGFloat = 0,
-        autoplay: Duration? = nil,
-        @ViewBuilder card: @escaping (Items.Element) -> Card,
+        selection: Binding<Int>,
+        axis: Axis = .horizontal,
+        spacing: CGFloat = 12,
+        showsIndicator: Bool = true,
+        @ContentBuilder content: @escaping (Items.Element) -> ItemContent,
     ) {
-        self.items = OrderedDictionary(items.lazy.map { item in (item.id, item) }, uniquingKeysWith: { first, _ in first })
+        self.items = Array(items)
         _selection = selection
-        self.spacing = spacing
-        self.autoplay = autoplay
-        self.card = card
+        self.axis = axis
+        self.spacing = spacing.isFinite ? max(0, spacing) : 12
+        self.showsIndicator = showsIndicator
+        self.itemContent = content
     }
 
-    // --- [TRACK]
-    private struct Occurrence: Hashable {
-        let lap: Int
-        let id: Items.Element.ID
-    }
+    // --- [BODY]
 
-    @State private var presented: Occurrence?
-    @State private var middleLap = 0
-    @State private var phase = ScrollPhase.idle
-
-    private var laps: ClosedRange<Int> {
-        let radius = items.count > 1 ? 2 : 0
-        return (middleLap - radius)...(middleLap + radius)
-    }
-
-    private var occurrence: Occurrence? {
-        guard let id = selectedID else { return nil }
-        return nearest(id, from: presented)
-    }
-
-    private func nearest(_ id: Items.Element.ID, from source: Occurrence?) -> Occurrence {
-        guard let source, laps.contains(source.lap), let from = items.index(forKey: source.id),
-            let to = items.index(forKey: id)
-        else { return Occurrence(lap: middleLap, id: id) }
-        let distance = to - from
-        let wrap = abs(distance) > items.count / 2 ? (distance > 0 ? -1 : 1) : 0
-        let lap = source.lap + wrap
-        return Occurrence(lap: laps.contains(lap) ? lap : source.lap, id: id)
-    }
-
-    private func neighbor(of source: Occurrence, forward: Bool) -> Occurrence? {
-        guard items.count > 1, let index = items.index(forKey: source.id) else { return nil }
-        let next = index + (forward ? 1 : -1)
-        switch next {
-            case ..<0: return Occurrence(lap: source.lap - 1, id: items.keys[items.count - 1])
-            case items.count: return Occurrence(lap: source.lap + 1, id: items.keys[0])
-            default: return Occurrence(lap: source.lap, id: items.keys[next])
-        }
-    }
-
-    // --- [SELECTION]
-    private struct SelectionRepair: Equatable {
-        let requested: Items.Element.ID?
-        let resolved: Items.Element.ID?
-    }
-
-    private var selectedID: Items.Element.ID? {
-        if let selection, items[selection] != nil { return selection }
-        return items.keys.first
-    }
-
-    @discardableResult
-    private func select(_ target: Occurrence, transaction: Transaction) -> Bool {
-        guard isEnabled, items[target.id] != nil, target != occurrence else { return false }
-        return withTransaction(transaction) {
-            if selection != target.id { selection = target.id }
-            guard selection == target.id else { return false }
-            presented = target
-            return true
-        }
-    }
-
-    // --- [PRESENTATION]
     public var body: some View {
-        let requested = selection
-        let selected = selectedID
-        let repair = requested == selected ? nil : SelectionRepair(requested: requested, resolved: selected)
-        let advance = nextAdvance
-        VStack {
-            ScrollViewReader(content: pages)
-            PageIndicator(
-                page: Binding(
-                    get: { (selectedID.flatMap(items.index(forKey:)) ?? 0) + 1 },
-                    set: { number in
-                        guard number > 0, number <= items.count else { return }
-                        _ = go(to: nearest(items.keys[number - 1], from: occurrence))
-                    },
-                ),
-                pageCount: items.count,
-            )
-        }
-        .onHover { hovering = $0 }
-        .onDisappear {
-            hovering = false
-            phase = .idle
-        }
-        .focusable(isEnabled && items.count > 1)
-        .focused($focused)
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .home, .end], phases: [.down, .repeat], action: navigate)
-        .onChange(of: repair, initial: true) { _, repair in
-            if let repair, selection == repair.requested { selection = repair.resolved }
-        }
-        .onChange(of: selected) { _, _ in
-            presented = occurrence
-        }
-        .task(id: advance) {
-            guard let advance else { return }
-            do {
-                try await Task.sleep(for: advance.interval)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, canAutoplay, occurrence == advance.current else { return }
-            _ = go(to: advance.next)
-        }
-    }
-
-    private func pages(_ proxy: ScrollViewProxy) -> some View {
-        let active = occurrence
-        let peeking = items.count > 1
-        let inset = max(0, spacing) + (theme.metrics.itemSpacing ?? 0)
-        let reduceMotion = motionPreference == .disabled
-        let position = Binding<Occurrence?>(
-            get: { occurrence },
-            set: { target, transaction in
-                guard isEnabled, phase != .animating, let target, target != occurrence, laps.contains(target.lap),
-                    items[target.id] != nil
-                else { return }
-                if !select(target, transaction: transaction), let accepted = occurrence {
-                    var restore = Transaction(animation: nil)
-                    restore.disablesAnimations = true
-                    withTransaction(restore) { proxy.scrollTo(accepted, anchor: .center) }
-                }
-            },
+        let count = items.count
+        let clampedIndex = count > 0 ? min(max(0, selection), count - 1) : 0
+        let stepStride = max(1, viewportExtent + spacing)
+        let directionSign: CGFloat = axis == .horizontal && layoutDirection == .rightToLeft ? -1 : 1
+        let settledOffset = -CGFloat(clampedIndex) * stepStride * directionSign
+        let totalOffset = settledOffset + dragOffset
+        let pageBinding = Binding<Int>(
+            get: { clampedIndex + 1 },
+            set: { nextPage in selection = min(max(0, nextPage - 1), max(0, count - 1)) },
         )
-        return ScrollView(.horizontal) {
-            LazyHStack(spacing: spacing) {
-                ForEach(laps, id: \.self) { lap in
-                    ForEach(items.elements, id: \.key) { item in
-                        let occurrence = Occurrence(lap: lap, id: item.key)
-                        card(item.value)
-                            .containerRelativeFrame(.horizontal) { width, _ in
-                                peeking ? width - 2 * min(inset, width / 4) : width
-                            }
-                            .scrollTransition(.interactive.threshold(.centered), axis: .horizontal) { view, phase in
-                                view.scaleEffect(y: phase.isIdentity || reduceMotion ? 1 : 0.9)
-                            }
-                            .disabled(active != occurrence)
-                            .accessibilityHidden(active != occurrence)
-                            .id(occurrence)
+        let stackLayout =
+            switch axis {
+                case .horizontal: AnyLayout(HStackLayout(spacing: spacing))
+                case .vertical: AnyLayout(VStackLayout(spacing: spacing))
+            }
+
+        VStack(spacing: theme.spacing.sm) {
+            ZStack(alignment: .topLeading) {
+                stackLayout {
+                    ForEach(items) { item in
+                        itemContent(item)
+                            .frame(
+                                width: axis == .horizontal && viewportExtent > 0 ? viewportExtent : nil,
+                                height: axis == .vertical && viewportExtent > 0 ? viewportExtent : nil,
+                            )
                     }
                 }
+                .offset(
+                    x: axis == .horizontal ? totalOffset : 0,
+                    y: axis == .vertical ? totalOffset : 0,
+                )
             }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne, anchor: .center))
-        .scrollPosition(id: position, anchor: .center)
-        .scrollDisabled(!isEnabled)
-        .scrollIndicators(.hidden)
-        .onScrollPhaseChange { _, phase in
-            self.phase = phase
-            if phase == .idle, let active = occurrence, active.lap != middleLap {
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { middleLap = active.lap }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+            .contentShape(.rect)
+            .onGeometryChange(for: CGFloat.self) { [axis] proxy in
+                axis == .horizontal ? proxy.size.width : proxy.size.height
+            } action: { extent in
+                if extent.isFinite, extent > 0 { viewportExtent = extent }
+            }
+            .pointerDrag(
+                Drag.Configuration(
+                    minimumDistance: 4,
+                    axisLock: axis == .horizontal ? .horizontal : .vertical,
+                    cancelsOnEscape: true,
+                ),
+                isEnabled: isEnabled && count > 1,
+            ) { transition in
+                handleDrag(transition, currentIndex: clampedIndex, count: count, stepStride: stepStride, directionSign: directionSign)
+            }
+            .focusable(isEnabled && count > 1)
+            .onRovingMoveCommand(axes: axis == .horizontal ? .horizontal : .vertical) { delta in
+                stepKeyboard(delta, currentIndex: clampedIndex, count: count)
+            }
+            .onChange(of: count, initial: true) { _, nextCount in
+                let clamped = nextCount > 0 ? min(max(0, selection), nextCount - 1) : 0
+                if selection != clamped { selection = clamped }
+            }
+
+            if showsIndicator, count > 1 {
+                PageIndicator(page: pageBinding, pageCount: count, axis: .horizontal)
             }
         }
     }
 
-    // --- [NAVIGATION]
-    private func navigate(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.isDisjoint(with: [.shift, .command, .option, .control]), let source = occurrence else { return .ignored }
-        let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)
-        let target: Occurrence? =
-            switch press.key {
-                case .home: items.keys.first.map { id in nearest(id, from: source) }
-                case .end: items.keys.last.map { id in nearest(id, from: source) }
-                default: neighbor(of: source, forward: forward)
-            }
-        guard let target else { return .ignored }
-        return go(to: target) ? .handled : .ignored
+    // --- [INTERACTION]
+
+    private func handleDrag(
+        _ transition: Drag.Transition,
+        currentIndex: Int,
+        count: Int,
+        stepStride: CGFloat,
+        directionSign: CGFloat,
+    ) {
+        switch (transition.phase, transition.sample) {
+            case (.active, let sample?):
+                let rawDelta = axis == .horizontal ? sample.translation.width : sample.translation.height
+                let atLeadingEdge = currentIndex == 0 && rawDelta * directionSign > 0
+                let atTrailingEdge = currentIndex == count - 1 && rawDelta * directionSign < 0
+                dragOffset = atLeadingEdge || atTrailingEdge ? rawDelta * 0.35 : rawDelta
+            case (.ended, let sample?):
+                let translation = (axis == .horizontal ? sample.translation.width : sample.translation.height) * directionSign
+                let velocity = (axis == .horizontal ? sample.velocity.dx : sample.velocity.dy) * directionSign
+                let projected = translation + velocity * 0.16
+                let step: Int =
+                    switch projected {
+                        case let amount where amount <= -stepStride * 0.25: 1
+                        case let amount where amount >= stepStride * 0.25: -1
+                        default: 0
+                    }
+                let nextIndex = min(max(0, currentIndex + step), count - 1)
+                let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)
+                withAnimation(animation) {
+                    selection = nextIndex
+                    dragOffset = 0
+                }
+            case (.cancelled, _), (.idle, _), (.pending, _), (.active, nil), (.ended, nil):
+                let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)
+                withAnimation(animation) {
+                    dragOffset = 0
+                }
+        }
     }
 
-    private func go(to target: Occurrence) -> Bool {
-        guard let source = occurrence, laps.contains(target.lap) else { return false }
-        let animate = motionPreference == .system
-        var transaction = Transaction(animation: animate ? .smooth : nil)
-        transaction.disablesAnimations = !animate
-        guard select(target, transaction: transaction) else { return false }
-        if !animate || abs(target.lap - middleLap) > 1 {
-            var update = Transaction(animation: nil)
-            update.disablesAnimations = true
-            withTransaction(update) { middleLap = animate ? source.lap : target.lap }
+    private func stepKeyboard(_ delta: RovingDelta, currentIndex: Int, count: Int) -> Bool {
+        let offset: Int? =
+            switch (axis, delta) {
+                case (.horizontal, .left), (.vertical, .up): -1
+                case (.horizontal, .right), (.vertical, .down): 1
+                case (_, .home): -currentIndex
+                case (_, .end): (count - 1) - currentIndex
+                default: nil
+            }
+        guard let offset else { return false }
+        let nextIndex = min(max(0, currentIndex + offset), count - 1)
+        guard nextIndex != currentIndex else { return false }
+        withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
+            selection = nextIndex
         }
         return true
-    }
-
-    // --- [AUTOPLAY]
-    private struct Advance: Equatable {
-        let current: Occurrence
-        let next: Occurrence
-        let interval: Duration
-    }
-
-    private var canAutoplay: Bool {
-        isEnabled && phase == .idle && !hovering && !focused && !voiceOver && scenePhase == .active && motionPreference == .system
-    }
-
-    private var nextAdvance: Advance? {
-        guard let autoplay, autoplay > .zero, canAutoplay, let current = occurrence,
-            let next = neighbor(of: current, forward: true)
-        else { return nil }
-        return Advance(current: current, next: next, interval: autoplay)
     }
 }

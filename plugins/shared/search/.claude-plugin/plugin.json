@@ -1,12 +1,12 @@
 {
     "name": "search",
-    "description": "Dependency, GitHub, and web research, agent vendor docs, Are.na, NotebookLM, and ast-grep code search",
+    "description": "Dependency, GitHub, and web research, agent vendor docs, Awwwards, Are.na, Raindrop.io, NotebookLM, and ast-grep code search",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Search",
-        "shortDescription": "Dependency, GitHub, and web research, agent vendor docs, Are.na, NotebookLM, and ast-grep code search",
+        "shortDescription": "Dependency, GitHub, and web research, agent vendor docs, Awwwards, Are.na, Raindrop.io, NotebookLM, and ast-grep code search",
         "brandColor": "#090909"
     }
 }

@@ -1,5 +1,7 @@
 package import AppKit
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePathsCore
+import Encoding
 import Foundation
 import Processes
 import Synchronization
@@ -26,8 +28,9 @@ private let pasteboardPatterns: Set<__NSPasteboardDetectionPattern> = [
 package struct Pasteboard: Encodable, Sendable {
     // --- [TYPES]
 
+    @TaggedEncodable
     enum Content: Equatable, Sendable {
-        case text(String)
+        case text(value: String)
         case withheld
         case concealed
     }
@@ -90,7 +93,7 @@ extension Pasteboard {
         }
         let credited: Bool =
             switch (selectionBefore, read.content) {
-                case (.some(let before), .some(.text(let copied))) where before == copied:
+                case (.some(let before), .some(.text(value: let copied))) where before == copied:
                     true
                 case (_, .some(.text)):
                     try selected() == nil
@@ -133,11 +136,13 @@ extension Pasteboard {
 
     private static func server(of name: NSPasteboard.Name) throws(AutomationError) -> ProcessInstance? {
         if let held = cachedServer.withLock({ server in server }), !held.hasExited { return held }
-        let resolved = try Result { () throws(Errno) -> ProcessInstance? in
-            try ProcessInstance.all { executable in executable == FilePath("/usr/libexec/pboard") }.first
-        }
-        .mapError { error in AutomationError(subject: "pasteboard \(name.rawValue)", reason: .system(error)) }
-        .get()
+        let resolved: ProcessInstance? =
+            switch Result(catching: { () throws(Errno) -> ProcessInstance? in
+                try ProcessInstance.all { executable in executable == FilePath("/usr/libexec/pboard") }.first
+            }) {
+                case .success(let instance): instance
+                case .failure(let error): throw AutomationError(subject: "pasteboard \(name.rawValue)", reason: .system(error))
+            }
         cachedServer.withLock { server in server = resolved }
         return resolved
     }
@@ -166,20 +171,18 @@ extension Pasteboard {
     ) async throws(AutomationError) -> Self {
         let changeCount = board.changeCount
         let accessBehavior = board.accessBehavior
-        if let hit = cached(name: name, reading: reading, changeCount: changeCount, behavior: accessBehavior) {
-            return hit
-        }
         let types: [NSPasteboard.PasteboardType] = board.types ?? []
         let concealed: Bool = !concealing.isDisjoint(with: types)
-        let detected: (patterns: Set<__NSPasteboardDetectionPattern>, contentType: UTType?) = try await Result { () async throws -> (Set<__NSPasteboardDetectionPattern>, UTType?) in
-            let found: Set<__NSPasteboardDetectionPattern> = try await concealed ? [] : NSPasteboard(name: name).__detectPatterns(forPatterns: pasteboardPatterns)
-            let file: UTType? = try await concealed || !types.contains(.fileURL) ? nil : NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType
-            return (found, file)
-        }
-        .mapError { error in
-            error is CancellationError ? AutomationError(subject: name.rawValue, reason: .cancelled) : AutomationError(subject: name.rawValue, cause: error)
-        }
-        .get()
+        let detected: (patterns: Set<__NSPasteboardDetectionPattern>, contentType: UTType?) =
+            switch await Result(catching: { () async throws -> (Set<__NSPasteboardDetectionPattern>, UTType?) in
+                let found: Set<__NSPasteboardDetectionPattern> = try await concealed ? [] : NSPasteboard(name: name).__detectPatterns(forPatterns: pasteboardPatterns)
+                let file: UTType? = try await concealed || !types.contains(.fileURL) ? nil : NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType
+                return (found, file)
+            }) {
+                case .success(let result): result
+                case .failure(let error) where error is CancellationError: throw AutomationError(subject: name.rawValue, reason: .cancelled)
+                case .failure(let error): throw AutomationError(subject: name.rawValue, cause: error)
+            }
         if (board.changeCount == changeCount && board.accessBehavior == accessBehavior) || remaining <= 1 {
             let finalCount = board.changeCount
             let finalBehavior = board.accessBehavior
@@ -211,28 +214,8 @@ extension Pasteboard {
             case (true, _, _): .concealed
             case (false, false, _): nil
             case (false, true, .ask), (false, true, .alwaysDeny): .withheld
-            case (false, true, .default), (false, true, .alwaysAllow): board.string(forType: .string).map(Content.text)
+            case (false, true, .default), (false, true, .alwaysAllow): board.string(forType: .string).map { text in Content.text(value: text) }
             @unknown default: .withheld
-        }
-    }
-}
-
-extension Pasteboard.Content: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case tag = "_tag"
-        case value
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        switch self {
-            case .text(let value):
-                try fields.encode("text", forKey: .tag)
-                try fields.encode(value, forKey: .value)
-            case .withheld:
-                try fields.encode("withheld", forKey: .tag)
-            case .concealed:
-                try fields.encode("concealed", forKey: .tag)
         }
     }
 }

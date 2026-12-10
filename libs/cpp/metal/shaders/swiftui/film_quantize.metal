@@ -166,9 +166,14 @@ inline auto ascii_glyph_ink(const uint level, const float dx, const float dy) ->
     const float2 cell_origin = metal::floor((position - bounds.xy) / block) * block + bounds.xy;
     const float2 chroma_pos = metal::floor((position - bounds.xy) / 16.0F) * 16.0F + bounds.xy + 8.0F;
     const half4 luma_tap = swiftui_sample_clamped(layer, metal::mix(position, cell_origin + 4.0F, 1.0F - quality), bounds);
+    if (luma_tap.a < 1e-4H) {
+        return luma_tap;
+    }
     const half4 chroma_tap = swiftui_sample_clamped(layer, chroma_pos, bounds);
-    const half y = swiftui_luma(luma_tap.rgb);
-    const half3 c = chroma_tap.rgb - swiftui_luma(chroma_tap.rgb);
+    const half3 luma_straight = luma_tap.rgb / luma_tap.a;
+    const half3 chroma_straight = swiftui_unpremul(chroma_tap).rgb;
+    const half y = swiftui_luma(luma_straight);
+    const half3 c = chroma_straight - swiftui_luma(chroma_straight);
     const float levels = metal::mix(4.0F, 64.0F, quality);
     const half qy = half(metal::round(float(y) * levels) / levels);
     const half3 qc = half3(metal::round(float3(c) * (levels * 0.5F)) / (levels * 0.5F));

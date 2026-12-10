@@ -1,12 +1,12 @@
-import AppKit
+internal import AppKit
 public import Foundation
-import OrderedCollections
-import SwiftUI
+internal import OrderedCollections
+internal import SwiftUI
 public import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct FileIconRules: Equatable, Sendable {
+public struct FileIconRules: Hashable, Sendable {
     // --- [FOLDERS]
 
     public enum FolderState: Hashable, Sendable {
@@ -48,6 +48,13 @@ public struct FileIconRules: Equatable, Sendable {
         self.filenames = filenames
         self.folders = folders
         self.defaultFolder = defaultFolder
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(types.keys.map(\.identifier).sorted())
+        hasher.combine(filenames.keys.sorted())
+        hasher.combine(folders.keys.sorted())
+        hasher.combine(defaultFolder != nil)
     }
 
     // --- [RESOLUTION]
@@ -168,8 +175,8 @@ public actor FileIconCache {
             return overridden
         }
 
-        if let isDir = metadata.isDirectory, (resolvedFolderState == nil) != isDir {
-            return nativeResolver(.file(url, contentType: type, isDirectory: isDir))
+        if metadata.isDirectory == true, folderState == nil {
+            return nativeResolver(.file(url, contentType: type, isDirectory: true))
         }
 
         let key = CacheKey(rules: rules, contentType: type, folderState: resolvedFolderState)
@@ -201,8 +208,6 @@ public actor FileIconCache {
         do {
             let values = try url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey, .isPackageKey])
             return (values.contentType, values.isDirectory, values.isPackage)
-        } catch CocoaError.fileReadNoSuchFile {
-            return (nil, nil, nil)
         } catch {
             return (nil, nil, nil)
         }

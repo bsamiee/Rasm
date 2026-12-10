@@ -8,10 +8,17 @@ import System
 
 nonisolated struct FileLocations: Sendable {
     let home: URL
-    let stateDirectory: URL = AppIdentity.current.state
+    let stateDirectory: URL
 
-    init(environment: [Environment.Key: String]) {
-        home = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
+    init(home: URL, stateDirectory: URL = AppIdentity.current.state) {
+        (self.home, self.stateDirectory) = (home, stateDirectory)
+    }
+
+    init(environment: [Environment.Key: String], stateDirectory: URL = AppIdentity.current.state) {
+        self.init(
+            home: environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory,
+            stateDirectory: stateDirectory,
+        )
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }

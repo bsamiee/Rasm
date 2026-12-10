@@ -112,15 +112,20 @@
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
     const half4 center = swiftui_sample_clamped(layer, position, bounds);
+    if (center.a < 1e-4H) {
+        return center;
+    }
     const float strength = uniforms.params0.x;
     const float angle = uniforms.params0.y;
     float cs = 0.0F;
     const float sn = metal::sincos(angle, cs);
     const float2 dir = float2(cs, sn);
-    const float l0 = float(swiftui_luma(swiftui_sample_clamped(layer, position - dir, bounds).rgb));
-    const float l1 = float(swiftui_luma(swiftui_sample_clamped(layer, position + dir, bounds).rgb));
+    const float l0 = float(swiftui_luma(swiftui_unpremul(swiftui_sample_clamped(layer, position - dir, bounds)).rgb));
+    const float l1 = float(swiftui_luma(swiftui_unpremul(swiftui_sample_clamped(layer, position + dir, bounds)).rgb));
     const float relief = (l1 - l0) * strength;
-    return half4(metal::mix(center.rgb + half3(half(relief)), half3(0.5H + half(relief)), half(metal::saturate(uniforms.params0.z))) * center.a, center.a);
+    const half3 straight = center.rgb / center.a;
+    const half3 embossed = metal::saturate(metal::mix(straight + half3(half(relief)), half3(0.5H + half(relief)), half(metal::saturate(uniforms.params0.z))));
+    return half4(embossed * center.a, center.a);
 }
 
 [[stitchable]] half4 pixel_sort_spans(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {

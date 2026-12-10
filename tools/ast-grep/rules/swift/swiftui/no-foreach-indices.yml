@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    all:
+        - has: { nthChild: 1, regex: '^(SwiftUI(\.|::))?ForEach(\.init)?$' }
+        - has:
+              kind: call_suffix
+              has:
+                  kind: value_arguments
+                  has:
+                      kind: value_argument
+                      has:
+                          field: value
+                          kind: navigation_expression
+                          all:
+                              - not: { has: { field: target, kind: key_path_expression } }
+                              - has: { field: suffix, kind: navigation_suffix, regex: '^\.indices$' }
+message: '`ForEach(_.indices, ...)` binds SwiftUI row identity to array positions and breaks animations or crashes on mutation, iterate stable `Identifiable` elements or explicit `id:` keys instead'

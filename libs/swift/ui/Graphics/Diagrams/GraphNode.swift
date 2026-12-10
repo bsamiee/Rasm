@@ -1,6 +1,6 @@
-public import Appearance
-public import CoreGraphics
-public import Foundation
+internal import Appearance
+internal import CoreGraphics
+internal import Foundation
 internal import Interaction
 public import Pointer
 public import SwiftUI
@@ -82,7 +82,8 @@ public struct GraphNode<ContextMenuContent: View>: View {
 
     @ViewBuilder
     private var interactiveCard: some View {
-        let interactive = card
+        let interactive =
+            card
             .onAdmittedHover { admitted in
                 isHovered = admitted
             }
@@ -95,7 +96,11 @@ public struct GraphNode<ContextMenuContent: View>: View {
                     onDrag?(transition)
                 },
             )
-            .contextMenu(hasContextMenu ? ContextMenu { contextMenuContent } : nil)
+            .contextMenu {
+                if hasContextMenu {
+                    contextMenuContent
+                }
+            }
 
         if let action {
             Button(action: action) { interactive }
@@ -123,12 +128,12 @@ public struct GraphNode<ContextMenuContent: View>: View {
         let primaryInk = theme.colors.foreground(theme.colors.primary, on: surface, requirement: .text)
         let secondaryInk = theme.colors.foreground(theme.colors.secondary, on: surface, requirement: .text)
 
-        return VStack(alignment: .leading, spacing: theme.spacing.tight) {
-            HStack(spacing: theme.spacing.tight) {
+        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
+            HStack(spacing: theme.spacing.xs) {
                 if let symbol { Glyph(symbol, size: 14) }
                 title.font(.caption.weight(.semibold)).lineLimit(1)
                 if let badge {
-                    Spacer(minLength: theme.spacing.tight)
+                    Spacer(minLength: theme.spacing.xs)
                     badge.font(.caption2.monospacedDigit()).foregroundStyle(secondaryInk)
                 }
             }
@@ -140,7 +145,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
             }
         }
         .foregroundStyle(primaryInk)
-        .padding(theme.spacing.compact)
+        .padding(theme.spacing.sm)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(surface, in: shape)
         .overlay(alignment: .leading) {

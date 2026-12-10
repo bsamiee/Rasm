@@ -1,5 +1,6 @@
-public import AppKit
-public import Foundation
+internal import AppKit
+public import CoreGraphics
+internal import Foundation
 public import Interaction
 public import PaperKit
 public import PencilKit

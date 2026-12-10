@@ -1,28 +1,32 @@
-public import AppKit
-public import CoreGraphics
+internal import Appearance
+internal import AppKit
+@unsafe @preconcurrency internal import CoreFoundation
+internal import CoreGraphics
 public import Effects
-public import Foundation
+internal import Foundation
 public import MetalPipeline
-public import Motion
-public import QuartzCore
+internal import Motion
+@unsafe @preconcurrency public import QuartzCore
 public import SwiftUI
 internal import Synchronization
 internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public typealias MetalCanvasSurfaceEncoder = @Sendable (
-    inout PassGraph,
-    any CAMetalDrawable,
-    CGSize,
-    CFTimeInterval,
-    PresentedViewport,
-    EffectContext,
-    EffectBudget,
-) throws(MetalPipelineError) -> Void
+public typealias MetalCanvasSurfaceEncoder =
+    @Sendable (
+        inout PassGraph,
+        any CAMetalDrawable,
+        CGSize,
+        CFTimeInterval,
+        PresentedViewport,
+        EffectContext,
+        EffectBudget,
+    ) throws(MetalPipelineError) -> Void
 
 public enum MetalCanvasRenderMode: Equatable, Hashable, Sendable {
     public static let defaultRenderThreadStackSize = 8 * 1024 * 1024
+    public static let minimumRenderThreadStackSize = 512 * 1024
 
     case synchronizedWithOverlays
     case dedicatedRenderThread(stackSize: Int = defaultRenderThreadStackSize)
@@ -46,7 +50,10 @@ private final class DedicatedMetalRenderDelegate: NSObject, CAMetalDisplayLinkDe
     private let circuitBreaker: Mutex<GPUCircuitBreaker>
 
     init?(snapshot: DedicatedRenderSnapshot, device: any MTLDevice) {
-        guard let ring = try? FrameRing(device: device, depth: snapshot.configuration.ringDepth, label: "Graphics.MetalCanvasSurface") else {
+        let ringResult = Result { () throws(MetalPipelineError) in
+            try FrameRing(device: device, depth: snapshot.configuration.ringDepth, label: "Graphics.MetalCanvasSurface")
+        }
+        guard case .success(let ring) = ringResult else {
             return nil
         }
         self.frameRing = ring
@@ -57,24 +64,22 @@ private final class DedicatedMetalRenderDelegate: NSObject, CAMetalDisplayLinkDe
 
     func metalDisplayLink(_: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         let activeSnapshot = snapshot.withLock { current in current }
-        let shouldAttempt = circuitBreaker.withLock { breaker in breaker.shouldAttemptFrame() }
         guard activeSnapshot.isAttachedToWindow,
             !activeSnapshot.renderActivity.isPaused,
             activeSnapshot.budget.permitsShaders,
-            shouldAttempt
+            circuitBreaker.withLock({ breaker in breaker.shouldAttemptFrame() })
         else { return }
-        let slotResult = Result { () throws(MetalPipelineError) in try frameRing.tryAcquireSlot() }
-        guard case .success(let slot?) = slotResult else { return }
+        let frameBudget = activeSnapshot.configuration.frameBudgetSeconds
+        do throws(MetalPipelineError) {
+            guard let slot = try frameRing.tryAcquireSlot() else { return }
+            let drawable = update.drawable
+            let drawableSize = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+            let encoder = activeSnapshot.encoder
+            let viewport = activeSnapshot.viewport
+            let context = activeSnapshot.context
+            let budget = activeSnapshot.budget
 
-        let drawable = update.drawable
-        let drawableSize = CGSize(width: drawable.texture.width, height: drawable.texture.height)
-        let encoder = activeSnapshot.encoder
-        let viewport = activeSnapshot.viewport
-        let context = activeSnapshot.context
-        let budget = activeSnapshot.budget
-
-        let submission = Result { () throws(MetalPipelineError) in
-            try frameRing.submit(
+            let submissionID = try frameRing.submit(
                 slot,
                 drawable: drawable,
                 presentation: activeSnapshot.configuration.presentation,
@@ -82,77 +87,157 @@ private final class DedicatedMetalRenderDelegate: NSObject, CAMetalDisplayLinkDe
             ) { graph throws(MetalPipelineError) in
                 try encoder(&graph, drawable, drawableSize, update.targetTimestamp, viewport, context, budget)
             }
-        }
-        guard case .success(let submissionID) = submission else { return }
 
-        Task { [weak self] in
-            do throws(MetalPipelineError) {
+            Task { [weak self] in
                 guard let self else { return }
-                let metrics = try await frameRing.awaitCompletion(submissionID)
-                let elapsed = max(0, metrics.gpuEndTime - metrics.gpuStartTime)
-                circuitBreaker.withLock { breaker in
-                    breaker.recordCommitDuration(elapsed)
+                let outcome = await Result { () async throws(MetalPipelineError) in
+                    try await frameRing.awaitCompletion(submissionID)
                 }
-            } catch {
-                return
+                switch outcome {
+                    case .success(let metrics):
+                        let elapsed = max(0, metrics.gpuEndTime - metrics.gpuStartTime)
+                        circuitBreaker.withLock { breaker in
+                            breaker.recordCommitDuration(elapsed)
+                        }
+                    case .failure(let error) where error.reason != .cancelled:
+                        circuitBreaker.withLock { breaker in
+                            breaker.recordCommitDuration(frameBudget + 1)
+                        }
+                    case .failure:
+                        break
+                }
+            }
+        } catch {
+            if error.reason != .cancelled {
+                circuitBreaker.withLock { breaker in
+                    breaker.recordCommitDuration(frameBudget + 1)
+                }
             }
         }
     }
 }
 
 private final class DedicatedRunLoopCoordinator: Sendable {
-    private struct LoopState {
+    private struct LoopState: Sendable {
         var runLoop: CFRunLoop?
         var shouldStop = false
+        var isPaused = true
+        var frameRateRange: CAFrameRateRange?
     }
 
-    private let state = Mutex(LoopState())
-    private let ready = DispatchGroup()
+    private final class Runtime: Sendable {
+        let state = Mutex(LoopState())
+        let linkSlot: Mutex<CAMetalDisplayLink?>
+        let ready = DispatchGroup()
+        let exited = DispatchGroup()
 
-    init(stackSize: Int) {
-        ready.enter()
-        let clampedStack = max(512 * 1024, stackSize)
-        let thread = Thread { [weak self] in
-            self?.run()
+        init(displayLink link: consuming sending CAMetalDisplayLink) {
+            self.linkSlot = Mutex(link)
+        }
+
+        func run() {
+            let keepAlive = Port()
+            let currentRunLoop = RunLoop.current
+            let currentCF = CFRunLoopGetCurrent()
+            currentRunLoop.add(keepAlive, forMode: .common)
+
+            let ownedLink = linkSlot.withLock { slot in slot }
+            ownedLink?.add(to: currentRunLoop, forMode: .common)
+            applyDisplayLinkState()
+
+            let alreadyStopped = state.withLock { current in
+                current.runLoop = currentCF
+                return current.shouldStop
+            }
+            ready.leave()
+
+            defer {
+                ownedLink?.isPaused = true
+                ownedLink?.invalidate()
+                linkSlot.withLock { slot in slot = nil }
+                currentRunLoop.remove(keepAlive, forMode: .common)
+                state.withLock { current in
+                    current.runLoop = nil
+                }
+                exited.leave()
+            }
+
+            if !alreadyStopped {
+                while !state.withLock({ current in current.shouldStop }) {
+                    CFRunLoopRun()
+                }
+            }
+        }
+
+        func applyDisplayLinkState() {
+            let (isPaused, frameRateRange, shouldStop) = state.withLock { current in
+                (current.isPaused, current.frameRateRange, current.shouldStop)
+            }
+            linkSlot.withLock { link in
+                guard let link else { return }
+                link.isPaused = shouldStop || isPaused
+                if let frameRateRange {
+                    link.preferredFrameRateRange = frameRateRange
+                }
+            }
+        }
+
+        func stop() {
+            let cfRunLoop = state.withLock { current -> CFRunLoop? in
+                current.shouldStop = true
+                current.isPaused = true
+                return current.runLoop
+            }
+            if let cfRunLoop {
+                CFRunLoopPerformBlock(cfRunLoop, CFRunLoopMode.commonModes.rawValue) {
+                    CFRunLoopStop(cfRunLoop)
+                }
+                CFRunLoopWakeUp(cfRunLoop)
+                if CFRunLoopGetCurrent() !== cfRunLoop {
+                    exited.wait()
+                }
+            }
+        }
+    }
+
+    private let runtime: Runtime
+
+    init(stackSize: Int, displayLink link: consuming sending CAMetalDisplayLink) {
+        let runtime = Runtime(displayLink: link)
+        self.runtime = runtime
+        runtime.ready.enter()
+        runtime.exited.enter()
+        let clampedStack = max(MetalCanvasRenderMode.minimumRenderThreadStackSize, stackSize)
+        let thread = Thread {
+            runtime.run()
         }
         thread.name = "Graphics.MetalCanvasSurface.RenderThread"
         thread.qualityOfService = .userInteractive
         thread.stackSize = clampedStack
         thread.start()
-        ready.wait()
+        runtime.ready.wait()
     }
 
-    func perform(_ block: @escaping @Sendable (RunLoop) -> Void) {
-        guard let cfRunLoop = state.withLock({ current in current.runLoop }) else { return }
+    deinit {
+        runtime.stop()
+    }
+
+    func updateDisplayLink(isActive: Bool, frameRateRange: CAFrameRateRange?) {
+        let cfRunLoop = runtime.state.withLock { current -> CFRunLoop? in
+            current.isPaused = !isActive
+            current.frameRateRange = frameRateRange
+            return current.shouldStop ? nil : current.runLoop
+        }
+        guard let cfRunLoop else { return }
+        let runtime = self.runtime
         CFRunLoopPerformBlock(cfRunLoop, CFRunLoopMode.commonModes.rawValue) {
-            block(RunLoop.current)
+            runtime.applyDisplayLinkState()
         }
         CFRunLoopWakeUp(cfRunLoop)
     }
 
     func stop() {
-        let cfRunLoop = state.withLock { current -> CFRunLoop? in
-            current.shouldStop = true
-            return current.runLoop
-        }
-        if let cfRunLoop {
-            CFRunLoopWakeUp(cfRunLoop)
-            CFRunLoopStop(cfRunLoop)
-        }
-    }
-
-    private func run() {
-        let currentCF = CFRunLoopGetCurrent()
-        state.withLock { current in
-            current.runLoop = currentCF
-        }
-        ready.leave()
-        while !state.withLock({ current in current.shouldStop }) {
-            CFRunLoopRunInMode(.defaultMode, 0.25, true)
-        }
-        state.withLock { current in
-            current.runLoop = nil
-        }
+        runtime.stop()
     }
 }
 
@@ -161,7 +246,6 @@ private final class DedicatedMetalCanvasView: NSView {
     private var snapshot: DedicatedRenderSnapshot
     private var linkHandler: DedicatedMetalRenderDelegate?
     private var coordinator: DedicatedRunLoopCoordinator?
-    private var displayLink: CAMetalDisplayLink?
     private var lastDrawableSize: CGSize = .zero
 
     init(snapshot: DedicatedRenderSnapshot, stackSize: Int) {
@@ -175,19 +259,15 @@ private final class DedicatedMetalCanvasView: NSView {
         {
             metalLayer.device = device
             if let handler = DedicatedMetalRenderDelegate(snapshot: snapshot, device: device) {
-                self.linkHandler = handler
-                self.coordinator = DedicatedRunLoopCoordinator(stackSize: stackSize)
                 do throws(MetalPipelineError) {
                     try handler.frameRing.residency.attachLayer(metalLayer, to: handler.frameRing.commandQueue, owner: self, evictable: false)
                 } catch {
                     return
                 }
+                self.linkHandler = handler
                 let link = CAMetalDisplayLink(metalLayer: metalLayer)
                 link.delegate = handler
-                self.displayLink = link
-                self.coordinator?.perform { runLoop in
-                    link.add(to: runLoop, forMode: .common)
-                }
+                self.coordinator = DedicatedRunLoopCoordinator(stackSize: stackSize, displayLink: link)
             }
         }
     }
@@ -197,13 +277,17 @@ private final class DedicatedMetalCanvasView: NSView {
         nil
     }
 
+    isolated deinit {
+        tearDown()
+    }
+
     override func makeBackingLayer() -> CALayer {
         CAMetalLayer()
     }
 
     func update(with next: DedicatedRenderSnapshot) {
         var resolved = next
-        resolved.isAttachedToWindow = unsafe window != nil
+        resolved.isAttachedToWindow = !isHiddenOrHasHiddenAncestor && (unsafe window != nil)
         let needsLayerUpdate = snapshot.configuration != resolved.configuration
         snapshot = resolved
         linkHandler?.snapshot.withLock { current in current = resolved }
@@ -214,9 +298,6 @@ private final class DedicatedMetalCanvasView: NSView {
     }
 
     func tearDown() {
-        displayLink?.isPaused = true
-        displayLink?.invalidate()
-        displayLink = nil
         coordinator?.stop()
         coordinator = nil
         if let metalLayer = layer as? CAMetalLayer, let linkHandler {
@@ -230,19 +311,42 @@ private final class DedicatedMetalCanvasView: NSView {
         updateDrawableSize()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            updateWindowAttachment(false)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        var resolved = snapshot
-        resolved.isAttachedToWindow = unsafe window != nil
-        snapshot = resolved
-        linkHandler?.snapshot.withLock { current in current = resolved }
+        updateWindowAttachment(!isHiddenOrHasHiddenAncestor && (unsafe window != nil))
         updateDrawableSize()
+        syncDisplayLink()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateWindowAttachment(false)
+        syncDisplayLink()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateWindowAttachment(!isHiddenOrHasHiddenAncestor && (unsafe window != nil))
         syncDisplayLink()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         updateDrawableSize()
+    }
+
+    private func updateWindowAttachment(_ attached: Bool) {
+        var resolved = snapshot
+        resolved.isAttachedToWindow = attached
+        snapshot = resolved
+        linkHandler?.snapshot.withLock { current in current = resolved }
     }
 
     private func configureLayer(_ configuration: MetalSurfaceConfiguration) {
@@ -259,6 +363,7 @@ private final class DedicatedMetalCanvasView: NSView {
     private func updateDrawableSize() {
         guard let metalLayer = layer as? CAMetalLayer else { return }
         let scale = unsafe window?.backingScaleFactor ?? snapshot.viewport.backingScale
+        guard bounds.width.isFinite, bounds.height.isFinite, scale.isFinite, scale > 0 else { return }
         metalLayer.contentsScale = scale
         let pixelSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if lastDrawableSize != pixelSize {
@@ -268,12 +373,9 @@ private final class DedicatedMetalCanvasView: NSView {
     }
 
     private func syncDisplayLink() {
-        guard let displayLink else { return }
         let isActive = snapshot.isAttachedToWindow && !snapshot.renderActivity.isPaused && snapshot.budget.permitsShaders && !snapshot.budget.isPaused
-        displayLink.isPaused = !isActive
-        if isActive {
-            displayLink.preferredFrameRateRange = frameRateRange(for: snapshot)
-        }
+        let targetRange = isActive ? frameRateRange(for: snapshot) : nil
+        coordinator?.updateDisplayLink(isActive: isActive, frameRateRange: targetRange)
     }
 
     private func frameRateRange(for current: DedicatedRenderSnapshot) -> CAFrameRateRange {
@@ -303,16 +405,6 @@ public struct MetalCanvasSurface<Overlay: View>: View {
     private let isNavigationEnabled: Bool
     private let encoder: MetalCanvasSurfaceEncoder
     private let overlay: (CanvasViewport) -> Overlay
-
-    @Environment(\.renderActivity) private var renderActivity
-    @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.surfaceInteractionChannel) private var interactionChannel
 
     public init(
         viewport: Binding<CanvasViewport>,
@@ -379,47 +471,61 @@ public struct MetalCanvasSurface<Overlay: View>: View {
                 }
             case .dedicatedRenderThread(let stackSize):
                 DedicatedMetalCanvasRepresentable(
-                    snapshot: DedicatedRenderSnapshot(
-                        viewport: presented,
-                        context: buildEffectContext(),
-                        budget: EffectBudget.resolve(renderActivity: renderActivity, motionPolicy: motionPolicy),
-                        renderActivity: renderActivity,
-                        configuration: configuration,
-                        isAttachedToWindow: true,
-                        encoder: encoder,
-                    ),
+                    viewport: presented,
+                    configuration: configuration,
+                    encoder: encoder,
                     stackSize: stackSize,
                 )
         }
     }
-
-    private func buildEffectContext() -> EffectContext {
-        EffectContext(
-            interaction: interactionChannel?.current ?? .idle,
-            time: CACurrentMediaTime(),
-            theme: EffectTheme(theme: theme, colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength),
-            colorScheme: colorScheme,
-            contrast: colorSchemeContrast,
-            pixelLength: pixelLength,
-            reduceTransparency: reduceTransparency,
-            isRTL: layoutDirection == .rightToLeft,
-        )
-    }
 }
 
 private struct DedicatedMetalCanvasRepresentable: NSViewRepresentable {
-    let snapshot: DedicatedRenderSnapshot
+    let viewport: PresentedViewport
+    let configuration: MetalSurfaceConfiguration
+    let encoder: MetalCanvasSurfaceEncoder
     let stackSize: Int
 
-    func makeNSView(context _: Context) -> DedicatedMetalCanvasView {
-        DedicatedMetalCanvasView(snapshot: snapshot, stackSize: stackSize)
+    func makeNSView(context: Context) -> DedicatedMetalCanvasView {
+        DedicatedMetalCanvasView(snapshot: makeSnapshot(from: context.environment), stackSize: stackSize)
     }
 
-    func updateNSView(_ view: DedicatedMetalCanvasView, context _: Context) {
-        view.update(with: snapshot)
+    func updateNSView(_ view: DedicatedMetalCanvasView, context: Context) {
+        view.update(with: makeSnapshot(from: context.environment))
     }
 
     static func dismantleNSView(_ view: DedicatedMetalCanvasView, coordinator _: ()) {
         view.tearDown()
+    }
+
+    private func makeSnapshot(from environment: EnvironmentValues) -> DedicatedRenderSnapshot {
+        let effectContext = EffectContext(
+            interaction: environment.surfaceInteractionChannel?.current ?? .idle,
+            time: CACurrentMediaTime(),
+            theme: EffectTheme(
+                theme: environment.theme,
+                colorScheme: environment.colorScheme,
+                contrast: environment.colorSchemeContrast,
+                pixelLength: environment.pixelLength,
+            ),
+            colorScheme: environment.colorScheme,
+            contrast: environment.colorSchemeContrast,
+            pixelLength: environment.pixelLength,
+            reduceTransparency: environment.accessibilityReduceTransparency,
+            isRTL: environment.layoutDirection == .rightToLeft,
+        )
+        let budget = EffectBudget.resolve(
+            renderActivity: environment.renderActivity,
+            motionPolicy: environment.motionPolicy,
+        )
+        return DedicatedRenderSnapshot(
+            viewport: viewport,
+            context: effectContext,
+            budget: budget,
+            renderActivity: environment.renderActivity,
+            configuration: configuration,
+            isAttachedToWindow: false,
+            encoder: encoder,
+        )
     }
 }

@@ -1,0 +1,10 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "design",
+    "displayName": "Design",
+    "version": "0.1.0",
+    "description": "Visual wireframing, system diagrams, and interface design across Excalidraw and Figma",
+    "author": {
+        "name": "Bardia Samiee"
+    }
+}

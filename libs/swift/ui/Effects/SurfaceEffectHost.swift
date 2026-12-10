@@ -92,8 +92,14 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
         let resolvedTheme = EffectTheme(theme: theme, colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength)
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && reduceTransparency)
         let isRTL = layoutDirection == .rightToLeft
+        let frameInterval: TimeInterval? =
+            switch (budget.frameInterval, renderActivity.frameInterval) {
+                case (let lhs?, let rhs?): max(lhs, rhs)
+                case (let value?, nil), (nil, let value?): value
+                case (nil, nil): nil
+            }
 
-        TimelineView(.animation(minimumInterval: budget.frameInterval, paused: !clockRunning)) { _ in
+        TimelineView(.animation(minimumInterval: frameInterval, paused: !clockRunning)) { _ in
             let elapsed = clockRunning ? max(0, CACurrentMediaTime() - clockStart) : 0
             let context = EffectContext(
                 interaction: channel.current,
@@ -126,9 +132,7 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { newSize in
-            if surfaceSize != newSize {
-                surfaceSize = newSize
-            }
+            surfaceSize = newSize
         }
         .onContinuousHover(coordinateSpace: .local) { phase in
             guard needsLocalChannel, drivers.contains(.hover), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
@@ -154,7 +158,7 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
                 },
             isEnabled: needsLocalChannel && drivers.contains(.drag),
         )
-        .onChange(of: clockRunning, initial: true) { _, running in
+        .onChange(of: clockRunning, initial: false) { _, running in
             if running {
                 clockStart = CACurrentMediaTime()
             }
@@ -194,8 +198,8 @@ private struct ProceduralPassStack: View {
             case 1: MetalSurface(configuration: layers[0].configuration, encoder: layers[0].encode)
             default:
                 ZStack {
-                    ForEach(layers.indices, id: \.self) { index in
-                        MetalSurface(configuration: layers[index].configuration, encoder: layers[index].encode)
+                    ForEach(Array(layers.enumerated()), id: \.offset) { _, layer in
+                        MetalSurface(configuration: layer.configuration, encoder: layer.encode)
                     }
                 }
         }

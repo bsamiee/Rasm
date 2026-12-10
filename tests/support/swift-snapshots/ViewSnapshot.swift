@@ -1,142 +1,171 @@
-public import AppKit
-public import Foundation
-@unsafe @preconcurrency public import SnapshotTesting
-public import SwiftUI
+package import AppKit
+package import Foundation
+package import SnapshotTesting
+package import SwiftUI
 
 internal import QuartzCore
 internal import TestSupport
 
 // --- [TYPES] -----------------------------------------------------------------------------
 
-public enum ViewSnapshotRenderer: Equatable, Sendable {
-    case hostingView
-    case imageRenderer
+@objc private protocol SubtreeDescribing {
+    @objc(_subtreeDescription)
+    optional func subtreeDescription() -> String?
 }
+
+// --- [CONSTANTS] -------------------------------------------------------------------------
+
+private let defaultSnapshotScale: CGFloat = 2.0
 
 // --- [MODELS] ----------------------------------------------------------------------------
 
-public struct ViewSnapshotEnvironment: Equatable, Sendable {
-    // --- [CONSTANTS]
+package struct ViewSnapshotEnvironment: Equatable, Sendable {
+    // --- [TYPES]
 
-    public static let deterministic = Self()
+    package enum Renderer: Equatable, Sendable {
+        case hostingView
+        case imageRenderer
+    }
 
     // --- [PROPERTIES]
 
-    public var scale: CGFloat
-    public var colorScheme: ColorScheme
-    public var locale: Locale
-    public var timeZone: TimeZone
-    public var renderer: ViewSnapshotRenderer
+    package var scale: CGFloat {
+        didSet { scale = scale.normalizedSnapshotScale }
+    }
+    package var colorScheme: ColorScheme
+    package var layoutDirection: LayoutDirection
+    package var dynamicTypeSize: DynamicTypeSize
+    package var locale: Locale
+    package var timeZone: TimeZone
+    package var renderer: Renderer
 
-    public init(
-        scale: CGFloat = 2.0,
+    package init(
+        scale: CGFloat = defaultSnapshotScale,
         colorScheme: ColorScheme = .dark,
-        locale: Locale? = nil,
-        timeZone: TimeZone? = nil,
-        renderer: ViewSnapshotRenderer = .hostingView,
+        layoutDirection: LayoutDirection = .leftToRight,
+        dynamicTypeSize: DynamicTypeSize = .large,
+        locale: Locale = .testPOSIX,
+        timeZone: TimeZone = .testGMT,
+        renderer: Renderer = .hostingView,
     ) {
-        self.scale = scale
+        self.scale = scale.normalizedSnapshotScale
         self.colorScheme = colorScheme
-        self.locale = locale ?? .testPOSIX
-        self.timeZone = timeZone ?? .testGMT
+        self.layoutDirection = layoutDirection
+        self.dynamicTypeSize = dynamicTypeSize
+        self.locale = locale
+        self.timeZone = timeZone
         self.renderer = renderer
     }
 
+    // --- [PRESETS]
+
+    package static let deterministic = Self()
+
     // --- [DERIVED]
 
-    var appearanceName: NSAppearance.Name {
-        switch colorScheme {
-            case .light: .aqua
-            case .dark: .darkAqua
-            @unknown default: .darkAqua
+    private var appearance: NSAppearance {
+        let name: NSAppearance.Name =
+            switch colorScheme {
+                case .light: .aqua
+                case .dark: .darkAqua
+                @unknown default: .darkAqua
+            }
+        return NSAppearance(named: name) ?? .currentDrawing()
+    }
+
+    private var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
+        switch layoutDirection {
+            case .leftToRight: .leftToRight
+            case .rightToLeft: .rightToLeft
+            @unknown default: .leftToRight
         }
+    }
+
+    // --- [RENDERING]
+
+    @MainActor
+    package func hostingView<V: View>(
+        for view: V,
+        layout: SwiftUISnapshotLayout = .sizeThatFits,
+    ) -> NSView {
+        hostingView(for: view, fixedSize: layout.fixedSize)
+    }
+
+    @MainActor
+    package func renderImage<V: View>(
+        of view: V,
+        layout: SwiftUISnapshotLayout = .sizeThatFits,
+    ) -> NSImage {
+        renderImage(of: view, fixedSize: layout.fixedSize)
+    }
+
+    @MainActor
+    package func subtreeDescription<V: View>(
+        of view: V,
+        layout: SwiftUISnapshotLayout = .sizeThatFits,
+    ) -> String {
+        hostingView(for: view, fixedSize: layout.fixedSize).scrubbedSubtreeDescription()
+    }
+
+    @MainActor
+    fileprivate func hostingView<V: View>(for view: V, fixedSize: CGSize?) -> NSView {
+        let hostingView = NSHostingView(rootView: configured(view, fixedSize: fixedSize))
+        let appearance: NSAppearance = self.appearance
+        hostingView.appearance = appearance
+        hostingView.userInterfaceLayoutDirection = userInterfaceLayoutDirection
+        appearance.performAsCurrentDrawingAppearance {
+            let size: CGSize = (fixedSize ?? hostingView.fittingSize).sanitizedNonNegative
+            hostingView.frame = CGRect(origin: .zero, size: size)
+            hostingView.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+        }
+        return hostingView
+    }
+
+    @MainActor
+    fileprivate func renderImage<V: View>(of view: V, fixedSize: CGSize?) -> NSImage {
+        switch renderer {
+            case .hostingView:
+                return hostingView(for: view, fixedSize: fixedSize).rasterizedImage(scale: scale)
+            case .imageRenderer:
+                guard fixedSize?.isRenderable ?? true else {
+                    return NSImage(size: .zero)
+                }
+                let renderer = ImageRenderer(content: configured(view, fixedSize: fixedSize))
+                renderer.scale = scale
+                renderer.proposedSize = fixedSize.map(ProposedViewSize.init) ?? .unspecified
+                var rendered: NSImage?
+                appearance.performAsCurrentDrawingAppearance {
+                    rendered = renderer.nsImage
+                }
+                return rendered ?? NSImage(size: .zero)
+        }
+    }
+
+    private func configured<V: View>(_ view: V, fixedSize: CGSize?) -> some View {
+        view
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.layoutDirection, layoutDirection)
+            .environment(\.dynamicTypeSize, dynamicTypeSize)
+            .environment(\.locale, locale)
+            .environment(\.timeZone, timeZone)
+            .environment(\.displayScale, scale)
+            .frame(width: fixedSize?.width, height: fixedSize?.height)
     }
 }
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
-public enum ViewSnapshot: Sendable {
-    // --- [RENDERING]
-
+extension NSView {
     @MainActor
-    public static func makeHostingView<V: View>(
-        for view: V,
-        layout: SwiftUISnapshotLayout = .sizeThatFits,
-        environment: ViewSnapshotEnvironment = .deterministic,
-    ) -> NSView {
-        makeHostingView(for: view, fixedSize: fixedSize(for: layout), environment: environment)
-    }
-
-    @MainActor
-    public static func renderImage<V: View>(
-        of view: V,
-        layout: SwiftUISnapshotLayout = .sizeThatFits,
-        environment: ViewSnapshotEnvironment = .deterministic,
-    ) -> NSImage {
-        renderImage(of: view, fixedSize: fixedSize(for: layout), environment: environment)
-    }
-
-    @MainActor
-    fileprivate static func makeHostingView<V: View>(
-        for view: V,
-        fixedSize: CGSize?,
-        environment: ViewSnapshotEnvironment,
-    ) -> NSView {
-        let configured = configuredView(view, fixedSize: fixedSize, environment: environment)
-        let hostingView = NSHostingView(rootView: configured)
-        hostingView.appearance = NSAppearance(named: environment.appearanceName)
-        hostingView.frame = CGRect(origin: .zero, size: fixedSize ?? hostingView.fittingSize)
-        hostingView.layoutSubtreeIfNeeded()
-        CATransaction.flush()
-        return hostingView
-    }
-
-    @MainActor
-    fileprivate static func renderImage<V: View>(
-        of view: V,
-        fixedSize: CGSize?,
-        environment: ViewSnapshotEnvironment,
-    ) -> NSImage {
-        switch environment.renderer {
-            case .hostingView:
-                let hostingView = makeHostingView(for: view, fixedSize: fixedSize, environment: environment)
-                return rasterize(hostingView, appearance: hostingView.appearance, scale: environment.scale)
-            case .imageRenderer:
-                let renderer = ImageRenderer(content: configuredView(view, fixedSize: fixedSize, environment: environment))
-                renderer.scale = max(1, environment.scale)
-                renderer.proposedSize = fixedSize.map { size in ProposedViewSize(width: size.width, height: size.height) } ?? .unspecified
-                return renderer.nsImage ?? NSImage(size: .zero)
-        }
-    }
-
-    @ViewBuilder
-    private static func configuredView<V: View>(
-        _ view: V,
-        fixedSize: CGSize?,
-        environment: ViewSnapshotEnvironment,
-    ) -> some View {
-        let base =
-            view
-            .environment(\.colorScheme, environment.colorScheme)
-            .environment(\.locale, environment.locale)
-            .environment(\.timeZone, environment.timeZone)
-            .environment(\.displayScale, max(1, environment.scale))
-        if let fixedSize {
-            base.frame(width: fixedSize.width, height: fixedSize.height)
-        } else {
-            base
-        }
-    }
-
-    @MainActor
-    private static func rasterize(_ view: NSView, appearance: NSAppearance?, scale: CGFloat) -> NSImage {
-        let size = view.bounds.size
-        guard size.width > 0, size.height > 0 else {
+    package func rasterizedImage(scale: CGFloat = defaultSnapshotScale) -> NSImage {
+        let size: CGSize = bounds.size
+        guard size.isRenderable else {
             return NSImage(size: .zero)
         }
-        let resolvedScale = max(1, scale)
-        let pixelWidth = max(1, Int((size.width * resolvedScale).rounded(.up)))
-        let pixelHeight = max(1, Int((size.height * resolvedScale).rounded(.up)))
+        let resolvedScale: CGFloat = scale.normalizedSnapshotScale
+        let pixelWidth: Int = max(1, Int((size.width * resolvedScale).rounded(.up)))
+        let pixelHeight: Int = max(1, Int((size.height * resolvedScale).rounded(.up)))
         guard
             let bitmap = unsafe NSBitmapImageRep(
                 bitmapDataPlanes: nil,
@@ -154,127 +183,122 @@ public enum ViewSnapshot: Sendable {
             return NSImage(size: .zero)
         }
         bitmap.size = size
-        if let appearance {
-            appearance.performAsCurrentDrawingAppearance {
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-            }
-        } else {
-            view.cacheDisplay(in: view.bounds, to: bitmap)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            cacheDisplay(in: bounds, to: bitmap)
         }
         let image = NSImage(size: size)
-        image.addRepresentation(bitmap)
+        image.addRepresentation(bitmap.retagging(with: .sRGB) ?? bitmap)
         return image
     }
 
-    // --- [HIERARCHY]
-
     @MainActor
-    public static func subtreeDescription(of view: NSView) -> String {
-        view.layoutSubtreeIfNeeded()
+    package func scrubbedSubtreeDescription() -> String {
+        layoutSubtreeIfNeeded()
         CATransaction.flush()
-        let raw = unsafe view.perform(Selector(("_subtreeDescription")))?.takeUnretainedValue() as? String ?? ""
-        return scrubPointers(raw)
-    }
-
-    @MainActor
-    public static func subtreeDescription<V: View>(
-        of view: V,
-        layout: SwiftUISnapshotLayout = .sizeThatFits,
-        environment: ViewSnapshotEnvironment = .deterministic,
-    ) -> String {
-        subtreeDescription(of: makeHostingView(for: view, layout: layout, environment: environment))
-    }
-
-    @MainActor
-    fileprivate static func subtreeDescription<V: View>(
-        of view: V,
-        fixedSize: CGSize?,
-        environment: ViewSnapshotEnvironment,
-    ) -> String {
-        subtreeDescription(of: makeHostingView(for: view, fixedSize: fixedSize, environment: environment))
-    }
-
-    public static func scrubPointers(_ description: String) -> String {
-        description
-            .replacing(/0x[0-9a-fA-F]+/, with: "0x<ptr>")
-            .replacing(/\$SwiftEmergencyPlaceholderClassName[0-9a-fA-F]+/, with: "$SwiftEmergencyPlaceholderClassName<ptr>")
-    }
-
-    // --- [LAYOUT]
-
-    fileprivate static func fixedSize(for layout: SwiftUISnapshotLayout) -> CGSize? {
-        switch layout {
-            case .sizeThatFits: nil
-            case .fixed(let width, let height): CGSize(width: width, height: height)
-        }
+        return ((self as AnyObject).subtreeDescription?() ?? "")
+            .replacing(/\b0x[0-9a-fA-F]+\b/, with: "0x<ptr>")
+            .replacing(
+                /\$SwiftEmergencyPlaceholderClassName[0-9a-fA-F]+/,
+                with: "$SwiftEmergencyPlaceholderClassName<ptr>",
+            )
     }
 }
 
 extension Snapshotting where Value: SwiftUI.View, Format == NSImage {
-    public static var image: Snapshotting {
+    package static var image: Snapshotting {
         .image()
     }
 
-    public static func image(
+    package static func image(
         precision: Float = 1,
         perceptualPrecision: Float = 1,
         layout: SwiftUISnapshotLayout = .sizeThatFits,
         environment: ViewSnapshotEnvironment = .deterministic,
     ) -> Snapshotting {
-        let fixedSize = ViewSnapshot.fixedSize(for: layout)
+        let fixedSize: CGSize? = layout.fixedSize
         return SimplySnapshotting.image(
             precision: precision,
             perceptualPrecision: perceptualPrecision,
         )
-        .pullback { view in
+        .asyncPullback { view in
             onMainActor(view) { mainView in
-                ViewSnapshot.renderImage(of: mainView, fixedSize: fixedSize, environment: environment)
+                environment.renderImage(of: mainView, fixedSize: fixedSize)
             }
         }
     }
 }
 
 extension Snapshotting where Value: SwiftUI.View, Format == String {
-    public static var recursiveDescription: Snapshotting {
+    package static var recursiveDescription: Snapshotting {
         .recursiveDescription()
     }
 
-    public static func recursiveDescription(
+    package static func recursiveDescription(
         layout: SwiftUISnapshotLayout = .sizeThatFits,
         environment: ViewSnapshotEnvironment = .deterministic,
     ) -> Snapshotting {
-        let fixedSize = ViewSnapshot.fixedSize(for: layout)
-        return SimplySnapshotting.lines.pullback { view in
+        let fixedSize: CGSize? = layout.fixedSize
+        return SimplySnapshotting.lines.asyncPullback { view in
             onMainActor(view) { mainView in
-                ViewSnapshot.subtreeDescription(of: mainView, fixedSize: fixedSize, environment: environment)
+                environment.hostingView(for: mainView, fixedSize: fixedSize).scrubbedSubtreeDescription()
             }
         }
     }
 }
 
 extension Snapshotting where Value == NSView, Format == String {
-    public static var scrubbedRecursiveDescription: Snapshotting {
-        SimplySnapshotting.lines.pullback { view in
+    package static var scrubbedRecursiveDescription: Snapshotting {
+        SimplySnapshotting.lines.asyncPullback { view in
             onMainActor(view) { mainView in
-                ViewSnapshot.subtreeDescription(of: mainView)
+                mainView.scrubbedSubtreeDescription()
             }
         }
     }
 }
 
-private func onMainActor<Value, Output: Sendable>(
-    _ value: Value,
-    _ work: @MainActor @Sendable (Value) -> Output,
-) -> Output {
-    nonisolated(unsafe) let isolated = value
-    if Thread.isMainThread {
-        return MainActor.assumeIsolated {
-            unsafe work(isolated)
+extension SwiftUISnapshotLayout {
+    fileprivate var fixedSize: CGSize? {
+        switch self {
+            case .sizeThatFits: nil
+            case .fixed(let width, let height): CGSize(width: width, height: height).sanitizedNonNegative
         }
     }
-    return DispatchQueue.main.sync {
-        MainActor.assumeIsolated {
-            unsafe work(isolated)
+}
+
+extension CGFloat {
+    fileprivate var normalizedSnapshotScale: Self {
+        isFinite ? Swift.max(1, self) : defaultSnapshotScale
+    }
+}
+
+extension CGSize {
+    fileprivate var isRenderable: Bool {
+        width.isFinite && height.isFinite && width > 0 && height > 0
+    }
+
+    fileprivate var sanitizedNonNegative: CGSize {
+        CGSize(
+            width: width.isFinite ? max(0, width) : 0,
+            height: height.isFinite ? max(0, height) : 0,
+        )
+    }
+}
+
+private func onMainActor<Value, Output>(
+    _ value: Value,
+    _ work: @escaping @MainActor (Value) -> Output,
+) -> Async<Output> {
+    nonisolated(unsafe) let isolatedValue = value
+    return Async { callback in
+        nonisolated(unsafe) let finish = callback
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { unsafe finish(work(isolatedValue)) }
+            return
+        }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                unsafe finish(work(isolatedValue))
+            }
         }
     }
 }

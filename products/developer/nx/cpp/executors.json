@@ -4,6 +4,11 @@
             "implementation": "./dist/executors/cmake/executor#runCmake",
             "schema": "./executors/cmake/schema.json",
             "description": "Configures CMake presets, records File API replies, optionally builds project targets, applies exported clang-tidy fixes, and runs follow-up commands"
+        },
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#runBench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Builds and runs Release Google Benchmark executables with Mann-Whitney U-test and direction-aware floor-guard regression gating"
         }
     }
 }

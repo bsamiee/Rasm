@@ -77,9 +77,7 @@ public struct AnisotropicKuwahara: LayerSurfaceEffect {
     }
 
     public func layerShader(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let effective = Float(radius) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(params0: SIMD4(effective, Float(sharpness), 0, 0))
-        return (ShaderCatalog.anisotropicKuwahara.shader(uniforms), CGSize(width: CGFloat(effective), height: CGFloat(effective)))
+        ShaderCatalog.anisotropicKuwahara.scaledOffsetPass(scale: radius, budget: budget, p1: sharpness)
     }
 }
 

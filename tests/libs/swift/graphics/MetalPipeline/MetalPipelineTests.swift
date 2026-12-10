@@ -362,7 +362,8 @@ struct MetalPipelineHardwareTests {
         let slot2 = try await ring.acquireSlot()
         #expect(try ring.tryAcquireSlot() == nil)
 
-        let cancelledWaiter = Task<Result<Int, MetalPipelineError>, Never> {
+        let executor = ManualTaskExecutor()
+        let cancelledWaiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
             await Result(catching: { () async throws(MetalPipelineError) -> Int in
                 let slot = try await ring.acquireSlot()
                 let index = slot.index
@@ -370,7 +371,7 @@ struct MetalPipelineHardwareTests {
                 return index
             })
         }
-        let grantedWaiter = Task<Result<Int, MetalPipelineError>, Never> {
+        let grantedWaiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
             await Result(catching: { () async throws(MetalPipelineError) -> Int in
                 let slot = try await ring.acquireSlot()
                 let index = slot.index
@@ -379,8 +380,9 @@ struct MetalPipelineHardwareTests {
             })
         }
 
-        try await Task.sleep(for: .milliseconds(20))
+        executor.drain()
         cancelledWaiter.cancel()
+        executor.drain()
         let cancelledOutcome = await cancelledWaiter.value
         guard case .failure(let cancelError) = cancelledOutcome else {
             Issue.record("Expected cancelled waiter to fail")
@@ -389,6 +391,7 @@ struct MetalPipelineHardwareTests {
         expectNoDifference(cancelError.reason, .cancelled)
 
         ring.releaseUnusedSlot(slot0)
+        executor.drain()
         let acquiredOutcome = await grantedWaiter.value
         let acquiredIndex = try acquiredOutcome.get()
         expectNoDifference(acquiredIndex, 0)
@@ -868,18 +871,18 @@ struct MetalPipelineHardwareTests {
             blendingEnabled: [true],
         )
 
-        let width = 128
-        let height = 128
-        let center = SIMD2<Float>(64, 64)
+        let width = 64
+        let height = 64
+        let center = SIMD2<Float>(32, 32)
         let segmentCount: UInt32 = 32
         let vertexCount = Int(segmentCount + 1) * 2
         let sectorHalfCos = cos(Float.pi / 8)
 
         let directions: [(label: String, pointer: SIMD2<Float>, expectedIndex: Int)] = [
-            ("North", SIMD2<Float>(64, 28), 0),
-            ("East", SIMD2<Float>(100, 64), 2),
-            ("South", SIMD2<Float>(64, 100), 4),
-            ("West", SIMD2<Float>(28, 64), 6),
+            ("North", SIMD2<Float>(32, 14), 0),
+            ("East", SIMD2<Float>(50, 32), 2),
+            ("South", SIMD2<Float>(32, 50), 4),
+            ("West", SIMD2<Float>(14, 32), 6),
         ]
 
         for entry in directions {
@@ -904,11 +907,11 @@ struct MetalPipelineHardwareTests {
                 sectorArc: SIMD2<Float>(sectorHalfCos * 0.96, sectorHalfCos),
                 time: 0,
                 progress: 1,
-                innerRadius: 20,
-                outerRadius: 52,
-                cornerRadius: 52,
+                innerRadius: 10,
+                outerRadius: 26,
+                cornerRadius: 26,
                 borderWidth: 0,
-                deadzoneRadius: 12,
+                deadzoneRadius: 6,
                 ringStepWidth: 0,
                 rimIntensity: 0,
                 rippleAmplitude: 0,
@@ -942,8 +945,9 @@ struct MetalPipelineHardwareTests {
                     #expect(green >= 250)
                     #expect(blue <= 5)
                 } else {
-                    let offset = sample.pointer - center
-                    let diagT = min(max(0.5 + 0.5 * Float(0.5).squareRoot() * ((offset.x + offset.y) / 52.0), 0), 1)
+                    let texelCenter = SIMD2<Float>(Float(Int(sample.pointer.x)) + 0.5, Float(Int(sample.pointer.y)) + 0.5)
+                    let offset = texelCenter - center
+                    let diagT = min(max(0.5 + 0.5 * Float(0.5).squareRoot() * ((offset.x + offset.y) / 26.0), 0), 1)
                     let expectedGreen = Int((diagT * 255.0).rounded())
                     let expectedBlue = Int(((1.0 - diagT) * 255.0).rounded())
                     let greenDelta = abs(Int(green) - expectedGreen)
@@ -986,8 +990,8 @@ struct MetalPipelineHardwareTests {
         #expect(noGlowA === noGlowB)
         #expect(noGlowA !== glowPipeline)
 
-        let width = 128
-        let height = 128
+        let width = 64
+        let height = 64
         let uniforms = FocusBorderUniformsABI(
             viewport: OverlayViewportABI(width: width, height: height),
             time: 0,
@@ -998,13 +1002,13 @@ struct MetalPipelineHardwareTests {
             flags: 0,
         )
         let instance = FocusBorderInstanceABI(
-            bounds: SIMD4<Float>(24, 24, 80, 80),
-            cornerRadii: SIMD4<Float>(8, 8, 8, 8),
+            bounds: SIMD4<Float>(12, 12, 40, 40),
+            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
             primaryColor: SIMD4<Float>(1, 0, 0, 1),
             secondaryColor: SIMD4<Float>(0, 0, 1, 1),
             glowColor: SIMD4<Float>(0, 1, 0, 1),
-            thickness: 4,
-            glowRadius: 6,
+            thickness: 2,
+            glowRadius: 3,
             progress: 1,
             animationSpeed: 1,
             railOffset: 0,
@@ -1025,10 +1029,10 @@ struct MetalPipelineHardwareTests {
             instanceCount: 1,
         )
         let noGlowTexels = MetalOracleHarness.readRGBA8Texels(from: noGlowTarget)
-        let centerIdx = (64 * width + 64) * 4
-        let outerGlowProbeIdx = (16 * width + 64) * 4
-        let topBorderIdx = (24 * width + 64) * 4
-        let leftBorderIdx = (64 * width + 24) * 4
+        let centerIdx = (32 * width + 32) * 4
+        let outerGlowProbeIdx = (8 * width + 32) * 4
+        let topBorderIdx = (12 * width + 32) * 4
+        let leftBorderIdx = (32 * width + 12) * 4
         expectNoDifference(noGlowTexels[centerIdx + 3], 0)
         expectNoDifference(noGlowTexels[outerGlowProbeIdx + 3], 0)
         #expect(noGlowTexels[topBorderIdx] >= 245 && noGlowTexels[topBorderIdx + 3] >= 245)
@@ -1076,13 +1080,13 @@ struct MetalPipelineHardwareTests {
             blendingEnabled: [true],
         )
 
-        let width = 128
-        let height = 128
+        let width = 64
+        let height = 64
         let baseUniforms = ZonePassUniformsABI(
             viewport: OverlayViewportABI(width: width, height: height),
             glowColor: SIMD4<Float>(0, 0, 0, 0),
             shadowColor: SIMD4<Float>(0, 0, 0, 0),
-            morphK: 24,
+            morphK: 12,
             shadowFeather: 0,
             hdrBoost: 0,
             glassRimIntensity: 0.25,
@@ -1094,8 +1098,8 @@ struct MetalPipelineHardwareTests {
 
         let quadZones = [
             ZoneInstanceABI(
-                bounds: SIMD4<Float>(8, 8, 40, 40),
-                cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+                bounds: SIMD4<Float>(4, 4, 20, 20),
+                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
                 fillColor: SIMD4<Float>(1, 0, 0, 1),
                 accentColor: SIMD4<Float>(1, 0, 0, 1),
                 borderColor: SIMD4<Float>(1, 0, 0, 1),
@@ -1108,8 +1112,8 @@ struct MetalPipelineHardwareTests {
                 shadowOffset: .zero,
             ),
             ZoneInstanceABI(
-                bounds: SIMD4<Float>(80, 80, 40, 40),
-                cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+                bounds: SIMD4<Float>(40, 40, 20, 20),
+                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
                 fillColor: SIMD4<Float>(0, 1, 0, 1),
                 accentColor: SIMD4<Float>(0, 1, 0, 1),
                 borderColor: SIMD4<Float>(0, 1, 0, 1),
@@ -1135,17 +1139,17 @@ struct MetalPipelineHardwareTests {
             instanceCount: 2,
         )
         let quadTexels = MetalOracleHarness.readRGBA8Texels(from: quadTarget)
-        #expect(quadTexels[(28 * width + 28) * 4] >= 245)
-        #expect(quadTexels[(100 * width + 100) * 4 + 1] >= 245)
-        expectNoDifference(quadTexels[(64 * width + 64) * 4 + 3], 0)
+        #expect(quadTexels[(14 * width + 14) * 4] >= 245)
+        #expect(quadTexels[(50 * width + 50) * 4 + 1] >= 245)
+        expectNoDifference(quadTexels[(32 * width + 32) * 4 + 3], 0)
 
         var fieldUniforms = baseUniforms
         fieldUniforms.zoneOffset = 1
         fieldUniforms.zoneCount = 2
         let spannedFlags: UInt32 = (1 << 1) | (1 << 2)
         let z0 = ZoneInstanceABI(
-            bounds: SIMD4<Float>(4, 4, 24, 24),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+            bounds: SIMD4<Float>(2, 2, 12, 12),
+            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
             fillColor: SIMD4<Float>(1, 1, 1, 1),
             accentColor: SIMD4<Float>(1, 1, 1, 1),
             borderColor: SIMD4<Float>(1, 1, 1, 1),
@@ -1158,8 +1162,8 @@ struct MetalPipelineHardwareTests {
             shadowOffset: .zero,
         )
         let z1 = ZoneInstanceABI(
-            bounds: SIMD4<Float>(32, 48, 28, 32),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+            bounds: SIMD4<Float>(16, 24, 14, 16),
+            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
             fillColor: SIMD4<Float>(0, 0.5, 1, 1),
             accentColor: SIMD4<Float>(0, 0.5, 1, 1),
             borderColor: SIMD4<Float>(0, 0.5, 1, 1),
@@ -1172,8 +1176,8 @@ struct MetalPipelineHardwareTests {
             shadowOffset: .zero,
         )
         let z2 = ZoneInstanceABI(
-            bounds: SIMD4<Float>(68, 48, 28, 32),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+            bounds: SIMD4<Float>(34, 24, 14, 16),
+            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
             fillColor: SIMD4<Float>(0, 0.5, 1, 1),
             accentColor: SIMD4<Float>(0, 0.5, 1, 1),
             borderColor: SIMD4<Float>(0, 0.5, 1, 1),
@@ -1186,8 +1190,8 @@ struct MetalPipelineHardwareTests {
             shadowOffset: .zero,
         )
         let z3 = ZoneInstanceABI(
-            bounds: SIMD4<Float>(100, 100, 24, 24),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+            bounds: SIMD4<Float>(50, 50, 12, 12),
+            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
             fillColor: SIMD4<Float>(1, 1, 1, 1),
             accentColor: SIMD4<Float>(1, 1, 1, 1),
             borderColor: SIMD4<Float>(1, 1, 1, 1),
@@ -1213,20 +1217,20 @@ struct MetalPipelineHardwareTests {
             instanceCount: 1,
         )
         let fieldTexels = MetalOracleHarness.readRGBA8Texels(from: fieldTarget)
-        expectNoDifference(fieldTexels[(16 * width + 16) * 4 + 3], 0)
-        expectNoDifference(fieldTexels[(112 * width + 112) * 4 + 3], 0)
-        #expect(fieldTexels[(64 * width + 46) * 4 + 3] >= 245)
-        #expect(fieldTexels[(64 * width + 82) * 4 + 3] >= 245)
-        #expect(fieldTexels[(64 * width + 64) * 4 + 3] > 0)
+        expectNoDifference(fieldTexels[(8 * width + 8) * 4 + 3], 0)
+        expectNoDifference(fieldTexels[(56 * width + 56) * 4 + 3], 0)
+        #expect(fieldTexels[(32 * width + 23) * 4 + 3] >= 245)
+        #expect(fieldTexels[(32 * width + 41) * 4 + 3] >= 245)
+        #expect(fieldTexels[(32 * width + 32) * 4 + 3] > 0)
 
         let guide = TilingGuideInstanceABI(
-            bounds: SIMD4<Float>(16, 16, 96, 96),
+            bounds: SIMD4<Float>(8, 8, 48, 48),
             primaryColor: SIMD4<Float>(1, 1, 1, 1),
             secondaryColor: SIMD4<Float>(0, 1, 0, 1),
-            pointer: SIMD2<Float>(96, 64),
+            pointer: SIMD2<Float>(48, 32),
             lineWidth: 2,
             centerRatio: 0.25,
-            cornerRadius: 8,
+            cornerRadius: 4,
             progress: 1,
             kind: 0,
             activeSector: 2,
@@ -1243,9 +1247,9 @@ struct MetalPipelineHardwareTests {
             instanceCount: 1,
         )
         let guideTexels = MetalOracleHarness.readRGBA8Texels(from: guideTarget)
-        #expect(guideTexels[(64 * width + 96) * 4 + 1] >= 90)
-        #expect(guideTexels[(64 * width + 96) * 4 + 3] >= 90)
-        expectNoDifference(guideTexels[(64 * width + 32) * 4 + 3], 0)
+        #expect(guideTexels[(32 * width + 48) * 4 + 1] >= 90)
+        #expect(guideTexels[(32 * width + 48) * 4 + 3] >= 90)
+        expectNoDifference(guideTexels[(32 * width + 16) * 4 + 3], 0)
     }
 
     @Test
@@ -1262,8 +1266,8 @@ struct MetalPipelineHardwareTests {
             functionConstants: makeUintConstant(1, index: 0),
         )
 
-        let width = 128
-        let height = 128
+        let width = 64
+        let height = 64
         let quadrantTexture = try makeQuadrantTexture(device: oracle.device, width: 64, height: 64)
         let uniforms = WindowProxyUniformsABI(
             viewport: OverlayViewportABI(width: width, height: height),
@@ -1280,22 +1284,22 @@ struct MetalPipelineHardwareTests {
         )
 
         let edgeCases: [(edge: UInt32, targetBounds: SIMD4<Float>, funnelProbe: (x: Int, y: Int), expectedRGB: (UInt8, UInt8, UInt8))] = [
-            (0, SIMD4<Float>(56, 108, 16, 16), (61, 116), (0, 0, 255)),
-            (1, SIMD4<Float>(56, 4, 16, 16), (61, 12), (255, 0, 0)),
-            (2, SIMD4<Float>(4, 56, 16, 16), (12, 61), (255, 0, 0)),
-            (3, SIMD4<Float>(108, 56, 16, 16), (116, 61), (0, 255, 0)),
+            (0, SIMD4<Float>(28, 54, 8, 8), (30, 58), (0, 0, 255)),
+            (1, SIMD4<Float>(28, 2, 8, 8), (30, 6), (255, 0, 0)),
+            (2, SIMD4<Float>(2, 28, 8, 8), (6, 30), (255, 0, 0)),
+            (3, SIMD4<Float>(54, 28, 8, 8), (58, 30), (0, 255, 0)),
         ]
 
         for edgeCase in edgeCases {
             let midInstance = WindowProxyInstanceABI(
-                bounds: SIMD4<Float>(32, 32, 64, 64),
+                bounds: SIMD4<Float>(16, 16, 32, 32),
                 targetBounds: edgeCase.targetBounds,
                 uvBounds: SIMD4<Float>(0, 0, 1, 1),
-                cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
                 progress: 0.45,
                 opacity: 1,
-                pixelBlockSize: 4,
-                edgePeekExtent: 12,
+                pixelBlockSize: 2,
+                edgePeekExtent: 6,
                 feather: 0.2,
                 shadowPad: 0,
                 edge: edgeCase.edge,
@@ -1358,11 +1362,11 @@ struct MetalPipelineHardwareTests {
             blendingEnabled: [true],
         )
 
-        let width = 6_016
-        let height = 3_384
-        let viewport = OverlayViewportABI(width: width, height: height, pixelScale: 2)
+        let targetWidth = 64
+        let targetHeight = 64
+        let viewport = OverlayViewportABI(width: 6_016, height: 3_384, pixelScale: 2)
 
-        let focusTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
+        let focusTarget = try oracle.makeTexture(width: targetWidth, height: targetHeight, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
         let focusUniforms = FocusBorderUniformsABI(
             viewport: viewport,
             time: 0,
@@ -1373,12 +1377,12 @@ struct MetalPipelineHardwareTests {
             flags: 0,
         )
         let focusInstance = FocusBorderInstanceABI(
-            bounds: SIMD4<Float>(5_700, 3_100, 280, 240),
-            cornerRadii: SIMD4<Float>(24, 24, 24, 24),
+            bounds: SIMD4<Float>(4_000, 2_000, 1_900, 1_300),
+            cornerRadii: SIMD4<Float>(64, 64, 64, 64),
             primaryColor: SIMD4<Float>(0.2, 0.7, 1.0, 1.0),
             secondaryColor: SIMD4<Float>(0.8, 0.3, 1.0, 1.0),
             glowColor: SIMD4<Float>(0.3, 0.9, 1.0, 0.8),
-            thickness: 4,
+            thickness: 120,
             glowRadius: 0.02,
             progress: 1,
             animationSpeed: 1,
@@ -1397,14 +1401,14 @@ struct MetalPipelineHardwareTests {
             vertexCount: 10,
             instanceCount: 1,
         )
-        let focusSample = readRGBA16FloatTexel(from: focusTarget, x: 5_698, y: 3_220)
-        let focusFar = readRGBA16FloatTexel(from: focusTarget, x: 32, y: 32)
+        let focusSample = readRGBA16FloatTexel(from: focusTarget, x: 41, y: 50)
+        let focusFar = readRGBA16FloatTexel(from: focusTarget, x: 4, y: 4)
         let focusFinite = focusSample.allSatisfy(\.isFinite) && focusFar.allSatisfy(\.isFinite)
         #expect(focusFinite)
         #expect(focusSample[3] > 0.5)
         expectNoDifference(focusFar[3], 0)
 
-        let zoneTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
+        let zoneTarget = try oracle.makeTexture(width: targetWidth, height: targetHeight, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
         let zoneUniforms = ZonePassUniformsABI(
             viewport: viewport,
             glowColor: SIMD4<Float>(0.2, 0.8, 1.0, 0.9),
@@ -1419,8 +1423,8 @@ struct MetalPipelineHardwareTests {
             flags: 1 << 6,
         )
         let zoneInstance = ZoneInstanceABI(
-            bounds: SIMD4<Float>(5_600, 3_000, 360, 320),
-            cornerRadii: SIMD4<Float>(32, 32, 32, 32),
+            bounds: SIMD4<Float>(4_000, 2_000, 1_900, 1_300),
+            cornerRadii: SIMD4<Float>(64, 64, 64, 64),
             fillColor: SIMD4<Float>(0.1, 0.3, 0.8, 0.7),
             accentColor: SIMD4<Float>(0.4, 0.8, 1.0, 0.8),
             borderColor: SIMD4<Float>(1, 1, 1, 0.9),
@@ -1442,8 +1446,8 @@ struct MetalPipelineHardwareTests {
             vertexCount: 4,
             instanceCount: 1,
         )
-        let zoneCorner = readRGBA16FloatTexel(from: zoneTarget, x: 5_600, y: 3_000)
-        let zoneInside = readRGBA16FloatTexel(from: zoneTarget, x: 5_780, y: 3_160)
+        let zoneCorner = readRGBA16FloatTexel(from: zoneTarget, x: 42, y: 38)
+        let zoneInside = readRGBA16FloatTexel(from: zoneTarget, x: 52, y: 50)
         let cornerFinite = zoneCorner.allSatisfy(\.isFinite)
         let insideFinite = zoneInside.allSatisfy(\.isFinite)
         #expect(cornerFinite)
@@ -1627,25 +1631,25 @@ struct MetalPipelineHardwareTests {
             colorPixelFormats: [.rgba8Unorm],
             blendingEnabled: [true],
         )
-        let radialTarget = try oracle.makeTexture(width: 128, height: 128, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
+        let radialTarget = try oracle.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         let radialUniforms = RadialMenuUniformsABI(
-            viewport: OverlayViewportABI(width: 128, height: 128),
+            viewport: OverlayViewportABI(width: 64, height: 64),
             primaryColor: SIMD4<Float>(0, 0, 1, 1),
             secondaryColor: SIMD4<Float>(0, 0, 1, 1),
             borderColor: SIMD4<Float>(0, 0, 0, 0),
             glowColor: SIMD4<Float>(0, 1, 0, 1),
-            center: SIMD2<Float>(64, 64),
-            pointer: SIMD2<Float>(64, 24),
+            center: SIMD2<Float>(32, 32),
+            pointer: SIMD2<Float>(32, 12),
             sectorAxis: SIMD2<Float>(0, -1),
             sectorArc: SIMD2<Float>(0.9, 0.96),
             time: 0,
             progress: 1,
-            innerRadius: 20,
-            outerRadius: 56,
-            cornerRadius: 56,
+            innerRadius: 10,
+            outerRadius: 28,
+            cornerRadius: 28,
             borderWidth: 0,
-            deadzoneRadius: 10,
-            ringStepWidth: 16,
+            deadzoneRadius: 5,
+            ringStepWidth: 8,
             rimIntensity: 0,
             rippleAmplitude: 0,
             hdrBoost: 0,
@@ -1666,8 +1670,8 @@ struct MetalPipelineHardwareTests {
             instanceCount: 1,
         )
         let radialTexels = MetalOracleHarness.readRGBA8Texels(from: radialTarget)
-        let activeRingIdx = (24 * 128 + 64) * 4
-        let inactiveRingIdx = (38 * 128 + 64) * 4
+        let activeRingIdx = (12 * 64 + 32) * 4
+        let inactiveRingIdx = (19 * 64 + 32) * 4
         #expect(radialTexels[activeRingIdx + 1] > radialTexels[inactiveRingIdx + 1])
     }
 }

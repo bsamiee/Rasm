@@ -7,7 +7,7 @@ package import OTel
 import OTelSemanticConventions
 import Runtime
 import System
-import os
+package import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,6 +50,29 @@ private struct LogRecord: Encodable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+package struct UnifiedLogSink: Sendable {
+    package let isEnabled: @Sendable (OSLogType) -> Bool
+    package let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
+
+    package init(
+        isEnabled: @escaping @Sendable (OSLogType) -> Bool,
+        write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void,
+    ) {
+        self.isEnabled = isEnabled
+        self.write = write
+    }
+
+    package static func system(subsystem: String?, category: String) -> Self {
+        let logger = subsystem.map { value in os.Logger(subsystem: value, category: category) } ?? os.Logger()
+        return Self(
+            isEnabled: { type in logger.isEnabled(type: type) },
+            write: { level, message, publicFields, privateFields in
+                logger.log(level: level, "\(message, privacy: .public)\(publicFields, privacy: .public)\(privateFields, privacy: .private(mask: .hash))")
+            },
+        )
+    }
+}
+
 package struct JSONLogHandler: LogHandler {
     // --- [STATE]
 
@@ -60,7 +83,7 @@ package struct JSONLogHandler: LogHandler {
     private let scope: String
     private let file: RotatingFile?
     private let export: any LogHandler?
-    private let unified: os.Logger
+    private let unified: UnifiedLogSink
     private let filter: LogFilter
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
@@ -73,16 +96,17 @@ package struct JSONLogHandler: LogHandler {
         resource: Logging.Logger.Metadata,
         trace: OTel.Configuration.LoggingMetadataProviderConfiguration,
         metadataProvider: Logging.Logger.MetadataProvider? = nil,
+        unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system,
     ) {
         (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider) = (label, sinks, filter, trace, metadataProvider)
         self.resource = resource.mapValues(LogRecord.Attribute.init)
-        unified = resource[OTelAttribute.service.name].map { service in os.Logger(subsystem: service.description, category: label) } ?? os.Logger()
+        unified = unifiedLog(resource[OTelAttribute.service.name]?.description, label)
     }
 
     package var logLevel: Logging.Logger.Level {
         get {
             let recorded = level ?? filter.level(for: scope)
-            return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(type: candidate.logType) } ?? recorded
+            return Logging.Logger.Level.allCases.first { candidate in candidate >= recorded || unified.isEnabled(candidate.logType) } ?? recorded
         }
         set { level = newValue }
     }
@@ -97,10 +121,10 @@ package struct JSONLogHandler: LogHandler {
     package func log(event: LogEvent) {
         let now = Date.now
         var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes].reduce(into: metadata) { merged, next in merged.merge(next) { _, last in last } }
-        if unified.isEnabled(type: event.level.logType) {
+        if unified.isEnabled(event.level.logType) {
             let fields = Dictionary(grouping: attributes.sorted { first, second in first.key < second.key }) { field in LogPrivacy.of(field.value) == .public }
                 .mapValues { marked in marked.map { field in " \(field.key)=\(field.value)" }.joined() }
-            unified.log(level: event.level.logType, "\(event.message.description, privacy: .public)\(fields[true] ?? "", privacy: .public)\(fields[false] ?? "", privacy: .private(mask: .hash))")
+            unified.write(event.level.logType, event.message.description, fields[true] ?? "", fields[false] ?? "")
         }
         guard (level ?? filter.level(for: scope)) <= event.level else { return }
         let record = LogRecord(

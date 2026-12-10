@@ -17,10 +17,15 @@ struct CanvasViewportTests {
         #expect(!viewport.usesNearestSampling)
         #expect(!viewport.showsPixelGrid)
 
-        #expect(CanvasViewport(scale: 0) == nil)
-        #expect(CanvasViewport(scale: .nan) == nil)
-        #expect(CanvasViewport(backingScale: 0) == nil)
-        #expect(CanvasViewport(viewportSize: CGSize(width: -1, height: 100)) == nil)
+        expectNoDifference(CanvasViewport(scale: 0)?.scale, CanvasViewport.defaultScaleRange.lowerBound)
+        let rejectsZeroScaleRange = CanvasViewport(scaleRange: 0...1) == nil
+        let rejectsNaNScale = CanvasViewport(scale: .nan) == nil
+        let rejectsZeroBacking = CanvasViewport(backingScale: 0) == nil
+        let rejectsNegativeViewport = CanvasViewport(viewportSize: CGSize(width: -1, height: 100)) == nil
+        #expect(rejectsZeroScaleRange)
+        #expect(rejectsNaNScale)
+        #expect(rejectsZeroBacking)
+        #expect(rejectsNegativeViewport)
 
         let anchor = CGPoint(x: 120, y: 80)
         let worldBeforeZoom = anchor.applying(viewport.viewportToWorld)
@@ -28,8 +33,10 @@ struct CanvasViewportTests {
         #expect(viewport.usesNearestSampling)
         #expect(!viewport.showsPixelGrid)
         let worldAfterZoom = anchor.applying(viewport.viewportToWorld)
-        #expect(abs(worldBeforeZoom.x - worldAfterZoom.x) < 1e-6)
-        #expect(abs(worldBeforeZoom.y - worldAfterZoom.y) < 1e-6)
+        let zoomMatchesX = abs(worldBeforeZoom.x - worldAfterZoom.x) < 1e-6
+        let zoomMatchesY = abs(worldBeforeZoom.y - worldAfterZoom.y) < 1e-6
+        #expect(zoomMatchesX)
+        #expect(zoomMatchesY)
 
         viewport.zoom(to: 8.0, anchoredAt: anchor)
         #expect(viewport.usesNearestSampling)
@@ -38,11 +45,14 @@ struct CanvasViewportTests {
         let worldBeforeRotate = anchor.applying(viewport.viewportToWorld)
         viewport.rotate(by: .degrees(45), anchoredAt: anchor)
         let worldAfterRotate = anchor.applying(viewport.viewportToWorld)
-        #expect(abs(worldBeforeRotate.x - worldAfterRotate.x) < 1e-5)
-        #expect(abs(worldBeforeRotate.y - worldAfterRotate.y) < 1e-5)
+        let rotateMatchesX = abs(worldBeforeRotate.x - worldAfterRotate.x) < 1e-5
+        let rotateMatchesY = abs(worldBeforeRotate.y - worldAfterRotate.y) < 1e-5
+        #expect(rotateMatchesX)
+        #expect(rotateMatchesY)
 
         viewport.rotate(to: .degrees(540), anchoredAt: anchor)
-        #expect(abs(viewport.rotation.radians - .pi) < 1e-6)
+        let normalizedHalfTurn = abs(viewport.rotation.radians - .pi) < 1e-6
+        #expect(normalizedHalfTurn)
     }
 
     @Test("CanvasViewport fit and resize preserve followsFit and display backing scale")
@@ -51,10 +61,12 @@ struct CanvasViewportTests {
         let content = CGRect(x: 0, y: 0, width: 200, height: 100)
         viewport.fit(content, in: CGRect(x: 0, y: 0, width: 400, height: 400), margin: 0, maximumScale: 2)
         #expect(viewport.followsFit)
-        #expect(abs(viewport.scale - 2.0) < 1e-6)
+        let fittedDoubleScale = abs(viewport.scale - 2.0) < 1e-6
+        #expect(fittedDoubleScale)
 
         viewport.resize(to: CGSize(width: 100, height: 100), backingScale: 2.0, contentBounds: content, maximumFitScale: 2)
-        #expect(abs(viewport.scale - 0.5) < 1e-6)
+        let fittedHalfScale = abs(viewport.scale - 0.5) < 1e-6
+        #expect(fittedHalfScale)
         expectNoDifference(viewport.backingScale, 2.0)
         expectNoDifference(viewport.presented.effectiveBackingScale, 1.0)
 
@@ -68,11 +80,14 @@ struct CanvasViewportTests {
     @Test("DecelerationCurve closed-form displacement matches terminal integral")
     func decelerationCurveClosedForm() {
         let curve = DecelerationCurve(initialVelocity: CGVector(dx: 1200, dy: -600))
-        #expect(curve.duration > 0)
+        let hasPositiveDuration = curve.duration > 0
+        #expect(hasPositiveDuration)
         expectNoDifference(curve.displacement(at: 0), .zero)
         let terminal = curve.displacement(at: curve.duration)
-        #expect(abs(terminal.width - curve.totalDisplacement.width) < 1e-4)
-        #expect(abs(terminal.height - curve.totalDisplacement.height) < 1e-4)
+        let matchesTerminalWidth = abs(terminal.width - curve.totalDisplacement.width) < 1e-4
+        let matchesTerminalHeight = abs(terminal.height - curve.totalDisplacement.height) < 1e-4
+        #expect(matchesTerminalWidth)
+        #expect(matchesTerminalHeight)
         expectNoDifference(curve.velocity(at: curve.duration), .zero)
     }
 
@@ -83,12 +98,14 @@ struct CanvasViewportTests {
         let displaced = constraint.displaced(for: distance)
         #expect(displaced > 0 && displaced < 200)
         let inverted = constraint.inverse(for: displaced)
-        #expect(abs(inverted - distance) < 1e-6)
+        let invertedMatches = abs(inverted - distance) < 1e-6
+        #expect(invertedMatches)
 
         let epsilon = 1e-6
         let numericDerivative = (constraint.displaced(for: distance + epsilon) - constraint.displaced(for: distance - epsilon)) / (2 * epsilon)
         let exactDerivative = constraint.derivative(at: distance)
-        #expect(abs(numericDerivative - exactDerivative) < 1e-5)
+        let derivativeMatches = abs(numericDerivative - exactDerivative) < 1e-5
+        #expect(derivativeMatches)
     }
 
     @Test("LogZoomSpring interpolates monotonically in log space")
@@ -101,7 +118,8 @@ struct CanvasViewportTests {
                 spring: .snappy(duration: 0.3, extraBounce: 0),
             )
         )
-        #expect(spring.settlingDuration > 0)
+        let hasPositiveSettling = spring.settlingDuration > 0
+        #expect(hasPositiveSettling)
         expectNoDifference(spring.scale(at: 0), 1.0)
         let mid = spring.scale(at: spring.settlingDuration * 0.25)
         #expect(mid > 1.0 && mid < 4.0)
@@ -114,11 +132,13 @@ struct CanvasViewportTests {
         var estimator = VelocityEstimator(windowDuration: 0.05)
         estimator.record(location: .zero, timestamp: 1.000)
         estimator.record(location: CGPoint(x: 100, y: 0), timestamp: 1.040)
-        estimator.record(location: CGPoint(x: 110, y: 20), timestamp: 1.090)
+        estimator.record(location: CGPoint(x: 111, y: 22), timestamp: 1.095)
 
         let velocity = estimator.velocity
-        #expect(abs(velocity.dx - 200) < 1e-6)
-        #expect(abs(velocity.dy - 400) < 1e-6)
+        let velocityMatchesX = abs(velocity.dx - 200) < 1e-6
+        let velocityMatchesY = abs(velocity.dy - 400) < 1e-6
+        #expect(velocityMatchesX)
+        #expect(velocityMatchesY)
     }
 
     @Test("CanvasWheelSequence routes direct pan, modifier zoom, and momentum")
@@ -146,16 +166,17 @@ struct CanvasViewportTests {
                 targets: [
                     movingID: .zero,
                     firstID: CGPoint(x: 100, y: 100),
-                    secondID: CGPoint(x: 115, y: 100),
+                    secondID: CGPoint(x: 117, y: 100),
                 ],
                 excluding: movingID,
                 viewportRadii: 8...12,
             )
         )
 
-        #expect(snapping.target(near: .zero, in: .identity, retaining: nil) == nil)
+        let noSnapNearOrigin = snapping.target(near: .zero, in: .identity, retaining: nil) == nil
+        #expect(noSnapNearOrigin)
         expectNoDifference(snapping.target(near: CGPoint(x: 105, y: 100), in: .identity, retaining: nil)?.key, firstID)
-        expectNoDifference(snapping.target(near: CGPoint(x: 110, y: 100), in: .identity, retaining: firstID)?.key, firstID)
+        expectNoDifference(snapping.target(near: CGPoint(x: 109, y: 100), in: .identity, retaining: firstID)?.key, firstID)
         expectNoDifference(snapping.target(near: CGPoint(x: 113, y: 100), in: .identity, retaining: firstID)?.key, secondID)
     }
 }

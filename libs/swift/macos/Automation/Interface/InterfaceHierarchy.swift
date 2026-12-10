@@ -1,5 +1,6 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
+import CasePathsCore
 import CoreGraphics
 import Foundation
 import KeyLayout
@@ -59,7 +60,12 @@ struct InterfaceHierarchy: Sendable {
         let regions: [SynthesizedRegion] = undescribed.map { row in
             let id = ~(Int(row.number) << 32)
             let menu = popUps.contains(row.number)
-            let items: [RecognizedText] = menu ? snapshot.recognized[row.number] ?? [] : []
+            let items: [RecognizedText] =
+                menu
+                ? (snapshot.recognized[row.number] ?? [])
+                    .filter { line in !line.trailing }
+                    .sorted { first, second in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
+                : []
             let synthesizedItems: [(element: Element, recognized: RecognizedText?)] =
                 menu
                 ? items.enumerated().map { offset, line in
@@ -102,9 +108,10 @@ struct InterfaceHierarchy: Sendable {
         let drawnElements: [Element] = regions.flatMap { region in [region.head] + region.members }
         let held: [Int: Element] = read.merging(drawnElements.map { element in (element.id, element) }) { _, drawn in drawn }
         let roots = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
-        let recognizedLabels: [Int: RecognizedText] = Dictionary(
-            regions.map(\.recognizedLabels).flatMap(Array.init)
-        ) { first, _ in first }
+        let labelPairs: [(Int, RecognizedText)] = regions.flatMap { region in
+            region.recognizedLabels.map { entry in (entry.key, entry.value) }
+        }
+        let recognizedLabels: [Int: RecognizedText] = Dictionary(labelPairs) { first, _ in first }
         return (regions, held, roots, recognizedLabels)
     }
 
@@ -115,18 +122,22 @@ struct InterfaceHierarchy: Sendable {
 
         let home: URL = .homeDirectory
         let allDocuments: OrderedSet<URL> = OrderedSet(snapshot.documents + held.values.compactMap { element in element.text(.document).flatMap(URL.init(string:)) })
+        let homePath = home.path(percentEncoded: false)
         let names: [(text: String, url: URL)] = allDocuments.flatMap { url -> [(String, URL)] in
             let name = url.lastPathComponent
             let base = url.deletingPathExtension().lastPathComponent
-            return [(name, url)] + (base != name ? [(base, url)] : []) + [(url.path(percentEncoded: false), url)]
-                + (url.path(percentEncoded: false).hasPrefix(home.path(percentEncoded: false) + "/")
-                    ? [("~" + String(url.path(percentEncoded: false).dropFirst(home.path(percentEncoded: false).count)), url)] : [])
+            let rawPath = url.path(percentEncoded: false)
+            let baseEntry: [(String, URL)] = base != name ? [(base, url)] : []
+            let tildeEntry: [(String, URL)] = rawPath.hasPrefix(homePath + "/") ? [("~" + String(rawPath.dropFirst(homePath.count)), url)] : []
+            return [(name, url)] + baseEntry + [(rawPath, url)] + tildeEntry
         }
         let places: [(words: [Substring], url: URL)] = names.map { name in (words: words(name.text), url: name.url) }.filter { place in !place.words.isEmpty }
         return { text in
             let shown: [Substring] = words(text)
             return places.first { place in
-                place.words.count <= shown.count && (0...(shown.count - place.words.count)).contains { start in Array(shown[start..<(start + place.words.count)]) == place.words }
+                guard place.words.count <= shown.count else { return false }
+                let limit = shown.count - place.words.count
+                return (0...limit).contains { start in Array(shown[start..<(start + place.words.count)]) == place.words }
             }?.url
         }
     }
@@ -164,10 +175,14 @@ struct InterfaceHierarchy: Sendable {
         let owners: [Int: Int] = lineage.compactMapValues(\.owner)
         let contents: [Element] = order.compactMap { id in kinds[id] == nil ? held[id] : nil }
         let members: [Int: [Element]] = Dictionary(grouping: contents) { element in owners[element.id] ?? element.id }
-        let containers: [(element: Element, kind: Container.Kind)] = held.values.compactMap { element in
+        let unorderedContainers: [(place: Int, element: Element, kind: Container.Kind)] = held.values.compactMap { element in
             guard let place = order.firstIndex(of: element.id), let kind = kinds[element.id] else { return nil }
             return (place: place, element: element, kind: kind)
-        }.sorted { first, second in first.place < second.place }.map { entry in (entry.element, entry.kind) }
+        }
+        let containers: [(element: Element, kind: Container.Kind)] =
+            unorderedContainers
+            .sorted { first, second in first.place < second.place }
+            .map { entry in (entry.element, entry.kind) }
         let siblingContainers: [[Element]] = Array(Dictionary(grouping: containers.map(\.element)) { element in owners[element.id] }.values)
         let placed: [Int: Locator.Step] = Dictionary(
             uniqueKeysWithValues: siblingContainers.flatMap { siblings in
@@ -201,24 +216,14 @@ struct InterfaceHierarchy: Sendable {
         let titles: Set<Int> = Set(snapshot.elements.compactMap { element in element.values[.titleUIElement]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
         let operable: [Element] = hierarchy.contents.filter { member in !titles.contains(member.id) }
         let unit: Regex<Substring> = Self.unitRegexCache.withLock { cache in
-            let pattern = Regex {
-                Optionally {
-                    ChoiceOf {
-                        "+"; "-"; "\u{2212}"
-                    }
-                }
-                OneOrMore(.digit)
-                Optionally {
-                    "."; OneOrMore(.digit)
-                }
-                ZeroOrMore(.whitespace)
-                ChoiceOf {
-                    "pt"; "px"; "mm"; "cm"; "in"; "%"
-                }
-                Anchor.endOfSubject
-            }.ignoresCase()
             let identifier = locale.identifier
             if let existing = cache[identifier] { return existing }
+            let pattern = Regex {
+                ZeroOrMore(.whitespace)
+                FloatingPointFormatStyle<Double>(locale: locale)
+                ZeroOrMore(.whitespace)
+                CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
+            }
             cache[identifier] = pattern
             return pattern
         }
@@ -354,11 +359,11 @@ struct InterfaceHierarchy: Sendable {
             }.map(\.id)
         )
         let separatorParents: Set<Int> = Set(separators.compactMap { separator in parents[separator] })
-        let separated: Set<Int> = Set(
-            separatorParents.compactMap { parent in held[parent]?.elementChildren }.flatMap { siblings in
-                zip(siblings, siblings.dropFirst()).compactMap { before, after in separators.contains(before) ? after : nil }
-            }
-        )
+        let parentChildren: [[Int]] = separatorParents.compactMap { parent in held[parent]?.elementChildren }
+        let separatedEntries: [Int] = parentChildren.flatMap { siblings in
+            zip(siblings, siblings.dropFirst()).compactMap { before, after in separators.contains(before) ? after : nil }
+        }
+        let separated: Set<Int> = Set(separatedEntries)
         let masks: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
         let built: [(owner: Int, control: Control, located: [(ref: Int, element: Int)])] = addressed.map { owner, element, kind, set, label, locator, ref in
             let menus: [Element] = element.elementChildren.compactMap { child in held[child] }
@@ -392,12 +397,13 @@ struct InterfaceHierarchy: Sendable {
                 guard let content = area.values[.contentSize]?.size, let shown = area.frame?.size else { return nil }
                 return (content, shown)
             }
-            let bars: [NSAccessibility.Attribute: Double] = Dictionary(
-                uniqueKeysWithValues: [(NSAccessibility.Attribute.horizontalScrollBar, \CGSize.width), (.verticalScrollBar, \CGSize.height)].compactMap { attribute, axis in
-                    guard room.map({ room in room.content[keyPath: axis] > room.shown[keyPath: axis] }) != false else { return nil }
-                    return area?.values[attribute]?.element.flatMap { bar in held[bar]?.values[.value]?.number }.map { position in (attribute, position) }
-                }
-            )
+            let scrollAxes: [(NSAccessibility.Attribute, KeyPath<CGSize, CGFloat>)] = [(.horizontalScrollBar, \.width), (.verticalScrollBar, \.height)]
+            let barEntries: [(NSAccessibility.Attribute, Double)] = scrollAxes.compactMap { attribute, axis in
+                let overflows: Bool = room.map { room in room.content[keyPath: axis] > room.shown[keyPath: axis] } ?? true
+                guard overflows else { return nil }
+                return area?.values[attribute]?.element.flatMap { bar in held[bar]?.values[.value]?.number }.map { position in (attribute, position) }
+            }
+            let bars: [NSAccessibility.Attribute: Double] = Dictionary(uniqueKeysWithValues: barEntries)
             let universal: [NSAccessibility.Action] = [.raise, .scrollToVisibleAction]
             let unstated: Set<NSAccessibility.Action> = kind.defaultActions.union(opensMenu ? universal : universal + [.showMenu])
             let actions: [String] = element.actions.filter { action in !unstated.contains(action) }.map { action in element.descriptions[action] ?? action.rawValue }
@@ -418,25 +424,44 @@ struct InterfaceHierarchy: Sendable {
             let chosen: Element? =
                 selection ?? (role == .popUpButton ? element.text(.value).flatMap { text in listed.first { option in option.optionText(recognized: recognizedLabels[option.id]) == text } } : nil)
             let read: AttributeValue? = element.values[.value].flatMap { value in value.elements.isEmpty ? value : nil }
+            let measureFallback: AttributeValue? = (inside[element.id] ?? []).lazy.compactMap { unitElement in unitElement.text(.value) }.first.map { text in
+                AttributeValue.text(value: text)
+            }
             let value: AttributeValue? =
-                switch kind {
-                    case .toggle: read ?? .bool(value: false)
-                    case .choice: chosen?.optionText(recognized: recognizedLabels[chosen?.id ?? -1]).map(AttributeValue.text(value:)) ?? read
-                    case .measure: read ?? (inside[element.id] ?? []).lazy.compactMap { unitElement in unitElement.text(.value) }.first.map(AttributeValue.text(value:))
+                switch (kind, element.subrole) {
+                    case (.text, .some(.secureTextField)): nil
+                    case (.toggle, _): read ?? .bool(value: false)
+                    case (.choice, _): chosen.flatMap { option in option.optionText(recognized: recognizedLabels[option.id]) }.map(AttributeValue.text(value:)) ?? read
+                    case (.measure, _): read ?? measureFallback
                     default: kind.holdsValueAttribute ? read : nil
+                }
+            let tabMarked: Bool = element.flag(.selected) == nil && tabs[element.id].flatMap { tab in held[tab]?.values[.value]?.element } == element.id
+            let defaultSelected: Control.Evidence? =
+                switch (element.flag(.selected) == true, tabMarked) {
+                    case (true, _): .attribute
+                    case (false, true): .marked
+                    case (false, false): nil
                 }
             let selected: Control.Evidence? =
                 switch (kind, role, value) {
                     case (.row, _, _): element.flag(.selected) == true ? .attribute : nil
                     case (.item, .menuItem, _): element.text(.menuItemMarkChar) != nil ? .marked : nil
-                    case (_, _, _):
-                        element.flag(.selected) == true
-                            ? .attribute : (element.flag(.selected) == nil && tabs[element.id].flatMap { tab in held[tab]?.values[.value]?.element } == element.id ? .marked : nil)
+                    case (_, _, _): defaultSelected
                 }
             let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.values[.menuItemCmdModifiers]?.integer ?? 0))
-            let key: Key? =
-                element.text(.menuItemCmdChar).flatMap { text in Key.character(Character(text)) }
-                ?? element.values[.menuItemCmdVirtualKey]?.integer.flatMap { code in Key(code: CGKeyCode(clamping: code), glyph: element.values[.menuItemCmdGlyph]?.integer) }
+            let cmdCharKey: Key? = element.text(.menuItemCmdChar).flatMap { text in
+                text.count == 1 ? text.first.map { character in Key.Special(character: character).map(Key.special) ?? .character(character) } : nil
+            }
+            let virtualKeyCode: Int? = element.values[.menuItemCmdVirtualKey]?.integer
+            let glyphCode: Int? = element.values[.menuItemCmdGlyph]?.integer
+            let cmdVirtualKey: Key? = virtualKeyCode.map { code in
+                let keyCode = CGKeyCode(clamping: code)
+                let special: Key.Special? =
+                    glyphCode.flatMap(Key.Special.init(glyph:))
+                    ?? Key.Special.allCases.first { candidate in candidate.codes.key == keyCode }
+                return special.map(Key.special) ?? .code(keyCode)
+            }
+            let key: Key? = cmdCharKey ?? cmdVirtualKey
             let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + masks.filter { pair in mask.contains(pair.mask) }.map(\.modifier)
             let frames: [CGRect] = (set ?? [element]).compactMap { shown in
                 let ancestors: [Int] = Array(sequence(first: shown.id) { id in parents[id] }.dropFirst().prefix(held.count))

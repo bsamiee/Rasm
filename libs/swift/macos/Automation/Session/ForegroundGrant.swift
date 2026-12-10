@@ -1,13 +1,16 @@
 import AppKit
 import Applications
+import CasePathsCore
 import CoreGraphics
 import Dispatch
+import Encoding
 import Files
 import Foundation
 import OrderedCollections
 import PrivateSPI.LaunchServices
 import PrivateSPI.SkyLightProcesses
 import PrivateSPI.SkyLightSession
+import Processes
 import Synchronization
 import System
 import WindowServer
@@ -52,20 +55,12 @@ struct ProcessSerial: Hashable, Sendable {
     }
 
     static func frontSerial() -> Result<Self?, AutomationError> {
-        var front: UInt64 = 0
-        let answer = unsafe rasm_sls_front_psn_get(&front)
-        return Result { () throws(AutomationError) in try present(answer, Self(number: front), subject: "front process") }
+        querySerial(subject: "front process") { serial in unsafe rasm_sls_front_psn_get(&serial) }
     }
 
     static func keyFocusSerial() -> Result<Self?, AutomationError> {
-        var keyFocus: UInt64 = 0
         var flag: UInt8 = 0
-        let answer = unsafe rasm_sls_key_focus_psn_get(&keyFocus, &flag)
-        return Result { () throws(AutomationError) in try present(answer, Self(number: keyFocus), subject: "key-focus process") }
-    }
-
-    static func focusedSerials() -> (front: Result<Self?, AutomationError>, keyFocus: Result<Self?, AutomationError>) {
-        (frontSerial(), keyFocusSerial())
+        return querySerial(subject: "key-focus process") { serial in unsafe rasm_sls_key_focus_psn_get(&serial, &flag) }
     }
 
     static func frontProcess() throws(AutomationError) -> pid_t? {
@@ -76,11 +71,10 @@ struct ProcessSerial: Hashable, Sendable {
         try keyFocusSerial().get()?.owner()?.process
     }
 
-    static func focusedProcesses() -> (front: Result<pid_t?, AutomationError>, keyFocus: Result<pid_t?, AutomationError>) {
-        (
-            Result { () throws(AutomationError) in try frontProcess() },
-            Result { () throws(AutomationError) in try keyFocusProcess() },
-        )
+    private static func querySerial(subject: String, _ read: (inout UInt64) -> Int32) -> Result<Self?, AutomationError> {
+        var serial: UInt64 = 0
+        let answer = read(&serial)
+        return Result { () throws(AutomationError) in try present(answer, Self(number: serial), subject: subject) }
     }
 
     private static func present<Value>(_ rawStatus: Int32, _ value: Value, subject: String) throws(AutomationError) -> Value? {
@@ -109,13 +103,14 @@ package actor ForegroundGrant {
         }
 
         mutating func sync(_ journal: FileDescriptor) throws(AutomationError) {
-            let focused = ProcessSerial.focusedSerials()
-            let holders: [ProcessSerial] = [try focused.front.get(), try focused.keyFocus.get()].compactMap(\.self)
-            let apps = try Result { () throws(ApplicationError) -> [RunningApplication] in
-                try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
-            }
-            .mapError(AutomationError.init)
-            .get()
+            let holders: [ProcessSerial] = [try ProcessSerial.frontSerial().get(), try ProcessSerial.keyFocusSerial().get()].compactMap(\.self)
+            let apps: [RunningApplication] =
+                switch Result(catching: { () throws(ApplicationError) in
+                    try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
+                }) {
+                    case .success(let apps): apps
+                    case .failure(let error): throw AutomationError(error)
+                }
             let running: [ProcessSerial] = apps.compactMap { app in ProcessSerial(process: app.process.pid) }
             let wanted: OrderedDictionary<UInt64, ProcessSerial> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
             let removed: OrderedDictionary<UInt64, ProcessSerial> = listed.filter { number, _ in wanted[number] == nil }
@@ -142,7 +137,7 @@ package actor ForegroundGrant {
     private let waiters = Mutex<OrderedDictionary<UUID, AsyncStream<Void>.Continuation>>([:])
 
     package nonisolated var unownedExecutor: UnownedSerialExecutor {
-        queue.asUnownedSerialExecutor()
+        unsafe queue.asUnownedSerialExecutor()
     }
 
     private init() {}
@@ -151,20 +146,19 @@ package actor ForegroundGrant {
 
     package static func recover() throws(AutomationError) {
         let opened = try open([.exclusiveLock, .nonBlocking])
-        do throws(AutomationError) {
-            try clear(opened)
-        } catch  where error.reason == .system(.wouldBlock) {
-            do throws(Errno) {
-                try opened.closeTyped()
-            } catch {
-                throw AutomationError(subject: path, reason: .system(error))
+        let cleared: Result<Void, AutomationError> = Result { () throws(AutomationError) in
+            do throws(AutomationError) {
+                try clear(opened)
+            } catch  where error.reason == .system(.wouldBlock) {
+                return
             }
-            return
         }
-        do throws(Errno) {
-            try opened.closeTyped()
-        } catch {
-            throw AutomationError(subject: path, reason: .system(error))
+        let closed: Result<Void, AutomationError> = Result { () throws(Errno) in try opened.closeTyped() }
+            .mapError { error in AutomationError(subject: path, reason: .system(error)) }
+        switch (cleared, closed) {
+            case (.success, .success): return
+            case (.failure(let first), .failure(let second)): throw AutomationError(subject: path, reason: .attempts([first, second]))
+            case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
         }
     }
 
@@ -172,16 +166,19 @@ package actor ForegroundGrant {
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
     ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let focused = ProcessSerial.focusedProcesses()
-        let front: pid_t? = try focused.front.get()
-        let keyFocus: pid_t? = try focused.keyFocus.get()
+        let front: pid_t? = try ProcessSerial.frontProcess()
+        let keyFocus: pid_t? = try ProcessSerial.keyFocusProcess()
         let holders: [NSRunningApplication] = [front, keyFocus].compactMap { process in process.flatMap(NSRunningApplication.init(processIdentifier:)) }
         guard !holders.contains(where: target) else {
             return (await Result { () async throws(Failure) -> Value in try await body() }, nil)
         }
         let id: UUID = try await acquire(excluding: target)
         let value: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in try await body() }
-        let released: AutomationError? = await releaseOutcome(id)
+        let released: AutomationError? =
+            switch await release(id) {
+                case .success: nil
+                case .failure(let error): error
+            }
         return (value, released)
     }
 
@@ -271,10 +268,6 @@ package actor ForegroundGrant {
         }
     }
 
-    private func releaseOutcome(_ id: UUID) -> AutomationError? {
-        if case .failure(let unreleased) = release(id) { unreleased } else { nil }
-    }
-
     func permit(_ process: pid_t) -> Result<Void, AutomationError> {
         guard var permitting = held, let journal else { return .success(()) }
         permitting.holds = permitting.holds.mapValues { hold in (hold.excludes, hold.permitted.union([process])) }
@@ -337,11 +330,11 @@ package actor ForegroundGrant {
     }
 
     private static func open(_ options: FileDescriptor.OpenOptions) throws(AutomationError) -> FileDescriptor {
-        try Result {
-            try FileDescriptor.open(FilePath(path), .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)
+        do {
+            return try FileDescriptor.open(FilePath(path), .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)
+        } catch {
+            throw AutomationError(subject: path, cause: error)
         }
-        .mapError { error in AutomationError(subject: path, cause: error) }
-        .get()
     }
 
     private static func add(_ serials: [ProcessSerial], to journal: FileDescriptor) -> (added: [ProcessSerial], result: Result<Void, AutomationError>) {
@@ -364,10 +357,8 @@ package actor ForegroundGrant {
                 return .success(serial)
             }
         )
-        let added: [ProcessSerial] = steps.compactMap { step in
-            if case .success(let serial) = step { serial } else { nil }
-        }
-        let error = steps.lazy.compactMap(\.failure).first
+        let added: [ProcessSerial] = steps.compactMap { step in step[case: \.success] }
+        let error: AutomationError? = steps.compactMap { step in step[case: \.failure] }.first
         return (added, error.map(Result.failure) ?? .success(()))
     }
 
@@ -386,23 +377,31 @@ package actor ForegroundGrant {
 
     private static func append(_ serials: [ProcessSerial], to journal: FileDescriptor) throws(AutomationError) {
         guard !serials.isEmpty else { return }
-        let journaled = serials.map(\.number).withUnsafeBytes { raw in Data(raw) }
-        _ = try Result { try journal.writeAll(journaled) }
-            .mapError { error in AutomationError(subject: path, cause: error) }
-            .get()
+        let journaled = serials.map(\.number).withUnsafeBytes { raw in unsafe Data(raw) }
+        do {
+            _ = try journal.writeAll(journaled)
+        } catch {
+            throw AutomationError(subject: path, cause: error)
+        }
     }
 
     private static func clear(_ journal: FileDescriptor) throws(AutomationError) {
-        let journaled: Data = try Result { () throws(Errno) -> Data in
-            let size = try journal.stat().size
-            return try journal.readData(fromAbsoluteOffset: 0, length: Int(size))
-        }
-        .mapError { error in AutomationError(subject: path, reason: .system(error)) }
-        .get()
+        let journaled: Data =
+            switch Result(catching: { () throws(Errno) -> Data in
+                let size = try journal.stat().size
+                return try journal.readData(fromAbsoluteOffset: 0, length: Int(size))
+            }) {
+                case .success(let data): data
+                case .failure(let error): throw AutomationError(subject: path, reason: .system(error))
+            }
         let stride: Int = MemoryLayout<UInt64>.stride
-        let rawBytes = journaled.bytes
-        let recorded: [ProcessSerial] = (0..<(journaled.count / stride)).compactMap { index in
-            rawBytes.loadUnaligned(fromByteOffset: index * stride, as: UInt64.self).map(ProcessSerial.init(number:))
+        let count: Int = journaled.count / stride
+        let recorded: [ProcessSerial] = (0..<count).map { index in
+            let base: Int = index * stride
+            let value: UInt64 = (0..<stride).reduce(0) { accumulated, offset in
+                accumulated | (UInt64(journaled[base + offset]) << (offset * 8))
+            }
+            return ProcessSerial(number: value)
         }
         let serials: OrderedDictionary<UInt64, ProcessSerial> = OrderedDictionary(recorded.reversed().map { serial in (serial.number, serial) }) { first, _ in first }
         let (last, unordered): (UInt64?, AutomationError?) =
@@ -419,9 +418,9 @@ package actor ForegroundGrant {
         let unremoved: AutomationError? =
             switch removal.removed {
                 case .success: nil
-                case .failure(let failure): failure
+                case .failure(let error): error
             }
-        if let failure = [unordered, unremoved].compactMap(\.self).first {
+        if let failure = unordered ?? unremoved {
             throw failure
         }
     }

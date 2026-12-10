@@ -1,7 +1,7 @@
 import AppKit
 package import AppleEvents
 import Applications
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
@@ -58,20 +58,47 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> Bool {
         guard let proving, let reports else { return false }
         let subject = "events delivered to \(instance.displayName)"
-        return try await Task.withTimeout(messagingTimeout, expired: AutomationError(subject: subject, reason: .unansweredMayHaveRun), clock: clock) {
-            () async throws(AutomationError) -> Bool in
-            for await case .event(proving.userData, proving.stateID) in reports { return true }
-            throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+        return try await waitForProcessed(
+            in: reports,
+            clock: clock,
+            within: messagingTimeout,
+            subject: subject,
+            expired: AutomationError(subject: subject, reason: .unansweredMayHaveRun),
+        ) { report in
+            if case .event(proving.userData, proving.stateID) = report { true } else { false }
         }
     }
 
     nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(AutomationError) -> Bool {
         guard let reports else { return false }
-        let subject = "main thread of \(instance.displayName)"
-        return try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> Bool in
-            for await case .idle in reports { return true }
+        return try await waitForProcessed(
+            in: reports,
+            clock: clock,
+            within: limit,
+            subject: "main thread of \(instance.displayName)",
+            expired: nil,
+        ) { report in
+            if case .idle = report { true } else { false }
+        }
+    }
+
+    private nonisolated func waitForProcessed(
+        in reports: AsyncStream<Processed>,
+        clock: some Clock<Duration>,
+        within limit: Duration,
+        subject: String,
+        expired: AutomationError?,
+        matching predicate: @escaping @Sendable (Processed) -> Bool,
+    ) async throws(AutomationError) -> Bool {
+        let wait: @Sendable () async throws(AutomationError) -> Bool = { () async throws(AutomationError) -> Bool in
+            for await report in reports where predicate(report) { return true }
             throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-        } ?? false
+        }
+        return if let expired {
+            try await Task.withTimeout(limit, expired: expired, clock: clock, wait)
+        } else {
+            try await Task.withTimeout(limit, clock: clock, wait) ?? false
+        }
     }
 
     // --- [TABLES]
@@ -137,42 +164,6 @@ extension ApplicationSession {
     }
 
     // --- [ENHANCED_UI]
-
-    func enhanced(_ enabled: Bool) throws(AutomationError) -> AutomationError? {
-        let flag = applicationElement.rawAttribute(.enhancedUserInterface)
-        let prior: Bool? =
-            switch flag.answer {
-                case .success: flag.value.flatMap { value in AttributeValue(value) { _ in nil } }?.bool
-                case .noValue, .attributeUnsupported: nil
-                case let error: throw applicationElement.failure(error, reading: NSAccessibility.Attribute.enhancedUserInterface.rawValue)
-            }
-        guard prior != enabled else { return nil }
-        let answer = applicationElement.writeAttribute(.enhancedUserInterface, value: enabled as CFBoolean)
-        if answer == .success { return nil }
-        return AutomationError(answer, subject: "\(NSAccessibility.Attribute.enhancedUserInterface.rawValue) of \(instance.displayName)", process: instance.process.pid)
-    }
-
-    func enhance(_ area: AXUIElement, complete: Bool) throws(AutomationError) {
-        let activeAssistive = complete || NSWorkspace.shared.isVoiceOverEnabled
-        switch (assistance, mode, activeAssistive) {
-            case (.manual, _, true), (.manual, .passive, _):
-                guard let unrequested = manuallyAccessible(false) else {
-                    assistance = .undecided
-                    return
-                }
-                send(.failure(unrequested))
-            case (.undecided, .active, false):
-                let accepts = try applicationElement.settable(.manualAccessibility)
-                let refused = accepts ? manuallyAccessible(true) : nil
-                assistance = accepts && refused == nil ? .manual : .unmanaged
-                if let refused { send(.failure(refused)) }
-            case (_, _, _):
-                if !complete, let text = try area.value(.numberOfCharacters)?.integer, text > 0 { return }
-                let accepts = try applicationElement.settable(.manualAccessibility)
-                if accepts, let refused = manuallyAccessible(true) { send(.failure(refused)) }
-                if complete, !accepts, let refused = try enhanced(true) { send(.failure(refused)) }
-        }
-    }
 
     func shifted() -> Bool {
         let read = applicationElement.attributes([.enhancedUserInterface, .manualAccessibility])
@@ -269,9 +260,11 @@ extension ApplicationSession {
         let ahead: Bool = instance.isActive
         let activations: AsyncStream<Message> = messages()
         let frontPID: pid_t = try ProcessSerial.frontProcess() ?? instance.process.pid
-        let front = try Result { () throws(ApplicationError) in try RunningApplication.all { app in app.processIdentifier == frontPID }.first }
-            .mapError(AutomationError.init)
-            .get()
+        let front: RunningApplication? =
+            switch Result(catching: { () throws(ApplicationError) in try RunningApplication.all { app in app.processIdentifier == frontPID }.first }) {
+                case .success(let app): app
+                case .failure(let error): throw AutomationError(error)
+            }
         if !ahead {
             guard instance.activate() else { throw AutomationError(subject: subject, reason: .refused) }
         }
@@ -287,11 +280,13 @@ extension ApplicationSession {
         return instance.unhide()
     }
 
-    func consent() async {
+    private func consent() async {
         let process: pid_t = instance.process.pid
         let read: OSStatus = await NSAppleEventDescriptor(processIdentifier: process).consent(to: AEEventClass(kAECoreSuite), AEEventID(kAEGetData), asking: false)
+        guard read == OSStatus(errAEEventWouldRequireUserConsent) else { return }
+        emit(.consenting(granted: nil))
         let answer: OSStatus = await NSAppleEventDescriptor(processIdentifier: process).consent(to: AEEventClass(kAECoreSuite), AEEventID(kAEGetData), asking: true)
-        emit(.consenting(granted: read == noErr ? true : (answer == noErr ? true : (answer == OSStatus(errAEEventNotPermitted) ? false : nil))))
+        emit(.consenting(granted: answer == OSStatus(noErr)))
     }
 
     func forgetArrangement(of number: CGWindowID) {
@@ -302,17 +297,18 @@ extension ApplicationSession {
     }
 
     nonisolated func next<Matched: Sendable>(
-        _ match: @escaping @Sendable (InstanceEvent.Change) -> Matched?,
+        _ match: @escaping @Sendable (InstanceEvent.Change) async -> Matched?,
         in stream: AsyncStream<Message>,
         clock: some Clock<Duration>,
+        within timeout: Duration = messagingTimeout,
     ) async throws(AutomationError) -> Matched? {
         let subject = "waiting on \(instance.displayName)"
-        let found: Matched?? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(AutomationError) -> Matched? in
+        let found: Matched?? = try await Task.withTimeout(timeout, clock: clock) { () async throws(AutomationError) -> Matched? in
             var replayed: Int = .min
             for await message in stream {
                 switch message {
                     case .event(let event):
-                        if event.sequence > replayed, let matched = match(event.change) { return matched }
+                        if event.sequence > replayed, let matched = await match(event.change) { return matched }
                         replayed = max(replayed, event.sequence)
                     case .failure(let failure): throw failure
                     case .state(.failed(let failure)): throw failure
@@ -379,10 +375,6 @@ extension ApplicationSession {
         return answer
     }
 
-    func pressing(_ ref: Int?) {
-        pressed = ref.flatMap { ref in controls[ref] }
-    }
-
     nonisolated func step<Value: Sendable, Failure: Error>(_ body: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value {
         await hold(1)
         let outcome: Result<Value, Failure> = await Self.$stepping.withValue(true) { await Result(catching: body) }
@@ -430,11 +422,14 @@ extension ApplicationSession {
     package nonisolated func execute(
         arguments: [String: AppleEventValue],
         dictionaries: ScriptingDictionaries,
-    ) async throws(AutomationError) -> (value: Result<AppleEventValue, AutomationError>, written: Result<[URL], AutomationError>) {
+    ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         guard let url = instance.bundleURL else { throw AutomationError(subject: instance.displayName, reason: .absent) }
-        let installation = try Result { () throws(ApplicationError) in try Installation(at: url) }
-            .mapError(AutomationError.init)
-            .get()
+        await consent()
+        let installation: Installation =
+            switch Result(catching: { () throws(ApplicationError) in try Installation(at: url) }) {
+                case .success(let installation): installation
+                case .failure(let error): throw AutomationError(error)
+            }
         let dictionary = try await dictionaries.dictionary(of: installation)
         let pid = instance.process.pid
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
@@ -448,6 +443,6 @@ extension ApplicationSession {
             let wrapped: [AutomationError] = failures.errors.map { error in AutomationError(subject: subject, reason: .event(error)) }
             return wrapped.count > 1 ? AutomationError(subject: subject, reason: .attempts(wrapped)) : wrapped[0]
         }
-        return (hold.released.map(Result.failure) ?? reply, written.mapError { error in AutomationError(subject: instance.displayName, cause: error) })
+        return (try reply.get(), written.mapError { error in AutomationError(subject: instance.displayName, cause: error) }, hold.released)
     }
 }

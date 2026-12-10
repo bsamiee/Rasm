@@ -1,7 +1,7 @@
-import AVFoundation
-public import AppKit
-public import CoreGraphics
-public import Foundation
+internal import AVFoundation
+internal import AppKit
+internal import CoreGraphics
+internal import Foundation
 public import Imaging
 internal import Interaction
 internal import Pointer
@@ -12,6 +12,7 @@ public import SwiftUI
 private struct ImageZoomGeometry: Equatable {
     // --- [CONFIGURATION]
 
+    static let zoomToggleThreshold: CGFloat = 1.05
     private static let minimumInvertibleMagnitude = (1 / CGFloat.greatestFiniteMagnitude).nextUp
     private static let extents = minimumInvertibleMagnitude...(CGFloat.greatestFiniteMagnitude / 2)
     private let aspectRatio: CGFloat
@@ -63,10 +64,26 @@ private struct ImageZoomGeometry: Equatable {
     }
 }
 
-private enum ImageZoomCommandID: Hashable, Sendable {
-    case zoomIn
-    case zoomOut
-    case zoomToFit
+public struct ThumbnailRequest: Equatable, Sendable {
+    public let thumbnail: ImageThumbnail
+    public let maximumPixelDimension: Int
+
+    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int) {
+        self.thumbnail = thumbnail
+        self.maximumPixelDimension = maximumPixelDimension
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.maximumPixelDimension == rhs.maximumPixelDimension && thumbnailsEqual(lhs.thumbnail, rhs.thumbnail)
+    }
+
+    private static func thumbnailsEqual(_ lhs: ImageThumbnail, _ rhs: ImageThumbnail) -> Bool {
+        switch (lhs, rhs) {
+            case (.file(let lhsURL), .file(let rhsURL)): lhsURL == rhsURL
+            case (.data(let lhsData), .data(let rhsData)): lhsData == rhsData
+            case (.file, .data), (.data, .file): false
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -138,31 +155,13 @@ extension FetchedImage where Request == ThumbnailRequest {
     }
 }
 
-public struct ThumbnailRequest: Equatable, Sendable {
-    public let thumbnail: ImageThumbnail
-    public let maximumPixelDimension: Int
-
-    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int) {
-        self.thumbnail = thumbnail
-        self.maximumPixelDimension = maximumPixelDimension
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.maximumPixelDimension == rhs.maximumPixelDimension && lhs.thumbnail == rhs.thumbnail
-    }
-}
-
-extension ImageThumbnail: Equatable {
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        switch (lhs, rhs) {
-            case (.file(let lhsURL), .file(let rhsURL)): lhsURL == rhsURL
-            case (.data(let lhsData), .data(let rhsData)): lhsData == rhsData
-            default: false
-        }
-    }
-}
-
 public struct ZoomableImage: View {
+    private enum ImageZoomCommandID: Hashable, Sendable {
+        case zoomIn
+        case zoomOut
+        case zoomToFit
+    }
+
     @Environment(\.isEnabled) private var isEnabled
     @State private var host = ImageZoomHost()
     @Binding private var scale: CGFloat
@@ -182,7 +181,7 @@ public struct ZoomableImage: View {
     }
 
     public var body: some View {
-        let isZoomedIn = scale > 1.05
+        let isZoomedIn = scale > ImageZoomGeometry.zoomToggleThreshold
         ImageZoom(image: image, geometry: geometry, scale: $scale, host: host)
             .focusable(isEnabled)
             .cursorStyle(isZoomedIn ? .zoomOut : .zoomIn)
@@ -302,7 +301,7 @@ private final class ImageZoomScrollView: NSScrollView {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) { fatalError("ImageZoomScrollView requires an image and scale binding") }
+    required init?(coder _: NSCoder) { nil }
 
     func update(source: ImageZoom, environment: EnvironmentValues) {
         let previous = imageView.rootView.source
@@ -357,7 +356,7 @@ private final class ImageZoomScrollView: NSScrollView {
     func toggleZoom() {
         guard allowsMagnification, let layout else { return }
         let source = imageView.rootView.source
-        let target = source.scale > 1.05 ? layout.clamp(1) : layout.clamp(2)
+        let target = source.scale > ImageZoomGeometry.zoomToggleThreshold ? layout.clamp(1) : layout.clamp(2)
         if target != source.scale { source.scale = target }
     }
 

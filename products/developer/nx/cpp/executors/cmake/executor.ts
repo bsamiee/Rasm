@@ -5,21 +5,12 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, FileSystem, Record, Schema } from 'effect';
 import { CMakeTree } from '#/cmake-tree';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-class PresetStep extends Schema.Opaque<PresetStep>()(
-    Schema.Struct({
-        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
-        build: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
-    }),
-) {}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runCmake = executor(
     Schema.Struct({
         tree: Schema.String.annotate({ description: 'Folder of the presets file, relative to the workspace root' }),
-        presets: Schema.NonEmptyArray(PresetStep).annotate({ description: 'Configure presets (and optional cmake --build arguments) run for this target' }),
+        presets: Schema.NonEmptyArray(CMakeTree.PresetStep).annotate({ description: 'Configure presets (and optional cmake --build arguments) run for this target' }),
         commands: Schema.NonEmptyArray(Schema.String).pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Argument lists run in order after each preset configure and optional build' }),
         applyFixes: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Applies exported clang-tidy YAML fixes from CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR with clang-apply-replacements after each build' }),
         graphed: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Fails when configuring adds a project to the graph that this run did not select' }),

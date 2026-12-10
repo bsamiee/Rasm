@@ -815,7 +815,14 @@ private struct ScrollHostRepresentable<
         )
         scrollView.style = style
         scrollView.scrollerPalette = palette
+        if style.sizing.fitsContent {
+            scrollView.invalidateIntrinsicContentSize()
+        }
         scrollView.attachToken(token)
+    }
+
+    static func dismantleNSView(_ scrollView: NativeScrollView, coordinator _: Void) {
+        scrollView.attachToken(nil)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeScrollView, context _: Context) -> CGSize? {

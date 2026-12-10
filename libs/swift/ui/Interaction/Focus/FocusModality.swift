@@ -73,10 +73,9 @@ public final class FocusModalityTracker {
     }
 
     public func stop() {
-        if let monitor {
+        if let monitor = monitor.take() {
             NSEvent.removeMonitor(monitor)
         }
-        monitor = nil
     }
 
     public func record(_ event: FocusInputEvent) {

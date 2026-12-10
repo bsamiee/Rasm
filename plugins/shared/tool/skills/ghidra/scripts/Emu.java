@@ -1,3 +1,5 @@
+import module java.base;
+
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableMultiset;
 import com.google.common.collect.Maps;
@@ -13,6 +15,7 @@ import ghidra.app.script.GhidraScript;
 import ghidra.pcode.emu.PcodeEmulationCallbacks;
 import ghidra.pcode.emu.PcodeEmulator;
 import ghidra.pcode.emu.PcodeThread;
+import ghidra.pcode.exec.PcodeArithmetic.Purpose;
 import ghidra.pcode.exec.PcodeExecutionException;
 import ghidra.pcode.exec.PcodeExecutorStatePiece;
 import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
@@ -22,7 +25,6 @@ import ghidra.pcode.exec.PcodeProgram;
 import ghidra.pcode.exec.PcodeStateCallbacks;
 import ghidra.pcode.exec.PcodeUseropLibrary;
 import ghidra.pcode.exec.SleighProgramCompiler;
-import ghidra.pcode.utils.Utils;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
@@ -31,6 +33,7 @@ import ghidra.program.model.data.DataType;
 import ghidra.program.model.lang.CompilerSpec;
 import ghidra.program.model.lang.PrototypeModel;
 import ghidra.program.model.lang.Register;
+import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
@@ -46,27 +49,6 @@ import headless.Functions;
 import headless.Report;
 
 import util.CollectionUtils;
-
-import java.io.IOException;
-import java.math.BigInteger;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Gatherer;
-import java.util.stream.Gatherers;
-import java.util.stream.LongStream;
-import java.util.stream.Stream;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -318,14 +300,10 @@ public class Emu extends GhidraScript {
             executed.clear();
             uninitialized.clear();
             userops.clear();
-            step = 0;
             try {
-                LongStream.range(0, budget)
-                        .takeWhile(_ -> !thread.getCounter().equals(sentinel))
-                        .forEach(_ -> {
-                            thread.stepInstruction();
-                            step++;
-                        });
+                for (step = 0; step < budget && !thread.getCounter().equals(sentinel); step++) {
+                    thread.stepInstruction();
+                }
             } catch (PcodeExecutionException exception) {
                 return new Outcome(
                         Stop.FAULTED,
@@ -367,9 +345,9 @@ public class Emu extends GhidraScript {
                         buffer);
             });
             AddressSetView missing = image.isEmpty() ? set : set.subtract(image);
-            Optional.of(missing)
-                    .filter(_ -> reason == Reason.EXECUTE_READ)
-                    .ifPresent(uninitialized::add);
+            if (reason == Reason.EXECUTE_READ) {
+                uninitialized.add(missing);
+            }
             return missing;
         }
 
@@ -377,20 +355,18 @@ public class Emu extends GhidraScript {
         public void beforeExecuteInject(
                 PcodeThread<byte[]> thread, Address address, PcodeProgram program) {
             Optional.ofNullable(stubs.get(address))
-                    .ifPresent(stub -> {
-                        byte[] value = target.evaluate(thread.getExecutor());
-                        calls.add(
-                                String.format(
-                                        Locale.ROOT,
-                                        "%d %s from %s",
-                                        step,
-                                        stub.name(),
-                                        address.getNewAddress(
-                                                Utils.bytesToLong(
-                                                        value,
-                                                        value.length,
-                                                        thread.getLanguage().isBigEndian()))));
-                    });
+                    .ifPresent(stub ->
+                            calls.add(
+                                    String.format(
+                                            Locale.ROOT,
+                                            "%d %s from %s",
+                                            step,
+                                            stub.name(),
+                                            thread.getArithmetic()
+                                                    .toAddress(
+                                                            target.evaluate(thread.getExecutor()),
+                                                            address.getAddressSpace(),
+                                                            Purpose.INSPECT))));
         }
 
         @Override
@@ -496,13 +472,10 @@ public class Emu extends GhidraScript {
                         run.reads(),
                         this::address,
                         length ->
-                                Optional.ofNullable(length)
-                                        .filter(count -> count > 0)
-                                        .<Report.Result<Integer>>map(Report.Success::new)
-                                        .orElseGet(() ->
-                                                new Report.Failure<>(
-                                                        "Read length `%s` is no count"
-                                                                .formatted(length))));
+                                length != null && length > 0
+                                        ? new Report.Success<>(length)
+                                        : new Report.Failure<>(
+                                                "Read length `%s` is no count".formatted(length)));
         Report.Result<List<Register>> results =
                 run.results().isEmpty()
                         ? new Report.Success<>(List.of(convention.result()))
@@ -533,11 +506,14 @@ public class Emu extends GhidraScript {
     // --- [EXECUTION]
 
     private PcodeEmulator machine(
-            Recorder recorder, Convention convention, Map<String, String> effects) {
+            Recorder recorder,
+            List<Stub> stubs,
+            Convention convention,
+            Map<String, String> effects) {
         var emulator = new PcodeEmulator(currentProgram.getLanguage(), recorder);
-        recorder.stubs.forEach((address, stub) -> {
+        stubs.forEach(stub -> {
             emulator.inject(
-                    address,
+                    stub.address(),
                     convention.stub(effects.getOrDefault(stub.name(), convention.fallback())));
             stub.slots()
                     .forEach(slot ->
@@ -545,7 +521,7 @@ public class Emu extends GhidraScript {
                                     .setBigInteger(
                                             slot,
                                             currentProgram.getDefaultPointerSize(),
-                                            address.getOffsetAsBigInteger()));
+                                            stub.address().getOffsetAsBigInteger()));
         });
         return emulator;
     }
@@ -559,14 +535,14 @@ public class Emu extends GhidraScript {
         Plan plan =
                 usage.values(
                                 Stream.concat(
-                                        Stream.of(operands.size())
-                                                .filter(count -> count != 1)
-                                                .<Report.Result<Plan>>map(count ->
+                                        operands.size() == 1
+                                                ? Stream.empty()
+                                                : Stream.<Report.Result<Plan>>of(
                                                         new Report.Failure<>(
                                                                 String.format(
                                                                         Locale.ROOT,
                                                                         "Arguments name %d plans",
-                                                                        count))),
+                                                                        operands.size()))),
                                         operands.stream()
                                                 .limit(1)
                                                 .<Report.Result<Plan>>map(file -> {
@@ -626,34 +602,28 @@ public class Emu extends GhidraScript {
                                                         ids))));
         var recorder =
                 new Recorder(currentProgram, Maps.uniqueIndex(stubs, Stub::address), convention);
-        Gatherer.Integrator.Greedy<AtomicReference<PcodeEmulator>, Prepared, Trace> execute =
+        Gatherer.Integrator.Greedy<AtomicReference<PcodeEmulator>, Prepared, Trace> emulate =
                 (current, prepared, downstream) -> {
                     String id = prepared.run().id();
                     PcodeEmulator emulator =
                             current.updateAndGet(previous ->
-                                    Optional.ofNullable(previous)
-                                            .filter(_ -> prepared.run().keep())
-                                            .orElseGet(() ->
-                                                    machine(recorder, convention, plan.stubs())));
+                                    prepared.run().keep() && previous != null
+                                            ? previous
+                                            : machine(recorder, stubs, convention, plan.stubs()));
                     PcodeThread<byte[]> thread = emulator.newThread(id);
                     thread.getExecutor().executeSleigh(convention.enter(layout));
                     prepared.registers()
                             .forEach((register, value) ->
                                     thread.getState()
-                                            .setBigInteger(
-                                                    register.getAddress(),
-                                                    register.getMinimumByteSize(),
-                                                    value));
+                                            .setRegisterValue(new RegisterValue(register, value)));
                     prepared.memory().forEach(emulator.getSharedState()::setConcrete);
                     thread.overrideCounter(prepared.entry());
-                    Optional.ofNullable(
-                                    currentProgram
-                                            .getProgramContext()
-                                            .getDisassemblyContext(prepared.entry()))
-                            .ifPresentOrElse(
-                                    thread::overrideContext, thread::overrideContextWithDefault);
+                    thread.overrideContext(
+                            currentProgram
+                                    .getProgramContext()
+                                    .getDisassemblyContext(prepared.entry()));
                     Outcome outcome = recorder.execute(thread, prepared.steps(), layout.sentinel());
-                    String values =
+                    String results =
                             prepared.results().stream()
                                     .map(result ->
                                             String.format(
@@ -661,9 +631,8 @@ public class Emu extends GhidraScript {
                                                     " %s=%#x",
                                                     result.getName(),
                                                     thread.getState()
-                                                            .inspectBigInteger(
-                                                                    result.getAddress(),
-                                                                    result.getMinimumByteSize())))
+                                                            .inspectRegisterValue(result)
+                                                            .getUnsignedValue()))
                                     .collect(Collectors.joining());
                     List<String> reads =
                             prepared.reads().entrySet().stream()
@@ -681,13 +650,13 @@ public class Emu extends GhidraScript {
                                     .toList();
                     return downstream.push(
                             new Trace(
-                                    "%s %s%s".formatted(id, outcome.text(), values),
+                                    "%s %s%s".formatted(id, outcome.text(), results),
                                     recorder.calls.stream().map(call -> id + " " + call).toList(),
                                     reads,
-                                    Streams.stream(recorder.executed)
+                                    CollectionUtils.asStream(recorder.executed)
                                             .map(range -> id + " " + range)
                                             .toList(),
-                                    Streams.stream(recorder.uninitialized)
+                                    CollectionUtils.asStream(recorder.uninitialized)
                                             .map(range -> id + " " + range)
                                             .toList(),
                                     recorder.userops.entrySet().stream()
@@ -703,40 +672,33 @@ public class Emu extends GhidraScript {
         List<Trace> traces =
                 runs.stream()
                         .takeWhile(_ -> !monitor.isCancelled())
-                        .gather(Gatherer.ofSequential(AtomicReference::new, execute))
+                        .gather(Gatherer.ofSequential(AtomicReference::new, emulate))
                         .toList();
         monitor.checkCancelled();
-        var sections =
-                List.of(
-                        Report.Section.rows("LAYOUT", layout.rows()),
-                        Report.Section.rows(
-                                "STUBS",
-                                stubs.stream().map(stub -> stub.row(plan.stubs())).toList()),
-                        Report.Section.rows("RUNS", traces.stream().map(Trace::run).toList()),
-                        Report.Section.rows(
-                                "CALLS",
-                                traces.stream().map(Trace::calls).flatMap(List::stream).toList()),
-                        Report.Section.rows(
-                                "READS",
-                                traces.stream().map(Trace::reads).flatMap(List::stream).toList()),
-                        Report.Section.rows(
-                                "EXECUTED",
-                                traces.stream()
-                                        .map(Trace::executed)
-                                        .flatMap(List::stream)
-                                        .toList()),
-                        Report.Section.rows(
-                                "UNINITIALIZED",
-                                traces.stream()
-                                        .map(Trace::uninitialized)
-                                        .flatMap(List::stream)
-                                        .toList()),
-                        Report.Section.rows(
-                                "USEROPS",
-                                traces.stream()
-                                        .map(Trace::userops)
-                                        .flatMap(List::stream)
-                                        .toList()));
+        List<Report.Section> sections =
+                Stream.concat(
+                                Stream.of(
+                                        Report.Section.rows("LAYOUT", layout.rows()),
+                                        Report.Section.rows(
+                                                "STUBS",
+                                                stubs.stream()
+                                                        .map(stub -> stub.row(plan.stubs()))
+                                                        .toList())),
+                                Stream.<Map.Entry<String, Function<Trace, List<String>>>>of(
+                                                Map.entry("RUNS", trace -> List.of(trace.run())),
+                                                Map.entry("CALLS", Trace::calls),
+                                                Map.entry("READS", Trace::reads),
+                                                Map.entry("EXECUTED", Trace::executed),
+                                                Map.entry("UNINITIALIZED", Trace::uninitialized),
+                                                Map.entry("USEROPS", Trace::userops))
+                                        .map(column ->
+                                                Report.Section.rows(
+                                                        column.getKey(),
+                                                        traces.stream()
+                                                                .map(column.getValue())
+                                                                .flatMap(List::stream)
+                                                                .toList())))
+                        .toList();
         println(Report.write(out, currentProgram, sections, operands));
     }
 }

@@ -1,4 +1,3 @@
-import AppKit
 @unsafe @preconcurrency import CoreGraphics
 import CoreText
 import Foundation
@@ -15,35 +14,35 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 
 extension CGImage {
     func png() throws(AutomationError) -> Data {
-        try Result { () throws(ImagingError) -> Data in
-            try encodedData(as: .png)
+        do throws(ImagingError) {
+            return try encodedData(as: .png)
+        } catch {
+            throw AutomationError(error)
         }
-        .mapError(AutomationError.init)
-        .get()
     }
 
     func scaled(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
-        try Result { () throws(ImagingError) -> CGImage in
-            try scaled(longestSide: longestSide.rawValue)
+        do throws(ImagingError) {
+            return try scaled(longestSide: longestSide.rawValue)
+        } catch {
+            throw AutomationError(error)
         }
-        .mapError(AutomationError.init)
-        .get()
     }
 
     func didDraw(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
-        try Result { () throws(ImagingError) -> Bool in
-            try drew(after: first, second)
+        do throws(ImagingError) {
+            return try drew(after: first, second)
+        } catch {
+            throw AutomationError(error)
         }
-        .mapError(AutomationError.init)
-        .get()
     }
 
     func regionContrasts(in regions: [CGRect]) throws(AutomationError) -> [Float] {
-        try Result { () throws(ImagingError) -> [Float] in
-            try contrasts(in: regions)
+        do throws(ImagingError) {
+            return try contrasts(in: regions)
+        } catch {
+            throw AutomationError(error)
         }
-        .mapError(AutomationError.init)
-        .get()
     }
 
     func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
@@ -71,13 +70,14 @@ extension CGImage {
             CTFontCreateUIFontForLanguage(.smallSystem, 11 * max(1, pixel) / pixel, nil)
             ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * max(1, pixel) / pixel, nil)
         let frames: [CGRect] = meeting.map(\.frame)
+        let fontAttributeKey = NSAttributedString.Key(kCTFontAttributeName as String)
         let textAttributeKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
         let labels = Array(
             sequence(state: (index: meeting.startIndex, placed: [CGRect]())) { state -> (label: CGRect, line: CTLine, baselineOffset: CGFloat)? in
                 guard state.index < meeting.endIndex else { return nil }
                 let annotation = meeting[state.index]
                 state.index += 1
-                let attributed = NSAttributedString(string: annotation.label, attributes: [.font: font, textAttributeKey: true])
+                let attributed = NSAttributedString(string: annotation.label, attributes: [fontAttributeKey: font, textAttributeKey: true])
                 let line = CTLineCreateWithAttributedString(attributed)
                 let bounds: CGRect = CTLineGetBoundsWithOptions(line, .excludeTypographicLeading)
                 let size = CGSize(width: bounds.width + bounds.maxY / 2, height: bounds.height)

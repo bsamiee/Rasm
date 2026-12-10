@@ -147,9 +147,7 @@ public struct LocalToneAndClarity: LayerSurfaceEffect {
     }
 
     public func layerShader(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let effR = Float(radius) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(params0: SIMD4(effR, Float(clarity), 0, 0))
-        return (ShaderCatalog.localToneClarity.shader(uniforms), CGSize(width: CGFloat(effR), height: CGFloat(effR)))
+        ShaderCatalog.localToneClarity.scaledOffsetPass(scale: radius, budget: budget, p1: clarity)
     }
 }
 

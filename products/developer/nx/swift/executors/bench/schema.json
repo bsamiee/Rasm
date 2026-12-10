@@ -1,0 +1,58 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "packagePath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Swift package directory relative to the workspace root"
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["benchmark", "executable"],
+            "description": "Execution mode: benchmark plugin or companion executable",
+            "default": "benchmark"
+        },
+        "subcommand": {
+            "type": "string",
+            "enum": ["check", "update", "stacks"],
+            "description": "ordo-one/benchmark subcommand when mode is benchmark",
+            "default": "check"
+        },
+        "thresholdsPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Static p90 threshold directory relative to packagePath",
+            "default": "Thresholds/6.4"
+        },
+        "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional Swift benchmark target filter passed as --target"
+        },
+        "executable": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Companion executable target name run in release mode when mode is executable"
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Default from NX_DRY_RUN"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["packagePath"],
+    "additionalProperties": true,
+    "description": "Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable"
+}

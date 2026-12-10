@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    any:
+        - kind: call_expression
+          has: { nthChild: 1, regex: '^(Foundation(\.|::))?Process(\.init)?$' }
+        - kind: navigation_expression
+          has: { field: target, regex: '^(Foundation(\.|::))?Process$' }
+        - kind: user_type
+          regex: '^(Foundation(\.|::))?Process$'
+message: '`Foundation.Process` uses blocking Foundation APIs and manual pipe wiring, use `Subprocess.run` or the `Processes` module instead'

@@ -103,7 +103,7 @@ private struct AnimatedShaderTransitionModifier: ViewModifier, @preconcurrency A
                 case .liquidWipe(.top, _): 1
                 case .liquidWipe(.leading, _): 2
                 case .liquidWipe(.trailing, _): 3
-                case .genie, .crosswarp, .swirl, .pixellate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust: 0
+                default: 0
             }
         let (descriptor, params, mode, maxOffset): (EffectShader<TransitionUniforms>, SIMD4<Float>, UInt32, CGSize) =
             switch kind {

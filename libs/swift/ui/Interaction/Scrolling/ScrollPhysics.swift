@@ -84,7 +84,7 @@ public struct ScrollOverscrollProjection: Equatable, Hashable, Sendable {
         allowsElasticity: Bool,
     ) -> CGFloat {
         guard proposed.isFinite else { return 0 }
-        let maxOffset = max(0, contentLength - viewportLength)
+        let maxOffset = max(0, contentLength.isFinite && viewportLength.isFinite ? contentLength - viewportLength : 0)
         guard allowsElasticity else {
             return min(max(proposed, 0), maxOffset)
         }

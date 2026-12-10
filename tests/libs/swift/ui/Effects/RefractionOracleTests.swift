@@ -1,5 +1,4 @@
 import CoreGraphics
-import Effects
 @testable import Effects
 import Foundation
 @unsafe @preconcurrency import Metal
@@ -18,13 +17,13 @@ struct RefractionOracleTests {
     func clearGlassOpticalParity() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "RefractionOracleTests.ClearGlass")
-        let width = 128
-        let height = 128
+        let width = 64
+        let height = 64
         let source = try makeCheckerboardTexture(harness: harness, width: width, height: height)
         let destination = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm)
 
         let effect = ClearGlassSurface(
-            cornerRadii: SIMD4(repeating: 14),
+            cornerRadii: SIMD4(repeating: 8),
             tint: .white,
             tintOpacity: 0.05,
             rimColor: .white,
@@ -48,7 +47,7 @@ struct RefractionOracleTests {
         )
 
         let insetEffect = ClearGlassSurface(
-            cornerRadii: SIMD4(repeating: 12),
+            cornerRadii: SIMD4(repeating: 8),
             tint: .white,
             tintOpacity: 0.1,
             rimColor: .white,
@@ -64,10 +63,10 @@ struct RefractionOracleTests {
         let uniforms = makeCenteredUniforms(
             for: insetEffect,
             canvasSize: CGSize(width: width, height: height),
-            glassExtent: CGSize(width: 32, height: 32),
+            glassExtent: CGSize(width: 16, height: 16),
             context: glassContext,
         )
-        let library = try #require(EffectLibrary.makeMetal4EffectsLibrary(device: harness.device))
+        let library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
         let uniformsBuffer = try harness.makeBuffer(copying: uniforms)
         try await harness.runCompute(
             library: library,
@@ -84,7 +83,7 @@ struct RefractionOracleTests {
         let inputPixels = MetalOracleHarness.readRGBA8Texels(from: source)
         let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
 
-        let cornerOffset = (4 * width + 4) * 4
+        let cornerOffset = (2 * width + 2) * 4
         let exteriorMatches =
             outputPixels[cornerOffset] == inputPixels[cornerOffset]
             && outputPixels[cornerOffset + 1] == inputPixels[cornerOffset + 1]
@@ -113,14 +112,14 @@ struct RefractionOracleTests {
     func liquidLensOpticalParity() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "RefractionOracleTests.LiquidLens")
-        let width = 128
-        let height = 128
+        let width = 64
+        let height = 64
         let source = try makeCheckerboardTexture(harness: harness, width: width, height: height)
         let destination = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm)
 
         let lens = PhysicalLiquidLens(
-            cornerRadius: 16,
-            thickness: 14,
+            cornerRadius: 8,
+            thickness: 10,
             refractiveIndex: 1.52,
             dispersion: 1.8,
             fresnelStrength: 0.75,
@@ -130,9 +129,9 @@ struct RefractionOracleTests {
             tint_color: SIMD4(1, 1, 1, 0.06),
             rim_color: SIMD4(1, 1, 1, 0.5),
             center: SIMD2(Float(width) * 0.5, Float(height) * 0.5),
-            extent: SIMD2(32, 32),
-            corner_radius: 14,
-            thickness: 14,
+            extent: SIMD2(16, 16),
+            corner_radius: 8,
+            thickness: 10,
             refractive_index: 1.52,
             dispersion: 1.8,
             fresnel_strength: 0.75,
@@ -140,7 +139,7 @@ struct RefractionOracleTests {
             band_width: 0.25,
             flags: 0,
         )
-        let library = try #require(EffectLibrary.makeMetal4EffectsLibrary(device: harness.device))
+        let library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
         let uniformsBuffer = try harness.makeBuffer(copying: uniforms)
         try await harness.runCompute(
             library: library,
@@ -157,7 +156,7 @@ struct RefractionOracleTests {
         let inputPixels = MetalOracleHarness.readRGBA8Texels(from: source)
         let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
 
-        let outsideOffset = (4 * width + 4) * 4
+        let outsideOffset = (2 * width + 2) * 4
         let outsideMatches =
             outputPixels[outsideOffset] == inputPixels[outsideOffset]
             && outputPixels[outsideOffset + 1] == inputPixels[outsideOffset + 1]
@@ -193,7 +192,7 @@ struct RefractionOracleTests {
         let pixels: [UInt8] = (0..<(width * height)).flatMap { index -> [UInt8] in
             let x = index % width
             let y = index / width
-            let tile = ((x / 8) + (y / 8)) & 1
+            let tile = ((x / 4) + (y / 4)) & 1
             return tile == 0 ? [220, 60, 40, 255] : [40, 140, 220, 255]
         }
         pixels.withUnsafeBytes { raw in

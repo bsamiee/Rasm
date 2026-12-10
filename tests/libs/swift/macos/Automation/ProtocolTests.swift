@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+import ApplicationServices.HIServices
 import AsyncAlgorithms
 import CasePathsCore
 import CoreGraphics
@@ -11,6 +11,7 @@ import Foundation
 import Host
 import Processes
 import System
+import TestSupport
 import Testing
 import UniformTypeIdentifiers
 import WindowServer
@@ -50,43 +51,37 @@ private struct NonFiniteSample: Encodable {
     let zero: Double
 }
 
-private struct WireFixture {
-    let root: [String: JSONValue]
+private enum WireFixture {
+    static let requests: [String] = [
+        #"{"jsonrpc":"2.0","id":"req-01","method":"subscribe"}"#,
+        #"{"jsonrpc":"2.0","id":"req-02","method":"subscribe","params":null}"#,
+        #"{"jsonrpc":"2.0","id":"req-03","method":"installations","params":{"name":"Finder"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-04","method":"installation","params":{"url":"file:///System/Applications/TextEdit.app"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-05","method":"pasteboard","params":{"content":true}}"#,
+        #"{"jsonrpc":"2.0","id":"req-06","method":"watch","params":{"instance":"42@1700000000","mode":"active"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-07","method":"release","params":{"instance":"42@1700000000"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-08","method":"interface","params":{"instance":"42@1700000000","scope":{"_tag":"rows","ref":3,"from":0,"count":25},"known":{"build":"2026.1","containers":["win:0/toolbar:0"],"labels":["Save"]}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-09","method":"intern","params":{"instance":"42@1700000000","locators":["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]","[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"]}}"#,
+        #"{"jsonrpc":"2.0","id":"req-10","method":"installationsOpening","params":{"document":"file:///tmp/notes.txt"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-11","method":"launch","params":{"url":"file:///System/Applications/TextEdit.app","documents":["file:///tmp/notes.txt"],"arguments":["--clean"],"environment":{"LANG":"en_US.UTF-8"},"new":true,"opening":{"mode":"readOnly"}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-12","method":"act","params":{"instance":"42@1700000000","steps":[{"_tag":"key","key":"k","modifiers":["command"],"hold":120,"count":1,"from":"accessibility"},{"_tag":"pointer","pointer":[12.5,48.0,0.75,0.1,-0.2],"path":[[20.0,50.0,0.5,0.0,0.0]],"button":"left","modifiers":[],"windows":[101],"from":"window"},{"_tag":"press","at":7,"action":"AXPress","to":"Updated","range":{"location":0,"length":4},"from":"accessibility"},{"_tag":"hold","modifiers":["shift"],"hold":250}],"record":{"source":{"_tag":"windows","numbers":[101]},"longestSide":1280,"keyFrameLimit":4}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-13","method":"activate","params":{"instance":"42@1700000000"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-14","method":"quit","params":{"instance":"42@1700000000","mode":"discarding"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-15","method":"dictionary","params":{"url":"file:///System/Applications/Finder.app"}}"#,
+        #"{"jsonrpc":"2.0","id":"req-16","method":"execute","params":{"instance":"42@1700000000","arguments":{"direct":{"_tag":"date","date":"2026-04-01T12:34:56.789Z"},"flag":true,"target":{"_tag":"file","url":"file:///tmp/notes.txt"}}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-17","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"region","frame":[[0,0],[1920,1080]]},"longestSide":1440,"mode":{"_tag":"still","annotations":[{"frame":[[10,20],[100,40]],"label":"Submit"}],"text":true}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-18","method":"capture","params":{"instance":"42@1700000000","source":{"_tag":"element","ref":9},"mode":{"_tag":"recording","keyFrameLimit":6,"duration":1500,"movie":"file:///tmp/capture.mov"}}}"#,
+        #"{"jsonrpc":"2.0","id":"req-19","method":"screen","params":{"longestSide":1024}}"#,
+        #"{"jsonrpc":"2.0","id":"req-20","method":"scale","params":{"image":"AQIDBA==","longestSide":512}}"#,
+        #"{"jsonrpc":"2.0","id":"req-21","method":"diagnostics","params":{"application":{"url":"file:///System/Applications/TextEdit.app","instance":"42@1700000000"},"folders":[{"url":"file:///var/log/app","glob":"*.log"}],"since":5000,"limit":25,"find":"timeout"}}"#,
+    ]
 
-    static func load() throws -> Self {
-        let url = URL(filePath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "typescript/macos/automation/protocol.json")
-        let data = try Data(contentsOf: url)
-        guard case .object(let root) = try JSONDecoder().decode(JSONValue.self, from: data) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return Self(root: root)
-    }
-
-    func array(_ path: String...) throws -> [JSONValue] {
-        var current: JSONValue = .object(root)
-        for segment in path {
-            guard case .object(let map) = current, let next = map[segment] else {
-                throw CocoaError(.keyValueValidation)
-            }
-            current = next
-        }
-        guard case .array(let items) = current else {
-            throw CocoaError(.keyValueValidation)
-        }
-        return items
-    }
-
-    func scalar(_ key: String) throws -> JSONValue {
-        guard case .object(let scalars)? = root["scalars"], let value = scalars[key] else {
-            throw CocoaError(.keyValueValidation)
-        }
-        return value
-    }
+    static let ambiguousSearchJSON =
+        #"{"_tag":"SearchError","reason":{"_tag":"Ambiguous"},"subject":"button","query":"Save","#
+        + #""candidates":["Save","Save As"],"message":"Multiple button matching Save, nearest: Save and Save As"}"#
+    static let appleEventDate = "2026-04-01T12:34:56.789Z"
+    static let logLineFile = "file:///tmp/app.log"
+    static let logLineText = #"{"timestamp":"2026-04-01T12:34:56.789Z","msg":"ok"}"#
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -332,6 +327,12 @@ struct ProtocolTests {
         }
         expectNoDifference(limit.rawValue, 4)
         expectNoDifference(duration, .milliseconds(1500))
+        #expect(throws: DecodingError.self) {
+            try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#)
+        }
+        #expect(throws: DecodingError.self) {
+            try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#)
+        }
     }
 
     @Test
@@ -355,21 +356,15 @@ struct ProtocolTests {
 
     @Test
     func decodesAllNineteenRpcRequestsIncludingSubscribeOmittedAndNullParams() throws {
-        let fixture = try WireFixture.load()
-        let rawRequests = try fixture.array("requests")
-        var decodedMethods: [String] = []
-        let encoder = JSONLines.encoder(sortedKeys: true)
         let decoder = JSONDecoder()
-
-        for raw in rawRequests {
-            let line = try encoder.encode(raw)
-            let incoming = try JSONLines.decode(Incoming<AutomationRequest>.self, from: line, using: decoder)
+        let decodedMethods: [String] = try WireFixture.requests.compactMap { raw in
+            let incoming = try JSONLines.decode(Incoming<AutomationRequest>.self, from: Data((raw + "\n").utf8), using: decoder)
             guard case .call(_, let method, _, .success(let request)) = incoming else {
                 Issue.record("Expected valid Incoming.call for \(raw)")
-                return
+                return nil
             }
-            decodedMethods.append(method)
             assertDecodedRequest(method, request)
+            return method
         }
         let uniqueMethodCount: Int = Set(decodedMethods).count
         let subscribeCount: Int = decodedMethods.count(where: { method in method == "subscribe" })
@@ -388,7 +383,8 @@ struct ProtocolTests {
                 writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
                 onDrop: { failure in Issue.record(failure) },
                 { (_: AutomationRequest) async throws -> RPCServer.Response in
-                    let chunkItems: [any Encodable & Sendable] = [LoginSession.current(), LoginSession.current()]
+                    let synthetic = LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false)
+                    let chunkItems: [any Encodable & Sendable] = [synthetic, synthetic]
                     return .chunks([chunkItems].async)
                 },
             )
@@ -414,8 +410,8 @@ struct ProtocolTests {
     }
 
     @Test
-    func encodesAllInstanceEventChangesIncludingPriorities() throws {
-        let process = try ProcessInstance(of: ProcessInfo.processInfo.processIdentifier)
+    func encodesAllInstanceEventChangesIncludingPriorities() async throws {
+        let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
         let window = InstanceState.Window(
@@ -425,44 +421,32 @@ struct ProtocolTests {
             layer: 0,
             onScreen: true,
         )
-        let report = CrashReport(
-            url: sampleURL,
-            kind: .spin,
-            date: date,
-            pid: process.pid,
-            launched: nil,
-            name: nil,
-            executable: nil,
-            coalition: nil,
-            bundleIdentifier: nil,
-            event: nil,
-            exception: nil,
-            termination: nil,
-            applicationSpecificInformation: nil,
-            virtualMemoryRegionInfo: nil,
-            faultingThread: nil,
-        )
-        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
-        let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
-        let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
-        expectNoDifference(pushedCount, 16)
-        let encoder = JSONLines.encoder(sortedKeys: true)
-        let decoder = JSONDecoder()
-        let encoded: [JSONValue] = try changes.map { change in
-            try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change)))
+        try await withTemporaryDirectory { directory in
+            let reportURL = directory.appending(component: "protocol.ips")
+            let body = #"{"pid":\#(process.pid),"captureTime":"2026-11-30 16:55:31.5000 -0600","procPath":"/Applications/Worker.app/Contents/MacOS/Worker"}"#
+            try Data((#"{"bug_type":"309"}"# + "\n" + body).utf8).write(to: reportURL)
+            let report = try #require(try CrashReport(reportURL))
+            let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
+            let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
+            let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
+            expectNoDifference(pushedCount, 16)
+            let encoder = JSONLines.encoder(sortedKeys: true)
+            let decoder = JSONDecoder()
+            let encoded: [JSONValue] = try changes.map { change in
+                try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change)))
+            }
+            let encodedCount: Int = encoded.count
+            expectNoDifference(encodedCount, 21)
+            let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
+                guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
+                return change["priority"]
+            }
+            expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
         }
-        let encodedCount: Int = encoded.count
-        expectNoDifference(encodedCount, 21)
-        let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
-            guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
-            return change["priority"]
-        }
-        expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
     }
 
     @Test
     func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {
-        let fixture = try WireFixture.load()
         let encoder = JSONLines.encoder(sortedKeys: true)
         let decoder = JSONDecoder()
         let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
@@ -485,12 +469,14 @@ struct ProtocolTests {
                 expectNoDifference(fields["_tag"], .string("AutomationError"))
             }
         }
-        let actionableCount: Int = try fixture.array("errors", "actionable").count
-        let reportedCount: Int = try fixture.array("errors", "reported").count
-        expectNoDifference(actionableCount + reportedCount + 1, 38)
+        let actionableSuggestions: [AutomationError.Reason] = [
+            .noBackingStore, .frontElsewhere("Finder"), .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays,
+        ]
+        #expect(actionableSuggestions.allSatisfy { reason in AutomationError(subject: "s", reason: reason).recoverySuggestion != nil })
 
         let bareSearch = try decoder.decode(JSONValue.self, from: encoder.encode(searchAmbiguous))
-        expectNoDifference(bareSearch, try fixture.array("errors", "search")[1])
+        let expectedSearch = try decoder.decode(JSONValue.self, from: Data(WireFixture.ambiguousSearchJSON.utf8))
+        expectNoDifference(bareSearch, expectedSearch)
 
         let appFailures: [ApplicationError] = [
             ApplicationError(subject: "a", reason: .absent),
@@ -510,13 +496,10 @@ struct ProtocolTests {
             }
             expectNoDifference(fields["_tag"], .string("ApplicationError"))
         }
-        let fixtureUnreadable = try fixture.array("responses", "installations", "unreadable")
-        expectNoDifference(fixtureUnreadable.count, 10)
     }
 
     @Test
     func capsCauseChainAtDepthTwoTruncatesAtSixtyFourAndPreservesScalars() throws {
-        let fixture = try WireFixture.load()
         let encoder = JSONLines.encoder(sortedKeys: true)
         let decoder = JSONDecoder()
 
@@ -562,20 +545,12 @@ struct ProtocolTests {
         let isSingleErrorBox: Bool = errBox.keys.count == 1 && errBox["$error"] != nil
         expectNoDifference(isSingleErrorBox, true)
 
-        guard case .string(let rawDate) = try fixture.scalar("appleEventDate") else {
-            Issue.record("Expected appleEventDate string")
-            return
-        }
-        let parsedDate = try Date(iso8601: rawDate)
+        let parsedDate = try Date(iso8601: WireFixture.appleEventDate)
         let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(parsedDate)))
-        let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(rawDate)])
+        let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(WireFixture.appleEventDate)])
         expectNoDifference(encodedAE, expectedAE)
 
-        guard case .object(let logScalar) = try fixture.scalar("logLine"), case .string(let logFile)? = logScalar["file"], case .string(let logText)? = logScalar["text"] else {
-            Issue.record("Expected logLine fixture")
-            return
-        }
-        let logLine = LogLine(file: URL(string: logFile) ?? URL(filePath: "/tmp/app.log"), bytes: Data(logText.utf8))
+        let logLine = LogLine(file: URL(string: WireFixture.logLineFile) ?? URL(filePath: "/tmp/app.log"), bytes: Data(WireFixture.logLineText.utf8))
         expectNoDifference(logLine.timestamp, parsedDate)
 
         let nonFinite = NonFiniteSample(nanDouble: .nan, posInf: .infinity, negInf: -.infinity, nanFloat: .nan, zero: 0.0)

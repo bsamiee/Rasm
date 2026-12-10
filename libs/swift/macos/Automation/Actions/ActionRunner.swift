@@ -1,6 +1,9 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+import Applications
+@unsafe @preconcurrency import ApplicationServices.HIServices
+import AsyncAlgorithms
 import CasePathsCore
+import Concurrency
 package import CoreGraphics
 import Desktop
 import Diagnostics
@@ -12,7 +15,7 @@ import KeyLayout
 import Processes
 import Synchronization
 import System
-package import WindowServer
+import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -98,15 +101,14 @@ extension ApplicationSession {
             let environment: ActionStep.InputEnvironment = (
                 layout: layout,
                 frame: { (at: SIMD2<Double>?) throws(AutomationError) -> Duration in
-                    let point: CGPoint
-                    if let at {
-                        point = CGPoint(x: at.x, y: at.y)
-                    } else {
-                        guard let cursor = CursorController(connection: self.connection).currentCursor()?.location else {
+                    let point: CGPoint =
+                        if let at {
+                            CGPoint(x: at.x, y: at.y)
+                        } else if let cursor = CursorController(connection: self.connection).currentCursor()?.location {
+                            cursor
+                        } else {
                             throw AutomationError(subject: "pointer location", reason: .absent)
                         }
-                        point = cursor
-                    }
                     var count: UInt32 = 0
                     let counted: CGError = unsafe CGGetDisplaysWithPoint(point, 0, nil, &count)
                     var displays: [CGDirectDisplayID] = Array(repeating: kCGNullDirectDisplay, count: Int(count))
@@ -124,7 +126,7 @@ extension ApplicationSession {
                 keyRepeat: delay <= .zero || interval <= .zero ? nil : (delay: delay, interval: interval),
             )
             let clipboard: Int = await intern([Pasteboard.locator(of: .general)])[0]
-            let held = Mutex([Input.Contact: ActionStep.HeldContact]())
+            let held = ActionStep.HeldContacts()
             let catalog = WindowCatalog(connection: connection)
             let popUps = { () throws(AutomationError) -> [CGWindowID] in
                 let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, of: process.pid, catalog: catalog)
@@ -144,7 +146,7 @@ extension ApplicationSession {
                         until: { () async -> Result<ActionStep.StepRun, AutomationError>? in
                             let exited = await exits.first { message in message[case: \.event]?.change.is(\.exited) == true }
                             guard exited != nil else { return nil }
-                            return .failure(AutomationError(subject: self.instance.application.name, reason: .system(.noSuchProcess)))
+                            return .failure(AutomationError(subject: self.instance.displayName, reason: .system(.noSuchProcess)))
                         },
                     )
                 }
@@ -166,7 +168,8 @@ extension ApplicationSession {
                 let reopened: Result<Bool, AutomationError>? =
                     if let previous, notOpen {
                         await Result { () async throws(AutomationError) -> Bool in
-                            try await next({ change in change[case: \.opened].map { _ in () } }, in: previous, clock: clock) != nil
+                            let opened: Void? = try await next({ change in change[case: \.opened] == nil ? nil : () }, in: previous, clock: clock)
+                            return opened != nil
                         }
                     } else {
                         nil
@@ -212,36 +215,32 @@ extension ApplicationSession {
             let initialPopUps = try popUps()
             let batch = await runBatch(index: 0, remaining: steps[...], previous: nil, shown: initialPopUps, opened: [], outcomes: [], generator: SystemRandomNumberGenerator())
             let released: [AutomationError] = await withTaskCancellationShield { () async -> [AutomationError] in
-                let contacts: [Input.Contact: ActionStep.HeldContact] = held.withLock { contacts in exchange(&contacts, with: [:]) }
-                func releaseAll(
-                    _ remaining: ArraySlice<(key: Input.Contact, value: ActionStep.HeldContact)>,
-                    releaseGenerator: SystemRandomNumberGenerator,
-                    failures: [AutomationError],
-                ) async -> [AutomationError] {
-                    guard let entry = remaining.first else { return failures }
-                    var localGenerator = releaseGenerator
-                    let release = Input(contact: entry.key, path: entry.value.path, hold: .zero, modifiers: [], schedule: ActionStep.once, edges: [.up])
-                    let posted: Result<AutomationError?, AutomationError> = await Result { () async throws(AutomationError) -> AutomationError? in
-                        try await entry.value.route.post(
-                            release.timeline(
-                                doubleClick: environment.doubleClick,
-                                keyRepeat: environment.keyRepeat,
-                                frame: environment.frame,
-                                layout: environment.layout,
-                                clickState: entry.value.clickState,
-                                using: &localGenerator,
-                            ),
-                            for: process.pid,
-                            connection: connection,
-                            timeout: messagingTimeout,
-                            cursorRestore: true,
-                            matching: { () async throws(AutomationError) in () },
-                        ).restored
+                let contacts: [Input.Contact: ActionStep.HeldContact] = held.state.withLock { contacts in exchange(&contacts, with: [:]) }
+                let sessionConnection = connection
+                return await Array(
+                    contacts.async.compactMap { contact, heldContact async -> AutomationError? in
+                        var releaseGenerator = SystemRandomNumberGenerator()
+                        let release = Input(contact: contact, path: heldContact.path, hold: .zero, modifiers: [], schedule: ActionStep.once, edges: [.up])
+                        let posted: Result<AutomationError?, AutomationError> = await Result { () async throws(AutomationError) -> AutomationError? in
+                            try await heldContact.route.post(
+                                release.timeline(
+                                    doubleClick: environment.doubleClick,
+                                    keyRepeat: environment.keyRepeat,
+                                    frame: environment.frame,
+                                    layout: environment.layout,
+                                    clickState: heldContact.clickState,
+                                    using: &releaseGenerator,
+                                ),
+                                for: process.pid,
+                                connection: sessionConnection,
+                                timeout: messagingTimeout,
+                                cursorRestore: true,
+                                matching: { _ async throws(AutomationError) in () },
+                            ).restored
+                        }
+                        return posted[case: \.success] ?? posted[case: \.failure]
                     }
-                    let nextFailures = failures + [posted[case: \.success] ?? posted[case: \.failure]].compactMap(\.self)
-                    return await releaseAll(remaining.dropFirst(), releaseGenerator: localGenerator, failures: nextFailures)
-                }
-                return await releaseAll(Array(contacts)[...], releaseGenerator: batch.generator, failures: [])
+                )
             }
             let open: Result<Set<CGWindowID>, AutomationError> = if let stopped = batch.stopped { .failure(stopped) } else { Result { () throws(AutomationError) in try Set(popUps()) } }
             let annotatedOutcomes: [Result<ActionStep.StepOutcome, AutomationError>] =
@@ -250,19 +249,9 @@ extension ApplicationSession {
                         batch.outcomes.enumerated().map { index, result in
                             guard index < batch.opened.count, !batch.opened[index].isEmpty else { return result }
                             return result.map { outcome in
-                                ActionStep.StepOutcome(
-                                    proof: outcome.proof,
-                                    frame: outcome.frame,
-                                    route: outcome.route,
-                                    tried: outcome.tried,
-                                    activation: outcome.activation,
-                                    popUps: batch.opened[index].map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !windows.contains(number)) },
-                                    scrolled: outcome.scrolled,
-                                    resolved: outcome.resolved,
-                                    evidence: outcome.evidence,
-                                    openedContainer: outcome.openedContainer,
-                                    restored: outcome.restored,
-                                )
+                                outcome.with { updated in
+                                    updated.popUps = batch.opened[index].map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !windows.contains(number)) }
+                                }
                             }
                         }
                     case .failure:
@@ -303,14 +292,14 @@ extension ApplicationSession {
         try LoginSession.require("acting")
         let pid = instance.process.pid
         let changeCount: Int = NSPasteboard.general.changeCount
-        let selectionBefore: String? = try Result { () throws(AutomationError) -> String? in
-            try AXUIElement.application(for: pid).elements(.focusedUIElement).first?.value(.selectedText)?.text
-        }
-        .recover { error throws(AutomationError) in
-            guard error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(AccessibilityStatus(.notImplemented)) else { throw error }
-            return nil
-        }
-        .get()
+        let selectionBefore: String? =
+            switch Result(catching: { () throws(AutomationError) in
+                try AXUIElement.application(for: pid).elements(.focusedUIElement).first?.value(.selectedText)?.text
+            }) {
+                case .success(let text): text
+                case .failure(let error) where error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(AccessibilityStatus(.notImplemented)): nil
+                case .failure(let error): throw error
+            }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
             try await ForegroundGrant.shared.holding(
                 excluding: { application in application.processIdentifier == pid },

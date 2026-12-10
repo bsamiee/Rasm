@@ -1,5 +1,6 @@
 import type { Event } from '@rasm/macos-automation/application/event';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
 import { Array, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
@@ -65,7 +66,9 @@ const Inspect = {
         const menu = Option.filter(level, () => Option.exists(reading, Element.ReadScope.isAnyOf(['menu']))).pipe(Option.flatMap((held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))));
         const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
         const pages = yield* Effect.when(InterfaceIndex.fill(target), Effect.succeed(searched && Option.isNone(scope) && !unopened));
-        const unread = Option.getOrElse(pages, Array.empty).filter(({ total, read: fetched }) => total > Result.getOrElse(fetched, () => 0));
+        const unread = Option.getOrElse(pages, Array.empty)
+            .filter(({ total, read: fetched }) => total > Result.getOrElse(fetched, () => 0))
+            .map(({ read: fetched, ...page }) => ({ ...page, read: Result.mapError(fetched, AutomationError.normalize) }));
         const merged = Option.getOrElse(yield* handle.get(InterfaceIndex.Last), () => read);
         const remembered = Option.filter(at, (node) => !node.live);
         const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));

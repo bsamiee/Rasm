@@ -1,5 +1,18 @@
 {
     "mcpServers": {
+        "awwwards": {
+            "type": "http",
+            "url": "http://127.0.0.1:7492/awwwards-mcp",
+            "timeout": 600000,
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": 600,
+            "timeoutSeconds": 600
+        },
+        "claudeCodeDocs": {
+            "type": "http",
+            "url": "https://code.claude.com/docs/mcp",
+            "default_tools_approval_mode": "approve"
+        },
         "github": {
             "type": "http",
             "url": "https://api.githubcopilot.com/mcp/",
@@ -15,16 +28,6 @@
                 "X-MCP-Features": "file_blame,issue_dependencies,csv_output,mcp_apps_disable_form_deferral,duplicate_detection,skills"
             }
         },
-        "claudeCodeDocs": {
-            "type": "http",
-            "url": "https://code.claude.com/docs/mcp",
-            "default_tools_approval_mode": "approve"
-        },
-        "openaiDeveloperDocs": {
-            "type": "http",
-            "url": "https://developers.openai.com/mcp",
-            "default_tools_approval_mode": "approve"
-        },
         "googleDeveloperDocs": {
             "type": "http",
             "url": "https://developerknowledge.googleapis.com/mcp",
@@ -35,6 +38,20 @@
             "env_http_headers": {
                 "X-Goog-Api-Key": "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY"
             }
+        },
+        "openaiDeveloperDocs": {
+            "type": "http",
+            "url": "https://developers.openai.com/mcp",
+            "default_tools_approval_mode": "approve"
+        },
+        "raindrop": {
+            "type": "http",
+            "url": "https://api.raindrop.io/rest/v2/ai/mcp",
+            "headers": {
+                "Authorization": "Bearer ${RAINDROP_TOKEN}"
+            },
+            "default_tools_approval_mode": "approve",
+            "bearer_token_env_var": "RAINDROP_TOKEN"
         }
     }
 }

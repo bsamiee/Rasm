@@ -80,12 +80,16 @@ public struct ParticleSimulation: SurfaceEffect, ComputeEffect {
         into graph: inout PassGraph,
     ) throws(MetalPipelineError) {
         let device = destination.device
-        guard
-            let stepPipeline = EffectLibrary.cachedMetal4ComputePipeline(functionName: "particle_step", device: device),
-            let renderPipeline = EffectLibrary.cachedMetal4ComputePipeline(functionName: "particle_render", device: device)
-        else {
-            throw EffectLibrary.pipelineFailureError(subject: "Effects.ParticleSimulation", functionName: "particle_step")
-        }
+        let stepPipeline = try EffectLibrary.cachedMetal4ComputePipeline(
+            functionName: "particle_step",
+            subject: "Effects.ParticleSimulation",
+            device: device,
+        )
+        let renderPipeline = try EffectLibrary.cachedMetal4ComputePipeline(
+            functionName: "particle_render",
+            subject: "Effects.ParticleSimulation",
+            device: device,
+        )
         let colorRGBA = context.resolveRGBA(tint)
         let width = Float(destination.width)
         let height = Float(destination.height)

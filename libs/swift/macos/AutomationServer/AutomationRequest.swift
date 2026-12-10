@@ -144,65 +144,19 @@ private struct Scaled: Encodable, Sendable {
 extension AutomationRequest {
     private static let portCacheTTL: Duration = .seconds(2)
 
-    func perform(claim: ServerClaim?, dictionaries: ScriptingDictionaries, sessions: SessionRegistry, observations: ObservationRequests) async throws -> RPCServer.Response {
+    func perform(
+        claim: ServerClaim?,
+        dictionaries: ScriptingDictionaries,
+        sessions: SessionRegistry,
+        observations: ObservationRequests,
+        clock: some Clock<Duration> & Sendable = ContinuousClock(),
+    ) async throws -> RPCServer.Response {
         try Task.checkCancellation()
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         switch self {
             case .subscribe:
-                let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
-                let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
-                    [Pushed.installations(ClaimedListing(listing))]
-                }
-                let followed = sessions.updates(for: claimed)
-                let portCache: Mutex<[ProcessInstance: PortCacheEntry]> = Mutex([:])
-                let instances = sessions.states(of: claimed, following: followed).map { states -> [Pushed] in
-                    let snapshots = Result { () throws(AutomationError) -> [Instance.Snapshot] in
-                        let listed = try states.get()
-                        let now: ContinuousClock.Instant = .now
-                        let activeProcesses: Set<ProcessInstance> = Set(listed.keys.map(\.process))
-                        portCache.withLock { cache in cache = cache.filter { process, _ in activeProcesses.contains(process) } }
-                        return
-                            try listed
-                            .map { entry -> Result<Instance.Snapshot, AutomationError> in
-                                Result { () throws(AutomationError) in
-                                    let ports: Result<[in_port_t], Errno> =
-                                        switch entry.value.state {
-                                            case .running(let activity):
-                                                portCache.withLock { cache in
-                                                    guard let stored = cache[entry.key.process], stored.launching == activity.isLaunching, stored.at.duration(to: now) < Self.portCacheTTL else {
-                                                        return nil
-                                                    }
-                                                    return stored.ports
-                                                }
-                                                    ?? {
-                                                        let fresh = Result { () throws(Errno) -> [in_port_t] in try entry.key.process.listeningPorts() }
-                                                        portCache.withLock { cache in cache[entry.key.process] = PortCacheEntry(at: now, launching: activity.isLaunching, ports: fresh) }
-                                                        return fresh
-                                                    }()
-                                            default:
-                                                .success([])
-                                        }
-                                    return try Instance.Snapshot(entry.key, state: entry.value.state, language: entry.value.language, listeningPorts: ports)
-                                }
-                            }
-                            .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
-                            .map { snapshot throws(AutomationError) in try snapshot.get() }
-                    }
-                    return [Pushed.instances(read: EncodedResult(snapshots))]
-                }
-                let reports = sessions.reports(from: followed).map { batch -> [Pushed] in
-                    let changes: [Pushed] = batch.events.compactMap { event in
-                        switch event.map(\.isPushed) {
-                            case .success(false): nil
-                            case .success(true), .failure: .changed(read: EncodedResult(event))
-                        }
-                    }
-                    return changes + batch.observations.map(Pushed.observed)
-                }
-                let loginSessions = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
-                let pushed = merge(merge(listings, instances), merge(reports, loginSessions))
-                return .chunks(pushed.map { batch in batch as [any Encodable & Sendable] })
+                return await Self.subscribe(claim: claim, sessions: sessions)
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 let matched = NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named])
@@ -276,15 +230,20 @@ extension AutomationRequest {
                 let recorded = await session.record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
                     (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
                     do {
-                        try await Task.sleep(for: duration)
+                        try await clock.sleep(for: duration)
                     } catch is CancellationError {
                         throw AutomationError(subject: "recording", reason: .cancelled)
                     } catch {
-                        throw AutomationError(subject: "recording", cause: error)
+                        throw AutomationError(subject: "recording", reason: .foundation(error as NSError))
                     }
                 }
                 try recorded.value.get()
-                return try .value(CaptureResult(frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) }, restored: recorded.restored))
+                return try .value(
+                    CaptureResult<Recording.KeyFrame>(
+                        frames: recorded.frames.get().map { frame in EncodedResult(Result<Recording.KeyFrame, Never>.success(frame)) },
+                        restored: recorded.restored,
+                    )
+                )
             case .screen(let longestSide):
                 try LoginSession.require("capture")
                 return try await .value(CaptureResult(frames: Capture.screen(longestSide: longestSide).map(EncodedResult.init), restored: nil))
@@ -302,6 +261,68 @@ extension AutomationRequest {
                         matching: matching,
                     )
                 )
+        }
+    }
+
+    private static func subscribe(claim: ServerClaim?, sessions: SessionRegistry) async -> RPCServer.Response {
+        let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
+        let listings = await Installation.search(claim?.predicate ?? NSPredicate(value: true), in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
+            [Pushed.installations(ClaimedListing(listing))]
+        }
+        let followed = sessions.updates(for: claimed)
+        let portCache: Mutex<[ProcessInstance: PortCacheEntry]> = Mutex([:])
+        let instances = sessions.states(of: claimed, following: followed).map { states -> [Pushed] in
+            let snapshots = Result { () throws(AutomationError) -> [Instance.Snapshot] in
+                let listed = try states.get()
+                let now: ContinuousClock.Instant = .now
+                let activeProcesses: Set<ProcessInstance> = Set(listed.keys.map(\.process))
+                portCache.withLock { cache in cache = cache.filter { process, _ in activeProcesses.contains(process) } }
+                return
+                    try listed
+                    .map { entry -> Result<Instance.Snapshot, AutomationError> in
+                        Result { () throws(AutomationError) in
+                            let ports = Self.listeningPorts(for: entry.key.process, state: entry.value.state, at: now, cache: portCache)
+                            return try Instance.Snapshot(entry.key, state: entry.value.state, language: entry.value.language, listeningPorts: ports)
+                        }
+                    }
+                    .filter { snapshot in snapshot[case: \.failure]?.reason != .absent }
+                    .map { snapshot throws(AutomationError) in try snapshot.get() }
+            }
+            return [Pushed.instances(read: EncodedResult(snapshots))]
+        }
+        let reports = sessions.reports(from: followed).map { batch -> [Pushed] in
+            let changes: [Pushed] = batch.events.compactMap { event in
+                switch event.map(\.isPushed) {
+                    case .success(false): nil
+                    case .success(true), .failure: .changed(read: EncodedResult(event))
+                }
+            }
+            return changes + batch.observations.map(Pushed.observed)
+        }
+        let loginSessions = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
+        let pushed = merge(merge(listings, instances), merge(reports, loginSessions))
+        return .chunks(pushed.map { batch in batch as [any Encodable & Sendable] })
+    }
+
+    private static func listeningPorts(
+        for process: ProcessInstance,
+        state: InstanceState,
+        at now: ContinuousClock.Instant,
+        cache: borrowing Mutex<[ProcessInstance: PortCacheEntry]>,
+    ) -> Result<[in_port_t], Errno> {
+        switch state {
+            case .running(let activity):
+                if let cached = cache.withLock({ entries -> Result<[in_port_t], Errno>? in
+                    guard let stored = entries[process], stored.launching == activity.isLaunching, stored.at.duration(to: now) < portCacheTTL else { return nil }
+                    return stored.ports
+                }) {
+                    return cached
+                }
+                let fresh = Result { () throws(Errno) -> [in_port_t] in try process.listeningPorts() }
+                cache.withLock { entries in entries[process] = PortCacheEntry(at: now, launching: activity.isLaunching, ports: fresh) }
+                return fresh
+            case .failed, .exited:
+                return .success([])
         }
     }
 

@@ -348,8 +348,8 @@ inline auto karis_weight_half(const half4 c) -> float {
     const half3 high_pass = center.rgb - avg;
     const half contrast = metal::max3(hi.r - lo.r, hi.g - lo.g, hi.b - lo.b);
     const half local_gain = half(strength) * (half(1.0H) - metal::smoothstep(half(0.2H), half(0.85H), contrast));
-    const half3 min_bound = lo - half(0.05H) * metal::abs(lo);
-    const half3 max_bound = hi + half(0.05H) * metal::abs(hi);
+    const half3 min_bound = metal::max(lo - half(0.05H) * metal::abs(lo), half3(0.0H));
+    const half3 max_bound = metal::min(hi + half(0.05H) * metal::abs(hi), half3(center.a));
     const half3 sharpened = metal::clamp(center.rgb + high_pass * local_gain, min_bound, max_bound);
     return half4(sharpened, center.a);
 }

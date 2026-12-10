@@ -1,4 +1,4 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
 public import SwiftUI
 

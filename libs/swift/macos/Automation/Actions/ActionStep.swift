@@ -3,9 +3,9 @@ import CasePaths
 import CasePathsCore
 package import CoreGraphics
 import Encoding
-import Errors
 import Foundation
 package import KeyLayout
+import Synchronization
 package import WindowLayout
 package import WindowServer
 
@@ -233,6 +233,11 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var evidence: Evidence?
         var openedContainer: Int?
         var restored: AutomationError?
+
+        consuming func with(_ edit: (inout Self) -> Void) -> Self {
+            edit(&self)
+            return self
+        }
     }
 
     enum Scrolling {
@@ -268,6 +273,10 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let path: [Input.Sample]
     }
 
+    final class HeldContacts: Sendable {
+        let state = Mutex<[Input.Contact: HeldContact]>([:])
+    }
+
     private enum CodingKeys: String, CodingKey {
         case at, action, to, range, key, text, modifiers, pointer, path, button, by, unit, hold, count, every, jitter, edge, from, windows
     }
@@ -284,7 +293,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var duration: Duration { .milliseconds(rawValue) }
     }
 
-    private typealias Rule = (broken: Bool, key: CodingKeys, reason: Refusal.Reason)
+    private typealias Rule = (broken: Bool, key: CodingKeys, message: String)
     typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt])
     typealias Read = (element: Element, handles: [AXUIElement])
     typealias InputEnvironment = (
@@ -354,10 +363,10 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             let spacing: Duration = hold + schedule.jitter
             let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count - 1, 0), longest) + hold
             let rows: [Rule] = [
-                (!(1...longest).contains(schedule.count), .count, .outsidePressLimit(schedule.count, limit: longest)),
-                (run > .seconds(120), .every, .pastReplyDeadline(run)),
-                ((schedule.every ?? spacing) < spacing, .every, .underHoldAndJitter(schedule.every ?? spacing, spacing)),
-                (schedule.every == nil && schedule.jitter > .zero, .jitter, .withoutInterval(schedule.jitter)),
+                (!(1...longest).contains(schedule.count), .count, "count \(schedule.count) must be within 1...\(longest)"),
+                (run > .seconds(120), .every, "step duration \(run) exceeds 120s reply deadline"),
+                ((schedule.every ?? spacing) < spacing, .every, "every \(schedule.every ?? spacing) must be at least hold plus jitter \(spacing)"),
+                (schedule.every == nil && schedule.jitter > .zero, .jitter, "jitter \(schedule.jitter) requires every"),
             ]
             return (hold, schedule, edges, rows)
         }
@@ -385,11 +394,11 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                     text.map { text in
                         let multi: Bool = text.count > 1
                         return [
-                            (key != nil, .text, .keyAndText),
-                            (text.isEmpty, .text, .emptyText),
-                            (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, .textModifiers),
-                            (multi && paced.edges != Self.everyEdge, .edge, .textEdge),
-                            (multi && paced.hold > .zero, .hold, .textHold),
+                            (key != nil, .text, "key and text cannot both be set"),
+                            (text.isEmpty, .text, "text must not be empty"),
+                            (multi && !modifiers.isDisjoint(with: [.command, .control]), .modifiers, "multi-character text cannot use command or control modifiers"),
+                            (multi && paced.edges != Self.everyEdge, .edge, "multi-character text cannot specify a single edge"),
+                            (multi && paced.hold > .zero, .hold, "multi-character text cannot specify hold"),
                         ]
                     } ?? []
                 rules = paced.rules + textRules
@@ -417,12 +426,12 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 )
                 from = rawFrom
                 let placed: [Rule] = [
-                    (path.count > 1 && (by != nil || paced.schedule.count > 1), .path, .pointsOnWheelOrRepeat(path.count)),
-                    (offPlane, .pointer, .offPlane(Int32.max)),
-                    (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, .outsideWheelRange(reach ?? 0)),
-                    (pen.contains(true) && contact != .button(.left), .button, .penOffLeftButton),
-                    (pen.contains(true) && (pen.contains(false) || samples.count < path.count), .path, .penOnSomePoints),
-                    (unranged, .pointer, .penOutOfRange),
+                    (path.count > 1 && (by != nil || paced.schedule.count > 1), .path, "path of \(path.count) points cannot be combined with wheel scroll or repeat"),
+                    (offPlane, .pointer, "pointer coordinates exceed \(Int32.max)"),
+                    (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, "wheel delta \(reach ?? 0) must be in 1..<\(Int32.max)"),
+                    (pen.contains(true) && contact != .button(.left), .button, "pen data requires left mouse button"),
+                    (pen.contains(true) && (pen.contains(false) || samples.count < path.count), .path, "pen data must be present on every point in path"),
+                    (unranged, .pointer, "pen pressure must be in 0...1 and tilt in -1...1"),
                 ]
                 rules = paced.rules + placed
             case .press(let ref, let rawAction, let value, let range, let rawFrom):
@@ -439,7 +448,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                         case (.none, .none): .press(ref: ref, action: named ?? .press)
                     }
                 from = rawFrom
-                rules = [(named == .raise, .action, .takesFocus(NSAccessibility.Action.raise.rawValue))]
+                rules = [(named == .raise, .action, "\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press")]
             case .hold(let modifiers, let hold):
                 action = .input(
                     contact: .modifiers,
@@ -452,41 +461,11 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                     windows: [],
                 )
                 from = nil
-                rules = [(modifiers.isEmpty, .modifiers, .noModifier)]
+                rules = [(modifiers.isEmpty, .modifiers, "hold requires at least one modifier")]
         }
         let broken: [Rule] = rules.filter(\.broken)
-        guard let refused = AggregateError(broken.map { rule in Refusal(subject: rule.key.stringValue, reason: rule.reason) }), let key = broken.first?.key else { return }
-        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [key], debugDescription: refused.localizedDescription, underlyingError: refused))
-    }
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-extension ActionStep {
-    struct Refusal: ModuleError, Equatable {
-        @CasePathable
-        @ErrorReason
-        enum Reason {
-            case outsidePressLimit(Int, limit: Int)
-            case pastReplyDeadline(Duration)
-            case underHoldAndJitter(Duration, Duration)
-            case withoutInterval(Duration)
-            case pointsOnWheelOrRepeat(Int)
-            case offPlane(Int32)
-            case outsideWheelRange(Double)
-            case penOffLeftButton
-            case penOnSomePoints
-            case penOutOfRange
-            case takesFocus(String)
-            case noModifier
-            case keyAndText
-            case emptyText
-            case textModifiers
-            case textEdge
-            case textHold
-        }
-
-        let subject: String
-        let reason: Reason
+        guard let first = broken.first else { return }
+        let description = broken.map(\.message).joined(separator: "; ")
+        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [first.key], debugDescription: description))
     }
 }

@@ -95,6 +95,13 @@ struct SelectionTests {
         reverseModel.handleClick(on: "d", in: ordered)
         reverseModel.handleClick(on: "a", in: ordered, modifiers: [.shift])
         expectNoDifference(reverseModel.selectedIDs, ["c", "d"])
+
+        let singleCapped = SelectionModel<String>(
+            selectedIDs: ["a", "b", "c"],
+            selectionLimit: 2,
+            allowsMultipleSelection: false,
+        )
+        expectNoDifference(singleCapped.selectedIDs.count, 1)
     }
 
     @Test

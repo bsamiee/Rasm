@@ -1,105 +1,173 @@
 # [OWNERSHIP]
 
-## [01]-[NONCOPYABLE_RESOURCES]
+Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span`, custom `~Escapable` lifetimes, `borrow`/`mutate` accessors, `Iterable` borrowing iteration, `discard self`, `System.Mach.Port`, and `.strictMemorySafety()`. Use `../SKILL.md` for `InlineArray` and typestate `Cart<Stage>` basics.
 
-Host registrations a release undoes (a run-loop source on the main run loop, an event tap's port, an FSEvents stream) are noncopyable structs: `init` registers, `deinit` undoes, and the owner's stored field is its one release path:
+## [01]-[UNIQUE_CONTAINERS_AND_SPANS]
 
-```swift
-struct RunLoopSource: ~Copyable {
-    let source: CFRunLoopSource
-    let port: CFMachPort?
-
-    init(_ source: CFRunLoopSource, port: CFMachPort? = nil) {
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        (self.source, self.port) = (source, port)
-    }
-
-    init(port: CFMachPort) {
-        self.init(CFMachPortCreateRunLoopSource(nil, port, 0), port: port)
-    }
-
-    deinit {
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        port.map(CFMachPortInvalidate)
-    }
-}
-```
-
-AX observers enter as `RunLoopSource(AXObserverGetRunLoopSource(observer))`, event taps and window-server ports as `RunLoopSource(port:)`, which also invalidates the port. `.commonModes` keeps a source firing while the main run loop tracks a menu. Assigning `nil` or a new owner to a field releases its old one, in place of a `didSet` removing sources by hand or a release hung on another resource's `onTermination`:
-- `Unmanaged.passUnretained` contexts keep their owner alive in no way, so the source owner is that owner's field, set to `nil` when its work ends
-- `FSEventStreamRef` owners are `@safe` over pointer storage strict memory safety refuses unmarked, and stop, invalidate, and release the stream in `deinit`
-- `discard self` accepts trivially destroyed stored properties alone (`FileDescriptor`, `FSEventStreamRef`), so an owner of a CF reference releases in `deinit` alone
-- `FileDescriptor.closeAfter` scopes a descriptor one call reads, and an owner holds one past the call
-
-Owners sit in storage that moves them, and `Array`, `Dictionary`, tuples, and CasePaths take copyable values alone:
-
-| [INDEX] | [HOLDS]                         | [STORAGE]                               |
-| :-----: | :------------------------------ | :-------------------------------------- |
-|  [01]   | One owner a later call releases | Stored `Optional`, `nil` or `take()`    |
-|  [02]   | Owner or its host refusal       | `Result<Owner, E>`, read by `switch`    |
-|  [03]   | Owners registered together      | `[N of Owner]`                          |
-|  [04]   | Owner shared across isolation   | `Mutex<Owner?>`, `take()` in `withLock` |
-
-## [02]-[SPANS]
-
-Binary records read and write through spans: offsets and byte order are values, every access checks bounds, and no `unsafe` pointer appears. Each container lends the span its operation needs:
-
-| [INDEX] | [OPERATION]           | [SPAN]                                           |
-| :-----: | :-------------------- | :----------------------------------------------- |
-|  [01]   | Read a `Data` layout  | `RawSpan` from `bytes`                           |
-|  [02]   | Read an array layout  | `RawSpan` from `span.bytes`                      |
-|  [03]   | Write a `Data` layout | `MutableRawSpan` from `mutableBytes`             |
-|  [04]   | Write an array layout | `MutableRawSpan` from `mutableSpan.mutableBytes` |
+`UniqueBox<T>`, `UniqueArray<T>`, and `RigidArray<T>` (`BasicContainers`) own unique heap allocations without copy-on-write checks, while `Span<T>`, `RawSpan`, `MutableRawSpan`, `OutputSpan<T>`, and `UTF8Span` replace `UnsafeBufferPointer` with bounds-checked borrowed views:
 
 ```swift
-func focusRecord(window number: CGWindowID, subtype: NSEvent.EventSubtype) -> [UInt8] {
-    var record = [UInt8](repeating: 0, count: 0xF8)
-    var span = record.mutableSpan
-    var bytes = span.mutableBytes
-    bytes.storeBytes(of: 0xF8, toByteOffset: 0x04, as: UInt8.self)
-    bytes.storeBytes(of: UInt8(NSEvent.EventType.appKitDefined.rawValue), toByteOffset: 0x08, as: UInt8.self)
-    bytes.storeBytes(of: number, toByteOffset: 0x3C, as: CGWindowID.self, .littleEndian)
-    bytes.storeBytes(of: UInt8(subtype.rawValue), toByteOffset: 0x8A, as: UInt8.self)
-    return record
-}
-```
-
-One store per field replaces a switch over every offset and an `unsafe withUnsafeBytes(of:)` copy of the window number:
-- `load(fromByteOffset:as:_:)` reads a `FixedWidthInteger & ConvertibleFromBytes` at any alignment in either byte order, and one generic member decodes every integer width a descriptor holds
-- `storeBytes(of:toByteOffset:as:_:)` writes a `ConvertibleToBytes` value, and byte order is its last argument
-- Spans are `~Escapable`: a binding or non-escaping closure reads one inside the call, and no field or return value holds one
-- C functions filling a buffer take `unsafe withUnsafeMutableBytes` at the call, and spans read its result
-
-## [03]-[SYNCHRONIZED_STATE]
-
-`Mutex` binds to a `let` alone: a stored `let` of a class or actor, or a `static let` for process-wide state. `withLock` runs a synchronous closure over `inout sending` state, returns its value as `sending`, and keeps the closure's typed failure:
-
-```swift
-final class Connection: Sendable {
-    private struct State {
-        var calls: [String: AsyncStream<Reply>.Continuation] = [:]
-        var closed: ConnectionFailure?
-    }
-
-    private let state = Mutex(State())
-
-    func register(_ id: String, _ reply: AsyncStream<Reply>.Continuation) throws(ConnectionFailure) {
-        try state.withLock { state throws(ConnectionFailure) in
-            if let closed = state.closed { throw closed }
-            state.calls[id] = reply
+func serializeTileCounts(_ counts: [UInt16]) -> Data {
+    withTemporaryAllocation(of: UInt8.self, capacity: counts.count * 2) { (out: inout OutputSpan<UInt8>) in
+        counts.forEach { count in
+            out.append(UInt8(truncatingIfNeeded: count >> 8))
+            out.append(UInt8(truncatingIfNeeded: count))
         }
+        return out.span.withUnsafeBytes { bytes in unsafe Data(bytes) }
+    }
+}
+
+func isValidASCII(_ utf8Bytes: Span<UInt8>) -> Bool? {
+    (try? UTF8Span(validating: utf8Bytes))?.isKnownASCII
+}
+```
+
+- `OutputSpan.finalize(for:)` and `OutputRawSpan.finalize(for:)` freeze initialized capacity into a read-only span for safe byte extraction
+- `RawSpan.load(fromByteOffset:as:_:)` checks natural alignment by default; pass `.littleEndian` or `.bigEndian` for unaligned loads
+- `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads unaligned `BitwiseCopyable` structs explicitly under `unsafe` markers
+- `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` writes `ConvertibleToBytes` values with compile-time byte-order selection
+- `withTemporaryAllocation(of:capacity:_:)` stack-promotes bounded scratch buffers when capacity fits ABI stack limits
+- Pass large `InlineArray<N, T>` (`[N of T]`) values `borrowing` or `inout` to prevent unintended bitwise copies
+
+## [02]-[CUSTOM_NONESCAPABLE_LIFETIMES]
+
+`~Escapable` binds a view type to an enclosing owner's scope so references never outlive backing storage in stored fields or escaping closures. Authoring custom `~Escapable` types with explicit dependencies uses `-enable-experimental-feature Lifetimes` and `@_lifetime(...)`:
+
+| [INDEX] | [ANNOTATION]                 | [CONTRACT]                                                          |
+| :-----: | :--------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `@_lifetime(borrow source)`  | Result borrows `source`; `source` stays immutable across view scope |
+|  [02]   | `@_lifetime(copy source)`    | Result inherits `source`'s existing lifetime dependency             |
+|  [03]   | `@_lifetime(&target)`        | Result depends on an `inout` parameter's exclusive access           |
+|  [04]   | `@_lifetime(target: copy s)` | Mutating call binds `target`'s lifetime to `s`                      |
+|  [05]   | `@_lifetime(immortal)`       | Value backed by static storage valid for process duration           |
+
+```swift
+struct FrameSlice: ~Escapable {
+    let bytes: RawSpan
+
+    @_lifetime(copy bytes)
+    init(_ bytes: RawSpan) { self.bytes = bytes }
+
+    @_lifetime(copy self)
+    func header(length: Int) -> RawSpan { bytes.extracting(first: min(length, bytes.byteCount)) }
+
+    @_lifetime(copy self)
+    func payload(after offset: Int) -> RawSpan { bytes.extracting(droppingFirst: min(offset, bytes.byteCount)) }
+}
+```
+
+- Single-source projections infer `@_lifetime(borrow self)`; multi-parameter returns require explicit `@_lifetime` clauses on parameters
+- Generic helpers over `~Escapable` views constrain `where View: ~Escapable` because `Escapable` is implicit on unconstrained type parameters
+- Mutating a backing container while a `~Escapable` slice stays live fails SIL lifetime diagnostics; derive a fresh view after mutation
+- `Ref<Value>` (`Copyable`, `~Escapable`) and `MutableRef<Value>` (`~Copyable`, `~Escapable`) bind single-value storage references across hot paths
+
+## [03]-[BORROWING_ITERATION_AND_INPLACE_ACCESSORS]
+
+Swift 6.4 `Iterable` and `BorrowingIteratorProtocol` expose batched span iteration (`nextSpan(maxCount:)`) so noncopyable or large elements iterate without ARC retain/release traffic or temporary copies:
+
+```swift
+struct SegmentTable: ~Copyable {
+    private var entries: [Int64]
+    init(entries: [Int64]) { self.entries = entries }
+
+    var firstEntry: Int64? { borrow { entries.first } }
+    var headSlot: Int64 {
+        borrow { entries[0] }
+        mutate { &entries[0] }
     }
 
-    func close(_ ending: ConnectionFailure) {
-        let calls = state.withLock { state in state.closed == nil ? exchange(&state, with: State(closed: ending)).calls : [:] }
-        for reply in calls.values { reply.yield(.failure(ending)) }
+    func sum(maxBatch: Int) -> Int64 {
+        var iterator = entries.span.makeBorrowingIterator()
+        return sequence(state: ()) { _ in
+            let chunk = iterator.nextSpan(maxCount: maxBatch)
+            return chunk.isEmpty ? nil : chunk.indices.reduce(Int64(0)) { $0 &+ chunk[$1] }
+        }.reduce(0, &+)
     }
 }
 ```
 
-`Reply` and `ConnectionFailure` are the connection's reply and failure types. Writes before a throw stay, and `register` checks `closed` before it writes:
-- Drains take and reset in one step through `exchange(&state, with:)` or `take()`, in place of a `defer` resetting state after `return`
-- Work that suspends or runs a caller's handler reads what `withLock` returned, after the lock
-- Lookups memoized under the lock read and fill one dictionary in one `withLock`
-- `OSAllocatedUnfairLock` holds the `Copyable` state of a copyable struct, and noncopyable state takes `Mutex`
-- `Atomic` binds to a `let` as `Mutex` does, counters read outside any lock use `.relaxed`, and a flag publishing other writes pairs `.releasing` with `.acquiring`
+- `borrow` accessors return read-only projections of stored properties directly without coroutine frame allocation
+- `mutate` accessors require a paired `borrow` accessor (`borrow { storage[i] } mutate { &storage[i] }`) without `yield` statements
+- `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
+- `Array`, `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` support `~Copyable` elements through conditional conformances
+
+## [04]-[TRIVIAL_DISCARD_AND_RESOURCE_TEARDOWN]
+
+Noncopyable owners holding trivial scalar descriptors (`Int32`, `FileDescriptor`, `mach_port_name_t`) suppress `deinit` in consuming transfer methods via `discard self`. Owners holding class references or CoreFoundation handles store an `Optional` field cleared via `take()` before transfer:
+
+```swift
+struct OwnedFileDescriptor: ~Copyable, Sendable {
+    private let descriptor: FileDescriptor
+
+    init(path: FilePath) throws(Errno) {
+        do { self.descriptor = try FileDescriptor.open(path, .readOnly) }
+        catch let code as Errno { throw code }
+        catch { throw .ioError }
+    }
+
+    consuming func intoRaw() -> FileDescriptor {
+        let raw = descriptor
+        discard self
+        return raw
+    }
+
+    deinit { try? descriptor.close() }
+}
+```
+
+- `discard self` requires all stored properties to be trivially destroyed (`BitwiseCopyable` scalars or non-managed handles)
+- `optional.take()` atomically moves a stored `~Copyable` or managed resource out of an `Optional` slot while setting it to `nil`
+- `exchange(&slot, with: replacement)` swaps a noncopyable or copyable field in one step without creating an uninitialized gap
+- SIL ownership verification (`swiftc -O -emit-sil`) catches move-after-consume and partial-move violations missed by `-typecheck`
+
+## [05]-[DARWIN_MACH_PORTS_AND_LINEAR_RIGHTS]
+
+`System.Mach.Port<RightType>` wraps Darwin kernel IPC port names with linear `~Copyable` ownership and kernel port guards (`mach_port_guard`), trapping double-deallocation bugs immediately:
+
+```swift
+func inspectPortRights() -> mach_port_name_t {
+    let receive = Mach.Port<Mach.ReceiveRight>()
+    let send = receive.makeSendRight()
+    return send.withBorrowedName { $0 }
+}
+
+func detachReceivePort(_ port: consuming Mach.Port<Mach.ReceiveRight>) -> mach_port_name_t {
+    port.unguardAndRelinquish()
+}
+```
+
+- `Mach.Port<Mach.ReceiveRight>` guards the port on `init` and unguards plus deallocates in `deinit`
+- `makeSendRight()` and `makeSendOnceRight()` derive linear `SendRight` and `SendOnceRight` handles backed by kernel reference counts
+- `withBorrowedName(_:)` borrows `mach_port_name_t` synchronously without transferring ownership
+- `relinquish()` or `unguardAndRelinquish()` hands raw ownership to a C SPI (bootstrap server or Mach message) without `deinit` teardown
+
+## [06]-[STRICT_MEMORY_SAFETY_AND_DIAGNOSE]
+
+Enabling `.strictMemorySafety()` paired with `.treatAllWarnings(as: .error)` requires explicit `unsafe` markers at every pointer, cast, and unannotated C call, while `@safe` declarations certify audited boundaries so callers stay in the safe subset:
+
+| [INDEX] | [EXPRESSION_SHAPE]                       | [REQUIRED_ANNOTATION]                                          |
+| :-----: | :--------------------------------------- | :------------------------------------------------------------- |
+|  [01]   | C pointer call or `unsafeDowncast`       | `unsafe` immediately before expression                         |
+|  [02]   | Closure inside `withUnsafeMutableBytes`  | `unsafe` inside closure body around unsafe call                |
+|  [03]   | `guard` or `if` condition chain          | Separate `unsafe` marker on each clause touching unsafe APIs   |
+|  [04]   | Binary operator, `??`, or ternary        | Leading `unsafe` on entire expression                          |
+|  [05]   | Audited safe wrapper over raw pointers   | `@safe` on declaration; internal `unsafe` scoped inside body   |
+|  [06]   | Scoped diagnostic suppression on warning | `@diagnose(<GroupID>, as: warning, reason: "<justification>")` |
+
+```swift
+@safe
+func xorChecksum(_ bytes: RawSpan) -> UInt8 {
+    bytes.withUnsafeBytes { buffer in
+        unsafe buffer.reduce(0, ^)
+    }
+}
+
+func compareBuffers(_ lhs: UnsafeBufferPointer<UInt8>, _ rhs: UnsafeBufferPointer<UInt8>) -> Bool {
+    unsafe (lhs.count == rhs.count && lhs.elementsEqual(rhs))
+}
+```
+
+- Unnecessary `unsafe` markers on safe expressions fail under `.treatAllWarnings(as: .error)` via `#UnnecessaryUnsafe`
+- `UnsafeRawBufferPointer` and `OpaquePointer` require explicit `unsafe` at every reference site unless wrapped inside `@safe` functions
+- `@diagnose(<GroupID>, as: <error|warning|ignored>, reason: "<text>")` tunes warning groups per declaration (`reason:` forbids interpolation)
+- Run `swiftc -print-diagnostic-groups` to discover exact group identifiers (`StrictMemorySafety`, `UnnecessaryUnsafe`, `ExplicitSendable`)

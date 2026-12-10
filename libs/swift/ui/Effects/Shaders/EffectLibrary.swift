@@ -31,42 +31,43 @@ public enum EffectLibrary: Sendable {
         Bundle.module.url(forResource: interfaceLibraryName, withExtension: "metallib")
     }
 
-    public static func makeMetalLibrary(device: any MTLDevice) -> (any MTLLibrary)? {
-        interfaceLibraryURL().flatMap { url in try? device.makeLibrary(URL: url) }
+    public static func makeMetalLibrary(device: any MTLDevice) throws(MetalPipelineError) -> any MTLLibrary {
+        guard let url = interfaceLibraryURL() else {
+            throw MetalPipelineError(subject: interfaceLibraryName, reason: .libraryNotFound(interfaceLibraryName))
+        }
+        do {
+            return try device.makeLibrary(URL: url)
+        } catch {
+            throw MetalPipelineError(subject: interfaceLibraryName, reason: .pipelineCompilationFailed(interfaceLibraryName, error as NSError))
+        }
     }
 
-    public static func makeMetal4EffectsLibrary(device: any MTLDevice) -> (any MTLLibrary)? {
-        try? PipelineLibrary.loadEffectsLibrary(device: device)
-    }
-
-    public static func makePipelineLibrary(
-        device: any MTLDevice,
-        captureBinariesForArchive: Bool = false,
-    ) -> PipelineLibrary? {
-        try? PipelineLibrary(device: device, captureBinariesForArchive: captureBinariesForArchive)
+    public static func makeMetal4EffectsLibrary(device: any MTLDevice) throws(MetalPipelineError) -> any MTLLibrary {
+        try PipelineLibrary.loadEffectsLibrary(device: device)
     }
 
     internal static func cachedMetal4ComputePipeline(
         functionName: String,
+        subject: String,
         device: any MTLDevice,
-    ) -> (any MTLComputePipelineState)? {
+    ) throws(MetalPipelineError) -> any MTLComputePipelineState {
         let key = PipelineCacheKey(deviceID: ObjectIdentifier(device), functionName: functionName)
-        return metal4ComputeCache.withLock { cache in
+        return try metal4ComputeCache.withLock { cache throws(MetalPipelineError) in
             if let existing = cache[key] {
                 return existing
             }
-            guard
-                let library = makeMetal4EffectsLibrary(device: device),
-                let function = library.makeFunction(name: functionName),
-                let pipeline = try? device.makeComputePipelineState(function: function)
-            else { return nil }
-            cache[key] = pipeline
-            return pipeline
+            let library = try makeMetal4EffectsLibrary(device: device)
+            guard let function = library.makeFunction(name: functionName) else {
+                throw MetalPipelineError(subject: subject, reason: .functionNotFound(functionName))
+            }
+            do {
+                let pipeline = try device.makeComputePipelineState(function: function)
+                cache[key] = pipeline
+                return pipeline
+            } catch {
+                throw MetalPipelineError(subject: subject, reason: .pipelineCompilationFailed(functionName, error as NSError))
+            }
         }
-    }
-
-    internal static func pipelineFailureError(subject: String, functionName: String) -> MetalPipelineError {
-        MetalPipelineError(subject: subject, reason: .pipelineCompilationFailed(functionName, NSError(domain: "Effects.Metal4", code: -1)))
     }
 
     internal static func dispatchCompute<Uniforms: BitwiseCopyable>(
@@ -77,9 +78,7 @@ public enum EffectLibrary: Sendable {
         destination: any MTLTexture,
         into graph: inout PassGraph,
     ) throws(MetalPipelineError) {
-        guard let pipeline = cachedMetal4ComputePipeline(functionName: functionName, device: destination.device) else {
-            throw pipelineFailureError(subject: label, functionName: functionName)
-        }
+        let pipeline = try cachedMetal4ComputePipeline(functionName: functionName, subject: label, device: destination.device)
         let slice = try graph.scratch.allocate(uniforms)
         let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: source == nil ? 1 : 2))
         let writer = ArgumentTableWriter(table: table)
@@ -107,7 +106,13 @@ public enum EffectLibrary: Sendable {
         await withTaskGroup(of: Bool.self) { group in
             for descriptor in descriptors {
                 group.addTask {
-                    (try? await descriptor.shader.compile(as: descriptor.usage)) != nil
+                    let outcome = await Result {
+                        try await descriptor.shader.compile(as: descriptor.usage)
+                    }
+                    return switch outcome {
+                        case .success: true
+                        case .failure: false
+                    }
                 }
             }
             return await group.allSatisfy(\.self)

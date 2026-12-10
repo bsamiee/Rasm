@@ -55,6 +55,14 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         boundedRange?.lowerBound ?? 0
     }
 
+    private var defaultIncrement: Double {
+        switch (step, span) {
+            case (let explicit?, _): explicit
+            case (nil, let rangeSpan?): max(rangeSpan / 100, Double.leastNonzeroMagnitude)
+            case (nil, nil): 1.0
+        }
+    }
+
     public init?(
         bounds: Bounds = .unbounded,
         step: Double? = nil,
@@ -182,13 +190,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         guard scaledSteps.isFinite, scaledSteps != 0 else { return clamped }
 
         guard snaps, let grid else {
-            let increment: Double =
-                switch (step, span) {
-                    case (let explicit?, _): explicit
-                    case (nil, let rangeSpan?): max(rangeSpan / 100, Double.leastNonzeroMagnitude)
-                    case (nil, nil): 1.0
-                }
-            let next = clamp(clamped.addingProduct(scaledSteps, increment))
+            let next = clamp(clamped.addingProduct(scaledSteps, defaultIncrement))
             return next == clamped ? clamp(scaledSteps > 0 ? clamped.nextUp : clamped.nextDown) : next
         }
 
@@ -255,8 +257,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     private func shifted(from start: Double, by steps: Double) -> Double? {
         guard steps.isFinite else { return nil }
-        let increment = step ?? ((span ?? 100) / 100)
-        let raw = start.addingProduct(steps, increment)
+        let raw = start.addingProduct(steps, defaultIncrement)
         switch bounds {
             case .bounded:
                 return clamp(raw)

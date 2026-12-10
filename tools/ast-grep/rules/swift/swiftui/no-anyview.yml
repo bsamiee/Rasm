@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+utils:
+    view-type-or-extension:
+        kind: class_declaration
+        any:
+            - has: { kind: inheritance_specifier, has: { field: inherits_from, regex: '^(SwiftUI(\.|::))?View$' } }
+            - all:
+                  - has: { field: declaration_kind, regex: '^extension$' }
+                  - has: { field: name, regex: '^(SwiftUI(\.|::))?View$' }
+rule:
+    all:
+        - any:
+              - kind: type_identifier
+                regex: '^AnyView$'
+              - kind: call_expression
+                has: { nthChild: 1, regex: '^(SwiftUI(\.|::))?AnyView(\.init)?$' }
+        - inside:
+              stopBy: end
+              any:
+                  - kind: class_declaration, protocol_declaration, typealias_declaration, function_declaration, property_declaration, init_declaration, subscript_declaration
+                    has: { kind: modifiers, has: { kind: visibility_modifier, regex: '^(public|package|open)$' } }
+                  - kind: property_declaration
+                    has: { field: name, has: { field: bound_identifier, regex: '^body$' } }
+                  - kind: function_declaration, property_declaration
+                    inside: { kind: class_body, inside: { matches: view-type-or-extension } }
+                  - kind: function_declaration, property_declaration
+                    has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|ContentBuilder)$' } } }
+message: '`AnyView` erases SwiftUI view identity and defeats structural diffing, return `some View`, `@ViewBuilder`, or a generic view parameter instead'

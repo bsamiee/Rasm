@@ -161,7 +161,7 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
         limit: Int?,
         including: (Command<ID>) -> Bool,
     ) -> [Command<ID>] {
-        guard limit.map({ value in value > 0 }) ?? true else { return [] }
+        if let limit, limit <= 0 { return [] }
         let maximum = limit.flatMap { value in value < byID.count ? value : nil }
         let matcher = matcher()
         guard matcher.isEmpty else {
@@ -174,10 +174,9 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
         let eligible = OrderedDictionary(
             uniqueKeysWithValues: byID.values.lazy.filter(including).map { command in (command.id, command) }
         )
-        let preferredIDs = Array(recent.lazy.filter { id in eligible[id] != nil }.uniqued().prefix(budget))
-        let preferredSet = Set(preferredIDs)
-        let preferredCommands = preferredIDs.compactMap { id in eligible[id] }
-        let remaining = eligible.values.lazy.filter { command in !preferredSet.contains(command.id) }
+        let preferred = OrderedSet(recent.lazy.filter { id in eligible[id] != nil }.uniqued().prefix(budget))
+        let preferredCommands = preferred.compactMap { id in eligible[id] }
+        let remaining = eligible.values.lazy.filter { command in !preferred.contains(command.id) }
         return Array(chain(preferredCommands, remaining).prefix(maximum ?? Int.max))
     }
 

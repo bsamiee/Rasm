@@ -255,9 +255,7 @@ inline auto foil_phase(const uint mode, const float phase_base, const float2 uv,
     const float w1 = 0.5F + 0.5F * metal::cos(uv.y * math_pi - t * 0.7F);
     const half3 wash = metal::mix(half3(uniforms.primary.rgb), half3(uniforms.secondary.rgb), half(0.5F * (w0 + w1)));
     const half mix_amount = half(metal::saturate(uniforms.params0.y));
-    half4 result = blend_normal_premul(current_color, premul_safe(half4(wash, mix_amount)));
-    result.rgb = metal::max(result.rgb + dither_8bit_offset(position) * result.a, half(0.0H));
-    return result;
+    return blend_normal_premul(current_color, premul_safe(half4(wash, mix_amount)));
 }
 
 [[stitchable]] half4 radiance_cascades_gi(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {

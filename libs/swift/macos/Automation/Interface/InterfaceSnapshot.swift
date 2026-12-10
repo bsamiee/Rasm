@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Encoding
 import Foundation
@@ -81,7 +82,7 @@ struct InterfaceSnapshot: Encodable, Sendable {
 
     // --- [INITIALIZATION]
 
-    init?(
+    init(
         _ container: Container,
         in open: OrderedDictionary<Int, Container>,
         build: String?,

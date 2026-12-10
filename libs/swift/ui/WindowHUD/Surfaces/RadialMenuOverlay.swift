@@ -3,8 +3,9 @@ internal import Appearance
 public import CoreGraphics
 public import Effects
 internal import Foundation
-public import MetalPipeline
-public import Motion
+internal import MetalPipeline
+internal import Motion
+internal import QuartzCore
 public import SwiftUI
 public import WindowLayout
 public import Windowing
@@ -119,21 +120,19 @@ public final class RadialMenuOverlayController {
         centerDescriptor: RadialMenuSlotDescriptor = RadialMenuSlotDescriptor(systemImage: "macwindow", title: "Window"),
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
         onLeftClick: (@MainActor () -> Void)? = nil,
     ) {
         self.configuration = configuration
         self.slots = slots
         self.centerDescriptor = centerDescriptor
         self.onLeftClick = onLeftClick
-        var profile = PanelArchetype.hud.profile
-        profile.ignoresMouseEvents = false
-        profile.chrome.glassStyle = .clear
-        profile.chrome.cornerPolicy = .fixed(configuration.cornerRadius)
         self.panel = SurfacePanel(
             archetype: .hud,
-            profileOverride: profile,
+            profileOverride: Self.makeProfile(for: configuration),
             makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             RadialMenuOverlayView(
                 state: nil,
@@ -147,6 +146,27 @@ public final class RadialMenuOverlayController {
         }
     }
 
+    private static func makeProfile(for configuration: RadialMenuOverlayConfiguration) -> PanelProfile {
+        .hudOverlay(
+            level: .statusBar,
+            glassStyle: .clear,
+            cornerPolicy: .fixed(configuration.cornerRadius),
+            interactive: true,
+        )
+    }
+
+    private func currentView() -> RadialMenuOverlayView {
+        RadialMenuOverlayView(
+            state: state,
+            pointer: pointer,
+            isCenterSelected: isCenterSelected,
+            configuration: configuration,
+            slots: slots,
+            centerDescriptor: centerDescriptor,
+            onLeftClick: onLeftClick,
+        )
+    }
+
     public func show(
         state: RadialState,
         pointer: CGPoint,
@@ -157,8 +177,7 @@ public final class RadialMenuOverlayController {
         self.state = state
         self.pointer = pointer
         self.isCenterSelected = isCenterSelected
-        let shouldHide = configuration.hideOnNoSelection && state.currentSlot == nil && !isCenterSelected
-        guard !shouldHide else {
+        guard RadialMenuGeometry.shouldShow(state: state, isCenterSelected: isCenterSelected, configuration: configuration) else {
             hide(animated: false)
             return
         }
@@ -173,22 +192,8 @@ public final class RadialMenuOverlayController {
             width: configuration.size.width,
             height: configuration.size.height,
         )
-        panel.updateContent(
-            RadialMenuOverlayView(
-                state: state,
-                pointer: pointer,
-                isCenterSelected: isCenterSelected,
-                configuration: configuration,
-                slots: slots,
-                centerDescriptor: centerDescriptor,
-                onLeftClick: onLeftClick,
-            )
-        )
-        if panel.isPresented {
-            panel.updateFrame(at: .frame(frame), size: configuration.size, referenceScreen: referenceScreen)
-        } else {
-            panel.show(at: .frame(frame), size: configuration.size, referenceScreen: referenceScreen)
-        }
+        panel.updateContent(currentView())
+        panel.presentOrUpdate(frame: frame, referenceScreen: referenceScreen)
         isVisible = true
     }
 
@@ -202,6 +207,10 @@ public final class RadialMenuOverlayController {
         if let slots { self.slots = slots }
         if let centerDescriptor { self.centerDescriptor = centerDescriptor }
         if let onLeftClick { self.onLeftClick = onLeftClick }
+        panel.applyProfile(Self.makeProfile(for: configuration))
+        if isVisible, state != nil {
+            panel.updateContent(currentView())
+        }
     }
 
     public func hide(animated: Bool = true) {
@@ -213,6 +222,8 @@ public final class RadialMenuOverlayController {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RadialMenuGeometry: Sendable {
+    private static let sectorFeatherRatio: Float = 0.96
+
     public static func resolvedOrigin(
         requested: CGPoint,
         in displayBounds: CGRect,
@@ -243,7 +254,7 @@ public enum RadialMenuGeometry: Sendable {
     public static func sectorArc(slotCount: Int) -> SIMD2<Float> {
         let halfStep = Double.pi / Double(max(1, slotCount))
         let halfCos = Float(cos(halfStep))
-        return SIMD2(halfCos * 0.96, halfCos)
+        return SIMD2(halfCos * sectorFeatherRatio, halfCos)
     }
 
     public static func makePassInput(
@@ -272,13 +283,11 @@ public enum RadialMenuGeometry: Sendable {
         )
         let axis = state.currentSlot.map { slot in sectorAxis(forSlot: slot, slotCount: state.slotCount) } ?? SIMD2(0, -1)
         let arc = sectorArc(slotCount: state.slotCount)
-        let flags: RadialMenuPassFlags = [
-            reduceMotion ? .reduceMotion : [],
-            reduceTransparency ? .reduceTransparency : [],
-            state.currentSlot != nil ? .hasSelection : [],
-            configuration.fillRing ? .fillRing : [],
-            isCenterSelected ? .centerSelected : [],
-        ].reduce(into: RadialMenuPassFlags()) { partial, flag in partial.formUnion(flag) }
+        let flags: RadialMenuPassFlags = (reduceMotion ? RadialMenuPassFlags.reduceMotion : [])
+            .union(reduceTransparency ? .reduceTransparency : [])
+            .union(state.currentSlot != nil ? .hasSelection : [])
+            .union(configuration.fillRing ? .fillRing : [])
+            .union(isCenterSelected ? .centerSelected : [])
 
         return RadialMenuPassInput(
             viewport: viewport,
@@ -298,14 +307,14 @@ public enum RadialMenuGeometry: Sendable {
             ringStepWidth: Float(configuration.metrics.ringStepWidth),
             rimIntensity: configuration.rimIntensity,
             rippleAmplitude: configuration.rippleAmplitude,
+            time: time,
+            progress: progress,
             hdrBoost: configuration.hdrBoost,
             entryScale: configuration.entryScale,
             ringIndex: UInt32(max(0, state.ringIndex)),
             maxVisitedRing: UInt32(max(0, state.maxVisitedRing)),
             segmentCount: configuration.segmentCount,
             flags: flags,
-            time: time,
-            progress: progress,
         )
     }
 }
@@ -315,6 +324,7 @@ public enum RadialMenuGeometry: Sendable {
 public struct RadialMenuOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
+    @State private var appearTimestamp: CFTimeInterval = CACurrentMediaTime()
 
     private let state: RadialState?
     private let pointer: CGPoint
@@ -343,22 +353,23 @@ public struct RadialMenuOverlayView: View {
     }
 
     private var activeDescriptor: RadialMenuSlotDescriptor {
-        guard let slot = state?.currentSlot, let match = slots[slot] else {
-            return centerDescriptor
-        }
-        return match
+        state?.currentSlot.flatMap { slot in slots[slot] } ?? centerDescriptor
     }
 
     private var isDisplayed: Bool {
-        guard let state else { return false }
-        return RadialMenuGeometry.shouldShow(state: state, isCenterSelected: isCenterSelected, configuration: configuration)
+        state.map { current in
+            RadialMenuGeometry.shouldShow(state: current, isCenterSelected: isCenterSelected, configuration: configuration)
+        } ?? false
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: configuration.cornerRadius, style: .continuous)
+        let startTime = appearTimestamp
+        let entrySpring = theme.motion.spring(for: .snappy)
+        let allowsSpatialMotion = motionPolicy.permitsSpatialMotion
         ZStack {
             if isDisplayed, let state {
-                HUDMetalCanvas(configuration: HUDPasses.makeSurfaceConfiguration()) { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+                HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
                     let target = drawable.texture
                     let device = target.device
                     guard
@@ -369,6 +380,14 @@ public struct RadialMenuOverlayView: View {
                         )
                     else { return }
                     let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: configuration.size)
+                    let permitsMotion = allowsSpatialMotion && budget.permitsShaders
+                    let elapsed = max(0, timestamp - startTime)
+                    let entryProgress: Float =
+                        if permitsMotion, let entrySpring {
+                            Float(min(1, max(0, entrySpring.value(target: 1.0, time: elapsed))))
+                        } else {
+                            1
+                        }
                     guard
                         let input = RadialMenuGeometry.makePassInput(
                             state: state,
@@ -377,10 +396,10 @@ public struct RadialMenuOverlayView: View {
                             viewport: viewport,
                             palette: RadialMenuPalette.from(context),
                             configuration: configuration,
-                            reduceMotion: !motionPolicy.permitsSpatialMotion || !budget.permitsShaders,
+                            reduceMotion: !permitsMotion,
                             reduceTransparency: context.reduceTransparency,
                             time: Float(timestamp),
-                            progress: 1,
+                            progress: entryProgress,
                         )
                     else { return }
                     try HUDPasses.encodeRadialMenu(input, pipeline: pipeline, target: target, into: &graph)
@@ -390,13 +409,17 @@ public struct RadialMenuOverlayView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(theme.colors.primary)
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.drawOn, isActive: isCenterSelected)
+                    .symbolEffect(.drawOn, isActive: isCenterSelected && allowsSpatialMotion)
                     .accessibilityLabel(Text(activeDescriptor.title))
             }
         }
         .frame(width: configuration.size.width, height: configuration.size.height)
-        .surface(.clearPanel, in: shape)
-        .contentShape(.interaction, shape)
+        .contentShape([.interaction, .focusEffect], shape)
+        .onChange(of: isDisplayed) { _, displayed in
+            if displayed {
+                appearTimestamp = CACurrentMediaTime()
+            }
+        }
         .onTapGesture {
             onLeftClick?()
         }

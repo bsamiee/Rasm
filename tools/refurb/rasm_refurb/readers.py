@@ -13,9 +13,9 @@ from typing import override
 from expression.extra.result import catch
 import msgspec
 from mypy.find_sources import create_source_list
+from mypy.modulefinder import is_init_file
 from mypy.nodes import (
     AssignmentStmt,
-    Block,
     BytesExpr,
     CallExpr,
     ClassDef,
@@ -41,7 +41,6 @@ from mypy.nodes import (
     Node,
     OpExpr,
     OverloadedFuncDef,
-    RefExpr,
     ReturnStmt,
     Statement,
     StrExpr,
@@ -53,7 +52,8 @@ from mypy.nodes import (
     WhileStmt,
 )
 from mypy.options import Options
-from mypy.types import get_proper_type, Instance, Type, TypeType, TypeVarType
+from mypy.typeops import try_getting_instance_fallback
+from mypy.types import get_proper_type, Instance, Type, TypeType
 from mypy.util import correct_relative_import
 from refurb.checks.common import get_mypy_type
 from refurb.error import Error
@@ -72,7 +72,7 @@ class _Project(msgspec.Struct, frozen=True, kw_only=True, rename="kebab"):
     entry_points: Mapping[str, Mapping[str, str]] = MappingProxyType({})
 
 
-class _SourceRead(msgspec.Struct, frozen=True, kw_only=True):
+class _Read(msgspec.Struct, frozen=True, kw_only=True, gc=False):
     """A read from mypy's typed tree or the source tree: its module, reading unit, nesting, use as a value or comparison operand, and the line of a field annotation class creation may evaluate."""
 
     module: str
@@ -87,7 +87,7 @@ class _Index(msgspec.Struct, frozen=True, kw_only=True):
     """Source reads of every member file, including class field annotations that mypy's typed tree does not traverse."""
 
     loads: MappingProxyType[str, Counter[str]]
-    readers: MappingProxyType[tuple[str, str], tuple[_SourceRead, ...]]
+    readers: MappingProxyType[tuple[str, str], tuple[_Read, ...]]
     importers: MappingProxyType[tuple[str, str], frozenset[str]]
     public: frozenset[tuple[str, str]]
     members: MappingProxyType[str, frozenset[str]]
@@ -144,12 +144,7 @@ class _Walk(Traverser):
         self.level = 0
         self.depth = 0
 
-    def _nested[N: Node](self, visit: Callable[[N], None], o: N, /) -> None:
-        match o:
-            case IfStmt(else_body=Block(body=[IfStmt() as chained])) | ConditionalExpr(else_expr=ConditionalExpr() as chained):
-                self.flat.add(id(chained))
-            case _:
-                pass
+    def _nested[N: Node](self, o: N, visit: Callable[[N], None], /) -> None:
         step = id(o) not in self.flat
         self.level += step
         self.depth = max(self.depth, self.level)
@@ -158,31 +153,34 @@ class _Walk(Traverser):
 
     @override
     def visit_if_stmt(self, o: IfStmt) -> None:
-        self._nested(super().visit_if_stmt, o)
+        chained = o.else_body.body if o.else_body is not None else []
+        self.flat.update(id(held) for held in chained if len(chained) == 1 and isinstance(held, IfStmt))
+        self._nested(o, super().visit_if_stmt)
 
     @override
     def visit_conditional_expr(self, o: ConditionalExpr) -> None:
-        self._nested(super().visit_conditional_expr, o)
+        self.flat.update((id(o.else_expr),) if isinstance(o.else_expr, ConditionalExpr) else ())
+        self._nested(o, super().visit_conditional_expr)
 
     @override
     def visit_for_stmt(self, o: ForStmt) -> None:
-        self._nested(super().visit_for_stmt, o)
+        self._nested(o, super().visit_for_stmt)
 
     @override
     def visit_while_stmt(self, o: WhileStmt) -> None:
-        self._nested(super().visit_while_stmt, o)
+        self._nested(o, super().visit_while_stmt)
 
     @override
     def visit_match_stmt(self, o: MatchStmt) -> None:
-        self._nested(super().visit_match_stmt, o)
+        self._nested(o, super().visit_match_stmt)
 
     @override
     def visit_lambda_expr(self, o: LambdaExpr) -> None:
-        self._nested(super().visit_lambda_expr, o)
+        self._nested(o, super().visit_lambda_expr)
 
     @override
     def visit_func_def(self, o: FuncDef) -> None:
-        self._nested(super().visit_func_def, o)
+        self._nested(o, super().visit_func_def)
 
     @override
     def visit_comparison_expr(self, o: ComparisonExpr) -> None:
@@ -209,11 +207,11 @@ class _Walk(Traverser):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _dotted(bound: Mapping[str, str], node: ast.expr, /) -> str | None:
+def _dotted(node: ast.expr, bound: Mapping[str, str], /) -> str | None:
     match node:
         case ast.Name(id=name):
             return bound.get(name)
-        case ast.Attribute(value=value, attr=attribute) if (head := _dotted(bound, value)) is not None:
+        case ast.Attribute(value=value, attr=attribute) if (head := _dotted(value, bound)) is not None:
             return f"{head}.{attribute}"
         case _:
             return None
@@ -246,10 +244,10 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
     options = Options()
     options.explicit_package_bases = options.namespace_packages = True
     options.exclude = [r"\.pyi$"]
-    paths = {source.module: Path(source.path) for source in create_source_list(list(map(str, roots)), options) if source.path is not None}
-    trees = {module: ast.parse(path.read_bytes()) for module, path in paths.items()}
+    paths = {source.module: source.path for source in create_source_list(list(map(str, roots)), options) if source.path is not None}
+    trees = {module: ast.parse(Path(path).read_bytes()) for module, path in paths.items()}
     modules = frozenset(trees)
-    readers: defaultdict[tuple[str, str], list[_SourceRead]] = defaultdict(list)
+    readers: defaultdict[tuple[str, str], list[_Read]] = defaultdict(list)
     annotation_owners: dict[int, str] = {}
     importers: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
     members: defaultdict[str, set[str]] = defaultdict(set)
@@ -289,15 +287,12 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
         for node, outer, flat in iter(pending.pop, None):
             level = outer + (not flat and isinstance(node, ast.If | ast.IfExp | ast.For | ast.AsyncFor | ast.While | ast.Match | ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef))
             yield node, level
-            match node:
-                case ast.If(orelse=[ast.If() as chained]) | ast.IfExp(orelse=ast.IfExp() as chained):
-                    pending.extend((child, level, child is chained) for child in ast.iter_child_nodes(node))
-                case _:
-                    pending.extend((child, level, False) for child in ast.iter_child_nodes(node))
+            chained = node.orelse[0] if isinstance(node, ast.If) and len(node.orelse) == 1 else node.orelse if isinstance(node, ast.IfExp) else None
+            pending.extend((child, level, child is chained and type(child) is type(node)) for child in ast.iter_child_nodes(node))
 
     walked = tuple((module, label, held, tuple(node for node, _ in found), {id(node): level for node, level in found}) for module, label, unit, held in units for found in (tuple(leveled(unit)),))
     sources = {
-        id(found): correct_relative_import(module, found.level, found.module or "", paths[module].name == "__init__.py")[0]
+        id(found): correct_relative_import(module, found.level, found.module or "", is_init_file(paths[module]))[0]
         for module, _, _, nodes, _ in walked
         for found in nodes
         if isinstance(found, ast.ImportFrom)
@@ -323,7 +318,7 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
     public.update((module, name) for module, names in exports.items() if not any(part.startswith("_") for part in module.split(".")) for name in names)
     for module, label, held, nodes, levels in walked:
         imported = tuple((sources[id(found)], alias.name) for found in nodes if isinstance(found, ast.ImportFrom) and sources[id(found)] in modules for alias in found.names)
-        exported = imported if paths[module].name == "__init__.py" else ()
+        exported = imported if is_init_file(paths[module]) else ()
         public.update((
             *exported,
             *((space, name) for space in map(".".join, exported) for name in exports.get(space, ())),
@@ -342,15 +337,13 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
                 (found, key, None)
                 for found in nodes
                 if isinstance(found, ast.Name | ast.Attribute) and isinstance(found.ctx, ast.Load) and id(found) not in inner
-                if (dotted := _dotted(bound[module], found)) is not None
+                if (dotted := _dotted(found, bound[module])) is not None
                 for parts in (dotted.split("."),)
                 if (key := next(((prefix, parts[index]) for index in range(len(parts) - 1, 0, -1) if (prefix := ".".join(parts[:index])) in modules), None)) is not None
             ),
             ((found, (scope, found.id), found.lineno) for found in nodes if isinstance(found, ast.Name) and (scope := annotation_owners.get(id(found))) is not None),
         ):
-            readers[key].append(
-                _SourceRead(module=module, reader=label, level=levels[id(found)], value=held or id(found) not in callees, compared=id(found) in operands, annotation_line=annotation_line)
-            )
+            readers[key].append(_Read(module=module, reader=label, level=levels[id(found)], value=held or id(found) not in callees, compared=id(found) in operands, annotation_line=annotation_line))
             if annotation_line is not None:
                 continue
             importers[key].add(module)
@@ -418,14 +411,14 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
     named = tuple(found for statement in node.defs if (found := _assigned(statement)) is not None)
     units: list[tuple[str, Node, bool]] = []
     once = Counter(target.name for target, _ in named)
-    declared: list[tuple[tuple[str, str], Node, bool, bool, bool]] = [
-        ((module, target.name), target, False, _inexact(value), _rebuilt(value)) for target, value in named if once[target.name] == 1 and not target.name.startswith("__")
+    declared: list[tuple[tuple[str, str], Node, bool, bool]] = [
+        ((module, target.name), target, _inexact(value), _rebuilt(value)) for target, value in named if once[target.name] == 1 and not target.name.startswith("__")
     ]
     for statement in node.defs:
         match statement:
             case FuncDef(name=name) | OverloadedFuncDef(name=name):
                 units.append((f"{module}.{name}", statement, False))
-                declared.extend(() if isinstance(statement, OverloadedFuncDef) or name.startswith("__") else (((module, name), statement, True, False, False),))
+                declared.extend(() if isinstance(statement, OverloadedFuncDef) or name.startswith("__") else (((module, name), statement, False, False),))
             case Decorator(func=function, decorators=decorators):
                 units.extend(((f"{module}.{function.name}", function, False), *((f"{module}.{function.name}", decorator, True) for decorator in decorators)))
             case ClassDef(defs=block, info=info):
@@ -439,16 +432,10 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
                     ),
                 ))
                 declared.extend(
-                    ((info.fullname, name), member, function, inexact, rebuilt)
-                    for member, name, function, inexact, rebuilt in (
-                        *((member, member.name, True, False, False) for member in block.body if isinstance(member, FuncDef)),
-                        *(
-                            (member, member.func.name, True, False, False)
-                            for member in block.body
-                            if isinstance(member, Decorator)
-                            and all(isinstance(decorator, RefExpr) and decorator.fullname in {"builtins.staticmethod", "builtins.classmethod"} for decorator in member.decorators)
-                        ),
-                        *((target, target.name, False, _inexact(value), _rebuilt(value)) for target, value in held if single[target.name] == 1),
+                    ((info.fullname, name), member, inexact, rebuilt)
+                    for member, name, inexact, rebuilt in (
+                        *((member, member.name, False, False) for member in block.body if isinstance(member, FuncDef) or (isinstance(member, Decorator) and not member.decorators)),
+                        *((target, target.name, _inexact(value), _rebuilt(value)) for target, value in held if single[target.name] == 1),
                     )
                     if not info.is_enum and name.startswith("_") and not name.endswith("_") and not info.names[name].plugin_generated and not any(name in base.names for base in info.mro[1:])
                 )
@@ -456,32 +443,29 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
                 units.append(("", statement, True))
             case _:
                 units.append((f"{module}:{statement.line}", statement, False))
-    reads: defaultdict[tuple[str, str], list[_SourceRead]] = defaultdict(list)
+    reads: defaultdict[tuple[str, str], list[_Read]] = defaultdict(list)
     depths: defaultdict[str, int] = defaultdict(int)
     outside: dict[tuple[str, str], Node] = {
         (correct_relative_import(module, found.relative, found.id, entry)[0], name): found for found in node.imports if isinstance(found, ImportFrom) for name, _ in found.names
     }
     for label, unit, held in units:
-        match unit:
-            case Decorator(func=body) | (FuncDef() as body):
-                steps = tuple(step for step in body.body.body if not (isinstance(step, ExpressionStmt) and isinstance(step.expr, StrExpr)))
-            case body:
-                steps = ()
+        body = unit.func if isinstance(unit, Decorator) else unit
         walk = _Walk(body)
         walk.accept(unit)
+        steps = tuple(step for step in body.body.body if not (isinstance(step, ExpressionStmt) and isinstance(step.expr, StrExpr))) if isinstance(body, FuncDef) else ()
         depths[label] = max(depths[label], walk.depth + (len(steps) > 1 or not all(isinstance(step, ReturnStmt) for step in steps)))
         for reference, level in walk.found:
-            proper = get_proper_type(typed) if isinstance(typed := get_mypy_type(reference.expr) if isinstance(reference, MemberExpr) and not reference.fullname else None, Type) else typed
-            match reference.fullname, proper:
+            typed = get_mypy_type(reference.expr) if isinstance(reference, MemberExpr) and not reference.fullname else None
+            proper = get_proper_type(typed) if isinstance(typed, Type) else typed
+            receiver = try_getting_instance_fallback(proper.item if isinstance(proper, TypeType) else proper) if isinstance(proper, Type) else proper
+            match reference.fullname, receiver:
                 case str(name), _ if name:
                     key = (name.rpartition(".")[0], reference.name)
-                case _, Instance(type=info) | TypeType(item=Instance(type=info)) | TypeVarType(upper_bound=Instance(type=info)) | TypeType(item=TypeVarType(upper_bound=Instance(type=info))) | (
-                    TypeInfo() as info
-                ):
-                    key = (next((base.fullname for base in info.mro if reference.name in base.names), ""), reference.name)
+                case _, (TypeInfo() as info) | Instance(type=info) if (owner := info.get_containing_type_info(reference.name)) is not None:
+                    key = (owner.fullname, reference.name)
                 case _:
                     key = ("", reference.name)
-            reads[key].append(_SourceRead(module=module, reader=label, level=level, value=held or id(reference) not in walk.callees, compared=id(reference) in walk.operands))
+            reads[key].append(_Read(module=module, reader=label, level=level, value=held or id(reference) not in walk.callees, compared=id(reference) in walk.operands))
             outside.update(() if isinstance(reference, NameExpr) or key in outside else ((key, reference),))
     deferred = settings.get_python_version() >= (3, 14) or node.is_future_flag_set("annotations")
     source_reads = {
@@ -493,19 +477,19 @@ def check(node: MypyFile, errors: list[Error], settings: Settings) -> None:
     errors.extend((
         *(
             ErrorNameReadersError.from_node(declaration, f"`{key[1]}` has one reader, move it into `{site.reader}`")
-            for key, declaration, function, inexact, rebuilt in (() if entry else declared)
+            for key, declaration, inexact, rebuilt in (() if entry else declared)
             if key not in index.public
-            and not (function and any(read.value for read in chain(reads[key], source_reads[key])))
+            and not (isinstance(declaration, FuncDef | Decorator) and any(read.value for read in chain(reads[key], source_reads[key])))
             and not (inexact and any(read.compared for read in chain(reads[key], source_reads[key])))
             if (index.loads[module][key[1]] <= len(reads[key]) if key[0] == module else not index.members.get(key[1], frozenset()) - {module})
             if len(sites := (*reads[key], *(read for read in source_reads[key] if read.module != module or read.annotation_line is not None))) == 1
             for site in sites
-            if site.reader not in {"", f"{key[0]}.{key[1]}"} and (not rebuilt or ":" in site.reader)
-            if site.level + depths[f"{key[0]}.{key[1]}" if function else f"{module}:{declaration.line}"] <= 3
+            if site.reader not in {"", ".".join(key)} and (not rebuilt or ":" in site.reader)
+            if site.level + depths[".".join(key) if isinstance(declaration, FuncDef | Decorator) else f"{module}:{declaration.line}"] <= 3
         ),
         *(
             ErrorNameReadersError.from_node(declaration, f"`{key[1]}` has no reader, delete it")
-            for key, declaration, _, _, _ in (() if entry else declared)
+            for key, declaration, _, _ in (() if entry else declared)
             if key[1].startswith("_")
             and key not in index.public
             and not source_reads[key]

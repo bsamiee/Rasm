@@ -1,17 +1,10 @@
 import Algorithms
-import AppKit
-public import Appearance
-public import Foundation
-import Interaction
+import Appearance
+import Foundation
+public import Interaction
 public import Motion
 import Pointer
 public import SwiftUI
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let drawerGripDepth: CGFloat = 24
-private let drawerDismissDistance: CGFloat = 44
-private let drawerDismissVelocity: CGFloat = 320
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,6 +27,11 @@ public enum DrawerDragResolution: Equatable, Sendable {
     case dismiss(departureExtent: CGFloat, velocity: Double)
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let drawerGripDepth: CGFloat = 24
+private let drawerDismissVelocity: CGFloat = 320
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct DrawerStops: Equatable, Sendable {
@@ -52,7 +50,6 @@ public struct DrawerStops: Equatable, Sendable {
 
     private let detents: [DrawerExtent]
     private let allowsDismissal: Bool
-    private let resolutionInset: CGFloat
 
     public init(
         _ detents: [DrawerExtent],
@@ -73,7 +70,6 @@ public struct DrawerStops: Equatable, Sendable {
             bounds.min.extent < bounds.max.extent ? min(preferredDepth, bounds.min.extent * 0.5) : nil
         }
         let inset = preferredResizes || (allowsDismissal && inlineGrip == nil) ? preferredDepth : 0
-        resolutionInset = inset
         gripDepth = inlineGrip ?? inset
 
         let available = max(0, safeLimit - inset)
@@ -110,15 +106,15 @@ public struct DrawerStops: Equatable, Sendable {
     ) -> CGFloat {
         guard outwardOffset.isFinite else { return selected.extent }
         let raw = selected.extent - outwardOffset
-        if raw > maximum {
-            let excess = Double(raw - maximum)
-            return maximum + CGFloat(rubberBand.offset(for: excess, dimension: Double(max(1, limit))))
+        let dimension = Double(max(1, limit))
+        return switch (raw > maximum, !canDismiss && raw < minimum) {
+            case (true, _):
+                maximum + CGFloat(rubberBand.offset(for: Double(raw - maximum), dimension: dimension))
+            case (false, true):
+                max(0, minimum - CGFloat(rubberBand.offset(for: Double(minimum - raw), dimension: dimension)))
+            case (false, false):
+                max(0, raw)
         }
-        if !canDismiss, raw < minimum {
-            let undershoot = Double(minimum - raw)
-            return max(0, minimum - CGFloat(rubberBand.offset(for: undershoot, dimension: Double(max(1, limit)))))
-        }
-        return max(0, raw)
     }
 
     public func dimmingProgress(for extent: CGFloat) -> Double {
@@ -127,7 +123,8 @@ public struct DrawerStops: Equatable, Sendable {
     }
 
     public func nearest(to target: CGFloat, where includes: (CGFloat) -> Bool = { _ in true }) -> DrawerExtent? {
-        let candidate = resolvedStops
+        let candidate =
+            resolvedStops
             .filter { stop in includes(stop.extent) }
             .min { lhs, rhs in
                 (abs(lhs.extent - target), lhs.extent) < (abs(rhs.extent - target), rhs.extent)
@@ -146,13 +143,14 @@ public struct DrawerStops: Equatable, Sendable {
         canResize: Bool,
     ) -> DrawerDragResolution {
         let currentExtent = visibleExtent(outwardOffset: outwardOffset, canDismiss: canDismiss)
-        let momentum = QuarticMomentum(initialVelocity: Double(outwardVelocity), deceleration: QuarticMomentum.defaultDeceleration)
+        let momentum = QuarticMomentum(initialVelocity: Double(outwardVelocity))
         let projectedExtent = currentExtent - CGFloat(momentum.totalOffset)
-        let dismissThreshold = minimum - min(drawerDismissDistance, minimum * 0.5)
+        let dismissDistance = OverlayGesture.defaultDismissThreshold
+        let dismissThreshold = minimum - min(dismissDistance, minimum * 0.5)
 
         if canDismiss,
             (currentExtent < minimum && min(currentExtent, projectedExtent) <= dismissThreshold)
-                || (outwardVelocity >= drawerDismissVelocity && currentExtent <= minimum + drawerDismissDistance)
+                || (outwardVelocity >= drawerDismissVelocity && currentExtent <= minimum + dismissDistance)
         {
             let relative = MotionScale.relativeVelocity(
                 gestureVelocity: Double(-outwardVelocity),
@@ -189,23 +187,67 @@ public struct DrawerStops: Equatable, Sendable {
 }
 
 public struct DrawerScrollHandoff: Equatable, Sendable {
+    public enum WheelStep: Equatable, Sendable {
+        case update(outwardOffset: CGFloat)
+        case finish(outwardOffset: CGFloat)
+        case cancel
+    }
+
+    private static let boundaryTolerance: CGFloat = 0.5
+
     public private(set) var isAtScrollBoundary: Bool
 
     public init(isAtScrollBoundary: Bool = true) {
         self.isAtScrollBoundary = isAtScrollBoundary
     }
 
-    public mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge) {
-        let offset =
-            switch edge {
-                case .bottom, .top: geometry.contentOffset.y + geometry.contentInsets.top
-                case .leading, .trailing: geometry.contentOffset.x + geometry.contentInsets.leading
+    public mutating func updateScrollGeometry(_ geometry: ScrollGeometry, edge: Edge, layoutDirection: LayoutDirection = .leftToRight) {
+        let tolerance = Self.boundaryTolerance
+        isAtScrollBoundary =
+            switch (edge, layoutDirection) {
+                case (.bottom, _):
+                    geometry.contentOffset.y + geometry.contentInsets.top <= tolerance
+                case (.top, _):
+                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom <= geometry.containerSize.height + tolerance
+                        || geometry.visibleRect.maxY >= geometry.contentSize.height + geometry.contentInsets.bottom - tolerance
+                case (.trailing, .leftToRight), (.leading, .rightToLeft):
+                    geometry.contentOffset.x + geometry.contentInsets.leading <= tolerance
+                case (.leading, .leftToRight), (.trailing, .rightToLeft):
+                    geometry.contentSize.width + geometry.contentInsets.leading + geometry.contentInsets.trailing <= geometry.containerSize.width + tolerance
+                        || geometry.visibleRect.maxX >= geometry.contentSize.width + geometry.contentInsets.trailing - tolerance
+                @unknown default:
+                    geometry.contentOffset.y + geometry.contentInsets.top <= tolerance
             }
-        isAtScrollBoundary = offset <= 0.5
     }
 
     public func shouldAdmitDrawerDrag(outwardDelta: CGFloat) -> Bool {
         isAtScrollBoundary && outwardDelta > 0
+    }
+
+    public func evaluateWheel(
+        sample: WheelSample,
+        sequence: WheelSequence<CGFloat>,
+        outwardOffset: CGFloat,
+        sign: CGFloat,
+    ) -> (sequence: WheelSequence<CGFloat>, step: WheelStep, consumed: Bool)? {
+        let delta = sample.delta * sign
+        guard
+            let next = sequence.receiving(
+                sample,
+                position: outwardOffset,
+                advance: { current in (sample.startsSequence ? 0 : current) + delta },
+                settle: { current in current },
+            )
+        else { return nil }
+        if sample.phase.contains(.cancelled) {
+            return (.idle, .cancel, next.consumed)
+        }
+        return switch next.sequence {
+            case .direct:
+                (next.sequence, .update(outwardOffset: next.position), next.consumed)
+            case .handoff, .momentum, .idle:
+                (.idle, .finish(outwardOffset: next.position), next.consumed)
+        }
     }
 }
 
@@ -222,9 +264,10 @@ public struct Drawer<Content: View>: View {
     @State private var viewport: CGFloat?
     @State private var dragOutwardOffset: CGFloat?
     @State private var departureExtent: CGFloat?
-    @State private var snapVelocity: Double = 0
     @State private var scrollHandoff = DrawerScrollHandoff()
+    @State private var wheelSequence = WheelSequence<CGFloat>.idle
     @State private var isEvaluatingVeto = false
+    @State private var vetoTask: Task<Void, Never>?
 
     @Binding private var selection: DrawerExtent
     private let edge: Edge
@@ -259,8 +302,13 @@ public struct Drawer<Content: View>: View {
     }
 
     public var body: some View {
-        let gripEdge = resolvedGripEdge(for: edge)
-        let isVertical = edge == .top || edge == .bottom
+        let axis: (isVertical: Bool, gripEdge: CGRectEdge, sign: CGFloat) =
+            switch edge {
+                case .top: (true, .maxYEdge, -1)
+                case .bottom: (true, .minYEdge, 1)
+                case .leading: (false, .maxXEdge, -1)
+                case .trailing: (false, .minXEdge, 1)
+            }
         let allowsDismissal = overlayContext?.allowsInteractiveDismissal ?? true
         let stops = DrawerStops(detents, selection: selection, limit: viewport ?? 0, allowsDismissal: allowsDismissal)
         let windowActive = controller?.isWindowActive ?? true
@@ -273,15 +321,15 @@ public struct Drawer<Content: View>: View {
         let showsGrip = stops.canResize || allowsDismissal
         let dimming = stops.dimmingProgress(for: extent)
 
-        let dragAxis: Drag.AxisLock = isVertical ? .vertical : .horizontal
+        let dragAxis: Drag.AxisLock = axis.isVertical ? .vertical : .horizontal
         let springAnimation = MotionScale.standard.spring(for: .snappy).map { spring in
-            Animation.ballisticSpring(spring, initialVelocityScale: snapVelocity)
+            Animation.ballisticSpring(spring)
         }
         let resolvedAnimation = motionPolicy.resolve(springAnimation)
 
         DrawerLayout(
-            vertical: isVertical,
-            gripEdge: gripEdge,
+            vertical: axis.isVertical,
+            gripEdge: axis.gripEdge,
             crossExtent: crossExtent,
             stops: stops,
             extent: extent,
@@ -290,13 +338,14 @@ public struct Drawer<Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .onGeometryChange(for: CGFloat.self) { proxy in
-                    isVertical ? proxy.size.height : proxy.size.width
+                    axis.isVertical ? proxy.size.height : proxy.size.width
                 } action: { length in
                     viewport = length
                 }
 
             bodyContainer(
-                isVertical: isVertical,
+                isVertical: axis.isVertical,
+                sign: axis.sign,
                 stops: stops,
                 canResize: canResize,
                 canDismiss: canDismiss,
@@ -306,8 +355,8 @@ public struct Drawer<Content: View>: View {
 
             if showsGrip {
                 gripperView(
-                    vertical: isVertical,
-                    gripEdge: gripEdge,
+                    vertical: axis.isVertical,
+                    sign: axis.sign,
                     stops: stops,
                     canResize: canResize,
                     canDismiss: canDismiss,
@@ -316,10 +365,23 @@ public struct Drawer<Content: View>: View {
                 .accessibilityHidden(extent == 0 || !(canResize || canDismiss))
             }
         }
-        .surface(.panel, in: ConcentricRectangle())
+        .surface(.panel)
         .onChange(of: dimming, initial: true) { _, value in
             onDimmingChange?(value)
         }
+        .onChange(of: overlayContext?.phase) { previous, current in
+            if case .awaitingCloseVeto = previous, current == .presented || current == .presenting {
+                departureExtent = nil
+            }
+        }
+        .onDisappear {
+            vetoTask?.cancel()
+            vetoTask = nil
+            isEvaluatingVeto = false
+            wheelSequence = .idle
+            dragOutwardOffset = nil
+        }
+        .trackingMotionVelocity(dragOutwardOffset != nil)
         .animation(dragOutwardOffset == nil ? resolvedAnimation : nil, value: extent)
         .animation(resolvedAnimation, value: selection)
     }
@@ -327,41 +389,48 @@ public struct Drawer<Content: View>: View {
     @ViewBuilder
     private func bodyContainer(
         isVertical: Bool,
+        sign: CGFloat,
         stops: DrawerStops,
         canResize: Bool,
         canDismiss: Bool,
         dragAxis: Drag.AxisLock,
     ) -> some View {
-        let sign = outwardSign(for: resolvedGripEdge(for: edge))
         VStack(spacing: 0) {
             content
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
         .contentShape(.interaction, .rect)
-        .onScrollGeometryChange(for: ScrollGeometry.self) { geometry in
-            geometry
-        } action: { _, geometry in
-            scrollHandoff.updateScrollGeometry(geometry, edge: edge)
+        .onScrollGeometryChange(for: ScrollGeometry.self, of: \.self) { _, geometry in
+            scrollHandoff.updateScrollGeometry(geometry, edge: edge, layoutDirection: direction)
         }
         .pointerDrag(
-            Drag.Configuration(minimumDistance: 6, axisLock: dragAxis, isCancellableByScrollGesture: false, cancelsOnEscape: true),
+            Drag.Configuration(minimumDistance: 6, axisLock: dragAxis, isCancellableByScrollGesture: false),
             isEnabled: allowsScrollHandoff && (canResize || canDismiss),
             shouldBegin: { _ in scrollHandoff.isAtScrollBoundary },
         ) { transition in
-            handleDragTransition(transition, vertical: isVertical, sign: sign, stops: stops, canResize: canResize, canDismiss: canDismiss)
+            handleDragTransition(
+                transition,
+                vertical: isVertical,
+                sign: sign,
+                stops: stops,
+                canResize: canResize,
+                canDismiss: canDismiss,
+                requiresScrollHandoff: true,
+            )
         }
     }
 
     private func gripperView(
         vertical: Bool,
-        gripEdge: CGRectEdge,
+        sign: CGFloat,
         stops: DrawerStops,
         canResize: Bool,
         canDismiss: Bool,
         dragAxis: Drag.AxisLock,
     ) -> some View {
-        let sign = outwardSign(for: gripEdge)
         let interactive = canResize || canDismiss
+        let wheelAxis: Axis = vertical ? .vertical : .horizontal
 
         return Color.clear
             .overlay {
@@ -372,11 +441,40 @@ public struct Drawer<Content: View>: View {
             }
             .contentShape(.interaction, .rect)
             .pointerStyle(canResize ? (vertical ? .rowResize : .columnResize) : nil)
+            .onWheelScroll { event in
+                guard interactive,
+                    let sample = WheelSample(event, axis: wheelAxis),
+                    let result = scrollHandoff.evaluateWheel(
+                        sample: sample,
+                        sequence: wheelSequence,
+                        outwardOffset: dragOutwardOffset ?? 0,
+                        sign: sign,
+                    )
+                else { return false }
+                wheelSequence = result.sequence
+                switch result.step {
+                    case .update(let outward):
+                        dragOutwardOffset = outward
+                    case .finish(let outward):
+                        finishGesture(outwardOffset: outward, outwardVelocity: 0, stops: stops, canResize: canResize, canDismiss: canDismiss)
+                    case .cancel:
+                        dragOutwardOffset = nil
+                }
+                return result.consumed
+            }
             .pointerDrag(
-                Drag.Configuration(minimumDistance: 2, axisLock: dragAxis, isCancellableByScrollGesture: true, cancelsOnEscape: true),
+                Drag.Configuration(axisLock: dragAxis),
                 isEnabled: interactive,
             ) { transition in
-                handleDragTransition(transition, vertical: vertical, sign: sign, stops: stops, canResize: canResize, canDismiss: canDismiss)
+                handleDragTransition(
+                    transition,
+                    vertical: vertical,
+                    sign: sign,
+                    stops: stops,
+                    canResize: canResize,
+                    canDismiss: canDismiss,
+                    requiresScrollHandoff: false,
+                )
             }
             .layoutDirectionBehavior(.fixed)
             .allowsHitTesting(interactive)
@@ -420,38 +518,55 @@ public struct Drawer<Content: View>: View {
         stops: DrawerStops,
         canResize: Bool,
         canDismiss: Bool,
+        requiresScrollHandoff: Bool,
     ) {
         switch (transition.phase, transition.sample) {
             case (.active, let sample?):
                 let travel = vertical ? sample.translation.height : sample.translation.width
                 let outward = travel * sign
-                if allowsScrollHandoff, !scrollHandoff.shouldAdmitDrawerDrag(outwardDelta: outward), dragOutwardOffset == nil {
+                if requiresScrollHandoff, allowsScrollHandoff, dragOutwardOffset == nil, !scrollHandoff.shouldAdmitDrawerDrag(outwardDelta: outward) {
                     return
                 }
                 dragOutwardOffset = outward
             case (.ended, let sample?):
+                if requiresScrollHandoff, allowsScrollHandoff, dragOutwardOffset == nil {
+                    return
+                }
                 let travel = vertical ? sample.translation.height : sample.translation.width
                 let velocity = vertical ? sample.velocity.dy : sample.velocity.dx
-                let resolution = stops.resolveDragEnd(
+                finishGesture(
                     outwardOffset: travel * sign,
                     outwardVelocity: velocity * sign,
-                    canDismiss: canDismiss,
+                    stops: stops,
                     canResize: canResize,
+                    canDismiss: canDismiss,
                 )
-                dragOutwardOffset = nil
-                switch resolution {
-                    case .snap(let detent, let relativeVelocity):
-                        snapVelocity = relativeVelocity
-                        selection = detent
-                    case .dismiss(let departure, let relativeVelocity):
-                        snapVelocity = relativeVelocity
-                        requestDismiss(departureExtent: departure)
-                }
             case (.cancelled, _):
                 dragOutwardOffset = nil
-                snapVelocity = 0
             case (.idle, _), (.pending, _), (.active, nil), (.ended, nil):
                 break
+        }
+    }
+
+    private func finishGesture(
+        outwardOffset: CGFloat,
+        outwardVelocity: CGFloat,
+        stops: DrawerStops,
+        canResize: Bool,
+        canDismiss: Bool,
+    ) {
+        let resolution = stops.resolveDragEnd(
+            outwardOffset: outwardOffset,
+            outwardVelocity: outwardVelocity,
+            canDismiss: canDismiss,
+            canResize: canResize,
+        )
+        dragOutwardOffset = nil
+        switch resolution {
+            case .snap(let detent, _):
+                selection = detent
+            case .dismiss(let departure, _):
+                requestDismiss(departureExtent: departure)
         }
     }
 
@@ -459,41 +574,28 @@ public struct Drawer<Content: View>: View {
         guard !isEvaluatingVeto else { return }
         if let closeVeto {
             isEvaluatingVeto = true
-            Task { @MainActor in
+            vetoTask?.cancel()
+            vetoTask = Task { @MainActor in
                 let decision = await closeVeto(.gesture)
+                vetoTask = nil
                 isEvaluatingVeto = false
-                guard decision == .allow else {
+                guard !Task.isCancelled, decision == .allow else {
                     departureExtent = nil
                     return
                 }
-                if let proposedDeparture {
-                    departureExtent = proposedDeparture
-                }
-                overlayContext?.dismiss()
+                commitDismissal(departureExtent: proposedDeparture)
             }
         } else {
-            if let proposedDeparture {
-                departureExtent = proposedDeparture
-            }
-            overlayContext?.dismiss()
+            commitDismissal(departureExtent: proposedDeparture)
         }
     }
 
-    private func resolvedGripEdge(for edge: Edge) -> CGRectEdge {
-        switch (edge, direction) {
-            case (.top, _): .maxYEdge
-            case (.bottom, _): .minYEdge
-            case (.leading, .leftToRight), (.trailing, .rightToLeft): .maxXEdge
-            case (.trailing, .leftToRight), (.leading, .rightToLeft): .minXEdge
-            @unknown default: .minYEdge
+    private func commitDismissal(departureExtent proposedDeparture: CGFloat?) {
+        guard let overlayContext else { return }
+        if let proposedDeparture {
+            departureExtent = proposedDeparture
         }
-    }
-
-    private func outwardSign(for gripEdge: CGRectEdge) -> CGFloat {
-        switch gripEdge {
-            case .minYEdge, .minXEdge: 1
-            case .maxYEdge, .maxXEdge: -1
-        }
+        overlayContext.dismiss()
     }
 }
 

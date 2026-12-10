@@ -3,8 +3,7 @@ public import Windowing
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class ActiveGlassPanel: SurfacePanelWindow {
+public final class ActiveGlassPanel: SurfacePanelWindow, ~Sendable {
     public static var isActiveAppearanceOverrideSupported: Bool {
         NSPanel.instancesRespond(to: #selector(getter: Self.activeAppearanceIgnoringKeyFocus))
     }
@@ -28,9 +27,8 @@ public final class ActiveGlassPanel: SurfacePanelWindow {
     }
 
     public static func makePanel(forcesActiveGlassAppearance: Bool = true) -> SurfacePanelWindow {
-        guard isActiveAppearanceOverrideSupported, forcesActiveGlassAppearance else {
-            return SurfacePanelWindow()
-        }
-        return ActiveGlassPanel(forcesActiveGlassAppearance: true)
+        isActiveAppearanceOverrideSupported && forcesActiveGlassAppearance
+            ? ActiveGlassPanel(forcesActiveGlassAppearance: true)
+            : SurfacePanelWindow()
     }
 }

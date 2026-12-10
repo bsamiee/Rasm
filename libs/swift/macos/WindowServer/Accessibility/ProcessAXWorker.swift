@@ -1,5 +1,5 @@
 public import AppKit
-@unsafe @preconcurrency package import ApplicationServices
+@unsafe @preconcurrency package import ApplicationServices.HIServices
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics

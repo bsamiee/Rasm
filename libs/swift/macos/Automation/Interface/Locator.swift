@@ -120,10 +120,11 @@ package struct Locator: Codable, Hashable, Sendable {
     }
 
     func text() throws(AutomationError) -> String {
-        let encoded = try Result { try Self.encoder.encode(steps) }
-            .mapError { error in AutomationError(subject: String(describing: Self.self), cause: error) }
-            .get()
-        return String(decoding: encoded, as: UTF8.self)
+        do {
+            return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self)
+        } catch {
+            throw AutomationError(subject: String(describing: Self.self), cause: error)
+        }
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -146,24 +147,22 @@ extension Locator {
 
 extension Locator.Step {
     package static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
-        func resolve(remaining: [Int], priority: Int) -> [Int: Self] {
-            guard !remaining.isEmpty, priority <= 4 else { return [:] }
-            let open: [(index: Int, step: Self)] = remaining.compactMap { index in
+        let uniquelyKeyed: [Int: Self] = (0...4).reduce(into: (remaining: Array(siblings.indices), resolved: [Int: Self]())) { state, priority in
+            guard !state.remaining.isEmpty else { return }
+            let open: [(index: Int, step: Self)] = state.remaining.compactMap { index in
                 siblings[index].keys
                     .first { key in key.level == priority }
                     .map { key in (index, Self(role: .element(siblings[index].role), key: key)) }
             }
             let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
-            let resolved = Dictionary(
+            let matched = Dictionary(
                 uniqueKeysWithValues: open.compactMap { entry in
                     counts[entry.step] == 1 ? (entry.index, entry.step) : nil
                 }
             )
-            let unresolved = remaining.filter { index in resolved[index] == nil }
-            return resolved.merging(resolve(remaining: unresolved, priority: priority + 1)) { first, _ in first }
-        }
-
-        let uniquelyKeyed = resolve(remaining: Array(siblings.indices), priority: 0)
+            state.resolved.merge(matched) { first, _ in first }
+            state.remaining = state.remaining.filter { index in matched[index] == nil }
+        }.resolved
         return Array(
             sequence(state: (index: siblings.startIndex, offsets: [NSAccessibility.Role: Int](), reference: Optional<Self>.none)) { state in
                 guard state.index < siblings.endIndex else { return nil }

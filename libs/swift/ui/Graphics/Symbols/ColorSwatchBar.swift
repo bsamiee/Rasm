@@ -1,4 +1,4 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
 public import Imaging
 public import SwiftUI
@@ -6,6 +6,8 @@ public import SwiftUI
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ColorSwatchBar: View {
+    private static let weightFormat: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0))
+
     private let swatches: [ImagePalette.Swatch]
     private let selectedSwatch: ImagePalette.Swatch?
     private let swatchSize: CGFloat
@@ -43,8 +45,8 @@ public struct ColorSwatchBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: theme.spacing.tight) {
-            ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
+        HStack(spacing: theme.spacing.xs) {
+            ForEach(swatches.enumerated(), id: \.offset) { _, swatch in
                 swatchTile(swatch)
             }
         }
@@ -57,7 +59,7 @@ public struct ColorSwatchBar: View {
         let fillColor = swatchColor(swatch)
         let glyphColor: Color = swatch.prefersLightForeground ? .white : .black
 
-        let tile = VStack(spacing: theme.spacing.tight) {
+        let tile = VStack(spacing: theme.spacing.xs) {
             ZStack {
                 shape.fill(fillColor)
                     .frame(width: swatchSize, height: swatchSize)
@@ -74,7 +76,7 @@ public struct ColorSwatchBar: View {
                 }
             }
             if showsWeights {
-                Text(Double(swatch.weight), format: .percent.precision(.fractionLength(0)))
+                Text(Double(swatch.weight), format: Self.weightFormat)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(theme.colors.secondary)
             }
@@ -101,7 +103,8 @@ public struct ColorSwatchBar: View {
     }
 
     private func swatchLabel(_ swatch: ImagePalette.Swatch) -> Text {
-        let percent = Text(Double(swatch.weight), format: .percent.precision(.fractionLength(0)))
-        return Text(verbatim: "RGB(\(Int((swatch.linearRGB.x * 255).rounded())), \(Int((swatch.linearRGB.y * 255).rounded())), \(Int((swatch.linearRGB.z * 255).rounded()))) ") + percent
+        let percent = Double(swatch.weight).formatted(Self.weightFormat)
+        let rgb = "RGB(\(Int((swatch.linearRGB.x * 255).rounded())), \(Int((swatch.linearRGB.y * 255).rounded())), \(Int((swatch.linearRGB.z * 255).rounded())))"
+        return Text(verbatim: "\(rgb) \(percent)")
     }
 }

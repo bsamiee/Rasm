@@ -285,7 +285,7 @@ let modules: [Target] = [
             "KeyLayout", "Privacy", "PrivateSPI", "Processes", "Trust", "WindowLayout", "WindowServer",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
-            .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Automation",
         linkerSettings: privateFrameworks,
@@ -293,14 +293,24 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Applications", "Automation", "Desktop", "Diagnostics", "Encoding", "Errors", "Host", "Launchd", "Privacy", "Processes", "RPC",
-            "Telemetry", "Trust",
+            "AppleEvents", "Applications", "Automation", "Concurrency", "Desktop", "Diagnostics", "Encoding", "Errors", "Host", "Launchd", "Privacy", "Processes",
+            "RPC", "Telemetry", "Trust",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tracing", package: "swift-distributed-tracing"),
             .product(name: "UnixSignals", package: "swift-service-lifecycle"),
         ],
         path: "libs/swift/macos/AutomationServer",
+    ),
+    .target(
+        name: "WindowControl",
+        dependencies: [
+            "Applications", "Concurrency", "Desktop", "DesktopInput", "Encoding", "Errors", "Files", "KeyLayout", "Privacy", "Processes", "RPC",
+            "WindowHUD", "Windowing", "WindowLayout", "WindowServer",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+        ],
+        path: "libs/swift/macos/WindowControl",
     ),
 ]
 let sharedLibraries: [Target] = [
@@ -334,6 +344,23 @@ let userInterface: [Target] = [
         plugins: ["MetalShaderPlugin"],
     ),
     .target(
+        name: "Graphics",
+        dependencies: [
+            "Appearance",
+            "Effects",
+            "Imaging",
+            "Interaction",
+            "MetalPipeline",
+            "Motion",
+            "Pointer",
+            "Windowing",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/ui/Graphics",
+        resources: [.process("Localizable.xcstrings")],
+    ),
+    .target(
         name: "Interaction",
         dependencies: [
             "Appearance",
@@ -351,17 +378,70 @@ let userInterface: [Target] = [
     .target(
         name: "Interface",
         dependencies: [
-            "Files", "Host", "Search", "Windowing", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "HeapModule", package: "swift-collections"),
+            "Appearance",
+            "Effects",
+            "Encoding",
+            "Graphics",
+            "Interaction",
+            "KeyLayout",
+            "Motion",
+            "Overlays",
+            "Pointer",
+            "Search",
+            "Windowing",
+            "WindowLayout",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "HeapModule", package: "swift-collections"),
             .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SwiftUINavigation", package: "swift-navigation"),
         ],
         path: "libs/swift/ui/Interface",
-        resources: [.process("Graphics/refraction.metal"), .process("Localizable.xcstrings")],
+        resources: [.process("Localizable.xcstrings")],
     ),
     .target(name: "Motion", path: "libs/swift/ui/Motion"),
+    .target(
+        name: "Overlays",
+        dependencies: [
+            "Appearance",
+            "Concurrency",
+            "Interaction",
+            "Motion",
+            "Pointer",
+            "Windowing",
+            .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "HeapModule", package: "swift-collections"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SwiftUINavigation", package: "swift-navigation"),
+        ],
+        path: "libs/swift/ui/Overlays",
+        resources: [.process("Localizable.xcstrings")],
+    ),
     .target(
         name: "Pointer",
         dependencies: ["Appearance", "Desktop", "KeyLayout", "Motion"],
         path: "libs/swift/ui/Pointer",
+    ),
+    .target(
+        name: "WindowHUD",
+        dependencies: [
+            "Appearance",
+            "Effects",
+            "MetalPipeline",
+            "Motion",
+            "Pointer",
+            "PrivateSPI",
+            "ShaderABI",
+            "Windowing",
+            "WindowLayout",
+            "WindowServer",
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "libs/swift/ui/WindowHUD",
+        linkerSettings: privateFrameworks,
     ),
     .target(
         name: "Windowing",
@@ -391,14 +471,15 @@ let applications: [Target] = [
     .target(
         name: "Relay",
         dependencies: [
-            "Applications", "Concurrency", "Diagnostics", "Encoding", "Errors", "Files", "Interface", "Processes", "RPC", "Telemetry",
+            "Applications", "Concurrency", "Diagnostics", "Encoding", "Errors", "Files", "Interaction", "Interface", "Motion", "Overlays", "Processes", "RPC",
+            "Telemetry", "Windowing",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
-            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
         path: "products/macos/relay",
-        exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "Relay.xcodeproj", "icons"],
+        exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "Relay.xcodeproj", "RelayMain.swift", "icons"],
         resources: [.process("Assets.xcassets")],
         swiftSettings: [.defaultIsolation(MainActor.self)],
     ),
@@ -416,6 +497,13 @@ let supportTargets: [Target] = [
         path: "tests/support/swift",
     )
 ]
+let unexportedSupportTargets: [Target] = [
+    .target(
+        name: "SnapshotTestSupport",
+        dependencies: ["TestSupport", .product(name: "SnapshotTesting", package: "swift-snapshot-testing")],
+        path: "tests/support/swift-snapshots",
+    )
+]
 let tests: [Target] = [
     .testTarget(
         name: "AppearanceTests",
@@ -426,6 +514,15 @@ let tests: [Target] = [
         name: "EffectsTests",
         dependencies: ["Appearance", "Effects", "MetalPipeline", "Motion", "ShaderABI", "TestSupport"],
         path: "tests/libs/swift/ui/Effects",
+    ),
+    .testTarget(
+        name: "GraphicsTests",
+        dependencies: [
+            "Graphics",
+            "TestSupport",
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/ui/Graphics",
     ),
     .testTarget(
         name: "InteractionTests",
@@ -442,7 +539,17 @@ let tests: [Target] = [
     ),
     .testTarget(
         name: "InterfaceTests",
-        dependencies: ["Interface", .product(name: "OrderedCollections", package: "swift-collections")],
+        dependencies: [
+            "Appearance",
+            "Interaction",
+            "Interface",
+            "SnapshotTestSupport",
+            "TestSupport",
+            .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
+        ],
         path: "tests/libs/swift/ui/Interface",
     ),
     .testTarget(
@@ -451,9 +558,38 @@ let tests: [Target] = [
         path: "tests/libs/swift/ui/Motion",
     ),
     .testTarget(
+        name: "OverlaysTests",
+        dependencies: [
+            "Motion",
+            "Overlays",
+            "TestSupport",
+            .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+        ],
+        path: "tests/libs/swift/ui/Overlays",
+    ),
+    .testTarget(
         name: "PointerTests",
         dependencies: ["KeyLayout", "Motion", "Pointer", .product(name: "CustomDump", package: "swift-custom-dump")],
         path: "tests/libs/swift/ui/Pointer",
+    ),
+    .testTarget(
+        name: "WindowHUDTests",
+        dependencies: [
+            "Appearance",
+            "Effects",
+            "MetalPipeline",
+            "Motion",
+            "ShaderABI",
+            "TestSupport",
+            "WindowHUD",
+            "Windowing",
+            "WindowLayout",
+            "WindowServer",
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/ui/WindowHUD",
+        linkerSettings: privateFrameworks,
     ),
     .testTarget(
         name: "WindowingTests",
@@ -618,6 +754,25 @@ let tests: [Target] = [
         dependencies: ["DarwinExports", "DarwinExportsABI", "Encoding", .product(name: "CustomDump", package: "swift-custom-dump")],
         path: "tests/libs/swift/macos/DarwinExports",
     ),
+    .testTarget(
+        name: "WindowControlTests",
+        dependencies: [
+            "DesktopInput", "KeyLayout", "TestSupport", "WindowControl", "WindowHUD", "WindowLayout", "WindowServer",
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
+        ],
+        path: "tests/libs/swift/macos/WindowControl",
+    ),
+    .testTarget(
+        name: "RelayTests",
+        dependencies: [
+            "Relay", "SnapshotTestSupport", "TestSupport",
+            .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
+        ],
+        path: "tests/products/macos/relay",
+    ),
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -670,7 +825,7 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.7"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"),
     ],
-    targets: cTargets + macros + plugins + modules + sharedLibraries + userInterface + applications + supportTargets + tests,
+    targets: cTargets + macros + plugins + modules + sharedLibraries + userInterface + applications + supportTargets + unexportedSupportTargets + tests,
 )
 
 let cTargetNames = Set(cTargets.map(\.name))

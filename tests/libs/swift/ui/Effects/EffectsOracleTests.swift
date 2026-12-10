@@ -1,6 +1,5 @@
 import Appearance
 import CoreGraphics
-import Effects
 @testable import Effects
 import Foundation
 @unsafe @preconcurrency import Metal
@@ -270,15 +269,32 @@ struct EffectsOracleTests {
         pixelFormat: MTLPixelFormat = .rgba8Unorm,
     ) throws -> any MTLTexture {
         let texture = try harness.makeTexture(width: width, height: height, pixelFormat: pixelFormat)
-        if pixelFormat == .rgba8Unorm {
-            let bytesPerRow = width * 4
-            let texelCount = width * height
-            let bytes: [UInt8] = (0..<texelCount).flatMap { _ in [rgba.0, rgba.1, rgba.2, rgba.3] }
-            bytes.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
+        let texelCount = width * height
+        switch pixelFormat {
+            case .rgba8Unorm:
+                let bytesPerRow = width * 4
+                let bytes: [UInt8] = (0..<texelCount).flatMap { _ in [rgba.0, rgba.1, rgba.2, rgba.3] }
+                bytes.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
+                    }
                 }
-            }
+            case .rgba16Float:
+                let bytesPerRow = width * 8
+                let pixel: [Float16] = [
+                    Float16(Float(rgba.0) / 255.0),
+                    Float16(Float(rgba.1) / 255.0),
+                    Float16(Float(rgba.2) / 255.0),
+                    Float16(Float(rgba.3) / 255.0),
+                ]
+                let channels: [Float16] = (0..<texelCount).flatMap { _ in pixel }
+                channels.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
+                    }
+                }
+            default:
+                break
         }
         return texture
     }

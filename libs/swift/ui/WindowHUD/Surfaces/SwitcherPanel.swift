@@ -1,8 +1,6 @@
-public import AppKit
-public import Appearance
-public import CoreGraphics
-public import Foundation
-public import Pointer
+internal import AppKit
+internal import Appearance
+internal import Pointer
 public import SwiftUI
 public import WindowLayout
 public import WindowServer
@@ -10,7 +8,7 @@ public import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SwitcherShortcut {
+public enum SwitcherShortcut: Sendable {
     public static func inlineAction(for characters: String) -> SwitcherInlineAction? {
         switch characters.uppercased() {
             case "W": .close
@@ -119,9 +117,7 @@ public final class SwitcherPanelController<WindowID: Hashable & Sendable> {
         self.activeAppBundleID = activeAppBundleID
         self.activeSpaceID = activeSpaceID
         self.activeDisplayID = activeDisplayID
-        if let selected = state.selectedCandidate?.id {
-            selectedID = selected
-        }
+        selectedID = state.selectedCandidate?.id
     }
 
     public func navigate(_ step: SwitcherNavigation, columns: Int = 4) {
@@ -157,14 +153,25 @@ public final class SwitcherPanelController<WindowID: Hashable & Sendable> {
     }
 
     public func makeSurfacePanel(
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
         onActivate: @escaping @MainActor (SwitcherCandidate<WindowID>) -> Void = { _ in },
         onInlineAction: @escaping @MainActor (SwitcherInlineAction, SwitcherCandidate<WindowID>) -> Void = { _, _ in },
     ) -> SurfacePanel<SwitcherPanelView<WindowID>> {
         let controller = self
+        var profile = PanelArchetype.launcher.profile
+        profile.collectionPolicy = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        profile.activatesApplication = false
+        profile.allowsMainWindow = false
+        profile.usesFirstMouse = true
+        profile.prefersMouseMovedEvents = true
         return SurfacePanel(
-            archetype: .hud,
+            archetype: .launcher,
+            profileOverride: profile,
+            makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             SwitcherPanelView(
                 controller: controller,
@@ -193,10 +200,9 @@ private struct SwitcherSurfaceLayerView: NSViewRepresentable {
     }
 
     private func applyContents(to view: NSView) {
-        if let surface = frame.surface {
-            view.layer?.contents = surface
-        } else {
-            view.layer?.contents = frame.image
+        let nextContents: AnyObject = frame.surface ?? frame.image
+        if (view.layer?.contents as AnyObject?) !== nextContents {
+            view.layer?.contents = nextContents
         }
     }
 }
@@ -211,15 +217,12 @@ private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
     let onInlineAction: @MainActor (SwitcherInlineAction) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let strokeStyle = isSelected ? theme.colors.accent : theme.colors.border
+        let cardFill = isSelected ? theme.colors[.selected] : AdaptiveColor(uniform: .clear)
+
+        return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                thumbnailVisual
-                    .frame(width: 172, height: 108)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(isSelected ? theme.palette.accent : theme.surface.stroke, lineWidth: isSelected ? 2 : 1),
-                    )
+                thumbnailFrame(strokeStyle: strokeStyle)
 
                 if entry.candidate.spaceID > 0 {
                     Text("S\(entry.candidate.spaceID)")
@@ -252,10 +255,7 @@ private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
             .frame(width: 172, alignment: .leading)
         }
         .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isSelected ? theme.palette.accent.opacity(0.16) : Color.clear),
-        )
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onAdmittedHover(dwell: .asymmetric, onHover)
         .onTapGesture(perform: onSelect)
@@ -269,23 +269,40 @@ private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
         }
     }
 
-    @ViewBuilder
-    private var thumbnailVisual: some View {
-        if let frame = entry.frame {
-            SwitcherSurfaceLayerView(frame: frame)
-        } else {
-            ZStack {
-                theme.surface.fill.opacity(0.6)
-                Image(systemName: "macwindow")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+    private func thumbnailFrame(strokeStyle: AdaptiveColor) -> some View {
+        Group {
+            if let frame = entry.frame {
+                SwitcherSurfaceLayerView(frame: frame)
+            } else {
+                ZStack {
+                    Rectangle().fill(theme.colors.surface)
+                    Image(systemName: "macwindow")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
+        }
+        .frame(width: 172, height: 108)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(strokeStyle, lineWidth: isSelected ? 2 : 1)
         }
     }
 }
 
 public struct SwitcherPanelView<WindowID: Hashable & Sendable>: View {
+    private static var inlineShortcuts: [(label: String, action: SwitcherInlineAction)] {
+        [
+            ("W Close", .close),
+            ("M Minimize", .toggleMinimize),
+            ("F Fullscreen", .toggleFullscreen),
+            ("H Hide", .hideApp),
+            ("Q Quit", .quitApp),
+        ]
+    }
+
     @Environment(\.theme) private var theme
 
     public let controller: SwitcherPanelController<WindowID>
@@ -316,20 +333,25 @@ public struct SwitcherPanelView<WindowID: Hashable & Sendable>: View {
                 SwitcherSurfaceLayerView(frame: previewFrame)
                     .frame(maxWidth: .infinity, minHeight: 160, maxHeight: 220)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(theme.surface.stroke, lineWidth: 1),
-                    )
+                            .strokeBorder(theme.colors.border, lineWidth: 1)
+                    }
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 LazyHStack(spacing: 10) {
                     ForEach(entries) { entry in
                         SwitcherThumbnailStripCard(
                             entry: entry,
                             isSelected: entry.id == selectedCandidate?.id,
                             onHover: { admitted in
-                                controller.hoveredID = admitted ? entry.id : (controller.hoveredID == entry.id ? nil : controller.hoveredID)
+                                controller.hoveredID =
+                                    switch (admitted, controller.hoveredID == entry.id) {
+                                        case (true, _): entry.id
+                                        case (false, true): nil
+                                        case (false, false): controller.hoveredID
+                                    }
                             },
                             onSelect: {
                                 controller.selectCandidate(entry.id)
@@ -343,77 +365,65 @@ public struct SwitcherPanelView<WindowID: Hashable & Sendable>: View {
                 }
                 .padding(.horizontal, 4)
             }
+            .scrollIndicators(.hidden)
 
-            shortcutFooter(selectedCandidate: selectedCandidate)
+            shortcutFooter(selectedCandidate: selectedCandidate, itemCount: resolved.items.count)
         }
         .padding(14)
         .frame(minWidth: 560)
     }
 
     private func searchHeader(resolved: SwitcherState<WindowID>) -> some View {
-        HStack(spacing: 10) {
+        @Bindable var bindableController = controller
+        return HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField(
-                "Filter windows",
-                text: Binding(
-                    get: { controller.query },
-                    set: { updated in controller.query = updated },
-                ),
-            )
-            .textFieldStyle(.plain)
+            TextField("Filter windows", text: $bindableController.query)
+                .textFieldStyle(.plain)
 
             HStack(spacing: 6) {
                 ForEach(controller.profiles, id: \.slot) { profile in
-                    Button {
-                        controller.selectProfile(slot: profile.slot)
-                    } label: {
-                        Text("\(profile.slot) \(profile.title)")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .background(
-                        Capsule().fill(
-                            resolved.profile.slot == profile.slot ? theme.palette.accent.opacity(0.24) : theme.surface.fill.opacity(0.45),
-                        ),
-                    )
+                    profileChip(profile: profile, isCurrent: resolved.profile.slot == profile.slot)
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.surface.fill.opacity(0.5)))
+        .background(theme.colors.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func shortcutFooter(selectedCandidate: SwitcherCandidate<WindowID>?) -> some View {
+    private func profileChip(profile: SwitcherProfile, isCurrent: Bool) -> some View {
+        let chipStyle = isCurrent ? theme.colors[.selected] : theme.colors[.hover]
+        let titleText = "\(profile.slot) \(profile.title)"
+        return Button {
+            controller.selectProfile(slot: profile.slot)
+        } label: {
+            Text(titleText)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .background(chipStyle, in: Capsule())
+    }
+
+    private func shortcutFooter(selectedCandidate: SwitcherCandidate<WindowID>?, itemCount: Int) -> some View {
         HStack(spacing: 12) {
-            shortcutButton("W Close", action: .close, target: selectedCandidate)
-            shortcutButton("M Minimize", action: .toggleMinimize, target: selectedCandidate)
-            shortcutButton("F Fullscreen", action: .toggleFullscreen, target: selectedCandidate)
-            shortcutButton("H Hide", action: .hideApp, target: selectedCandidate)
-            shortcutButton("Q Quit", action: .quitApp, target: selectedCandidate)
+            ForEach(Self.inlineShortcuts, id: \.action) { shortcut in
+                Button(shortcut.label) {
+                    if let selectedCandidate {
+                        onInlineAction(shortcut.action, selectedCandidate)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(selectedCandidate == nil)
+            }
             Spacer()
-            Text("\(controller.state.items.count) windows")
+            Text("\(itemCount) windows")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .font(.caption)
-    }
-
-    private func shortcutButton(
-        _ label: String,
-        action: SwitcherInlineAction,
-        target: SwitcherCandidate<WindowID>?,
-    ) -> some View {
-        Button(label) {
-            if let target {
-                onInlineAction(action, target)
-            }
-        }
-        .buttonStyle(.borderless)
-        .disabled(target == nil)
     }
 }

@@ -27,10 +27,9 @@ public struct PresentedViewport: Equatable, Sendable {
     }
 
     public var pixelAlignedOffset: CGPoint {
-        let quantum = 1 / backingScale
-        return CGPoint(
-            x: (offset.x / quantum).rounded() * quantum,
-            y: (offset.y / quantum).rounded() * quantum,
+        CGPoint(
+            x: (offset.x * backingScale).rounded() / backingScale,
+            y: (offset.y * backingScale).rounded() / backingScale,
         )
     }
 }
@@ -181,8 +180,8 @@ public struct CanvasViewport: Equatable, Sendable {
         guard rotatedSize.width > 0, rotatedSize.height > 0 else { return }
         let fitted = min(available.width / rotatedSize.width, available.height / rotatedSize.height, maximumScale)
         let target = min(scaleRange.upperBound, max(fitted, scaleRange.lowerBound))
+        guard place(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: target, rotation: rotation, followsFit: follow) else { return }
         viewportSize = bounds.size
-        place(CGPoint(x: content.midX, y: content.midY), at: CGPoint(x: bounds.midX, y: bounds.midY), scale: target, rotation: rotation, followsFit: follow)
     }
 
     public mutating func resize(
@@ -216,22 +215,24 @@ public struct CanvasViewport: Equatable, Sendable {
         bounds.insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
     }
 
+    @discardableResult
     private mutating func place(
         _ worldPoint: CGPoint,
         at anchor: CGPoint,
         scale targetScale: CGFloat,
         rotation targetRotation: Angle,
         followsFit: Bool,
-    ) {
+    ) -> Bool {
         let linear = CGAffineTransform(rotationAngle: targetRotation.radians).scaledBy(x: targetScale, y: targetScale)
         let rotatedWorld = worldPoint.applying(linear)
         let x = anchor.x - rotatedWorld.x
         let y = anchor.y - rotatedWorld.y
-        guard x.isFinite, y.isFinite, (x / targetScale).isFinite, (y / targetScale).isFinite else { return }
+        guard x.isFinite, y.isFinite, (x / targetScale).isFinite, (y / targetScale).isFinite else { return false }
         scale = targetScale
         rotation = targetRotation
         offset = CGPoint(x: x, y: y)
         self.followsFit = followsFit
+        return true
     }
 
     private static func normalizedAngle(_ angle: Angle) -> Angle {

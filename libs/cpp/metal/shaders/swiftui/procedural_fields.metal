@@ -55,7 +55,7 @@ inline auto pattern_coverage(const uint mode, const float2 local, const float sp
     const float radial = metal::exp(-metal::length_squared((uv - float2(0.5F, 0.35F)) * 1.4F));
     const float glow = metal::saturate(radial * metal::clamp(uniforms.params0.y, 0.0F, 1.0F) + n * 0.12F);
     const half3 rgb = metal::mix(half3(uniforms.secondary.rgb), half3(uniforms.primary.rgb), half(glow));
-    return half4(metal::max(rgb + dither_8bit_offset(position), half(0.0H)), half(1.0H));
+    return half4(metal::max(rgb, half(0.0H)), half(1.0H));
 }
 
 [[stitchable]] half4 warp_starfield_nebula(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size) {

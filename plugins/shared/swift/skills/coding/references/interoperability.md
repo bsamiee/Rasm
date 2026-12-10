@@ -1,232 +1,162 @@
 # [INTEROPERABILITY]
 
-## [01]-[IMPORTS]
+Swift-side interoperability with C++26, Objective-C++, C23 exports, CoreFoundation memory management, dynamic SPI loading, Darwin process identity, and Rust FFI. Use `cpp:interoperability` for C++, `.mm`, and `<swift/bridging>` header authoring.
 
-Targets build under strict memory safety (`.strictMemorySafety()`) with warnings as errors. Pointer parameters, `Unmanaged`, and `unsafeDowncast` make an expression unsafe, and C functions taking CF objects and scalars alone need no marker (`CFGetTypeID`, `AXValueGetType`, `CFRunLoopAddSource`):
+## [01]-[SWIFT_SIDE_CPP26_BRIDGING]
+
+Enabling `.interoperabilityMode(.Cxx)` in `Package.swift` propagates virally across every downstream Swift importer, even behind `internal import`. Keep shared Swift libraries C-ABI-isolated unless directly wrapping a C++26 engine:
 
 ```swift
-@unsafe @preconcurrency import ApplicationServices
+func sumCxxBytes<S: CxxSpan>(_ cxxSpan: borrowing S, label: std.string) -> (sum: Int, label: String) where S.Element == UInt8 {
+    let view = unsafe Span<UInt8>(_unsafeCxxSpan: cxxSpan)
+    let total = (0..<view.count).reduce(0) { $0 + Int(view[$1]) }
+    return (total, String(label))
+}
+```
 
-extension AXUIElement {
-    var process: pid_t? {
-        var pid: pid_t = 0
-        return unsafe AXUIElementGetPid(self, &pid) == .success ? pid : nil
+When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports `CxxStdlib`:
+- Bridge C++ `std::span<const T>` (`CxxSpan`) directly via `unsafe Span<T>(_unsafeCxxSpan: cxxSpan)` without copying elements
+- Pass C++ containers (`borrowing CxxVector` / `std.string`) with `borrowing` to avoid C++ copy-constructor calls at Swift call sites
+- Convert `std.string` via explicit `String(cxxString)` and `std.string(swiftString)` initializers
+- Mark every C++ function exposed to Swift `noexcept` (`cpp:interoperability`); escaping C++ exceptions terminate Swift immediately
+- Bridge `std::variant`, `std::expected`, or C++26 modules behind narrow `extern "C"` C23 or Objective-C++ `noexcept` facades
+
+## [02]-[OBJC_IMPLEMENTATION_AND_C_EXPORTS]
+
+`@objc @implementation` implements Objective-C `@interface` declarations directly in Swift extensions without `-Swift.h` circularity while allowing Objective-C subclassing. Standardized `@c(symbol)` and `@c @implementation` export compiler-checked C ABI entry points in place of `@_cdecl`:
+
+```swift
+@c(packet_crc32_step)
+public func packetCRC32Step(_ current: UInt32, _ byte: UInt8) -> UInt32 {
+    (0..<8).reduce(current ^ UInt32(byte)) { crc, _ in
+        (crc >> 1) ^ (0xEDB8_8320 & UInt32(bitPattern: -Int32(crc & 1)))
     }
 }
 ```
 
-`@preconcurrency import` accepts a module's unannotated C types (`AXUIElement`, `AXObserver`, `CGEvent`, `CFRunLoopSource`) and global C `var` constants (`kAXTrustedCheckOptionPrompt`) as `Sendable` with no check, and strict memory safety refuses it until `@unsafe` marks the race it accepts:
-- Files whose C callback stores a callback argument in `Mutex` state take `@unsafe @preconcurrency import`, as `withLock` refuses a non-`Sendable` value from outside its `inout sending` region
-- Files keeping every handle in one isolation take a plain `import`, and the compiler checks each crossing
+- `@c @implementation` verifies Swift parameter and return types against an imported C23 header prototype at compile time
+- Emit C prototypes from Swift via `-emit-clang-header-path <header>.h` for pure C++ and C consumers
+- `@c` rejects CoreFoundation/CoreGraphics handles (`CFStringRef`); pass `UnsafeMutableRawPointer?` via `Unmanaged.passRetained(...).toOpaque()`
+- Stored properties inside `@objc @implementation` extensions must match declared `@property` ownership and types in the Objective-C header
 
-`unsafe` covers the expression to its right, and the expression's shape places it:
+## [03]-[NS_REFINED_FOR_SWIFT_AND_OVERLAYS]
 
-| [INDEX] | [SHAPE]                                    | [MARKER]                                                            |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | Call, assignment, or `defer` body          | `unsafe` before it                                                  |
-|  [02]   | Closure passed to `withUnsafeMutableBytes` | Own `unsafe` inside, as an outer marker stops at its braces         |
-|  [03]   | `guard` or `if` condition list             | One `unsafe` per clause reading a pointer                           |
-|  [04]   | Binary operator, `??`, or ternary          | `unsafe` leading the whole expression, refused right of an operator |
-|  [05]   | Expression with no unsafe use              | None, an extra marker warns and warnings as errors fail it          |
+Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` import raw C/ObjC declarations under a `__` prefix beside the framework's typed Swift overlay:
 
-## [02]-[CORE_FOUNDATION_VALUES]
+| [INDEX] | [REFINED_SYMBOL]                              | [PREFERRED_SWIFT_OVERLAY]                                 |
+| :-----: | :-------------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | `NSPasteboard.__detectMetadata(forTypes:)`    | `detectedMetadata(for: [\.contentType]).contentType`      |
+|  [02]   | `NSPasteboard.__detectPatterns(forPatterns:)` | `detectedPatterns(for:)` over `DetectedValues` key paths  |
+|  [03]   | `CGEvent.__data(allocator:)`                  | `CGEvent.data`                                            |
+|  [04]   | `NSColorSampler.__sample(selectionHandler:)`  | `await NSColorSampler().sample()` (`NS_SWIFT_ASYNC_NAME`) |
 
-Untyped host values (`CFTypeRef` from an attribute read or an array element) decode in one failable initializer switching on `CFGetTypeID` into a closed enum with one case per host type:
+- Call the typed Swift overlay everywhere unless reading an untyped raw wire constant (`__NSPasteboardDetectionPattern.rawValue`)
+- Search the SDK `.swiftinterface` under `MacOSX.platform` when a `__`-prefixed member appears in completion to locate its overlay wrapper
+- Import narrow submodules (`CoreServices.FSEvents`, `ApplicationServices.HIServices`, `Carbon.HIToolbox`) over bare umbrella legacy frameworks
+- Use `internal import` for private C23/ObjC helper modules so C declarations never leak into public Swift interfaces
+
+## [04]-[CORE_FOUNDATION_TYPEID_AND_UNMANAGED]
+
+CoreFoundation `CFTypeRef` values returned from heterogeneous arrays or attribute queries decode through `CFGetTypeID(_:)` before `unsafeDowncast`. Always check `CFBooleanGetTypeID()` before `CFNumberGetTypeID()` because `CFBoolean` bridges to `NSNumber`:
 
 ```swift
-extension Fact {
-    init?(_ value: CFTypeRef, interning intern: (AXUIElement) -> Int) {
+enum DecodedAttribute: Equatable, Sendable {
+    case flag(Bool), integer(Int), real(Double), text(String), point(CGPoint), size(CGSize), rect(CGRect), list([Self])
+
+    init?(_ value: CFTypeRef) {
         switch CFGetTypeID(value) {
-            case CFBooleanGetTypeID(): self = .bool(value: CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
+            case CFBooleanGetTypeID(): self = .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
             case CFNumberGetTypeID():
-                let number = unsafe unsafeDowncast(value, to: CFNumber.self)
-                self = CFNumberIsFloatType(number) ? .real(value: (number as NSNumber).doubleValue) : .integer(value: (number as NSNumber).intValue)
-            case CFStringGetTypeID(): self = .text(value: unsafe unsafeDowncast(value, to: CFString.self) as String)
-            case AXUIElementGetTypeID(): self = .element(id: intern(unsafe unsafeDowncast(value, to: AXUIElement.self)))
-            case CFArrayGetTypeID():
-                guard let items = value as? [AnyObject] else { return nil }
-                self = .list(values: items.compactMap { item in Fact(item, interning: intern) })
+                let num = unsafe unsafeDowncast(value, to: CFNumber.self)
+                self = CFNumberIsFloatType(num) ? .real((num as NSNumber).doubleValue) : .integer((num as NSNumber).intValue)
+            case CFStringGetTypeID(): self = .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
+            case CFArrayGetTypeID(): self = .list((value as? [AnyObject] ?? []).compactMap { DecodedAttribute($0) })
             case AXValueGetTypeID():
-                let boxed = unsafe unsafeDowncast(value, to: AXValue.self)
-                let fact: Fact? =
-                    switch AXValueGetType(boxed) {
-                        case .cgPoint: boxed.unpacked(CGPoint.zero).map { point in .point(value: point) }
-                        case .cgSize: boxed.unpacked(CGSize.zero).map { size in .size(value: size) }
-                        case .cgRect: boxed.unpacked(CGRect.zero).map { rect in .rect(value: rect) }
-                        case .cfRange: boxed.unpacked(CFRange()).map { range in .range(location: range.location, length: range.length) }
-                        case .axError: boxed.unpacked(AXError.success).map { error in .refused(error: Lenient(rawValue: error.rawValue)) }
-                        case .illegal: nil
-                        @unknown default: nil
-                    }
-                guard let fact else { return nil }
-                self = fact
+                guard let parsed = Self.decodeAXValue(unsafe unsafeDowncast(value, to: AXValue.self)) else { return nil }
+                self = parsed
             default: return nil
         }
     }
 }
 ```
 
-`Fact` is the module's enum of attribute values ending in `refused(error: Lenient<AXError>)`, and `unpacked(_:)` reads an `AXValue` into a `BitwiseCopyable` zero value through `AXValueGetValue`:
-- Conditional casts to a CF type always succeed and the compiler refuses them, so the type id is the check and `unsafeDowncast` follows a matched id
-- `CFBoolean` keeps its own case, where a bridged `as? NSNumber` reads it as a number, and `CFNumberIsFloatType` splits integer from real
-- `AXValueGetType` splits boxed geometry, and a boxed `AXError` becomes a refused case holding its code in place of a missing key
-- `CFAttributedString`, `CFDate`, and `CFURL` arms bridge the same way (`CFAttributedStringGetString`, `as Date`, `as URL`)
-- Values already bridged to `Any` (a defaults domain) test the id in the cast arm: `case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID()`
-- `intern` maps a handle to the id its owner's table holds, and the decoder never holds the table
-- CF handles hash and compare through `CFHash` and `CFEqual` (`_CFObject`), so each callback's new `AXUIElement` keys its element's entry
+- Conditional `as? CFString` or `as? CFNumber` always succeeds at runtime against `CFTypeRef` and triggers compiler errors; check `CFGetTypeID` first
+- Unannotated `Create`/`Copy` C APIs import as `Unmanaged<T>?` (`.takeRetainedValue()`); `Get` APIs borrow via `.takeUnretainedValue()`
+- Annotate custom C headers with `CF_RETURNS_RETAINED` / `CF_RETURNS_NOT_RETAINED` and `#pragma clang assume_nonnull` to avoid manual `Unmanaged`
 
-## [03]-[OUT_PARAMETERS]
+## [05]-[WEAK_IMPORT_AND_DLOPEN_CAPABILITIES]
 
-C functions write results through pointer parameters, and Swift passes a local `var` with `&` and reads it after the returned status. Reads whose size the host reports call its size function, fill a `Data(count:)` buffer, and keep the length the fill wrote:
+Volatile private symbols use weak-linked C shims (`__attribute__((weak_import))` checked against `NULL`) or runtime `dlopen`/`dlsym` capability records so OS updates degrade cleanly without `dyld` launch aborts:
 
 ```swift
-extension Image {
-    init?(connection: Int32) {
-        var length: Int = 0
-        guard unsafe globalCursorDataSize(connection, &length) == .success, length > 0 else { return nil }
-        var (rowBytes, bounds, hotSpot, depth, components, bits): (Int, CGRect, CGPoint, Int, Int, Int) = (0, .zero, .zero, 0, 0, 0)
-        var bytes = Data(count: length)
-        let read: CGError = unsafe bytes.withUnsafeMutableBytes { buffer in
-            unsafe globalCursorData(connection, buffer.baseAddress, &length, &rowBytes, &bounds, &hotSpot, &depth, &components, &bits)
+struct DynamicSymbolLookup: Sendable {
+    typealias VersionFn = @convention(c) () -> Int32
+    let versionFn: VersionFn?
+
+    init(libraryPath: String, symbolName: String) {
+        self.versionFn = unsafe (dlopen(libraryPath, RTLD_LAZY | RTLD_NOLOAD) ?? dlopen(libraryPath, RTLD_LAZY))
+            .flatMap { unsafe dlsym($0, symbolName) }
+            .map { unsafe unsafeBitCast($0, to: VersionFn.self) }
+    }
+}
+```
+
+- Keep `dlopen` handles open for the process lifetime when caching function pointers; pass `RTLD_LAZY | RTLD_LOCAL`
+- Prefer Objective-C++26 `.mm` wrappers (`objc_runtime_visible` or `weak_import`) behind C23 headers over Swift `unsafeBitCast`
+- Inspect compiled symbol bindings and exports with `swift:debugging` (`references/gpu-and-interoperability.md`)
+
+## [06]-[AUDIT_TOKENS_AND_LIBQUARANTINE]
+
+Process identity checks across XPC, Mach IPC, and TCC boundaries use `audit_token_t` (`bsm/libbsm.h`, `-lbsm`) instead of `pid_t` to eliminate PID-reuse TOCTOU races. Isolate `libquarantine` (`_qtn_xattr_name`, `responsibility_*`) behind a pure C23 module free of `PrivateFrameworks`:
+
+```swift
+struct ProcessAuditIdentity: Equatable, Sendable {
+    let pid: pid_t, effectiveUID: uid_t, pidVersion: Int32
+
+    static func currentTask() -> Self? {
+        var token = audit_token_t()
+        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &token) { ptr in
+            unsafe ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                unsafe task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+            }
         }
-        guard read == .success else { return nil }
-        self.init(bytes: bytes.prefix(length), hotSpot: hotSpot, size: bounds.size)
+        guard kr == KERN_SUCCESS else { return nil }
+        return Self(pid: audit_token_to_pid(token), effectiveUID: audit_token_to_euid(token), pidVersion: audit_token_to_pidversion(token))
     }
 }
 ```
 
-`globalCursorDataSize` and `globalCursorData` bind `CGSGetGlobalCursorDataSize` and `CGSGetGlobalCursorData`, and `Image` holds bytes, hot spot, and size:
-- Out parameters of one call declare as one typed tuple `var`, and each element passes with `&`
-- `Copy` and `Create` results a framework imports unannotated arrive as `Unmanaged<T>?` and leave through `takeRetainedValue()` (`OSACopyScriptingDefinitionFromURL`), `Get` results through `takeUnretainedValue()` (`TISGetInputSourceProperty`)
-- Structs a C call types as another pointer pass through `withUnsafeMutablePointer(to:)` and `withMemoryRebound(to:capacity:)` (`proc_pid_rusage` takes `rusage_info_t?` for a `rusage_info_current`)
-- C calls outside System fail by returned status (`posix_spawn*`) or by `-1` or `NULL` with global `errno`, read as `Errno(rawValue:)`
-- NUL-terminated pointers read through `String(cString:)`, and a fixed C array passes `buffer.prefix { unit in unit != 0 }` to `String(validating:as:)`
+- Pass `audit_token_t` directly to `audit_token_to_pid`, `audit_token_to_euid`, `audit_token_to_pidversion`, and `TCCAccessPreflightWithAuditToken`
+- Apply `responsibility_spawnattrs_setdisclaim` before `posix_spawn` when child helpers must request independent TCC grants
+- Never `#include` libc headers inside private `internal import` modulemaps; mismatched header ownership breaks `MemberImportVisibility`
 
-C enumerations take the form their host shape fixes:
+## [07]-[RUST_FFI_SWIFT_BOUNDARY]
 
-| [INDEX] | [HOST_SHAPE]                      | [FORM]                                                                  |
-| :-----: | :-------------------------------- | :---------------------------------------------------------------------- |
-|  [01]   | Copied array, count out parameter | `defer { unsafe free(<array>) }` beside the copy, `UnsafeBufferPointer` |
-|  [02]   | Lookup by index until `NULL`      | `sequence(state:)` advancing the index in `defer`                       |
-|  [03]   | Block called per item             | Non-escaping closure appending to a local                               |
+Rust integrates into Swift exclusively across a `#[repr(C)]` `extern "C"` ABI boundary (Cargo `staticlib` consolidated per app to prevent duplicate Rust `std` and allocator symbols):
 
 ```swift
-func cursorNames() -> (appKit: [String], system: [(id: Int32, name: String)]) {
-    var count: UInt32 = 0
-    let properties: UnsafeMutablePointer<objc_property_t>? = unsafe class_copyPropertyList(object_getClass(NSCursor.self), &count)
-    defer { unsafe free(properties) }
-    let appKit: [String] = unsafe UnsafeBufferPointer(start: properties, count: Int(count)).map { property in unsafe String(cString: property_getName(property)) }
-    let system: [(id: Int32, name: String)] = Array(
-        sequence(state: Int32(0)) { (id: inout Int32) -> (id: Int32, name: String)? in
-            defer { id += 1 }
-            return unsafe systemCursorName(id).map { name in (id: id, name: unsafe String(cString: name)) }
-        }
-    )
-    return (appKit, system)
+nonisolated final class RustStreamContext: Sendable {
+    let continuation: AsyncStream<[UInt8]>.Continuation
+    init(_ c: AsyncStream<[UInt8]>.Continuation) { self.continuation = c }
 }
-```
 
-`systemCursorName` binds `CGSCursorNameForSystemCursor`, which returns `NULL` past the last system cursor.
-
-## [04]-[CALLBACKS]
-
-Block parameters import as Swift closures that capture, and a block a header marks non-escaping mutates the caller's locals:
-
-```swift
-func architectures(of executable: FilePath) throws(Errno) -> [String] {
-    var slices: [String] = []
-    let status: Int32 = unsafe macho_for_each_slice(executable.string) { slice, _, _, _ in
-        slices += unsafe macho_arch_name_for_mach_header(slice).map { name in [unsafe String(cString: name)] } ?? []
+nonisolated func makeRustCallbackPair(_ c: AsyncStream<[UInt8]>.Continuation) -> (
+    UnsafeMutableRawPointer,
+    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void,
+    @convention(c) (UnsafeMutableRawPointer?) -> Void,
+) {
+    let raw = unsafe Unmanaged.passRetained(RustStreamContext(c)).toOpaque()
+    let onData: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { ctx, base, len in
+        guard let ctx = unsafe ctx, let base = unsafe base, len > 0 else { return }
+        unsafe Unmanaged<RustStreamContext>.fromOpaque(ctx).takeUnretainedValue().continuation.yield(unsafe Array(UnsafeBufferPointer(start: base, count: len)))
     }
-    guard status == 0 else { throw Errno(rawValue: status) }
-    return slices
+    let onFinish: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in _ = unsafe ctx.map { unsafe Unmanaged<RustStreamContext>.fromOpaque($0).takeRetainedValue().continuation.finish() } }
+    return unsafe (raw, onData, onFinish)
 }
 ```
 
-`macho_for_each_slice` from `MachO.dyld.utils` takes a `__MACHO_NOESCAPE` block, maps each slice for the block's duration alone, and returns an `errno` value (`EFTYPE` for a file that is not Mach-O). C function pointers import as `@convention(c)` closures that capture nothing, so the owner reaches its callback through the registration's context pointer:
-
-```swift
-actor Watch {
-    private let dirty: Mutex<[AXUIElement: Set<String>]> = Mutex([:])
-    private let ticks: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-    static let callback: AXObserverCallbackWithInfo = { _, element, notification, _, refcon in
-        guard let refcon = unsafe refcon else { return }
-        let watch: Watch = unsafe Unmanaged<Watch>.fromOpaque(refcon).takeUnretainedValue()
-        watch.dirty.withLock { held in _ = held[element, default: []].insert(notification as String) }
-        watch.ticks.continuation.yield()
-    }
-
-    func observe(_ observer: AXObserver, on application: AXUIElement, for names: [String]) -> [String: AXError] {
-        let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
-        return Dictionary(uniqueKeysWithValues: names.map { name in (name, unsafe AXObserverAddNotification(observer, application, name as CFString, refcon)) })
-    }
-
-    func drain(quiet: Duration) async {
-        for await _ in ticks.stream.debounce(for: quiet) {
-            settle(dirty.withLock { held in exchange(&held, with: [:]) })
-        }
-    }
-}
-```
-
-`settle(_:)` is the actor's reconcile pass over changed elements:
-- `passUnretained` hands over the owner's address with no retain, and `fromOpaque(_:).takeUnretainedValue()` recovers the owner in the callback
-- Callbacks run outside the owner's isolation and touch its `Sendable` `let` members alone: a `Mutex` table of pending changes and a wake continuation
-- Owners drain on their own executor under `debounce(for:)`, and `exchange(&held, with: [:])` takes the table in one critical section, so a burst becomes one pass
-- Registrations keep each returned status, where `.notificationUnsupported` reads as absent and any other `AXError` as a refusal
-- Event tap callbacks return `Unmanaged<CGEvent>?`: `passUnretained(event)` passes an event on, `nil` drops it, and `tapDisabledByTimeout` and `tapDisabledByUserInput` pass on
-- Scalar contexts (a pid) pass as `UnsafeMutableRawPointer(bitPattern: Int(pid))` and read back as `pid_t(Int(bitPattern: refcon))`, with no object to keep alive
-- FSEvents callbacks read `eventPaths` as C strings through `assumingMemoryBound(to: UnsafeMutablePointer<CChar>.self)`, in place of `kFSEventStreamCreateFlagUseCFTypes` and a CF array cast
-
-Use `ownership.md` for noncopyable owners of run-loop sources, event tap ports, and FSEvents streams, and for the lifetime of an unretained context.
-
-## [05]-[PRIVATE_SYMBOLS]
-
-Private C symbols bind at link time as a Swift declaration with no body, named by `@_silgen_name`:
-
-```swift
-@_silgen_name("CGSMainConnectionID")
-package func mainConnection() -> Int32
-
-@_silgen_name("CGSGetConnectionIDForPSN")
-private func connectionOfSerial(_: Int32, _: UnsafePointer<ProcessSerialNumber>, _: UnsafeMutablePointer<Int32>) -> CGError
-
-@_silgen_name("SLEventSetAuthenticationMessage")
-private func setAuthenticationMessage(_: CGEvent, _: AnyObject)
-```
-
-CoreGraphics re-exports SkyLight's `CGS*` and `CPS*` names, and a binding under that spelling links with CoreGraphics alone:
-- Names SkyLight alone exports (`SLPSPostEventRecordTo`) link the SDK's `SkyLight.tbd` through target `linkerSettings` of `-F/System/Library/PrivateFrameworks` and `.linkedFramework("SkyLight")`, with no `dlsym` table
-- Bindings take the narrowest access their readers need, `private` beside one reader and `package` in one shared file
-- `@_silgen_name` declares the Swift calling convention (`@convention(thin)` in SIL), and it matches C on arm64 for integer, pointer, and floating-point aggregate arguments
-- Class results are `@owned` and the caller releases them, so a CF result binds a `Copy` or `Create` function, and a `Get` result binds as `Unmanaged<T>?`
-- `@_extern(c, "<symbol>")` declares the C convention under `-enable-experimental-feature Extern` and refuses CF types, `Unmanaged`, and `AnyObject` as not representable in C, so bindings passing a `CGEvent` or an object stay `@_silgen_name`
-
-Private Objective-C classes resolve by `NSClassFromString`, and a private `@objc protocol` declares the selector that `AnyClass` dynamic lookup calls through optional chaining:
-
-```swift
-@objc private protocol EventAuthenticationMessage {
-    @objc(messageWithEventRecord:pid:version:)
-    static func message(eventRecord: UnsafeRawPointer, pid: pid_t, version: UInt32) -> AnyObject?
-}
-
-func message(signing record: [UInt8], for process: pid_t) -> AnyObject? {
-    let authentication: AnyClass? = NSClassFromString("SLSEventAuthenticationMessage")
-    return unsafe authentication?.message?(eventRecord: record, pid: process, version: 0) ?? nil
-}
-```
-
-No type adopts the protocol, and its declaration makes the selector visible to `AnyObject` lookup in place of `perform(_:with:)`, which passes objects alone, or a `method(for:)` cast. A missing class or selector reads `nil`, and `?? nil` flattens the method's own optional.
-
-## [06]-[OVERLAYS]
-
-Headers marked `NS_REFINED_FOR_SWIFT` and apinotes rows with `SwiftPrivate: true` import their members under a `__` prefix, and the framework's Swift overlay declares a typed member over them. A search of the framework's `.swiftinterface` for the name without `__` finds it:
-
-| [INDEX] | [REFINED]                                                | [OVERLAY]                                                |
-| :-----: | :------------------------------------------------------- | :------------------------------------------------------- |
-|  [01]   | `NSPasteboard.__detectMetadata(forTypes:)`, `as? UTType` | `detectedMetadata(for: [\.contentType]).contentType`     |
-|  [02]   | `NSPasteboard.__detectPatterns(forPatterns:)`            | `detectedPatterns(for:)` over `DetectedValues` key paths |
-|  [03]   | `CGEvent.__data(allocator:)`                             | `CGEvent.data`                                           |
-
-Code calls the overlay, and the `__` form stays where the overlay drops a value its consumer reads: a wire listing pattern names reads `__NSPasteboardDetectionPattern.rawValue`, a value no `DetectedValues` key path holds.
+- Mark Rust callback holders, trampolines, and C-ABI structs `nonisolated` explicitly in apps using `.defaultIsolation(MainActor.self)`
+- Respect `MemoryLayout<T>.size` vs `.stride` tail-padding differences by keeping cross-language records `#[repr(C)]` with explicit padding
+- Copy borrowed Rust slice bytes inside synchronous callbacks before returning, then release the retained context once in `onFinish`
+- Propagate Swift `Task` cancellation to async Rust tasks via `withTaskCancellationHandler` flipping a lock-free `AtomicBool` cancel handle

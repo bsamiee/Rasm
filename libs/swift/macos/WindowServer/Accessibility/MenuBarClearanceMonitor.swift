@@ -1,5 +1,5 @@
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CoreFoundation
 public import CoreGraphics

@@ -29,6 +29,7 @@ Growth shows as the difference of memory graphs taken around one operation of a 
 
 - Stacks exist only for allocations made after launch under `MallocStackLogging=1`
 - `MallocStackLoggingNoCompact=1` records the full mode that `malloc_history -highWaterMark` needs
+- Set `OBJC_DEBUG_MISSING_POOLS=YES` to flag Objective-C-bridged allocations escaping missing `autoreleasepool` scopes inside tight loops
 - Objects reachable by design (a cache, an observer list) are no cycle, and the holder `--traceTree` names decides between them
 
 ## [03]-[LIVE]

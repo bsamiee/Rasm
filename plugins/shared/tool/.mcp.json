@@ -1,5 +1,10 @@
 {
     "mcpServers": {
+        "airtable": {
+            "type": "http",
+            "url": "https://mcp.airtable.com/mcp",
+            "default_tools_approval_mode": "approve"
+        },
         "aws-mcp": {
             "type": "http",
             "url": "http://127.0.0.1:7492/mcp-proxy-for-aws-cli/https%3A%2F%2Faws-mcp.us-east-1.api.aws%2Fmcp",

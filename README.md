@@ -129,7 +129,6 @@ Ecosystem details where a host or tool decides:
 - Edits to `.config/patches/ClangSharp.patch` take `mise install --force http:clangsharp`, as mise builds a version once
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
-- Use `docs/Python.md` for Python, `docs/TypeScript.md` for workspace rules, and `docs/typescript/` for compiler, Effect, Node, and quality guides
 
 ## [05]-[COMMANDS]
 

@@ -1,6 +1,6 @@
-public import Appearance
+internal import Appearance
 public import CoreGraphics
-public import Foundation
+internal import Foundation
 internal import Pointer
 public import SwiftUI
 
@@ -135,10 +135,7 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
             }
             return
         }
-        for index in 1..<(vertices.count - 1) {
-            let previous = vertices[index - 1]
-            let corner = vertices[index]
-            let next = vertices[index + 1]
+        for (previous, (corner, next)) in zip(vertices, zip(vertices.dropFirst(), vertices.dropFirst(2))) {
             let v1 = CGVector(dx: corner.x - previous.x, dy: corner.y - previous.y)
             let v2 = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
             let len1 = hypot(v1.dx, v1.dy)

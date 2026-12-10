@@ -3,9 +3,10 @@
     "$id": "workspace",
     "type": "object",
     "properties": {
-        "strict": {
-            "description": "Enables strict workspace, manifest, tsconfig, and documentation checks.",
-            "type": "boolean"
+        "allowedTags": {
+            "description": "Project tags permitted outside project metadata.",
+            "type": "array",
+            "items": { "type": "string" }
         }
     },
     "additionalProperties": false

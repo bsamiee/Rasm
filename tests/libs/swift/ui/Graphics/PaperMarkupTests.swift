@@ -81,11 +81,13 @@ struct PaperMarkupTests {
         }
 
         paper.backgroundColor = .black
-        #expect(PKDrawing(paperMarkup: paper) == nil)
+        let rejectsBackgroundColor = PKDrawing(paperMarkup: paper) == nil
+        #expect(rejectsBackgroundColor)
 
         paper.backgroundColor = nil
         paper.insertNewShape(configuration: ShapeConfiguration(type: .rectangle), frame: bounds)
         expectNoDifference(paper.subelements.count, strokes.count + 1)
-        #expect(PKDrawing(paperMarkup: paper) == nil)
+        let rejectsShapes = PKDrawing(paperMarkup: paper) == nil
+        #expect(rejectsShapes)
     }
 }

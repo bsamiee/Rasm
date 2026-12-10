@@ -182,7 +182,7 @@ struct PanelsTests {
         let window = SurfacePanelWindow()
         window.constrainsToVisibleFrame = false
         let unconstrained = NSRect(x: 500, y: 950, width: 420, height: 180)
-        let constrainedFrame = window.constrainFrameRect(unconstrained, to: NSScreen.main)
+        let constrainedFrame = window.constrainFrameRect(unconstrained, to: nil)
         let preservedUnconstrained = constrainedFrame == unconstrained
         #expect(preservedUnconstrained)
     }
@@ -272,10 +272,26 @@ struct PanelsTests {
     func surfacePanelLifecycleSpaceBinderAndRegionHitTest() {
         let recorder = BoundSpaceRecorder()
         var dismissedReasons: [PanelDismissReason] = []
+        var presentedProfiles: [PanelProfile] = []
+        var dismissedPanelCount = 0
+        var activationCount = 0
+        let presenter = SurfacePanelPresenter(
+            activateApplication: {
+                activationCount += 1
+                return nil
+            },
+            present: { _, profile in
+                presentedProfiles.append(profile)
+            },
+            dismiss: { _ in
+                dismissedPanelCount += 1
+            },
+        )
         let panel = SurfacePanel(
             archetype: .popover,
             transitionConfiguration: .instant,
             spaceBinder: { _ in recorder.count += 1 },
+            presenter: presenter,
         ) {
             Color.black.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -286,9 +302,17 @@ struct PanelsTests {
         panel.show(at: .frame(CGRect(x: 100, y: 100, width: 200, height: 120)), size: CGSize(width: 200, height: 120))
         #expect(panel.isPresented)
         let boundOnce = recorder.count == 1
-        let panelVisible = panel.panelWindow?.isVisible == true
+        let presentedOnce = presentedProfiles.count == 1
+        let presentedKeyCapable = presentedProfiles.first?.allowsKeyWindow == true
+        let noLiveActivation = activationCount == 0
+        let staysOffScreen = panel.panelWindow?.isVisible == false
+        let frameApplied = panel.panelWindow?.frame == CGRect(x: 100, y: 100, width: 200, height: 120)
         #expect(boundOnce)
-        #expect(panelVisible)
+        #expect(presentedOnce)
+        #expect(presentedKeyCapable)
+        #expect(noLiveActivation)
+        #expect(staysOffScreen)
+        #expect(frameApplied)
         panel.panelWindow?.contentView?.layoutSubtreeIfNeeded()
         let missHitTest = panel.panelWindow?.contentView?.hitTest(NSPoint(x: 170, y: 30)) == nil
         let hitHitTest = panel.panelWindow?.contentView?.hitTest(NSPoint(x: 30, y: 30)) != nil
@@ -301,18 +325,47 @@ struct PanelsTests {
 
         panel.dismiss(reason: .programmatic, animated: false)
         #expect(!panel.isPresented)
+        let dismissedPanelOnce = dismissedPanelCount == 1
         let dismissedProgrammatic = dismissedReasons == [.programmatic]
         let occludedOnDismiss = panel.sleepGate.state.isWindowOccluded
         let pausedOnDismiss = panel.sleepGate.activity == .paused
+        #expect(dismissedPanelOnce)
         #expect(dismissedProgrammatic)
         #expect(occludedOnDismiss)
         #expect(pausedOnDismiss)
 
         panel.show(at: .frame(CGRect(x: 120, y: 120, width: 200, height: 120)), size: CGSize(width: 200, height: 120))
+        let presentedTwice = presentedProfiles.count == 2
+        let reshownNonKey = presentedProfiles.last?.allowsKeyWindow == false
+        #expect(presentedTwice)
+        #expect(reshownNonKey)
         panel.sleepGate.setSession(.available)
         panel.sleepGate.setOccluded(false)
         let activeAfterReshow = panel.sleepGate.activity == .active
         #expect(activeAfterReshow)
         panel.dismiss(reason: .closed, animated: false)
+        let dismissedPanelTwice = dismissedPanelCount == 2
+        #expect(dismissedPanelTwice)
+
+        var launcherActivatedCount = 0
+        let launcherPresenter = SurfacePanelPresenter(
+            activateApplication: {
+                launcherActivatedCount += 1
+                return nil
+            }
+        )
+        let launcherPanel = SurfacePanel(
+            archetype: .launcher,
+            transitionConfiguration: .instant,
+            presenter: launcherPresenter,
+        ) {
+            Color.black.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        launcherPanel.show(at: .frame(CGRect(x: 40, y: 40, width: 240, height: 140)), size: CGSize(width: 240, height: 140))
+        let launcherActivatedOnce = launcherActivatedCount == 1
+        let launcherStaysOffScreen = launcherPanel.panelWindow?.isVisible == false
+        #expect(launcherActivatedOnce)
+        #expect(launcherStaysOffScreen)
+        launcherPanel.dismiss(reason: .programmatic, animated: false)
     }
 }

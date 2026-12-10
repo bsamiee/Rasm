@@ -1,11 +1,15 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+import Applications
+@unsafe @preconcurrency import ApplicationServices.HIServices
+import CasePathsCore
 package import CoreGraphics
 import Desktop
 import Foundation
 import OrderedCollections
+import Processes
+import System
 package import WindowLayout
-package import WindowServer
+import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,9 +55,8 @@ extension ActionStep {
         let moveFirst = role == .window && before.map { current in movesBeforeResizing(current, to: target, in: workAreas) } == true
         let mode: FrameWriteMode =
             switch (moveFirst, resizable && sizing) {
-                case (true, _): .positionThenSize
                 case (false, true): .tripleSet
-                case (false, false): .positionThenSize
+                case (true, _), (false, false): .positionThenSize
             }
         let application = AXUIElement.application(for: pid)
         let accessor = AXWindowAccess(
@@ -62,7 +65,7 @@ extension ActionStep {
             isSettable: { attribute, _, _ throws(WindowServerError) in
                 let status = element.isSettable(attribute)
                 guard status.answer == .success || status.answer == .noValue || status.answer == .attributeUnsupported else {
-                    throw WindowServerError(status.answer, subject: attribute.rawValue, process: pid, call: .attribute)
+                    throw WindowServerError(status.answer, subject: attribute.rawValue)
                 }
                 return status.settable
             },
@@ -71,35 +74,33 @@ extension ActionStep {
                     switch value {
                         case .rect(let rect):
                             attribute == .position ? AXValue.encode(rect.origin) : AXValue.encode(rect.size)
-                        case .point(let point): AXValue.encode(point)
-                        case .size(let size): AXValue.encode(size)
-                        case .bool, .number, .text, .date, .range: nil
+                        case .bool, .number, .text, .date: nil
                     }
                 guard let encoded else {
                     throw WindowServerError(subject: attribute.rawValue, reason: .invalidValue(value))
                 }
                 let answer = element.writeAttribute(attribute, value: encoded)
                 guard answer == .success else {
-                    throw WindowServerError(answer, subject: attribute.rawValue, process: pid, call: .attribute)
+                    throw WindowServerError(answer, subject: attribute.rawValue)
                 }
             },
             enhancedUserInterface: { _ throws(WindowServerError) in
-                let read = application.value(.enhancedUserInterface)
+                let read = application.rawAttribute(.enhancedUserInterface)
                 guard read.answer == .success || read.answer == .noValue || read.answer == .attributeUnsupported else {
-                    throw WindowServerError(read.answer, subject: NSAccessibility.Attribute.enhancedUserInterface.rawValue, process: pid, call: .attribute)
+                    throw WindowServerError(read.answer, subject: NSAccessibility.Attribute.enhancedUserInterface.rawValue)
                 }
-                return read.value?.bool == true
+                return (read.value as? Bool) == true
             },
             setEnhancedUserInterface: { enabled, _ throws(WindowServerError) in
                 let answer = application.writeAttribute(.enhancedUserInterface, value: enabled as CFBoolean)
                 guard answer == .success else {
-                    throw WindowServerError(answer, subject: NSAccessibility.Attribute.enhancedUserInterface.rawValue, process: pid, call: .attribute)
+                    throw WindowServerError(answer, subject: NSAccessibility.Attribute.enhancedUserInterface.rawValue)
                 }
             },
             performRaise: { _, _ throws(WindowServerError) in
                 let answer = element.performAction(.raise)
                 guard answer == .success else {
-                    throw WindowServerError(answer, subject: NSAccessibility.Action.raise.rawValue, process: pid, call: .action)
+                    throw WindowServerError(answer, subject: NSAccessibility.Action.raise.rawValue, isAction: true)
                 }
             },
         )
@@ -109,18 +110,20 @@ extension ActionStep {
             verifyReadBack: verifyReadBack,
             readBackTolerance: Double(frameTolerance),
         )
-        let observed: CGRect = try await Result { () async throws(WindowServerError) -> CGRect in
-            try await FrameWriter.apply(target, to: windowID, pid: pid, accessor: accessor, policy: policy)
-        }
-        .mapError(AutomationError.init)
-        .get()
+        let observed: CGRect =
+            switch await Result(catching: { () async throws(WindowServerError) in
+                try await FrameWriter.apply(target, to: windowID, pid: pid, accessor: accessor, policy: policy)
+            }) {
+                case .success(let frame): frame
+                case .failure(let error): throw AutomationError(error)
+            }
         guard let goal = fitted(observed.size) else {
             throw AutomationError(subject: "frame of \(element.diagnosticName)", reason: .readBack(.rect(observed)))
         }
         if !matchesOrigin(observed.origin, goal.origin), let repositioned = AXValue.encode(goal.origin) {
             let answer = element.writeAttribute(.position, value: repositioned)
             guard answer == .success else {
-                throw AutomationError(answer, subject: NSAccessibility.Attribute.position.rawValue, process: pid, call: .attribute)
+                throw AutomationError(answer, subject: NSAccessibility.Attribute.position.rawValue, process: pid)
             }
             return element.frame ?? goal
         }
@@ -147,8 +150,8 @@ extension ApplicationSession {
 
     func applyArrangement(_ arrangement: WindowArrangement, at ref: Int, motion: ActionStep.WindowMotion) async throws(AutomationError) -> CGRect {
         let workAreas = await Display.workAreas()
-        guard !closed else { throw AutomationError(subject: instance.application.name, reason: .system(.noSuchProcess)) }
-        guard !Task.isCancelled else { throw AutomationError(subject: instance.application.name, reason: .cancelled) }
+        guard !closed else { throw AutomationError(subject: instance.displayName, reason: .system(.noSuchProcess)) }
+        guard !Task.isCancelled else { throw AutomationError(subject: instance.displayName, reason: .cancelled) }
         guard open[ref] != nil, let id = located[ref], let element = handles[id] else {
             throw AutomationError(subject: "window ref \(ref)", reason: .notOpen(nearest: []))
         }
@@ -169,79 +172,13 @@ extension ApplicationSession {
             throw AutomationError(subject: "display of \(element.diagnosticName)", reason: .outsideDisplays)
         }
         let initial = windowLedger.entries[number]?.lastAppliedFrame ?? before
-        let (targetFrame, acceptingPlacement): (CGRect, WindowPlacement?) =
-            switch arrangement {
-                case .place(let placement):
-                    (placement.frame, placement)
-                case .undo:
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        let stepped = windowLedger.undo(for: number)
-                        guard let frame = stepped.frame else { throw AutomationError(subject: "undo frame of \(element.diagnosticName)", reason: .absent) }
-                        windowLedger = stepped.ledger
-                        return (frame, nil)
-                    }()
-                case .redo:
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        let stepped = windowLedger.redo(for: number)
-                        guard let frame = stepped.frame else { throw AutomationError(subject: "redo frame of \(element.diagnosticName)", reason: .absent) }
-                        windowLedger = stepped.ledger
-                        return (frame, nil)
-                    }()
-                case .cycle(let cycleID, let placements, let transition):
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        let indices = Array(placements.indices)
-                        let key = CycleKey(windowID: number, cycleID: cycleID)
-                        let stepped = cycleStore.stepping(key: key, actionIDs: indices, transition: transition)
-                        guard let index = stepped.selectedIndex else { throw AutomationError(subject: "cycle placement of \(element.diagnosticName)", reason: .absent) }
-                        cycleStore = stepped.store
-                        let chosen = placements[index]
-                        return (chosen.frame, chosen)
-                    }()
-                case .stash(let placement, let display, let edge, let peek):
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        guard workAreas.contains(where: { area in area.id == display.id && area.bounds == display.bounds }) else {
-                            throw AutomationError(subject: "stash display of \(element.diagnosticName)", reason: .outsideDisplays)
-                        }
-                        let nextStash = stashLedger.stashing(number, edge: edge, restoredFrame: placement.frame, on: display, peekSize: peek)
-                        guard let stashed = nextStash.stashedFrame(for: number, in: display.usableBounds) else {
-                            throw AutomationError(subject: "stash frame of \(element.diagnosticName)", reason: .absent)
-                        }
-                        stashLedger = nextStash
-                        return (stashed, nil)
-                    }()
-                case .peek, .reveal:
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        guard let entry = stashLedger.entries[number],
-                            let area = workAreas.first(where: { area in area.id == entry.displayID })
-                        else {
-                            throw AutomationError(subject: "stash of \(element.diagnosticName)", reason: .absent)
-                        }
-                        let cursor =
-                            switch arrangement {
-                                case .reveal: CGPoint(x: area.usableBounds.midX, y: area.usableBounds.midY)
-                                default: CGPoint(x: area.usableBounds.midX, y: area.usableBounds.midY).applying(.init(translationX: area.usableBounds.width, y: 0))
-                            }
-                        let nextStash = stashLedger.updatingReveal(for: number, cursor: cursor, in: area.usableBounds)
-                        guard let frame = nextStash.stashedFrame(for: number, in: area.usableBounds) else {
-                            throw AutomationError(subject: "stash frame of \(element.diagnosticName)", reason: .absent)
-                        }
-                        stashLedger = nextStash
-                        return (frame, nil)
-                    }()
-                case .restore(let display):
-                    try { () throws(AutomationError) -> (CGRect, WindowPlacement?) in
-                        let resolvedDisplay = display ?? currentDisplay
-                        let unstashed = stashLedger.unstashing(number)
-                        if let restored = unstashed.restoredFrame {
-                            stashLedger = unstashed.ledger
-                            return (restored, nil)
-                        }
-                        guard let restored = windowLedger.initialFrame(for: number, mappedTo: resolvedDisplay) else {
-                            throw AutomationError(subject: "initial frame of \(element.diagnosticName)", reason: .absent)
-                        }
-                        return (restored, nil)
-                    }()
-            }
+        let (targetFrame, acceptingPlacement): (CGRect, WindowPlacement?) = try resolveArrangement(
+            arrangement,
+            for: number,
+            element: element,
+            currentDisplay: currentDisplay,
+            workAreas: workAreas,
+        )
         let policy = await MainActor.run { MotionPolicy.system() }
         if case .animated = motion, before != targetFrame, !policy.reducedMotion {
             let motion = FrameMotion(from: before, to: targetFrame, policy: policy)
@@ -258,7 +195,7 @@ extension ApplicationSession {
                     verifyReadBack: false,
                 )
             }
-            guard !closed else { throw AutomationError(subject: instance.application.name, reason: .system(.noSuchProcess)) }
+            guard !closed else { throw AutomationError(subject: instance.displayName, reason: .system(.noSuchProcess)) }
             guard !Task.isCancelled else { throw AutomationError(subject: "window ref \(ref)", reason: .cancelled) }
         }
         let refreshedAreas = await Display.workAreas()
@@ -279,6 +216,80 @@ extension ApplicationSession {
         }
         arrangementWindows[number] = element
         return settled
+    }
+
+    private func resolveArrangement(
+        _ arrangement: WindowArrangement,
+        for number: CGWindowID,
+        element: AXUIElement,
+        currentDisplay: DisplayFrame,
+        workAreas: [Display.WorkArea],
+    ) throws(AutomationError) -> (CGRect, WindowPlacement?) {
+        switch arrangement {
+            case .place(let placement):
+                return (placement.frame, placement)
+            case .undo:
+                let stepped = windowLedger.undo(for: number)
+                guard let frame = stepped.frame else { throw AutomationError(subject: "undo frame of \(element.diagnosticName)", reason: .absent) }
+                windowLedger = stepped.ledger
+                return (frame, nil)
+            case .redo:
+                let stepped = windowLedger.redo(for: number)
+                guard let frame = stepped.frame else { throw AutomationError(subject: "redo frame of \(element.diagnosticName)", reason: .absent) }
+                windowLedger = stepped.ledger
+                return (frame, nil)
+            case .cycle(let cycleID, let placements, let transition):
+                let stepped = cycleStore.stepping(key: CycleKey(windowID: number, cycleID: cycleID), actionIDs: Array(placements.indices), transition: transition)
+                guard let index = stepped.selectedIndex else { throw AutomationError(subject: "cycle placement of \(element.diagnosticName)", reason: .absent) }
+                cycleStore = stepped.store
+                let chosen = placements[index]
+                return (chosen.frame, chosen)
+            case .stash(let placement, let display, let edge, let peek):
+                guard workAreas.contains(where: { area in area.id == display.id && area.bounds == display.bounds }) else {
+                    throw AutomationError(subject: "stash display of \(element.diagnosticName)", reason: .outsideDisplays)
+                }
+                let nextStash = stashLedger.stashing(number, edge: edge, restoredFrame: placement.frame, on: display, peekSize: peek)
+                guard let stashed = nextStash.stashedFrame(for: number, in: display.usableBounds) else {
+                    throw AutomationError(subject: "stash frame of \(element.diagnosticName)", reason: .absent)
+                }
+                stashLedger = nextStash
+                return (stashed, nil)
+            case .peek:
+                return try updateStashReveal(for: number, element: element, workAreas: workAreas, revealed: false)
+            case .reveal:
+                return try updateStashReveal(for: number, element: element, workAreas: workAreas, revealed: true)
+            case .restore(let display):
+                let unstashed = stashLedger.unstashing(number)
+                if let restored = unstashed.restoredFrame {
+                    stashLedger = unstashed.ledger
+                    return (restored, nil)
+                }
+                guard let restored = windowLedger.initialFrame(for: number, mappedTo: display ?? currentDisplay) else {
+                    throw AutomationError(subject: "initial frame of \(element.diagnosticName)", reason: .absent)
+                }
+                return (restored, nil)
+        }
+    }
+
+    private func updateStashReveal(
+        for number: CGWindowID,
+        element: AXUIElement,
+        workAreas: [Display.WorkArea],
+        revealed: Bool,
+    ) throws(AutomationError) -> (CGRect, WindowPlacement?) {
+        guard let entry = stashLedger.entries[number],
+            let area = workAreas.first(where: { area in area.id == entry.displayID })
+        else {
+            throw AutomationError(subject: "stash of \(element.diagnosticName)", reason: .absent)
+        }
+        let center = CGPoint(x: area.usableBounds.midX, y: area.usableBounds.midY)
+        let cursor = revealed ? center : center.applying(.init(translationX: area.usableBounds.width, y: 0))
+        let nextStash = stashLedger.updatingReveal(for: number, cursor: cursor, in: area.usableBounds)
+        guard let frame = nextStash.stashedFrame(for: number, in: area.usableBounds) else {
+            throw AutomationError(subject: "stash frame of \(element.diagnosticName)", reason: .absent)
+        }
+        stashLedger = nextStash
+        return (frame, nil)
     }
 
     package func arrangementHistory(for window: CGWindowID) throws(AutomationError) -> (initial: CGRect, stash: StashEntry<CGWindowID>?)? {

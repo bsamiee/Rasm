@@ -2,11 +2,11 @@ public import AppKit
 public import CoreGraphics
 public import Effects
 internal import Foundation
-public import MetalPipeline
-public import Motion
+internal import MetalPipeline
+internal import Motion
 internal import PrivateSPI.SkyLightSession
 internal import PrivateSPI.WindowOverlay
-public import QuartzCore
+internal import QuartzCore
 public import SwiftUI
 public import WindowLayout
 public import Windowing
@@ -31,7 +31,8 @@ public enum FocusBorderRenderStrategy: Equatable, Sendable {
         }
         return switch (capabilities.hasCAContext, capabilities.hasLayerRim) {
             case (true, true): .fastLayerRim
-            default: .fastShapeLayer
+            case (true, false): .fastShapeLayer
+            case (false, _): .metalShader(style: style, glowEnabled: glowRadius > 0)
         }
     }
 }
@@ -153,6 +154,9 @@ public struct FocusBorderTarget: Equatable, Sendable {
 @MainActor
 @Observable
 public final class FocusBorderOverlayController {
+    private static let orderAbove: Int32 = 1
+    private static let opacityAnimationKey = "opacity"
+
     public private(set) var target: FocusBorderTarget?
     public private(set) var activeStrategy: FocusBorderRenderStrategy?
     public private(set) var isVisible = false
@@ -161,30 +165,31 @@ public final class FocusBorderOverlayController {
     private let capabilities: FocusBorderCapabilities
     private let connectionID: Int32
     private var skyLightWindowID: UInt32?
+    private var skyLightWindowFrame: CGRect?
     private var caContext: CFTypeRef?
     private var hostLayer: CALayer?
     private var shapeLayer: CAShapeLayer?
+    private var backingScale: CGFloat = 2
+    private var teardownGeneration: UInt64 = 0
     private let shaderPanel: SurfacePanel<FocusBorderShaderView>
 
     public init(
         configuration: FocusBorderConfiguration = .default,
         capabilities: FocusBorderCapabilities = .live,
+        connectionID: Int32? = nil,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
     ) {
         self.configuration = configuration
         self.capabilities = capabilities
-        self.connectionID = rasm_sls_main_connection_get()
-        var profile = PanelArchetype.hud.profile
-        profile.level = .floating
-        profile.constrainToVisibleFrame = false
-        profile.chrome.glassStyle = nil
-        profile.chrome.hasShadow = false
+        self.connectionID = connectionID ?? (capabilities.hasCAContext ? rasm_sls_main_connection_get() : 0)
         self.shaderPanel = SurfacePanel(
             archetype: .hud,
-            profileOverride: profile,
+            profileOverride: .hudOverlay(),
             makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             FocusBorderShaderView(target: nil, configuration: configuration)
         }
@@ -199,9 +204,16 @@ public final class FocusBorderOverlayController {
         configuration overrideConfiguration: FocusBorderConfiguration? = nil,
         referenceScreen: NSScreen? = nil,
     ) {
+        let wasVisible = isVisible
         if let overrideConfiguration {
             configuration = overrideConfiguration
         }
+        if let referenceScreen {
+            backingScale = referenceScreen.backingScaleFactor
+        }
+        teardownGeneration &+= 1
+        hostLayer?.removeAnimation(forKey: Self.opacityAnimationKey)
+        hostLayer?.opacity = 1
         target = nextTarget
         let strategy = FocusBorderRenderStrategy.select(
             style: configuration.style,
@@ -210,14 +222,17 @@ public final class FocusBorderOverlayController {
             hasRail: configuration.hasRail,
             capabilities: capabilities,
         )
-        activeStrategy = strategy
         switch strategy {
             case .fastLayerRim, .fastShapeLayer:
                 shaderPanel.dismiss(reason: .programmatic, animated: false)
-                if !presentFastSurface(target: nextTarget, useLayerRim: strategy == .fastLayerRim) {
+                if presentFastSurface(target: nextTarget, useLayerRim: strategy == .fastLayerRim, fadeIn: !wasVisible) {
+                    activeStrategy = strategy
+                } else {
+                    activeStrategy = .metalShader(style: configuration.style, glowEnabled: configuration.glowRadius > 0)
                     presentShaderPanel(target: nextTarget, referenceScreen: referenceScreen)
                 }
             case .metalShader:
+                activeStrategy = strategy
                 tearDownFastSurface()
                 presentShaderPanel(target: nextTarget, referenceScreen: referenceScreen)
         }
@@ -228,44 +243,62 @@ public final class FocusBorderOverlayController {
         isVisible = false
         target = nil
         activeStrategy = nil
+        teardownGeneration &+= 1
         if let hostLayer, animated, configuration.fadeDuration > 0 {
+            let generation = teardownGeneration
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, teardownGeneration == generation else { return }
+                    tearDownFastSurface()
+                }
+            }
             animateLayerOpacity(hostLayer, from: 1, to: 0, duration: configuration.fadeDuration)
+            CATransaction.commit()
+        } else {
+            tearDownFastSurface()
         }
-        tearDownFastSurface()
         shaderPanel.dismiss(reason: .programmatic, animated: animated)
     }
 
-    private func presentFastSurface(target nextTarget: FocusBorderTarget, useLayerRim: Bool) -> Bool {
-        let radii = nextTarget.cornerRadii ?? configuration.cornerRadii
+    private func presentFastSurface(target nextTarget: FocusBorderTarget, useLayerRim: Bool, fadeIn: Bool) -> Bool {
+        guard capabilities.hasCAContext, connectionID != 0 else { return false }
+        let baseRadii = nextTarget.cornerRadii ?? configuration.cornerRadii
+        let radii = FocusBorderGeometry.adjustedRadii(
+            baseRadii,
+            thickness: configuration.thickness,
+            alignment: configuration.alignment,
+        )
         let outerBounds = FocusBorderGeometry.outerFrame(
             for: nextTarget.frame,
             thickness: configuration.thickness,
             alignment: configuration.alignment,
             glowRadius: 0,
         )
+        guard let wid = ensureSkyLightWindow(frame: outerBounds) else { return false }
         let cgColor = FocusBorderGeometry.makeCGColor(
             configuration.primaryColor,
             fallback: NSColor.controlAccentColor,
         )
-
-        if capabilities.hasCAContext, connectionID != 0 {
-            let wid = ensureSkyLightWindow(frame: outerBounds)
-            guard let wid else { return false }
-            let layer = ensureFastLayer(bounds: CGRect(origin: .zero, size: outerBounds.size))
-            configureFastLayer(layer, bounds: outerBounds, radii: radii, color: cgColor, useLayerRim: useLayerRim)
-            if let caContext {
-                _ = rasm_ca_context_layer_set(caContext, layer)
-                _ = rasm_sls_window_layer_context_set(connectionID, wid, caContext)
-            }
-            if configuration.ignoreForScreencapture {
-                _ = rasm_sls_window_capture_ignore_set(connectionID, wid, true)
-            }
-            if configuration.fadeDuration > 0 {
-                animateLayerOpacity(layer, from: 0, to: 1, duration: configuration.fadeDuration)
-            }
-            return true
+        let layer = ensureFastLayer(bounds: CGRect(origin: .zero, size: outerBounds.size))
+        configureFastLayer(layer, bounds: outerBounds, radii: radii, color: cgColor, useLayerRim: useLayerRim)
+        if let caContext {
+            _ = rasm_ca_context_layer_set(caContext, layer)
+            _ = rasm_sls_window_layer_context_set(connectionID, wid, caContext)
         }
-        return false
+        if configuration.ignoreForScreencapture {
+            _ = rasm_sls_window_capture_ignore_set(connectionID, wid, true)
+        }
+        if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID,
+            let transaction = rasm_sls_transaction_create(connectionID)
+        {
+            _ = rasm_sls_transaction_window_order_set(transaction, wid, Self.orderAbove, relativeID)
+            _ = rasm_sls_transaction_commit(transaction, 0)
+        }
+        if fadeIn, configuration.fadeDuration > 0 {
+            animateLayerOpacity(layer, from: 0, to: 1, duration: configuration.fadeDuration)
+        }
+        return true
     }
 
     private func presentShaderPanel(target nextTarget: FocusBorderTarget, referenceScreen: NSScreen?) {
@@ -276,11 +309,7 @@ public final class FocusBorderOverlayController {
             glowRadius: configuration.glowRadius,
         )
         shaderPanel.updateContent(FocusBorderShaderView(target: nextTarget, configuration: configuration))
-        if shaderPanel.isPresented {
-            shaderPanel.updateFrame(at: .frame(outerBounds), size: outerBounds.size, referenceScreen: referenceScreen)
-        } else {
-            shaderPanel.show(at: .frame(outerBounds), size: outerBounds.size, referenceScreen: referenceScreen)
-        }
+        shaderPanel.presentOrUpdate(frame: outerBounds, referenceScreen: referenceScreen)
         if let panelWindow = shaderPanel.panelWindow {
             if configuration.ignoreForScreencapture, panelWindow.windowNumber > 0, connectionID != 0 {
                 _ = rasm_sls_window_capture_ignore_set(connectionID, UInt32(panelWindow.windowNumber), true)
@@ -288,7 +317,7 @@ public final class FocusBorderOverlayController {
             if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID {
                 let orderedWithWM =
                     capabilities.hasWindowManagementOrdering
-                    && rasm_wm_window_order_relative(panelWindow, 1, relativeID)
+                    && rasm_wm_window_order_relative(panelWindow, Self.orderAbove, relativeID)
                 if !orderedWithWM {
                     panelWindow.order(.above, relativeTo: Int(relativeID))
                 }
@@ -297,8 +326,11 @@ public final class FocusBorderOverlayController {
     }
 
     private func ensureSkyLightWindow(frame: CGRect) -> UInt32? {
-        if let skyLightWindowID {
+        if let skyLightWindowID, skyLightWindowFrame == frame {
             return skyLightWindowID
+        }
+        if skyLightWindowID != nil {
+            tearDownFastSurface()
         }
         var createdID: UInt32 = 0
         let status = unsafe rasm_sls_window_create(
@@ -314,6 +346,7 @@ public final class FocusBorderOverlayController {
         }
         _ = rasm_ca_context_color_space_set(context, CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         skyLightWindowID = createdID
+        skyLightWindowFrame = frame
         caContext = context
         return createdID
     }
@@ -321,11 +354,12 @@ public final class FocusBorderOverlayController {
     private func ensureFastLayer(bounds: CGRect) -> CALayer {
         if let hostLayer {
             hostLayer.frame = bounds
+            hostLayer.contentsScale = backingScale
             return hostLayer
         }
         let layer = CALayer()
         layer.frame = bounds
-        layer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        layer.contentsScale = backingScale
         hostLayer = layer
         return layer
     }
@@ -360,7 +394,7 @@ public final class FocusBorderOverlayController {
         let inset = configuration.thickness * 0.5
         let pathRect = localBounds.insetBy(dx: inset, dy: inset)
         let averageRadius = (radii.topLeading + radii.topTrailing + radii.bottomLeading + radii.bottomTrailing) * 0.25
-        shape.path = CGPath(roundedRect: pathRect, cornerWidth: averageRadius, cornerHeight: averageRadius, transform: nil)
+        shape.path = unsafe CGPath(roundedRect: pathRect, cornerWidth: averageRadius, cornerHeight: averageRadius, transform: nil)
         if shape.superlayer !== layer {
             layer.addSublayer(shape)
         }
@@ -368,32 +402,31 @@ public final class FocusBorderOverlayController {
     }
 
     private func animateLayerOpacity(_ layer: CALayer, from: Float, to: Float, duration: CFTimeInterval) {
-        let animation = CABasicAnimation(keyPath: "opacity")
+        let animation = CABasicAnimation(keyPath: Self.opacityAnimationKey)
         animation.fromValue = from
         animation.toValue = to
         animation.duration = duration
         layer.opacity = to
-        layer.add(animation, forKey: "opacity")
+        layer.add(animation, forKey: Self.opacityAnimationKey)
     }
 
     private func tearDownFastSurface() {
         shapeLayer?.removeFromSuperlayer()
         shapeLayer = nil
         hostLayer = nil
-        if let caContext {
-            rasm_ca_context_invalidate(caContext)
-            self.caContext = nil
+        caContext.take().map(rasm_ca_context_invalidate)
+        if let windowID = skyLightWindowID.take(), connectionID != 0 {
+            _ = rasm_sls_window_release(connectionID, windowID)
         }
-        if let skyLightWindowID, connectionID != 0 {
-            _ = rasm_sls_window_release(connectionID, skyLightWindowID)
-            self.skyLightWindowID = nil
-        }
+        skyLightWindowFrame = nil
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum FocusBorderGeometry: Sendable {
+    private static let glowSigmaExtent: CGFloat = 3
+
     public static func outerFrame(
         for targetFrame: CGRect,
         thickness: CGFloat,
@@ -406,7 +439,7 @@ public enum FocusBorderGeometry: Sendable {
                 case .center: thickness * 0.5
                 case .outside: thickness
             }
-        let glowPad = glowRadius > 0 ? glowRadius * 3 : 0
+        let glowPad = glowRadius > 0 ? glowRadius * glowSigmaExtent : 0
         let totalPad = alignmentPad + glowPad
         return targetFrame.insetBy(dx: -totalPad, dy: -totalPad)
     }
@@ -440,21 +473,14 @@ public enum FocusBorderGeometry: Sendable {
         time: Float,
         progress: Float,
     ) -> FocusBorderPassInput {
-        let localBounds = CGRect(
-            x: target.frame.minX - outerFrame.minX,
-            y: outerFrame.maxY - target.frame.maxY,
-            width: target.frame.width,
-            height: target.frame.height,
-        )
+        let localBounds = target.frame.flippedTopLeft(in: outerFrame)
         let primary = configuration.primaryColor ?? context.theme.accent
         let secondary = configuration.secondaryColor ?? context.theme.selection
         let glow = configuration.glowColor ?? primary
-        let flags: FocusBorderPassFlags = [
-            reduceMotion ? .reduceMotion : [],
-            context.reduceTransparency ? .reduceTransparency : [],
-            configuration.tabbedRail ? .tabbedRail : [],
-            configuration.stackedRail ? .stackedRail : [],
-        ].reduce(into: FocusBorderPassFlags()) { partial, flag in partial.formUnion(flag) }
+        let flags: FocusBorderPassFlags = (reduceMotion ? FocusBorderPassFlags.reduceMotion : [])
+            .union(context.reduceTransparency ? .reduceTransparency : [])
+            .union(configuration.tabbedRail ? .tabbedRail : [])
+            .union(configuration.stackedRail ? .stackedRail : [])
 
         let instance = FocusBorderInstanceInput(
             bounds: localBounds,
@@ -509,41 +535,39 @@ public struct FocusBorderShaderView: View {
     }
 
     public var body: some View {
-        Group {
-            if let target {
-                let outerFrame = FocusBorderGeometry.outerFrame(
-                    for: target.frame,
-                    thickness: configuration.thickness,
-                    alignment: configuration.alignment,
-                    glowRadius: configuration.glowRadius,
-                )
-                let pass = HUDShaderPass.focusBorder(
-                    style: configuration.style,
-                    glowEnabled: configuration.glowRadius > 0,
-                )
-                HUDMetalCanvas(configuration: HUDPasses.makeSurfaceConfiguration()) { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
-                    let texture = drawable.texture
-                    let device = texture.device
-                    guard
-                        let pipeline = HUDPipelineRegistry.shared.cachedPipeline(
-                            for: pass,
-                            pixelFormat: texture.pixelFormat,
-                            device: device,
-                        )
-                    else { return }
-                    let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: outerFrame.size)
-                    let input = FocusBorderGeometry.makePassInput(
-                        target: target,
-                        outerFrame: outerFrame,
-                        viewport: viewport,
-                        context: context,
-                        configuration: configuration,
-                        reduceMotion: !motionPolicy.permitsSpatialMotion || !budget.permitsShaders,
-                        time: Float(timestamp),
-                        progress: 1,
+        if let target {
+            let outerFrame = FocusBorderGeometry.outerFrame(
+                for: target.frame,
+                thickness: configuration.thickness,
+                alignment: configuration.alignment,
+                glowRadius: configuration.glowRadius,
+            )
+            let pass = HUDShaderPass.focusBorder(
+                style: configuration.style,
+                glowEnabled: configuration.glowRadius > 0,
+            )
+            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+                let texture = drawable.texture
+                let device = texture.device
+                guard
+                    let pipeline = HUDPipelineRegistry.shared.cachedPipeline(
+                        for: pass,
+                        pixelFormat: texture.pixelFormat,
+                        device: device,
                     )
-                    try HUDPasses.encodeFocusBorders(input, pipeline: pipeline, target: texture, into: &graph)
-                }
+                else { return }
+                let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: outerFrame.size)
+                let input = FocusBorderGeometry.makePassInput(
+                    target: target,
+                    outerFrame: outerFrame,
+                    viewport: viewport,
+                    context: context,
+                    configuration: configuration,
+                    reduceMotion: !motionPolicy.permitsSpatialMotion || !budget.permitsShaders,
+                    time: Float(timestamp),
+                    progress: 1,
+                )
+                try HUDPasses.encodeFocusBorders(input, pipeline: pipeline, target: texture, into: &graph)
             }
         }
     }

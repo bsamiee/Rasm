@@ -1,5 +1,5 @@
 import Carbon.OpenScripting
-import CoreServices
+import CoreServices.AE
 import CustomDump
 import Encoding
 import Foundation

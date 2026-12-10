@@ -163,10 +163,7 @@ nonisolated struct AntigravitySession: Sendable {
     }
 
     private static func reading(from frame: URL) throws(AccountError) -> AntigravityReading? {
-        let data = try Result { try frame.ifPresent { try Data(contentsOf: frame) } }
-            .mapError { error in AccountError(.antigravity, .filesystem(error as NSError)) }
-            .get()
-        guard let data else { return nil }
+        guard let data = try frame.contents() else { return nil }
         return try AntigravityReading.decode(data, observedAt: Date())
     }
 
@@ -396,8 +393,13 @@ nonisolated struct AntigravitySession: Sendable {
     }
 
     private static func processFailure(_ error: any Error) -> AccountError {
-        if Task.isCancelled || error is CancellationError { return AccountError(.antigravity, .cancelled) }
-        if let failure = error as? AccountError { return failure }
-        return AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, error))
+        switch error {
+            case _ where Task.isCancelled, is CancellationError:
+                AccountError(.antigravity, .cancelled)
+            case let failure as AccountError:
+                failure
+            default:
+                AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, error))
+        }
     }
 }

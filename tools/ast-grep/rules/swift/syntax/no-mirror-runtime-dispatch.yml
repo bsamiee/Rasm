@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+rule:
+    kind: call_expression
+    all:
+        - has: { nthChild: 1, regex: '^(Swift(\.|::))?Mirror(\.init)?$' }
+        - has:
+              kind: call_suffix
+              has:
+                  kind: value_arguments
+                  has:
+                      kind: value_argument
+                      has: { field: name, regex: '^reflecting$' }
+message: '`Mirror(reflecting:)` performs runtime reflection dispatch and defeats compile-time type safety, use typed protocols, exhaustive switches, or SwiftSyntax macros instead'

@@ -1,10 +1,11 @@
-public import AppKit
-public import CoreGraphics
-public import Foundation
+internal import AppKit
+internal import CoreGraphics
+internal import Foundation
 public import Interaction
+internal import Motion
 public import PencilKit
 internal import Pointer
-public import QuartzCore
+internal import QuartzCore
 public import SwiftUI
 internal import Windowing
 
@@ -16,7 +17,7 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
     let original: PKDrawing
     let undoManager: UndoManager?
     private let startedAt: TimeInterval
-    private(set) var lastTimestamp: TimeInterval
+    private var lastTimestamp: TimeInterval
     private let widthRange: ClosedRange<CGFloat>
     private let baseAzimuth: CGFloat
     private var stroke: InProgressInkStroke
@@ -109,6 +110,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     private var contact: DrawingContact<ID>?
     private var previewStroke: PKStroke?
     private var previewLink: CADisplayLink?
+    private var renderActivity: RenderActivity = .active
 
     override var acceptsFirstResponder: Bool { source != nil }
     override var isFlipped: Bool { true }
@@ -174,8 +176,12 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         tabletInputView.isInputEnabled = isInputActive
         self.tool = tool
         documentUndo = environment.undoManager
+        renderActivity = environment.renderActivity
         if source == nil || (contact != nil && (contact?.drawing.id != drawing.id || contact?.undoManager !== editingUndo)) {
             discardContact()
+        }
+        if renderActivity.isPaused {
+            previewLink?.isPaused = true
         }
         synchronize(current ?? PKDrawing())
     }
@@ -256,7 +262,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     }
 
     private func updateContentsScale() {
-        let scale = unsafe window?.backingScaleFactor ?? 2.0
+        let scale = unsafe window?.backingScaleFactor ?? 1.0
         applyBackingScale(scale)
     }
 
@@ -329,7 +335,8 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         }
         if let terminal, active.append(terminal) { snapshot = nil }
         let undo = active.undoManager
-        guard let stroke = snapshot ?? active.finish() else { return }
+        let resolvedStroke = if let snapshot { snapshot } else { active.finish() }
+        guard let stroke = resolvedStroke else { return }
         let after = before.appending(PKDrawing(strokes: CollectionOfOne(stroke)))
         Self.replaceDrawing(after, replacing: before, in: drawing, undo: undo)
         guard let latest = self.source, let displayed = latest.value else { return }
@@ -351,10 +358,15 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     // --- [GPU_LAYERS]
 
     private func schedulePreview() {
+        guard !renderActivity.isPaused else {
+            replacePreview(with: contact?.preview)
+            return
+        }
         if let previewLink {
             previewLink.isPaused = false
         } else {
             let link = displayLink(target: self, selector: #selector(refreshPreview(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             previewLink = link
             link.add(to: .main, forMode: .common)
         }
@@ -417,7 +429,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
     private func makeShapeLayer(for stroke: PKStroke) -> CAShapeLayer {
         let shape = CAShapeLayer()
-        shape.contentsScale = layer?.contentsScale ?? 2.0
+        shape.contentsScale = layer?.contentsScale ?? 1.0
         shape.fillColor = nil
         shape.lineCap = .round
         shape.lineJoin = .round
@@ -428,15 +440,14 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     private func configureShapeLayer(_ shape: CAShapeLayer, for stroke: PKStroke) {
         let rawPath = stroke.path.bezierRepresentation
         var transform = stroke.transform
-        let transformedPath = rawPath.copy(using: &transform) ?? rawPath
-        let averageWidth =
-            stroke.path.isEmpty
-            ? 2.0
-            : stroke.path.reduce(CGFloat.zero) { total, point in total + point.size.width } / CGFloat(stroke.path.count)
-        let averageOpacity =
-            stroke.path.isEmpty
-            ? 1.0
-            : stroke.path.reduce(CGFloat.zero) { total, point in total + point.opacity } / CGFloat(stroke.path.count)
+        let transformedPath = unsafe rawPath.copy(using: &transform) ?? rawPath
+        let totals = stroke.path.reduce(into: (width: CGFloat.zero, opacity: CGFloat.zero)) { total, point in
+            total.width += point.size.width
+            total.opacity += point.opacity
+        }
+        let pointCount = stroke.path.count
+        let averageWidth = pointCount > 0 ? totals.width / CGFloat(pointCount) : 2.0
+        let averageOpacity = pointCount > 0 ? totals.opacity / CGFloat(pointCount) : 1.0
 
         shape.frame = bounds
         shape.path = transformedPath

@@ -1,17 +1,20 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+import Applications
+@unsafe @preconcurrency import ApplicationServices.HIServices
+import AsyncAlgorithms
 import CasePathsCore
-package import CoreGraphics
+import Concurrency
+import CoreGraphics
 import Desktop
 import Diagnostics
-package import Encoding
+import Encoding
 import Foundation
 import KeyLayout
 import Processes
 import Synchronization
 import System
 import Trust
-package import WindowServer
+import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,11 +26,25 @@ extension ActionStep {
         let generator: SystemRandomNumberGenerator
     }
 
+    private enum PreparedStep {
+        case completed(StepOutcome)
+        case ready(
+            planned: Plan,
+            activation: ApplicationSession.ActivationState?,
+            openedContainer: Int?,
+            landing: HitTarget?,
+            resolution: StepOutcome.Resolved?,
+            revealed: StepOutcome.Scrolled?,
+            unrestored: AutomationError?,
+            aimed: Int?,
+        )
+    }
+
     func run(
         on session: ApplicationSession,
         clipboard: Int,
         environment: InputEnvironment,
-        held: Mutex<[Input.Contact: HeldContact]>,
+        held: HeldContacts,
         generator initialGenerator: SystemRandomNumberGenerator,
         clock: some Clock<Duration> & Sendable,
         reaching: Bool = true,
@@ -40,38 +57,32 @@ extension ActionStep {
                     case .input(_, let path, .none, _, _, _, _, _): path.compactMap { target in target[case: \.element] }
                     default: action.ref.map { ref in [ref] } ?? []
                 }
-            func findClosed(_ remaining: ArraySlice<Int>, closed: [Int]) async throws(AutomationError) -> [Int] {
-                guard let ref = remaining.first else { return closed }
-                do throws(AutomationError) {
-                    try await session.perform(on: ref) { _ throws(AutomationError) -> Void in }
-                    return try await findClosed(remaining.dropFirst(), closed: closed)
-                } catch  where error.reason.is(\.notOpen) {
-                    return try await findClosed(remaining.dropFirst(), closed: closed + [ref])
+            let closedChecks: [Result<Int?, AutomationError>] = await Array(
+                references.async.map { ref async -> Result<Int?, AutomationError> in
+                    do throws(AutomationError) {
+                        try await session.perform(on: ref) { _ throws(AutomationError) -> Void in }
+                        return .success(nil)
+                    } catch  where error.reason.is(\.notOpen) {
+                        return .success(ref)
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-            }
-            let closed = try await findClosed(references[...], closed: [])
+            )
+            let closed: [Int] = try closedChecks.map { check throws(AutomationError) in try check.get() }.compactMap(\.self)
             if !closed.isEmpty {
                 let scoped = try await session.presenting(closed[...], clock: clock) { _ async throws(AutomationError) in
                     try await run(on: session, clipboard: clipboard, environment: environment, held: held, generator: generator, clock: clock, reaching: false)
                 }
-                let updated = StepOutcome(
-                    proof: scoped.value.outcome.proof,
-                    frame: scoped.value.outcome.frame,
-                    route: scoped.value.outcome.route,
-                    tried: scoped.value.outcome.tried,
-                    activation: scoped.activation ?? scoped.value.outcome.activation,
-                    popUps: scoped.value.outcome.popUps,
-                    scrolled: scoped.value.outcome.scrolled,
-                    resolved: scoped.value.outcome.resolved,
-                    evidence: scoped.value.outcome.evidence,
-                    openedContainer: scoped.value.outcome.openedContainer,
-                    restored: scoped.value.outcome.restored ?? scoped.restored,
-                )
+                let updated = scoped.value.outcome.with { outcome in
+                    outcome.activation = scoped.activation ?? outcome.activation
+                    outcome.restored = outcome.restored ?? scoped.restored
+                }
                 return StepRun(outcome: updated, generator: scoped.value.generator)
             }
         }
         let process: pid_t = session.instance.process.pid
-        let connection = await session.connection
+        let connection = session.connection
         let catalog = WindowCatalog(connection: connection)
         let windowRecords = catalog.allWindows(options: [.spaces])
         let changes: AsyncStream<ApplicationSession.Message> = await session.messages()
@@ -80,9 +91,11 @@ extension ActionStep {
             let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog)
             let served: [InstanceState.Window] = try rows.filter { (row: InstanceState.Window) throws(AutomationError) -> Bool in
                 guard row.owner != process else { return true }
-                return try Result { () throws(Errno) in try ProcessResponsibility.responsible(for: row.owner) }
-                    .mapError { errno in AutomationError(subject: "responsible process of \(row.owner)", reason: .system(errno)) }
-                    .get() == process
+                do throws(Errno) {
+                    return try ProcessResponsibility.responsible(for: row.owner) == process
+                } catch {
+                    throw AutomationError(subject: "responsible process of \(row.owner)", reason: .system(error))
+                }
             }
             return Set(served.map(\.number))
         }
@@ -93,6 +106,30 @@ extension ActionStep {
                 try Self.scroll(element, at: target[case: \.point], of: process, by: by, scrolling: allowed, windowRecords: windowRecords, catalog: catalog)
             }
         }
+        let stepState: PreparedStep =
+            switch action {
+                case .arrange(let ref, let arrangement, let motion):
+                    .completed(StepOutcome(proof: .value, frame: try await session.applyArrangement(arrangement, at: ref, motion: motion)))
+                case .set(clipboard, let value):
+                    try writeClipboard(value)
+                case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _), .input(_, _, .some(let ref), _, _, _, _, _):
+                    try await prepareTargetedStep(ref: ref, session: session, clock: clock)
+                case .input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
+                    try await prepareInputStep(
+                        contact: contact,
+                        path: path,
+                        hold: hold,
+                        modifiers: modifiers,
+                        schedule: schedule,
+                        edges: edges,
+                        windows: windows,
+                        process: process,
+                        session: session,
+                        windowRecords: windowRecords,
+                        catalog: catalog,
+                        scrolling: scrolling,
+                    )
+            }
         let prepared:
             (
                 planned: Plan,
@@ -104,157 +141,13 @@ extension ActionStep {
                 unrestored: AutomationError?,
                 aimed: Int?,
             )
-        switch action {
-            case .arrange(let ref, let arrangement, let motion):
-                let frame = try await session.applyArrangement(arrangement, at: ref, motion: motion)
-                return StepRun(outcome: StepOutcome(proof: .value, frame: frame), generator: generator)
-            case .set(clipboard, let value):
-                guard let text = value.text else { throw AutomationError(subject: "clipboard", reason: .invalidValue(value)) }
-                try Pasteboard.write(text, to: .general)
-                return StepRun(outcome: StepOutcome(proof: .accepted), generator: generator)
-            case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _), .input(_, _, .some(let ref), _, _, _, _, _):
-                let pending: Result<Plan, AutomationError> = await Result { () async throws(AutomationError) in
-                    try await session.plan(self, on: ref, presented: false)
-                }
-                let (through, opening): (Int?, NSAccessibility.Action?) =
-                    switch pending {
-                        case .success(let read): (read.plan[case: \.opening].map { _ in ref }, read.plan[case: \.opening])
-                        case .failure(let failure) where failure.reason.is(\.notOpen): (ref, nil)
-                        case .failure(let failure): throw failure
-                    }
-                let keeping: Bool = if case .press = action { opening != nil } else { false }
-                let presented = try await session.presenting(through, by: opening, keeping: keeping, clock: clock) {
-                    (containers: [Container]) async throws(AutomationError) -> (plan: Plan, shown: Int?) in
-                    switch (pending, opening) {
-                        case (.success(let read), .none): (read, nil)
-                        case (_, _): (try await session.plan(self, on: ref, presented: opening != nil), containers.last?.ref)
-                    }
-                }
-                let shownContainer = keeping ? presented.value.shown : nil
-                let unchanged: Bool = shownContainer != nil && presented.activation == nil
-                prepared = (
-                    planned: unchanged ? (presented.value.plan.window, .proven(.unchanged), []) : presented.value.plan,
-                    activation: presented.activation,
-                    openedContainer: shownContainer,
-                    landing: nil,
-                    resolution: nil,
-                    revealed: nil,
-                    unrestored: presented.restored,
-                    aimed: action.ref,
-                )
-            case .input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
-                let scrolled: Scroll? = try await scrolling(from == nil || from == .accessibility ? .writing : .reading)
-                if let proof = scrolled?.proof {
-                    if proof == .value, let window = scrolled?.host ?? scrolled?.window { await session.invalidate(window: window) }
-                    return StepRun(outcome: StepOutcome(proof: proof, scrolled: scrolled?.scrolled), generator: generator)
-                }
-                func resolveTargets(
-                    _ remaining: ArraySlice<PointerTarget>,
-                    samples: [Input.Sample],
-                    numbers: [CGWindowID],
-                    tried: [StepOutcome.Attempt],
-                    revealed: StepOutcome.Scrolled?,
-                ) async throws(AutomationError) -> (samples: [Input.Sample], numbers: [CGWindowID], tried: [StepOutcome.Attempt], revealed: StepOutcome.Scrolled?) {
-                    guard let target = remaining.first else { return (samples, numbers, tried, revealed) }
-                    let reached: (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) =
-                        switch target {
-                            case .point(let sample): (sample, nil, [], nil)
-                            case .element(let ref): try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, at: ref, revealing: contact == .hover) }
-                        }
-                    return try await resolveTargets(
-                        remaining.dropFirst(),
-                        samples: samples + [reached.sample],
-                        numbers: numbers + (reached.window.map { [$0] } ?? []),
-                        tried: tried + reached.tried,
-                        revealed: reached.scrolled ?? revealed,
-                    )
-                }
-                let resolved = try await resolveTargets(path[...], samples: [], numbers: windows, tried: scrolled?.tried ?? [], revealed: nil)
-                let landing: HitTarget? = try resolved.samples.first.flatMap { start throws(AutomationError) in
-                    try Self.window(holding: start, of: process, among: resolved.numbers, windowRecords: windowRecords, catalog: catalog)
-                }
-                func findAimed(in hit: AXUIElement?) async throws(AutomationError) -> Int? {
-                    guard let hit else { return nil }
-                    for link in hit.ancestorChain {
-                        let current = try link.get()
-                        if let ref = await session.reference(of: current) { return ref }
-                    }
-                    return nil
-                }
-                let resolvedAimed = if let existing = action.ref { existing } else { try await findAimed(in: landing?.element) }
-                let shown: CGWindowID? = landing?.number
-                let keyed: Bool = contact.is(\.key) || contact.is(\.text) || contact == .modifiers
-                let (focused, receiver): (CGWindowID?, pid_t?) =
-                    keyed
-                    ? try await session.perform(on: nil) { _ throws(AutomationError) -> (CGWindowID?, pid_t?) in
-                        let application = AXUIElement.application(for: process)
-                        do throws(AutomationError) {
-                            return try (application.elements(.focusedWindow).first?.drawingWindowID, application.elements(.focusedUIElement).first?.actualProcess)
-                        } catch let failure where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun) {
-                            return (nil, nil)
-                        }
-                    }
-                    : (nil, nil)
-                let window: CGWindowID? = scrolled?.window ?? shown ?? resolved.numbers.first ?? focused
-                let input = Input(contact: contact, path: resolved.samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)
-                guard let route = keyed ? InputRoute.process(receiver: receiver) : window.map(InputRoute.window(number:)) else {
-                    throw AutomationError(subject: description, reason: .absent)
-                }
-                let position: [Double] = scrolled?.position ?? []
-                let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
-                let served: Bool = landing.map { landing in landing.owner != process && landing.element != nil } == true
-                let fronted: pid_t? = try ProcessSerial.frontProcess()
-                let plain: Bool =
-                    (from == .accessibility || served && fronted != process) && contact == .button(.left) && resolved.samples.count == 1
-                    && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
-                let pressing = { (start: AXUIElement) throws(AutomationError) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? in
-                    try start.ancestorChain.lazy.compactMap { link throws(AutomationError) in
-                        let current: AXUIElement = try link.get()
-                        let role: NSAccessibility.Role? = current.role
-                        let offered: (answer: AXError, actions: [NSAccessibility.Action]) = current.actions()
-                        let pressable: Bool = try current.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true
-                        let stops: Bool =
-                            switch role {
-                                case .some(.row), .some(.window), .some(.application): true
-                                case .some, .none: false
-                            }
-                        return pressable || stops ? (current, pressable, role) : nil
-                    }.first { _ in true }
-                }
-                let ended: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? = try plain ? landing?.element.flatMap(pressing) : nil
-                let meant: AXUIElement? = ended.flatMap { ended in ended.pressable || ended.role == .row ? ended.element : nil }
-                let effect: StepOutcome.Resolved.Effect = ended?.pressable == false ? .selected : .pressed
-                let named: Int? = if let meant { await session.reference(of: meant) } else { nil }
-                let pressed: Plan? =
-                    if let meant, let named {
-                        try await ActionStep(action: .press(ref: named, action: .press), from: from).plan(
-                            on: meant,
-                            presented: false,
-                            catalog: catalog,
-                            windowRecords: windowRecords,
-                        )
-                    } else {
-                        nil
-                    }
-                let answered: Bool = pressed.map { pressed in pressed.plan.is(\.proven) || pressed.plan.is(\.answered) } == true
-                let planResult: Plan =
-                    if let pressed, !pressed.plan.is(\.opening) {
-                        (pressed.window ?? window, pressed.plan, resolved.tried + pressed.tried)
-                    } else {
-                        (window, .posting(route: route, inputs: [input], readBack: readBack), resolved.tried)
-                    }
-                prepared = (
-                    planned: planResult,
-                    activation: nil,
-                    openedContainer: nil,
-                    landing: landing,
-                    resolution: answered ? named.map { ref in StepOutcome.Resolved(ref: ref, effect: effect) } : nil,
-                    revealed: resolved.revealed,
-                    unrestored: nil,
-                    aimed: resolvedAimed,
-                )
+        switch stepState {
+            case .completed(let outcome):
+                return StepRun(outcome: outcome, generator: generator)
+            case .ready(let planned, let activation, let openedContainer, let landing, let resolution, let revealed, let unrestored, let aimed):
+                prepared = (planned, activation, openedContainer, landing, resolution, revealed, unrestored, aimed)
         }
-        let reading = { (attribute: NSAccessibility.Attribute) async throws(AutomationError) -> AttributeValue.Scalar? in
+        let reading: @Sendable (NSAccessibility.Attribute) async throws(AutomationError) -> AttributeValue.Scalar? = { attribute async throws(AutomationError) in
             try await session.perform(on: action.ref) { element throws(AutomationError) in try element?.value(attribute)?.scalar }
         }
         let owner: pid_t? = try prepared.planned.window.flatMap { number throws(AutomationError) -> pid_t? in
@@ -265,7 +158,7 @@ extension ActionStep {
         let pictured: Int? = await session.pictured(prepared.aimed, in: target.window)
         let heard = { @Sendable (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }
         let confirming = {
-            (
+            @Sendable (
                 readBack: ReadBack,
                 events: AsyncStream<ApplicationSession.Message>,
                 kind: InputRoute.Kind,
@@ -299,7 +192,7 @@ extension ActionStep {
                                 }
                                 guard case .success(true) = idleResult else { return nil }
                                 let drawnResult = await Result { () async throws(AutomationError) in
-                                    try await session.still(pictured).drew(after: stills.first, stills.second)
+                                    try await session.still(pictured).didDraw(after: stills.first, stills.second)
                                 }
                                 return if case .success(true) = drawnResult { .success(StepOutcome.Evidence(ref: pictured, change: .drawn)) } else { nil }
                             },
@@ -310,7 +203,7 @@ extension ActionStep {
                     }
                     let drawn: Result<Bool, AutomationError>? =
                         if let pictured, let stills {
-                            await Result { () async throws(AutomationError) in try await session.still(pictured).drew(after: stills.first, stills.second) }
+                            await Result { () async throws(AutomationError) in try await session.still(pictured).didDraw(after: stills.first, stills.second) }
                         } else {
                             nil
                         }
@@ -354,13 +247,22 @@ extension ActionStep {
             let asked: ApplicationSession.ActivationState?? =
                 switch prepared.planned.plan {
                     case .proven(.accepted):
-                        try await session.next(
-                            { change async -> ApplicationSession.ActivationState?? in
-                                await session.evidence(of: change, target: target).map { _ in change[case: \.prompting].flatMap(\.activation) }
-                            },
-                            in: changes,
-                            clock: clock,
-                        )
+                        try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(AutomationError) -> ApplicationSession.ActivationState? in
+                            let subject = "waiting on \(session.instance.displayName)"
+                            for await message in changes {
+                                switch message {
+                                    case .event(let event):
+                                        if await session.evidence(of: event.change, target: target) != nil {
+                                            return event.change[case: \.prompting].flatMap(\.activation)
+                                        }
+                                    case .failure(let failure): throw failure
+                                    case .state(.failed(let failure)): throw failure
+                                    case .state(.exited): throw AutomationError(subject: subject, reason: .system(.noSuchProcess))
+                                    case .state, .observation: continue
+                                }
+                            }
+                            return nil
+                        }
                     case .proven, .answered, .opening, .posting: nil
                 }
             let confirmed: (proof: StepOutcome.Proof, evidence: StepOutcome.Evidence?, note: StepOutcome.Attempt?) =
@@ -381,7 +283,7 @@ extension ActionStep {
             )
             return StepRun(outcome: outcome, generator: generator)
         }
-        let lifted: HeldContact? = inputs.count == 1 && inputs[0].edges == [.up] ? held.withLock { $0[inputs[0].contact] } : nil
+        let lifted: HeldContact? = inputs.count == 1 && inputs[0].edges == [.up] ? held.state.withLock { $0[inputs[0].contact] } : nil
         let below: Set<InputRoute.Kind> = Set(InputRoute.Kind.allCases.prefix { kind in kind != from && from != nil })
         let bars: [InstanceState.Window] = if foreign { try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog)) } else { [] }
         let barred: Bool = prepared.planned.window.map { number in bars.contains { bar in bar.number == number } } == true
@@ -394,7 +296,7 @@ extension ActionStep {
                 case .change: (barred ? nil : pictured, barred)
                 case .posting, .value, .position: (nil, false)
             }
-        let values: AsyncStream<Void>? = if case .position = readBack { await session.notices(of: .valueChanged) } else { nil }
+        let values: AsyncStream<Void>? = if case .position = readBack { session.notices(of: .valueChanged) } else { nil }
         let pressing: Bool = inputs.contains { input in input.contact.is(\.button) }
         let retryableReasons: [PartialCaseKeyPath<AutomationError.Reason>] = [\.refused, \.absent, \.noChangeSeen, \.systemShortcut, \.frontElsewhere, \.keyFocusElsewhere, \.covered, \.windowServer]
         func tryRoutes(
@@ -467,23 +369,23 @@ extension ActionStep {
                 let fallback: Bool = route.kind == .window && !foreign && pressing && fronted != process
                 let seen: AsyncStream<ApplicationSession.Message> = await session.messages()
                 let processed: (reports: AsyncStream<ApplicationSession.Processed>, idling: Bool)? = await session.processed()
-                let onPosted: @Sendable () -> Void = {
-                    guard !combined.partials.isEmpty else { return }
-                    let updates: [(Input.Contact, HeldContact?)] = combined.partials.map { input, edge, indices in
-                        switch edge {
-                            case .down:
-                                let clickState: Int64 =
-                                    if input.contact.is(\.button), let first = indices.first {
-                                        combined.timeline[first].event.getIntegerValueField(.mouseEventClickState)
-                                    } else {
-                                        1
-                                    }
-                                return (input.contact, HeldContact(clickState: clickState, route: route, path: Array(input.path.suffix(1))))
-                            case .up:
-                                return (input.contact, nil)
-                        }
+                let updates: [(Input.Contact, HeldContact?)] = combined.partials.map { input, edge, indices in
+                    switch edge {
+                        case .down:
+                            let clickState: Int64 =
+                                if input.contact.is(\.button), let first = indices.first {
+                                    combined.timeline[first].event.getIntegerValueField(.mouseEventClickState)
+                                } else {
+                                    1
+                                }
+                            return (input.contact, HeldContact(clickState: clickState, route: route, path: Array(input.path.suffix(1))))
+                        case .up:
+                            return (input.contact, nil)
                     }
-                    held.withLock { contacts in
+                }
+                let onPosted: @Sendable () -> Void = {
+                    guard !updates.isEmpty else { return }
+                    held.state.withLock { contacts in
                         for (contact, hold) in updates where hold != nil || contacts[contact]?.route == route {
                             contacts[contact] = hold
                         }
@@ -495,8 +397,8 @@ extension ActionStep {
                     connection: connection,
                     timeout: messagingTimeout,
                     cursorRestore: true,
-                    matching: { () async throws(AutomationError) in
-                        try await confirming(readBack, seen, route.kind, values, stills, fallback, processed, nil)
+                    matching: { proving async throws(AutomationError) in
+                        try await confirming(readBack, seen, route.kind, values, stills, fallback, processed, proving)
                     },
                     onPosted: onPosted,
                 )
@@ -537,20 +439,173 @@ extension ActionStep {
         let deliveredOutcome = try await tryRoutes(selectedRoutes[...], tried: prepared.planned.tried, undelivered: [:])
         let wheeled: Bool = if case .input(.wheel, _, .none, _, _, _, _, _) = action { true } else { false }
         let reported: Scroll? = try await wheeled && deliveredOutcome.proof == .value ? scrolling(.reporting) : nil
-        let finalOutcome = StepOutcome(
-            proof: deliveredOutcome.proof,
-            frame: deliveredOutcome.frame,
-            route: deliveredOutcome.route,
-            tried: deliveredOutcome.tried,
-            activation: deliveredOutcome.activation,
-            popUps: deliveredOutcome.popUps,
-            scrolled: reported?.scrolled ?? prepared.revealed,
-            resolved: prepared.resolution,
-            evidence: deliveredOutcome.evidence,
-            openedContainer: deliveredOutcome.openedContainer,
-            restored: deliveredOutcome.restored,
-        )
+        let finalOutcome = deliveredOutcome.with { outcome in
+            outcome.scrolled = reported?.scrolled ?? prepared.revealed
+            outcome.resolved = prepared.resolution
+        }
         if let window = reported?.host ?? reported?.window { await session.invalidate(window: window) }
         return StepRun(outcome: finalOutcome, generator: generator)
+    }
+
+    private func writeClipboard(_ value: AttributeValue.Scalar) throws(AutomationError) -> PreparedStep {
+        guard let text = value.text else { throw AutomationError(subject: "clipboard", reason: .invalidValue(value)) }
+        try Pasteboard.write(text, to: .general)
+        return .completed(StepOutcome(proof: .accepted))
+    }
+
+    private func prepareTargetedStep(
+        ref: Int,
+        session: ApplicationSession,
+        clock: some Clock<Duration> & Sendable,
+    ) async throws(AutomationError) -> PreparedStep {
+        let pending: Result<Plan, AutomationError> = await Result { () async throws(AutomationError) in
+            try await session.plan(self, on: ref, presented: false)
+        }
+        let (through, opening): (Int?, NSAccessibility.Action?) =
+            switch pending {
+                case .success(let read): (read.plan[case: \.opening].map { _ in ref }, read.plan[case: \.opening])
+                case .failure(let failure) where failure.reason.is(\.notOpen): (ref, nil)
+                case .failure(let failure): throw failure
+            }
+        let keeping: Bool = if case .press = action { opening != nil } else { false }
+        let presented = try await session.presenting(through, by: opening, keeping: keeping, clock: clock) {
+            (containers: [Container]) async throws(AutomationError) -> (plan: Plan, shown: Int?) in
+            switch (pending, opening) {
+                case (.success(let read), .none): (read, nil)
+                case (_, _): (try await session.plan(self, on: ref, presented: opening != nil), containers.last?.ref)
+            }
+        }
+        let shownContainer = keeping ? presented.value.shown : nil
+        let unchanged: Bool = shownContainer != nil && presented.activation == nil
+        return .ready(
+            planned: unchanged ? (presented.value.plan.window, .proven(.unchanged), []) : presented.value.plan,
+            activation: presented.activation,
+            openedContainer: shownContainer,
+            landing: nil,
+            resolution: nil,
+            revealed: nil,
+            unrestored: presented.restored,
+            aimed: action.ref,
+        )
+    }
+
+    private func prepareInputStep(
+        contact: Input.Contact,
+        path: [PointerTarget],
+        hold: Duration,
+        modifiers: Set<Modifier>,
+        schedule: Input.Schedule,
+        edges: Set<Input.Edge>,
+        windows: [CGWindowID],
+        process: pid_t,
+        session: ApplicationSession,
+        windowRecords: [WindowRecord],
+        catalog: WindowCatalog,
+        scrolling: @Sendable (Scrolling) async throws(AutomationError) -> Scroll?,
+    ) async throws(AutomationError) -> PreparedStep {
+        let scrolled: Scroll? = try await scrolling(from == nil || from == .accessibility ? .writing : .reading)
+        if let proof = scrolled?.proof {
+            if proof == .value, let window = scrolled?.host ?? scrolled?.window { await session.invalidate(window: window) }
+            return .completed(StepOutcome(proof: proof, scrolled: scrolled?.scrolled))
+        }
+        let reachedChecks: [Result<(sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?), AutomationError>] = await Array(
+            path.async.map { target async in
+                await Result { () async throws(AutomationError) -> (sample: Input.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) in
+                    switch target {
+                        case .point(let sample): (sample, nil, [], nil)
+                        case .element(let ref): try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, at: ref, revealing: contact == .hover) }
+                    }
+                }
+            }
+        )
+        let reachedSteps = try reachedChecks.map { check throws(AutomationError) in try check.get() }
+        let samples: [Input.Sample] = reachedSteps.map(\.sample)
+        let numbers: [CGWindowID] = windows + reachedSteps.compactMap(\.window)
+        let tried: [StepOutcome.Attempt] = (scrolled?.tried ?? []) + reachedSteps.flatMap(\.tried)
+        let revealed: StepOutcome.Scrolled? = reachedSteps.compactMap(\.scrolled).last
+        let landing: HitTarget? = try samples.first.flatMap { start throws(AutomationError) in
+            try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, catalog: catalog)
+        }
+        func findAimed(in hit: AXUIElement?) async throws(AutomationError) -> Int? {
+            guard let hit else { return nil }
+            for link in hit.ancestorChain {
+                let current = try link.get()
+                if let ref = await session.reference(of: current) { return ref }
+            }
+            return nil
+        }
+        let resolvedAimed = if let existing = action.ref { existing } else { try await findAimed(in: landing?.element) }
+        let shown: CGWindowID? = landing?.number
+        let keyed: Bool = contact.is(\.key) || contact.is(\.text) || contact == .modifiers
+        let (focused, receiver): (CGWindowID?, pid_t?) =
+            keyed
+            ? try await session.perform(on: nil) { _ throws(AutomationError) -> (CGWindowID?, pid_t?) in
+                let application = AXUIElement.application(for: process)
+                do throws(AutomationError) {
+                    return try (application.elements(.focusedWindow).first?.drawingWindowID, application.elements(.focusedUIElement).first?.actualProcess)
+                } catch let failure where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun) {
+                    return (nil, nil)
+                }
+            }
+            : (nil, nil)
+        let window: CGWindowID? = scrolled?.window ?? shown ?? numbers.first ?? focused
+        let input = Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)
+        guard let route = keyed ? InputRoute.process(receiver: receiver) : window.map(InputRoute.window(number:)) else {
+            throw AutomationError(subject: description, reason: .absent)
+        }
+        let position: [Double] = scrolled?.position ?? []
+        let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
+        let served: Bool = landing.map { landing in landing.owner != process && landing.element != nil } == true
+        let fronted: pid_t? = try ProcessSerial.frontProcess()
+        let plain: Bool =
+            (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
+            && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
+        let pressing = { (start: AXUIElement) throws(AutomationError) -> (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? in
+            for link in start.ancestorChain {
+                let current: AXUIElement = try link.get()
+                let role: NSAccessibility.Role? = current.role
+                let offered: (answer: AXError, actions: [NSAccessibility.Action]) = current.actions()
+                let pressable: Bool = try current.answered(offered.answer, offered.actions, reading: "actions")?.contains(.press) == true
+                let stops: Bool =
+                    switch role {
+                        case .some(.row), .some(.window), .some(.application): true
+                        case .some, .none: false
+                    }
+                if pressable || stops { return (current, pressable, role) }
+            }
+            return nil
+        }
+        let ended: (element: AXUIElement, pressable: Bool, role: NSAccessibility.Role?)? = try plain ? landing?.element.flatMap(pressing) : nil
+        let meant: AXUIElement? = ended.flatMap { ended in ended.pressable || ended.role == .row ? ended.element : nil }
+        let effect: StepOutcome.Resolved.Effect = ended?.pressable == false ? .selected : .pressed
+        let named: Int? = if let meant { await session.reference(of: meant) } else { nil }
+        let pressed: Plan? =
+            if let meant, let named {
+                try await ActionStep(action: .press(ref: named, action: .press), from: from).plan(
+                    on: meant,
+                    presented: false,
+                    catalog: catalog,
+                    windowRecords: windowRecords,
+                )
+            } else {
+                nil
+            }
+        let answered: Bool = pressed.map { pressed in pressed.plan.is(\.proven) || pressed.plan.is(\.answered) } == true
+        let planResult: Plan =
+            if let pressed, !pressed.plan.is(\.opening) {
+                (pressed.window ?? window, pressed.plan, tried + pressed.tried)
+            } else {
+                (window, .posting(route: route, inputs: [input], readBack: readBack), tried)
+            }
+        return .ready(
+            planned: planResult,
+            activation: nil,
+            openedContainer: nil,
+            landing: landing,
+            resolution: answered ? named.map { ref in StepOutcome.Resolved(ref: ref, effect: effect) } : nil,
+            revealed: revealed,
+            unrestored: nil,
+            aimed: resolvedAimed,
+        )
     }
 }

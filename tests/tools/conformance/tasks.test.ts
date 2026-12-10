@@ -207,4 +207,34 @@ describe('tasks', () => {
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
         expect(violations).toHaveLength(expected.length);
     });
+
+    it('rejects inherently machine-local env vars even when unset and deduplicates multi-configuration output overlaps per owning task pair', async () => {
+        vi.stubEnv('HOME', undefined);
+        vi.stubEnv('TMPDIR', undefined);
+        const expected = [
+            { sourceProject: 'lib', message: 'lib:build hashes HOME, which is a machine-local environment variable, drop it from the inputs' },
+            { sourceProject: 'lib', message: 'lib:build hashes TMPDIR, which is a machine-local environment variable, drop it from the inputs' },
+            { sourceProject: 'lib', message: 'lib:build writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/sub of lib:pack' },
+        ];
+        const lib = {
+            targets: cleaned({
+                build: run({
+                    cache: true,
+                    inputs: [{ env: 'HOME' }, { env: 'TMPDIR' }],
+                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
+                    configurations: { release: { command: 'true' }, preview: { command: 'true' } },
+                }),
+                pack: run({
+                    cache: true,
+                    outputs: ['{workspaceRoot}/.artifacts/tsc/lib/sub'],
+                    configurations: { release: { command: 'true' } },
+                }),
+            }),
+        };
+
+        const violations = await checked({ files: IGNORED, projects: { lib } });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
 });

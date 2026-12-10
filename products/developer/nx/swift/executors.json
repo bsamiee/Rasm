@@ -1,5 +1,10 @@
 {
     "executors": {
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#bench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable"
+        },
         "codegen": {
             "implementation": "./dist/executors/codegen/executor#codegen",
             "schema": "./executors/codegen/schema.json",

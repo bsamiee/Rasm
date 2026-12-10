@@ -1,5 +1,5 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePathsCore
 @unsafe @preconcurrency import CoreFoundation
 import CoreGraphics
@@ -123,7 +123,11 @@ extension AXUIElement {
 
     private func resolveWindow(drawing number: CGWindowID, in rows: [WindowRecord]) -> CGWindowID {
         guard let answering = actualProcess, let process, answering != process else { return number }
-        let served: pid_t = (try? ProcessResponsibility.responsible(for: answering)) ?? process
+        let served: pid_t =
+            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: answering) }) {
+                case .success(let responsible): responsible
+                case .failure: process
+            }
         guard served != answering,
             let drawing = rows.first(where: { row in row.id == number }),
             let title = drawing.title
@@ -177,7 +181,7 @@ extension AXUIElement {
         let validated = try answered(counted, total, reading: attribute.rawValue)
         guard let validated, window.lowerBound < validated else { return [] }
         var listed: CFArray?
-        let answer: AXError = unsafe window.lowerBound < validated ? AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, window.lowerBound, window.count, &listed) : .success
+        let answer: AXError = unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, window.lowerBound, window.count, &listed)
         let payload = try answered(answer, listed, reading: attribute.rawValue)
         return ((payload as? [AnyObject]) ?? []).compactMap(Self.decode)
     }

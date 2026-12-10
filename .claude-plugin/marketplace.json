@@ -30,6 +30,10 @@
             }
         },
         {
+            "name": "design",
+            "source": "./plugins/shared/design"
+        },
+        {
             "name": "dotnet",
             "source": "./plugins/shared/dotnet"
         },

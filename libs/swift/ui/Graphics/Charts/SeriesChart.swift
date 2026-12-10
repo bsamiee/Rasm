@@ -1,20 +1,15 @@
 internal import Algorithms
-public import Appearance
+internal import Appearance
 public import Charts
-public import Foundation
+internal import Foundation
 internal import OrderedCollections
 internal import Pointer
 public import SwiftUI
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
 private enum ProjectionError: Error {
     case unavailable
-}
-
-private struct PlotFrames: Equatable {
-    let plot: CGRect
-    let container: CGRect
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -22,6 +17,11 @@ private struct PlotFrames: Equatable {
 public struct SeriesChart<Position: Plottable & Sendable>: View where Position.PrimitivePlottable: Comparable & Hashable {
     private typealias Domain = Position.PrimitivePlottable
     private typealias Model = SeriesChartModel<Position>
+
+    private struct PlotFrames: Equatable {
+        let plot: CGRect
+        let container: CGRect
+    }
 
     private enum Inspection: Equatable {
         case pointer(Domain)
@@ -148,34 +148,25 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     private func overlayProbe(using proxy: ChartProxy) -> some View {
         let containerSize = plotFrames?.container.size ?? .zero
-        return Color.clear
+        let frameProbe = Color.clear
             .contentShape(Rectangle())
             .frame(width: max(0, containerSize.width), height: max(0, containerSize.height))
             .onContinuousHover { phase in
-                guard let frames = plotFrames else { return }
-                trackPointer(phase, plot: frames.plot, container: frames.container, using: proxy)
+                if let frames = plotFrames {
+                    trackPointer(phase, plot: frames.plot, container: frames.container, using: proxy)
+                }
             }
-            .onGeometryChange(for: PlotFrames?.self) { geometry in
-                proxy.plotFrame.map { anchor in
+        return
+            frameProbe
+            .onGeometryChange(for: PlotFrames?.self) { [plotAnchor = proxy.plotFrame, containerAnchor = proxy.plotContainerFrame] geometry in
+                plotAnchor.map { anchor in
                     PlotFrames(
                         plot: geometry[anchor],
-                        container: geometry[proxy.plotContainerFrame ?? anchor],
+                        container: geometry[containerAnchor ?? anchor],
                     )
                 }
             } action: { frames in
-                let previousMinX = plotFrames.map { current in current.container.minX - current.plot.minX }
-                plotFrames = frames
-                if let frames {
-                    plotWidth = model.scrollDomain == nil ? 0 : frames.container.width
-                    visiblePositions = visiblePositions(in: frames.container, plot: frames.plot, using: proxy)
-                    let currentMinX = frames.container.minX - frames.plot.minX
-                    if previousMinX != currentMinX, case .pointer = inspection {
-                        inspection = nil
-                    }
-                } else {
-                    plotWidth = 0
-                    visiblePositions = nil
-                }
+                updatePlotFrames(frames, using: proxy)
             }
             .position(x: plotFrames?.container.midX ?? 0, y: plotFrames?.container.midY ?? 0)
             .allowsHitTesting(isEnabled && showsHover)
@@ -286,21 +277,21 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                         .accessibilityHidden(true)
             }
             if let inspected = inspectedPosition, let values = model.readings[inspected] {
-                let position = PlottableValue.value(valueLabel, inspected)
+                let position = PlottableValue.value(positionLabel, inspected)
                 (model.verticalDomain ? RuleMark(y: position) : RuleMark(x: position))
                     .foregroundStyle(theme.colors.secondary)
                     .annotation(position: model.verticalDomain ? .trailing : .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                        VStack(alignment: .leading, spacing: theme.spacing.tight) {
+                        VStack(alignment: .leading, spacing: theme.spacing.xs) {
                             inspectionHeading(inspected)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(theme.colors.primary)
-                            ForEach(Array(values.enumerated()), id: \.offset) { _, observation in
+                            ForEach(values.enumerated(), id: \.offset) { _, observation in
                                 inspectionReading(observation)
                                     .foregroundStyle(theme.colors.secondary)
                             }
                         }
                         .font(.caption)
-                        .padding(theme.spacing.compact)
+                        .padding(theme.spacing.sm)
                         .surface(.panel, in: tooltipShape)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -310,7 +301,23 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         }
     }
 
-    // --- [HELPERS]
+    // --- [PROJECTION]
+
+    private func updatePlotFrames(_ frames: PlotFrames?, using proxy: ChartProxy) {
+        let previousMinX = plotFrames.map { current in current.container.minX - current.plot.minX }
+        plotFrames = frames
+        guard let frames else {
+            plotWidth = 0
+            visiblePositions = nil
+            return
+        }
+        plotWidth = model.scrollDomain == nil ? 0 : frames.container.width
+        visiblePositions = visiblePositions(in: frames.container, plot: frames.plot, using: proxy)
+        let currentMinX = frames.container.minX - frames.plot.minX
+        if previousMinX != currentMinX, case .pointer = inspection {
+            inspection = nil
+        }
+    }
 
     private func visiblePositions(in container: CGRect, plot: CGRect, using proxy: ChartProxy) -> Range<Int>? {
         guard visibleLength != nil, let positions = model.lineViewport?.positions, plot.width > container.width, container.width > 0,
@@ -339,20 +346,18 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         viewport.series.reduce(into: (lines: [Model.Observation](), gaps: [Model.Gap](), points: [Model.Observation]())) { result, entry in
             let (indices, ascending) = entry
             let ranks = viewport.ranks[indices]
-            let slice: ArraySlice<Model.Observation> =
-                if let ascending {
-                    let first = ranks.partitioningIndex { rank in ascending ? rank >= positions.lowerBound : rank < positions.upperBound }
-                    let last = ranks[first...].partitioningIndex { rank in ascending ? rank >= positions.upperBound : rank < positions.lowerBound }
-                    model.observations[max(indices.lowerBound, first - 1)..<min(indices.upperBound, last + 1)]
-                } else {
-                    model.observations[indices]
-                }
+            let slice =
+                ascending.map { isAscending in
+                    let first = ranks.partitioningIndex { rank in isAscending ? rank >= positions.lowerBound : rank < positions.upperBound }
+                    let last = ranks[first...].partitioningIndex { rank in isAscending ? rank >= positions.upperBound : rank < positions.lowerBound }
+                    return model.observations[max(indices.lowerBound, first - 1)..<min(indices.upperBound, last + 1)]
+                } ?? model.observations[indices]
             result.lines.append(contentsOf: slice)
             result.points.append(contentsOf: slice.lazy.filter { point in viewport.points.contains(point) })
-            let sliceGaps = zip(slice, slice.dropFirst()).lazy
+            let sliceGaps: [Model.Gap] = zip(slice, slice.dropFirst()).lazy
                 .filter { previous, next in previous.run != next.run }
-                .flatMap { previous, next in
-                    [(previous.position, previous.value, next.run), (next.position, next.value, next.run)]
+                .flatMap { previous, next -> [Model.Gap] in
+                    [(position: previous.position, value: previous.value, run: next.run), (position: next.position, value: next.value, run: next.run)]
                 }
             result.gaps.append(contentsOf: sliceGaps)
         }

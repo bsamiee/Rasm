@@ -4,10 +4,6 @@ public import Foundation
 import Pointer
 public import SwiftUI
 
-// --- [CONSTANTS] -------------------------------------------------------------------------
-
-private let momentumHandoffDelay: TimeInterval = 0.1
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct WheelPhase: OptionSet, Hashable, Sendable {
@@ -36,6 +32,10 @@ public struct WheelPhase: OptionSet, Hashable, Sendable {
         self = Self(flags.compactMap { appKit, wheel in phase.contains(appKit) ? wheel : nil })
     }
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let momentumHandoffDelay: TimeInterval = 0.1
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -135,6 +135,7 @@ public enum WheelSequence<Position: Equatable> {
         settle: (Position) -> Position,
     ) -> (sequence: Self, position: Position, consumed: Bool)? {
         let phase = sample.phase
+        guard phase.isDisjoint(with: .mayBegin) else { return nil }
         let canStart = sample.isOnAxis && sample.delta != 0
         if phase.isEmpty {
             guard canStart, let next = advance(position) else { return nil }
@@ -411,10 +412,9 @@ public struct UnboundedScrollInput: View {
                     pointerDrag = .awaitingSettlement(current)
                 case (false, false):
                     pointerDrag = .rejected
-                case (true, true):
-                    let resting = settled(current)
-                    if resting != proposed { commit(resting) }
-                case (true, false):
+                case (true, true) where settled(current) != proposed:
+                    commit(settled(current))
+                case (true, true), (true, false):
                     break
             }
             return

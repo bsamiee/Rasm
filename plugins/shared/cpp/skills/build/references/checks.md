@@ -1,10 +1,10 @@
 # [CHECKS]
 
-Compiler warnings, clang-tidy, clang-format, and clangd each read their own configuration, and a finding fails a build only where a setting makes it an error.
+Compiler warnings, custom `clang-tidy` checks, `clang-format`, `clangd`, and `-fbounds-safety` each read dedicated configurations and fail builds cleanly without warning suppressions.
 
 ## [01]-[WARNINGS]
 
-`-Weverything` minus a list turns on each warning a compiler release adds, and each removal states its reason:
+`-Weverything` minus documented exclusions enables every warning a compiler update adds:
 
 ```cmake
 set(warnings
@@ -13,39 +13,62 @@ set(warnings
     -Wno-padded
     -Wno-switch-default
     -Wno-pre-c23-compat
-    -Wno-declaration-after-statement
-    -Wno-implicit-void-ptr-cast
-    "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,<major>>>:-Wno-<warning>>"
+    -Wno-nullability-extension
+    -Wno-objc-missing-property-synthesis
+    "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
     -ferror-limit=0
 )
 ```
 
-- `-Wswitch-default` asks for a `default` in each `switch`, and `-Wcovered-switch-default` refuses one in a switch naming every enumerator
-- `-Wpre-c23-compat` reports each C23 form (a fixed enum type, `[[attribute]]`, `nullptr`) in a C23 build
-- `-Wdeclaration-after-statement` and `-Wimplicit-void-ptr-cast` report valid C that C89 or C++ refuses (a late declaration, `void *` to `T *`)
-- `$<CXX_COMPILER_ID:Clang>` excludes Apple's clang, which CMake names `AppleClang`, so a flag one compiler lacks takes a condition
-- `CMAKE_COMPILE_WARNING_AS_ERROR` adds `-Werror`, and `cmake --compile-no-warning-as-error` lifts it for one configure
-- LLVM clang reports C pointer subscripts under `-Wunsafe-buffer-usage`, and `#pragma clang unsafe_buffer_usage begin` and `end` enclose audited code
-- `-Wthread-safety-negative` asks each function locking a mutex for `requires_capability(!<mutex>)`, which callers that cannot name it never repeat
-- `-Wallocator-wrappers` stays a warning under `-Werror` and `-Werror=allocator-wrappers`, so a passing build can still print it
+- `-Wswitch-default` demands a `default` branch, while `-Wcovered-switch-default` rejects one in exhaustive enum switches
+- `-Wpre-c23-compat` flags C23 fixed-underlying-type enums, `[[attributes]]`, and `nullptr` in C23 builds
+- `-Wnullability-extension` flags `_Nullable`/`_Nonnull` outside Objective-C; suppress when C23 headers target Swift and ClangSharp
+- `-Wno-lifetime-safety-lifetimebound-violation` suppresses known Clang 23 false positives on `std::expected` and range adaptors
+- `$<CXX_COMPILER_ID:Clang>` excludes Apple Clang (`AppleClang` in CMake), gating LLVM-only flags safely
+- `CMAKE_COMPILE_WARNING_AS_ERROR` adds `-Werror`; `cmake --compile-no-warning-as-error` lifts it for one configure
+- LLVM Clang flags pointer arithmetic under `-Wunsafe-buffer-usage`; enclose audited pointer-to-span bridges in `unsafe_buffer_usage` pragmas
+- `-Wbounds-safety` / `-fbounds-safety` verifies `<ptrcheck.h>` `__counted_by` and `__sized_by` pointer bounds at compile and run time across C units
 
-## [02]-[CLANG_TIDY]
+## [02]-[CLANG_TIDY_AND_CUSTOM_CHECKS]
 
-`CMAKE_<LANG>_CLANG_TIDY` runs clang-tidy beside each compile of its language, and a finding counted as an error fails that compile:
-- C, C++, Objective-C, and Objective-C++ each take their own variable, so a preset sets every language its targets compile
-- Precompiled headers another compiler wrote fail clang-tidy, so a lint tree sets `CMAKE_DISABLE_PRECOMPILE_HEADERS`
-- Each clang-tidy binary reads the libc++ headers beside it, so one installed apart from the compiler parses against the SDK's libc++
-- Toolchains add `-stdlib++-isystem <resource-dir>/../../../include/c++/v1` from the compiler's `-print-resource-dir`, so both read one libc++
-- Headers report through each source including them, filtered by `HeaderFilterRegex`, and a check limited to main files reads none of them
-- `WarningsAsErrors: '*'` fails a compile at each finding, and `--warnings-as-errors=-*` on a fix pass keeps it compiling to export every fix
+`CMAKE_<LANG>_CLANG_TIDY` runs beside each compile unit (`C`, `CXX`, `OBJCXX`), and `CustomChecks` in `.clang-tidy` enforces repository invariants using AST `clang-query` matchers under `--experimental-custom-checks` and `--checks=custom-*`:
+- Precompiled headers fail `clang-tidy`, so lint presets set `CMAKE_DISABLE_PRECOMPILE_HEADERS` to `true`
+- Toolchains add `-stdlib++-isystem` matching the compiler resource dir so `clang-tidy` and the compiler parse identical `libc++` headers
+- Configure `HeaderFilterRegex` (`--header-filter`) to match the project root; otherwise header defects stay silent
+- Set `clang-analyzer-optin.performance.Padding:AllowedPad: 0` so C/C++/Metal ABI structs catch hidden padding early
+- `WarningsAsErrors: '*'` fails builds on any finding; fix passes override with `--warnings-as-errors=-*` and `EXPORT_FIXES_DIR`
+- `--verify-config` exits `1` when `.clang-tidy` lists `custom-*` in `Checks`, so keep `custom-*` in the launcher flag `--checks=custom-*`
+- Add `ExtraArgs: [-Wno-lifetime-safety-lifetimebound-violation]` in `.clang-tidy` when older compile databases omit the flag
 
-Configuration facts the tool hides:
-- `Checks` globs apply in order, the last match deciding a check, and `--checks=<globs>` on the command line appends to the file's list
-- Aliases register their target check again, so an alias on beside its target runs twice, and options keyed by an alias name reach that alias alone
-- `clang-analyzer-optin.core.EnumCastOutOfRange` reports each combination of a flag enum, unless the enum is `[[clang::flag_enum]]`
-- `--verify-config` reports each `custom-*` glob as matching no check and exits 1, so `Checks` omits it and the launcher passes `--checks=custom-*`
+Core custom `clang-query` rules enforced across C23/C++26/Objective-C++26:
 
-Checks report less on Objective-C++ sources than on the same code as C++:
+| [INDEX] | [CUSTOM_CHECK]            | [ENFORCED_RULE]                                                        |
+| :-----: | :------------------------ | :--------------------------------------------------------------------- |
+|  [01]   | `custom-c-export`         | Require `[[gnu::nothrow]]`, fixed-width ints, and nullability in `.h`  |
+|  [02]   | `custom-try-boundary`     | Ban raw `try`/`catch` outside generic `boundary`/`contain` helpers     |
+|  [03]   | `custom-type-name`        | Enforce `snake_case` in C, `Leading_upper_snake_case` in C++           |
+|  [04]   | `custom-attribute-ban`    | Ban `[[nodiscard]]`, `gnu::visibility`, and suppression attributes     |
+|  [05]   | `custom-member-visit`     | Require `.visit(...)` on `std::variant`, banning `std::get` / `get_if` |
+|  [06]   | `custom-throw-expression` | Ban `throw` expressions inside domain code; return `std::expected`     |
+
+```yaml
+CustomChecks:
+    - Name: try-boundary
+      Query: |-
+          let callableRecord recordType(hasDeclaration(cxxRecordDecl(anyOf(isLambda(), hasMethod(hasOverloadedOperatorName("()"))))))
+          let callableType qualType(hasCanonicalType(anyOf(templateTypeParmType(), references(templateTypeParmType()), callableRecord, references(callableRecord), pointerType(pointee(functionType())), references(functionType()), references(qualType(hasCanonicalType(pointerType(pointee(functionType()))))))))
+          let combinator functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl()))))), hasAnyParameter(parmVarDecl(hasType(callableType))))
+          match stmt(anyOf(cxxTryStmt(), objcTryStmt()), unless(forCallable(combinator)), unless(isExpansionInSystemHeader())).bind("try")
+      Diagnostic:
+          - BindName: try
+            Message: 'Raw `try` outside a generic callable boundary combinator, wrap the throwing work through `boundary` or `contain`'
+```
+
+When linting SwiftPM C/Objective-C++ targets outside CMake:
+- Split flags by extension: run `-x c-header` with `cFlags` on `.h`, `cFlags` on `.c`/`.m`, and `cxxFlags` on `.cpp`/`.mm` (never `-std=c23` on `.mm`)
+- Append `['-isysroot', sdkPath, '-mmacosx-version-min=<ver>']` after `--` from `xcrun --sdk macosx --show-sdk-path` for `clang-tidy`
+
+Checks reporting less on Objective-C++ than C++:
 
 | [INDEX] | [CHECK]                                        | [FINDINGS]                    |
 | :-----: | :--------------------------------------------- | :---------------------------- |
@@ -53,40 +76,32 @@ Checks report less on Objective-C++ sources than on the same code as C++:
 |  [02]   | `bugprone-raw-memory-call-on-non-trivial-type` | Reports nothing               |
 |  [03]   | `modernize-avoid-c-style-cast`                 | Reports same-type casts alone |
 
-Custom checks are clang-query matchers under `CustomChecks`, named `custom-<Name>`, and run under `--experimental-custom-checks` once a glob names them:
+`clang-apply-replacements` requires `--style=file` run from the directory holding `.clang-format`:
+1. Configure a fix tree with `CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR=<dir>` and `--warnings-as-errors=-*`
+2. Run `clang-apply-replacements --format --style=file --remove-change-desc-files <dir>`
 
-```yaml
-CustomChecks:
-    - Name: runtime-binding
-      Query: |-
-          match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlsym")))).bind("binding")
-      Diagnostic:
-          - BindName: binding
-            Message: 'Symbol bound by name at run time, name it in code'
-```
+## [03]-[SWIFT_INTERFACE_AND_METAL_ANALYSIS]
 
-`clang-apply-replacements` formats in LLVM style without `--style`, whatever its help states, and `--style=file` reads `.clang-format` from the current folder up, never from the fixed file's folder.
+Use `cpp:interoperability` for `swift-synthesize-interface` ABI verification and `cpp:metal` for `xcrun metal --analyze` flags and `.cfg` settings:
+- Group `.metal` analysis and SwiftPM C/Objective-C++ `clang-tidy` runs in `hk` or build runners using per-extension flag splits and `--config`
+- Re-run `swift-synthesize-interface` whenever `.h` headers or `.apinotes` files change, invalidating stale PCM caches on header edits
 
-Fixes apply after the build, as clang-tidy run per compile cannot rewrite a header more than one source includes:
-1. Configure a second tree with `CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR=<folder>` and `--warnings-as-errors=-*` in the launcher, and build it
-2. Run `clang-apply-replacements --format --style=file --remove-change-desc-files <folder>` from the folder holding `.clang-format`
+## [04]-[CLANG_FORMAT]
 
-## [03]-[CLANG_FORMAT]
+`BasedOnStyle` merges overrides over a base style:
+- List options (`IncludeCategories`, `StatementMacros`) overlay the base list by index; shorter lists keep trailing base entries
+- `diff <(clang-format --dump-config --style=<base>) <(clang-format --dump-config)` identifies entries restating defaults
+- `RemoveParentheses: MultipleParentheses` preserves doubled parentheses around assignment conditions (`if ((a = b))`)
 
-`BasedOnStyle` merges a file over a base style:
-- List options (`IncludeCategories`, `StatementMacros`) overlay the base's list by index, so a shorter list keeps the base's later entries
-- `diff <(clang-format --dump-config --style=<base>) <(clang-format --dump-config)` omits each file row that restates a default
-- `RemoveParentheses: MultipleParentheses` keeps the doubled parentheses of an assignment in a condition (`if ((a = b))`)
+## [05]-[CLANGD]
 
-## [04]-[CLANGD]
-
-`.clangd` fragments apply in order, and each `If` block routes folders to the tree whose compile commands they need:
+`.clangd` fragments route folders to matching compilation databases (`xcode-lint`, `lint`, or custom Darwin JSON):
 
 ```yaml
 If:
-    PathMatch: libs/.*
+    PathMatch: (graphics|engine)/.*
 CompileFlags:
-    CompilationDatabase: build/lint
+    CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
 Diagnostics:
     MissingIncludes: Strict
@@ -94,11 +109,11 @@ Diagnostics:
         FastCheckFilter: None
 ```
 
-- Open files in clangd read a changed `compile_commands.json` with no restart, at their next edit or another file's save
-- Headers take the command of a source unit holding them, so a header a `SOURCES` file set compiles reads its own flags
-- `clangd --check=<file> --check-locations=0 --check-warnings` prints each diagnostic the editor shows as `E[<time>] [<name>] Line <line>: <text>`
+- Open files read updated `compile_commands.json` on next edit or save without restarting `clangd`
+- Headers inherit compile flags from a `SOURCES` file-set entry or an including `.cpp`/`.mm` unit
+- `clangd --check=<file> --check-locations=0 --check-warnings` prints exact editor diagnostics from the CLI
 
-`FastCheckFilter: None` runs checks clangd marks slow, and clangd still turns off checks another tool runs:
+`FastCheckFilter: None` enables slow checks in editor diagnostics while leaving some checks exclusive to lint builds:
 
 | [INDEX] | [CHECK]                              | [RUNS_IN]                                        |
 | :-----: | :----------------------------------- | :----------------------------------------------- |

@@ -120,38 +120,32 @@ extension Input {
         clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
     ) throws(AutomationError) -> Timing {
-        let walked: [Double]
-        let travel: Double
-        let isDrag: Bool
-        let moving: Bool
-        switch contact {
-            case .button, .hover:
-                let distances: [Double] = zip(path, path.dropFirst()).map { first, second in
+        let distances: [Double] =
+            if contact.is(\.button) || contact.is(\.hover) {
+                zip(path, path.dropFirst()).map { first, second in
                     let step: SIMD2<Double> = second.at - first.at
                     return (step * step).sum().squareRoot()
                 }
-                walked = Array(
-                    Swift.sequence(state: (index: 0, total: 0.0)) { state in
-                        guard state.index < distances.count else { return nil }
-                        let next = state.total + distances[state.index]
-                        state = (state.index + 1, next)
-                        return next
-                    }
-                )
-                travel = walked.last ?? 0
-                isDrag = contact.is(\.button) && !walked.isEmpty
-                moving = !walked.isEmpty
-            case .wheel(let by, _):
-                walked = []
-                travel = max(by.x.magnitude, by.y.magnitude)
-                isDrag = false
-                moving = true
-            case .key, .text, .modifiers:
-                walked = []
-                travel = 0
-                isDrag = false
-                moving = false
-        }
+            } else {
+                []
+            }
+        let walked: [Double] = Array(
+            Swift.sequence(state: (index: 0, total: 0.0)) { state -> Double? in
+                guard state.index < distances.count else { return nil }
+                let next: Double = state.total + distances[state.index]
+                state = (state.index + 1, next)
+                return next
+            }
+        )
+        let (travel, isDrag, moving): (Double, Bool, Bool) =
+            switch contact {
+                case .button, .hover:
+                    (walked.last ?? 0, contact.is(\.button) && !walked.isEmpty, !walked.isEmpty)
+                case .wheel(let by, _):
+                    (max(by.x.magnitude, by.y.magnitude), false, true)
+                case .key, .text, .modifiers:
+                    (0, false, false)
+            }
         let refresh: Duration =
             if moving {
                 try (path.isEmpty ? [Optional<SIMD2<Double>>.none] : path.map(\.at))
@@ -161,15 +155,8 @@ extension Input {
                 .zero
             }
         let dragMinimum: Int = isDrag && hold == .zero && travel > 0 ? min(12, max(3, Int((travel / 24).rounded(.up)))) : 0
-        let heldSteps: Int =
-            if refresh > .zero {
-                {
-                    let raw = min(hold / refresh, travel.rounded())
-                    return raw.isFinite && raw > 0 ? Int(min(raw, Double(Int.max))) : 0
-                }()
-            } else {
-                0
-            }
+        let rawHeldSteps: Double = refresh > .zero ? min(hold / refresh, travel.rounded()) : 0
+        let heldSteps: Int = rawHeldSteps.isFinite && rawHeldSteps > 0 ? Int(min(rawHeldSteps, Double(Int.max))) : 0
         let paced: Int = moving ? max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), heldSteps) : 0
         let span: Duration = max(hold, refresh * paced)
         let dragSettle: Duration = isDrag ? refresh : .zero
@@ -290,9 +277,11 @@ extension Input {
         layout: (Character, Set<Modifier>) -> [Stroke]?,
         held: CGEventFlags,
     ) throws(AutomationError) -> [(offset: Duration, event: CGEvent)] {
-        let strokes = try Result { () throws(KeyLayoutError) in try key.strokes(holding: modifiers, on: layout) }
-            .mapError(AutomationError.init)
-            .get()
+        let strokes: [Stroke] =
+            switch Result(catching: { () throws(KeyLayoutError) in try key.strokes(holding: modifiers, on: layout) }) {
+                case .success(let strokes): strokes
+                case .failure(let error): throw AutomationError(error)
+            }
         let repeats: [Duration] =
             keyRepeat.map { keyRepeat in
                 Array(sequence(first: keyRepeat.delay) { offset in offset + keyRepeat.interval }.prefix { offset in offset <= hold })

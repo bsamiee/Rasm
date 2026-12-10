@@ -1,5 +1,5 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePathsCore
 import CoreGraphics
 import Foundation
@@ -37,16 +37,16 @@ extension ActionStep {
         let first: AXUIElement? = try hit(AXUIElement.application(for: process))
         let entered: AXUIElement? = try first.flatMap { first throws(AutomationError) -> AXUIElement? in try first.actualProcess == process ? nil : within(first) }
         let start: AXUIElement? = entered ?? first
-        func descend(host: AXUIElement?, under: AXUIElement?, seen: Set<AXUIElement>, depth: Int) throws(AutomationError) -> AXUIElement? {
-            guard let host, depth < maxHostDepth else { return under }
+        var currentHost = start
+        var under = start
+        var seen: Set<AXUIElement> = start.map { [$0] } ?? []
+        for _ in 0..<maxHostDepth {
+            guard let host = currentHost else { break }
             let served: [AXUIElement] = try host.elements(.children).filter { child in child.actualProcess != host.actualProcess }
             let deeper: AXUIElement? = try served.lazy.first(where: { child in child.frame?.contains(point) == true }).flatMap { child throws(AutomationError) in try within(child) }
-            let nextUnder = deeper ?? under
-            var nextSeen = seen
-            let nextHost = deeper.flatMap { candidate in candidate.actualProcess != host.actualProcess && nextSeen.insert(candidate).inserted ? candidate : nil }
-            return try descend(host: nextHost, under: nextUnder, seen: nextSeen, depth: depth + 1)
+            if let deeper { under = deeper }
+            currentHost = deeper.flatMap { candidate in candidate.actualProcess != host.actualProcess && seen.insert(candidate).inserted ? candidate : nil }
         }
-        let under: AXUIElement? = try descend(host: start, under: start, seen: start.map { [$0] } ?? [], depth: 0)
         let drawing: CGWindowID? = under?.drawingWindow(using: windowRecords)
         let presenting: CGWindowID? = first?.drawingWindowID
         let described: InstanceState.Window? = try drawing.flatMap { drawing throws(AutomationError) -> InstanceState.Window? in
@@ -117,14 +117,15 @@ extension ActionStep {
                     return rows.first { row in row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?.number
                 }
             }
-        func rowLabel(pending: [AXUIElement], seen: Set<AXUIElement>) throws(AutomationError) -> Control.Label? {
-            guard seen.count < maxStepIterations, let next = pending.last else { return nil }
-            let rest = Array(pending.dropLast())
-            var nextSeen = seen
-            guard nextSeen.insert(next).inserted else { return try rowLabel(pending: rest, seen: nextSeen) }
-            if let label = try next.element().element.rowLabel(over: [], in: [:]) { return label }
-            let children = try next.elements(.children).reversed()
-            return try rowLabel(pending: rest + children, seen: nextSeen)
+        func rowLabel(startingFrom row: AXUIElement) throws(AutomationError) -> Control.Label? {
+            var pending = Array(try row.elements(.children).reversed())
+            var seen: Set<AXUIElement> = [row]
+            while seen.count < maxStepIterations, let next = pending.popLast() {
+                guard seen.insert(next).inserted else { continue }
+                if let label = try next.element().element.rowLabel(over: [], in: [:]) { return label }
+                pending.append(contentsOf: try next.elements(.children).reversed())
+            }
+            return nil
         }
         let showing = { () throws(AutomationError) -> StepOutcome.Scrolled? in
             guard scrolling != .reading else { return nil }
@@ -143,7 +144,7 @@ extension ActionStep {
                 guard let index, placed.frame.map({ frame in area.frame?.intersects(frame) ?? true }) ?? true else { return nil }
                 let direct = placed.rowLabel(over: [], in: [:])
                 let label: Control.Label? =
-                    if let direct { direct } else { try rowLabel(pending: Array(row.elements(.children).reversed()), seen: [row]) }
+                    if let direct { direct } else { try rowLabel(startingFrom: row) }
                 return StepOutcome.Scrolled.Row(index: index, label: label?.text)
             }.compactMap(\.self)
             return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
@@ -193,33 +194,7 @@ extension ActionStep {
         }
         let (descended, scrolled): ([StepOutcome.Attempt], StepOutcome.Scrolled?) =
             if let aimed, let area = foundArea {
-                try { () throws(AutomationError) -> ([StepOutcome.Attempt], StepOutcome.Scrolled?) in
-                    let showResult: (answer: AXError, value: CFTypeRef?) = area.element.parameterized(.scrollToShowDescendant, element)
-                    let refusal: AutomationError? =
-                        switch showResult.answer {
-                            case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: nil
-                            case let answer:
-                                AutomationError(
-                                    answer,
-                                    subject: "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)",
-                                    process: area.element.process,
-                                    call: .action,
-                                )
-                        }
-                    let attempt = refusal.map { failure in [StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? []
-                    let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(AutomationError) -> Double? in
-                        guard let bar = try area.element.elements(scrollBarAttributes[axis]).first else { return nil }
-                        guard showResult.answer != .success else { return try bar.value(.value)?.number }
-                        let (start, size, extent, center): (Double, Double, Double, Double) =
-                            axis == 0 ? (area.frame.minX, area.frame.width, area.content.width, aimed.midX) : (area.frame.minY, area.frame.height, area.content.height, aimed.midY)
-                        guard extent > size, let value = try bar.value(.value)?.number else { return nil }
-                        let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
-                        let answer: AXError = bar.writeAttribute(.value, value: goal as NSNumber)
-                        return answer == .success ? try bar.value(.value)?.number : nil
-                    }
-                    let scrolled = moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil
-                    return (attempt, scrolled)
-                }()
+                try scrollDescendantIntoView(element: element, aimed: aimed, in: area)
             } else {
                 ([], nil)
             }
@@ -242,5 +217,37 @@ extension ActionStep {
                 )
             ]
         return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), element.drawingWindowID, descended + tried, scrolled)
+    }
+
+    private static func scrollDescendantIntoView(
+        element: AXUIElement,
+        aimed: CGRect,
+        in area: (element: AXUIElement, frame: CGRect, content: CGSize),
+    ) throws(AutomationError) -> ([StepOutcome.Attempt], StepOutcome.Scrolled?) {
+        let showResult: (answer: AXError, value: CFTypeRef?) = area.element.parameterized(.scrollToShowDescendant, element)
+        let refusal: AutomationError? =
+            switch showResult.answer {
+                case .success, .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported: nil
+                case let answer:
+                    AutomationError(
+                        answer,
+                        subject: "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)",
+                        process: area.element.process,
+                        call: .action,
+                    )
+            }
+        let attempt = refusal.map { failure in [StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? []
+        let moved: [Double?] = try scrollBarAttributes.indices.map { axis throws(AutomationError) -> Double? in
+            guard let bar = try area.element.elements(scrollBarAttributes[axis]).first else { return nil }
+            guard showResult.answer != .success else { return try bar.value(.value)?.number }
+            let (start, size, extent, center): (Double, Double, Double, Double) =
+                axis == 0 ? (area.frame.minX, area.frame.width, area.content.width, aimed.midX) : (area.frame.minY, area.frame.height, area.content.height, aimed.midY)
+            guard extent > size, let value = try bar.value(.value)?.number else { return nil }
+            let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
+            let answer: AXError = bar.writeAttribute(.value, value: goal as NSNumber)
+            return answer == .success ? try bar.value(.value)?.number : nil
+        }
+        let scrolled = moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil
+        return (attempt, scrolled)
     }
 }

@@ -34,11 +34,13 @@ public final class SelectionModel<ID: Hashable & Sendable> {
         self.selectionLimit = normalizedLimit
         self.allowsMultipleSelection = allowsMultipleSelection
         self.allowsEmptySelection = allowsEmptySelection
-        if let normalizedLimit, selectedIDs.count > normalizedLimit {
-            self.selectedIDs = Set(selectedIDs.prefix(normalizedLimit))
-        } else {
-            self.selectedIDs = allowsMultipleSelection ? selectedIDs : Set(selectedIDs.prefix(1))
-        }
+        let effectiveLimit = allowsMultipleSelection ? normalizedLimit : 1
+        self.selectedIDs =
+            if let effectiveLimit, selectedIDs.count > effectiveLimit {
+                Set(selectedIDs.prefix(effectiveLimit))
+            } else {
+                selectedIDs
+            }
         self.anchorID = self.selectedIDs.first
         self.focusID = self.selectedIDs.first
     }
@@ -89,12 +91,12 @@ public final class SelectionModel<ID: Hashable & Sendable> {
                     selectedIDs = [id]
                     anchorID = id
                 }
+            case (true, false, true) where selectedIDs.contains(id):
+                if allowsEmptySelection || selectedIDs.count > 1 {
+                    selectedIDs.remove(id)
+                }
             case (true, false, true):
-                if selectedIDs.contains(id) {
-                    if allowsEmptySelection || selectedIDs.count > 1 {
-                        selectedIDs.remove(id)
-                    }
-                } else if canSelect(id) {
+                if canSelect(id) {
                     selectedIDs.insert(id)
                     anchorID = id
                 }

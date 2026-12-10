@@ -82,7 +82,7 @@ jobs:
                   explain=null
                   [[ -z "${NX_BASE}" ]] || explain="$(nx show projects --affected --withTarget=deploy --explain=stdout)"
                   jq -L .github -r 'include "deploy"; verdict' <<< "${explain}" >> "${GITHUB_OUTPUT}"
-                  jq -L .github -r 'include "deploy"; plan' <<< "${explain}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -r --arg base "${NX_BASE}" --arg head "${GITHUB_SHA}" --arg repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" 'include "deploy"; plan($base; $head; $repository)' <<< "${explain}" | tee -a "${GITHUB_STEP_SUMMARY}"
                   jq -L .github -r 'include "deploy"; reason_lines' <<< "${explain}"
             - &save
               name: Save Nx project graph cache
@@ -157,7 +157,7 @@ jobs:
                   updates="$(jq --raw-output '.[].name' <<< "${stacks}" | while read -r stack; do
                       pulumi stack history --stack "${stack}" --output json --page-size 1 | jq --compact-output --arg stack "${stack}" '.[] | .stack = $stack'
                   done)"
-                  jq -L .github -rn --argjson stacks "${stacks}" 'include "deploy"; [inputs] | updates($stacks)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -rn --argjson stacks "${stacks}" --arg run "${GITHUB_RUN_ID}" 'include "deploy"; [inputs] | updates($stacks; $run)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
             - *save
             - name: Remove BuildKit container builders
               if: ${{ always() && steps.apply.outcome != 'skipped' }}

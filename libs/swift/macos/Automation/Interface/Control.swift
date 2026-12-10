@@ -1,5 +1,5 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePathsCore
 import CoreGraphics
 import Foundation
@@ -414,18 +414,16 @@ extension Element {
     }
 
     private func positioned(in held: [Int: Element]) -> [Int] {
-        func collect(pending: [Int], seen: Set<Int>, found: [Int]) -> [Int] {
-            guard let id = pending.last else { return found }
-            let rest = Array(pending.dropLast())
-            guard seen.contains(id) == false, let node = held[id] else {
-                return collect(pending: rest, seen: seen, found: found)
+        Array(
+            sequence(state: (pending: [id], seen: Set<Int>())) { state -> Int? in
+                while let next = state.pending.popLast() {
+                    guard state.seen.insert(next).inserted, let node = held[next] else { continue }
+                    if node.position != nil { return next }
+                    state.pending.append(contentsOf: node.elementChildren.reversed())
+                }
+                return nil
             }
-            let updatedSeen = seen.union([id])
-            return node.position != nil
-                ? collect(pending: rest, seen: updatedSeen, found: found + [id])
-                : collect(pending: rest + node.elementChildren.reversed(), seen: updatedSeen, found: found)
-        }
-        return collect(pending: [id], seen: [], found: [])
+        )
     }
 
     func tabs(in held: [Int: Element]) -> [Element] {

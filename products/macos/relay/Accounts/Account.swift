@@ -1,4 +1,5 @@
 import CasePaths
+import CasePathsCore
 import Encoding
 import Errors
 import Files
@@ -229,19 +230,13 @@ nonisolated struct AccountError: ModuleError, Equatable {
     }
 
     init(lockErrors causes: AggregateError<FileError>) {
-        if causes.errors.count == 1 {
-            self.init(subject: causes.first.subject, reason: .lock(causes.first))
-        } else {
-            self.init(
-                subject: "Credential locks",
-                reason: .invalid(
-                    AggregateError(
-                        first: Self(subject: causes.first.subject, reason: .lock(causes.first)),
-                        remaining: causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(error)) },
-                    )
-                ),
-            )
-        }
+        let first = Self(subject: causes.first.subject, reason: .lock(causes.first))
+        let remaining = causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(error)) }
+        let (subject, reason): (String, Reason) =
+            remaining.isEmpty
+            ? (first.subject, first.reason)
+            : ("Credential locks", .invalid(AggregateError(first: first, remaining: remaining)))
+        self.init(subject: subject, reason: reason)
     }
 
     func releasing(_ release: Result<Void, Self>) -> Self {

@@ -150,18 +150,15 @@ public struct InProgressInkStroke: ~Copyable, Sendable {
         _ batch: some Collection<PKStrokePoint>,
         after previous: PKStrokePoint?,
     ) -> (appended: [PKStrokePoint], latest: PKStrokePoint?)? {
-        var previousOffset: TimeInterval = 0
         var latest = previous
         var appended: [PKStrokePoint] = []
         appended.reserveCapacity(batch.count)
         for point in batch {
             guard let validated = ValidatedStrokePoint(point)?.strokePoint else { return nil }
-            let offset = validated.timeOffset
-            guard offset >= previousOffset else { return nil }
-            previousOffset = offset
-            if let latest {
-                let lastOffset = latest.timeOffset
-                guard offset > lastOffset || (offset == lastOffset && validated.location != latest.location) else { continue }
+            if let current = latest {
+                let lastOffset = current.timeOffset
+                guard validated.timeOffset >= lastOffset else { return nil }
+                if validated.timeOffset == lastOffset, validated.location == current.location { continue }
             }
             appended.append(validated)
             latest = validated

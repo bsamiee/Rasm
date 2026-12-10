@@ -1,7 +1,8 @@
 import AppKit
-@unsafe @preconcurrency import ApplicationServices
+import Applications
+@unsafe @preconcurrency import ApplicationServices.HIServices
 import CasePathsCore
-package import CoreGraphics
+import CoreGraphics
 import Desktop
 import Encoding
 import Errors
@@ -9,9 +10,10 @@ import Foundation
 import KeyLayout
 import OrderedCollections
 import Processes
+import Synchronization
 import System
-package import WindowLayout
-package import WindowServer
+import WindowLayout
+import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -105,7 +107,7 @@ extension ActionStep {
             case (.press, false), (.set, false), (.select, false), (.replace, false): throw AutomationError(subject: element.diagnosticName, reason: .disabled)
             case (.press, _) where presented: return (read.element.window, .proven(.change), [])
             case (.press, _) where pressable.count == 1:
-                let inner: Plan = try await plan(on: pressable[0], presented: presented, windowRecords: windowRecords)
+                let inner: Plan = try await plan(on: pressable[0], presented: presented, catalog: catalog, windowRecords: windowRecords)
                 guard case .opening(let opening) = inner.plan else { return inner }
                 let answer = try await ApplicationSession.press(pressable[0], action: opening)
                 guard answer == .success else { throw AutomationError(answer, subject: opening.rawValue, process: pressable[0].process, call: .action) }
@@ -137,7 +139,7 @@ extension ActionStep {
             case (.press, _): return try (read.element.window, click.get(), [])
             case (.arrange, _): throw AutomationError(subject: description, reason: .refused)
             case (.set(let ref, let value), _):
-                return try await assign(value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible, windowRecords: windowRecords)
+                return try await assign(value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible, catalog: catalog, windowRecords: windowRecords)
             case (.select(_, let range), _): return try select(range, in: element, read: read, replacing: nil)
             case (.replace(_, let range, let text), _): return try select(range, in: element, read: read, replacing: text)
             case (.input(let contact, _, _, let hold, let modifiers, let schedule, let edges, _), _):
@@ -150,14 +152,18 @@ extension ActionStep {
 
     private func select(_ row: AXUIElement, read: Read, click: Result<ExecutionPlan, AutomationError>) throws(AutomationError) -> Plan {
         let selecting: [NSAccessibility.Attribute] = [.selectedRows, .selectedChildren, .selectedCells]
-        let owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])? = try row.ancestorChain.dropFirst().lazy.compactMap { link throws(AutomationError) in
-            let ancestor: AXUIElement = try link.get()
-            let attributeResult = ancestor.attributeNames()
-            guard attributeResult.answer == .success else { throw ancestor.failure(attributeResult.answer, reading: "attributes") }
-            let names = Set(attributeResult.names)
-            let listed = selecting.filter(names.contains)
-            return listed.isEmpty ? nil : (ancestor, listed)
-        }.first { _ in true }
+        let findOwner = { () throws(AutomationError) -> (element: AXUIElement, listed: [NSAccessibility.Attribute])? in
+            for link in row.ancestorChain.dropFirst() {
+                let ancestor: AXUIElement = try link.get()
+                let attributeResult = ancestor.attributeNames()
+                guard attributeResult.answer == .success else { throw ancestor.failure(attributeResult.answer, reading: "attributes") }
+                let names = Set(attributeResult.names)
+                let listed = selecting.filter(names.contains)
+                if !listed.isEmpty { return (ancestor, listed) }
+            }
+            return nil
+        }
+        let owner: (element: AXUIElement, listed: [NSAccessibility.Attribute])? = try findOwner()
         let settable: [NSAccessibility.Attribute] =
             try owner.map { owner throws(AutomationError) in try owner.listed.filter { attribute throws(AutomationError) in try owner.element.settable(attribute) } } ?? []
         let chosen: (element: AXUIElement, attribute: NSAccessibility.Attribute)? = owner.flatMap { owner in settable.first.map { attribute in (element: owner.element, attribute: attribute) } }
@@ -181,7 +187,8 @@ extension ActionStep {
         if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { text in ["AXSelectTextActivity": "AXSelectTextActivityFindAndReplace", "AXSelectTextReplacementString": text] } ?? [:]
             let criteria: [String: Any] = replacing.merging(["AXSelectTextSearchStrings": [sought]]) { first, _ in first }
-            let chosen: String? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary) as? String
+            let rawCriteria: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary)
+            let chosen: String? = rawCriteria as? String
             guard let chosen, !chosen.isEmpty else { throw unmatched }
             let shown: String? = try element.value(.selectedText)?.text
             guard shown == chosen else { throw AutomationError(subject: "selection of \(element.diagnosticName)", reason: .readBack(shown.map(AttributeValue.Scalar.text))) }
@@ -207,13 +214,15 @@ extension ActionStep {
         let whole: CFTypeRef? = try marked && !ranged ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
         let start: AXTextMarker? = whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker)
         let index = { (marker: AXTextMarker) throws(AutomationError) -> Int? in
-            (try element.parameterized(.indexForTextMarker, marker) as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
+            let rawIndex: CFTypeRef? = try element.parameterized(.indexForTextMarker, marker)
+            return (rawIndex as? NSNumber).map(\.intValue).flatMap { index in index == NSNotFound ? nil : index }
         }
-        let base: Int? = try start.flatMap(index)
+        let base: Int? = try start.flatMap { marker throws(AutomationError) -> Int? in try index(marker) }
         let offsets: [Int] = base.map { base in [base + span.location, base + span.location + span.length] } ?? []
-        let markers: [AXTextMarker] = try offsets.map { index throws(AutomationError) in try element.parameterized(.textMarkerForIndex, index as NSNumber) }.compactMap { raw in
-            raw.flatMap(AXTextMarker.decode)
+        let markerPayloads: [CFTypeRef?] = try offsets.map { offset throws(AutomationError) -> CFTypeRef? in
+            try element.parameterized(.textMarkerForIndex, offset as NSNumber)
         }
+        let markers: [AXTextMarker] = markerPayloads.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
         let remote: Bool = element.isRemoteWebContent
         let focused: AXError =
@@ -231,7 +240,7 @@ extension ActionStep {
         }
         let selection: AXTextMarkerRange? = reread.value.flatMap(AXTextMarkerRange.decode)
         let ends: [AXTextMarker] = selection.map { selection in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
-        let indexes: [Int] = try ends.map(index).compactMap(\.self)
+        let indexes: [Int] = try ends.map { marker throws(AutomationError) -> Int? in try index(marker) }.compactMap(\.self)
         let shown: (location: Int, length: Int)? =
             switch (marking, base, indexes.count) {
                 case (.some, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
@@ -289,6 +298,7 @@ extension ActionStep {
         click: Result<ExecutionPlan, AutomationError>,
         presented: Bool,
         accessible: Bool,
+        catalog: WindowCatalog,
         windowRecords: [WindowRecord],
     ) async throws(AutomationError) -> Plan {
         let attribute: NSAccessibility.Attribute = read.element.role == .row ? .selected : .value
@@ -316,9 +326,10 @@ extension ActionStep {
         }
         let date: Date? =
             if case .date? = shown, let text = target.text {
-                try Result { () throws -> Date in try Date(text, strategy: .iso8601) }
-                    .mapError { error in AutomationError(subject: "ISO 8601 date", reason: .foundation(error as NSError)) }
-                    .get()
+                switch Result(catching: { try Date(text, strategy: .iso8601) }) {
+                    case .success(let parsed): parsed
+                    case .failure(let error): throw AutomationError(subject: "ISO 8601 date", reason: .foundation(error as NSError))
+                }
             } else {
                 nil
             }
@@ -351,13 +362,15 @@ extension ActionStep {
             return (pressed.window, plan, tried + pressed.tried)
         }
         if case .bool = value, shown?.states(value) == true { return (read.element.window, .proven(.unchanged), []) }
-        func stepValue(from reached: Double?, goal: Double, iterations: Int) throws(AutomationError) {
-            guard let reached, reached != goal, iterations < maxStepIterations, !Task.isCancelled else { return }
-            let answer = element.performAction(reached < goal ? .increment : .decrement)
-            guard answer == .success else { throw AutomationError(answer, subject: "stepping \(element.diagnosticName)", process: element.process, call: .action) }
-            let next = try current()?.number ?? reached
-            let advancing = abs(goal - next) < abs(goal - reached)
-            try stepValue(from: advancing ? next : nil, goal: goal, iterations: iterations + 1)
+        func stepValue(from start: Double?, goal: Double) throws(AutomationError) {
+            var currentValue = start
+            for _ in 0..<maxStepIterations {
+                guard let reached = currentValue, reached != goal, !Task.isCancelled else { return }
+                let answer = element.performAction(reached < goal ? .increment : .decrement)
+                guard answer == .success else { throw AutomationError(answer, subject: "stepping \(element.diagnosticName)", process: element.process, call: .action) }
+                let next = try current()?.number ?? reached
+                currentValue = abs(goal - next) < abs(goal - reached) ? next : nil
+            }
         }
         switch (settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
             case (true, _, _, _):
@@ -380,7 +393,7 @@ extension ActionStep {
             case (false, .some(let item), true, _):
                 return try await choose(item, on: element, listing: menus, opening: opening, read: read, click: click, presented: presented)
             case (false, _, _, .some(let goal)):
-                try stepValue(from: shown?.number, goal: goal, iterations: 0)
+                try stepValue(from: shown?.number, goal: goal)
                 let after: AttributeValue.Scalar? = try current()
                 guard after?.states(.number(goal), within: step) == true else {
                     throw AutomationError(subject: "value of \(element.diagnosticName)", reason: .readBack(after))
@@ -435,10 +448,13 @@ extension ActionStep {
             return (read.element.window, .opening(action: opening), [])
         }
         if let opening { _ = try await ApplicationSession.press(element, action: opening) }
-        let opened = try opening == nil ? menus : element.menus()
-        let shown = try opening == nil ? listed : items(opened)
+        let opened: [AXUIElement] = try opening == nil ? menus : element.menus()
+        let shown: [(element: AXUIElement, label: String?)] = try opening == nil ? listed : items(opened)
         let match: AXUIElement? = shown.first { entry in entry.label == item }?.element
-        if match == nil, !shown.isEmpty { throw unmatched(opening == nil ? [] : opened, shown.compactMap(\.label)) }
+        if match == nil, !shown.isEmpty {
+            let candidates: [String] = shown.compactMap(\.label)
+            throw unmatched(opening == nil ? [] : opened, candidates)
+        }
         if let match {
             let answer: AXError = match.performAction(.press)
             guard answer == .success else { throw AutomationError(answer, subject: "press of \(match.diagnosticName)", process: match.process, call: .action) }
@@ -446,12 +462,22 @@ extension ActionStep {
             return (read.element.window, chosen, [])
         }
         let state = try element.element()
-        let owned = try labeled((state.element.values[.children]?.elements ?? []).map { id in state.handles[id] }).filter { entry in entry.label != nil }
+        let childElements: [AXUIElement] = (state.element.values[.children]?.elements ?? []).map { id in state.handles[id] }
+        let labeledChildren: [(element: AXUIElement, label: String?)] = try labeled(childElements)
+        let owned: [(element: AXUIElement, label: String?)] = labeledChildren.filter { entry in entry.label != nil }
         let selected: [AXUIElement] = (state.element.values[.selectedChildren]?.elements ?? []).map { id in state.handles[id] }
-        let from = owned.firstIndex { entry in selected.contains { chosen in CFEqual(chosen, entry.element) } } ?? owned.firstIndex { entry in entry.label == state.element.text(.value) }
-        guard let goal = owned.firstIndex(where: { entry in entry.label == item }), let from else { throw unmatched(opening == nil ? [] : [element], owned.compactMap(\.label)) }
-        let arrow: (key: Key, modifiers: Set<Modifier>) = (Key.special(goal > from ? .down : .up), Set<Modifier>())
-        let moving: [(key: Key, modifiers: Set<Modifier>)] = Array(repeating: arrow, count: abs(goal - from)) + [(Key.special(.return), Set<Modifier>())]
+        let selectedIndex: Int? = owned.firstIndex { entry in selected.contains { chosen in CFEqual(chosen, entry.element) } }
+        let valueIndex: Int? = owned.firstIndex { entry in entry.label == state.element.text(.value) }
+        let from: Int? = selectedIndex ?? valueIndex
+        let goal: Int? = owned.firstIndex { entry in entry.label == item }
+        guard let goal, let from else {
+            let candidates: [String] = owned.compactMap(\.label)
+            throw unmatched(opening == nil ? [] : [element], candidates)
+        }
+        let direction = Key.special(goal > from ? .down : .up)
+        let arrow: (key: Key, modifiers: Set<Modifier>) = (direction, [])
+        let returnKey: (key: Key, modifiers: Set<Modifier>) = (Key.special(.return), [])
+        let moving: [(key: Key, modifiers: Set<Modifier>)] = Array(repeating: arrow, count: abs(goal - from)) + [returnKey]
         let readBack: ReadBack = .value(attribute: .value, before: state.element.values[.value]?.scalar, after: .text(item))
         return try aim(Self.typing(moving), at: element, read: read, click: click, accessible: true, readBack: readBack)
     }
@@ -509,8 +535,8 @@ extension ApplicationSession {
         let catalog = WindowCatalog(connection: connection)
         let windowRecords = catalog.allWindows(options: [.spaces])
         let element = try await resolve(ref)
-        guard !closed else { throw AutomationError(subject: instance.application.name, reason: .system(.noSuchProcess)) }
-        if case .set(_, .rect) = step.action, Task.isCancelled { throw AutomationError(subject: instance.application.name, reason: .cancelled) }
+        guard !closed else { throw AutomationError(subject: instance.displayName, reason: .system(.noSuchProcess)) }
+        if case .set(_, .rect) = step.action, Task.isCancelled { throw AutomationError(subject: instance.displayName, reason: .cancelled) }
         return try await step.plan(
             on: element,
             presented: presented,
@@ -548,29 +574,28 @@ extension AttributeValue.Scalar {
 
 extension AXUIElement {
     fileprivate func menus() throws(AutomationError) -> [AXUIElement] {
-        func collect(
-            pending: [(element: AXUIElement, depth: Int)],
-            seen: Set<AXUIElement>,
-            accumulated: [AXUIElement],
-        ) throws(AutomationError) -> [AXUIElement] {
-            guard let current = pending.last else { return accumulated }
-            let rest = Array(pending.dropLast())
-            guard current.depth <= maxMenuDepth else { return try collect(pending: rest, seen: seen, accumulated: accumulated) }
-            var nextSeen = seen
-            guard nextSeen.insert(current.element).inserted else {
-                return try collect(pending: rest, seen: nextSeen, accumulated: accumulated)
+        let initial: [(element: AXUIElement, depth: Int)] = try elements(.children).reversed().map { child in (child, 1) }
+        let walked = sequence(state: (pending: initial, seen: Set<AXUIElement>([self]), failed: false)) { state -> Result<AXUIElement?, AutomationError>? in
+            guard !state.failed else { return nil }
+            while let current = state.pending.popLast() {
+                guard current.depth <= maxMenuDepth, state.seen.insert(current.element).inserted else { continue }
+                switch current.element.role {
+                    case .some(.menu), .some(.list):
+                        return .success(current.element)
+                    case .some(.scrollArea):
+                        switch Result(catching: { () throws(AutomationError) in try current.element.elements(.children) }) {
+                            case .success(let children):
+                                state.pending.append(contentsOf: children.reversed().map { child in (child, current.depth + 1) })
+                            case .failure(let error):
+                                state.failed = true
+                                return .failure(error)
+                        }
+                    case .some, .none:
+                        continue
+                }
             }
-            switch current.element.role {
-                case .some(.menu), .some(.list):
-                    return try collect(pending: rest, seen: nextSeen, accumulated: accumulated + [current.element])
-                case .some(.scrollArea):
-                    let children = try current.element.elements(.children).reversed().map { child in (child, current.depth + 1) }
-                    return try collect(pending: rest + children, seen: nextSeen, accumulated: accumulated)
-                case .some, .none:
-                    return try collect(pending: rest, seen: nextSeen, accumulated: accumulated)
-            }
+            return nil
         }
-        let initial = try elements(.children).reversed().map { child in (child, 1) }
-        return try collect(pending: initial, seen: [self], accumulated: [])
+        return try Array(walked).map { item throws(AutomationError) in try item.get() }.compactMap(\.self)
     }
 }

@@ -4,10 +4,11 @@ import Files
 import Foundation
 import InMemoryLogging
 import Logging
-import OSLog
 import OTel
+import Synchronization
 import Telemetry
 import Testing
+import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,13 +52,30 @@ struct JSONLogHandlerTests {
         let service = "\(String(reflecting: Self.self)).\(UUID().uuidString)"
         let label = String(reflecting: Self.self)
         let file = RotatingFile(folder.appending(component: "records.log"))
-        let handler = JSONLogHandler(label: label, to: (file, nil, nil), filter: LogFilter(roots: []), resource: ["service.name": .string(service)], trace: .default)
+        let logged = Mutex<[(subsystem: String?, category: String, level: OSLogType, message: String, publicFields: String, privateFields: String)]>([])
+        let handler = JSONLogHandler(
+            label: label,
+            to: (file, nil, nil),
+            filter: LogFilter(roots: []),
+            resource: ["service.name": .string(service)],
+            trace: .default,
+            unifiedLog: { subsystem, category in
+                UnifiedLogSink(
+                    isEnabled: { type in type == .default || type == .error || type == .fault },
+                    write: { level, message, publicFields, privateFields in
+                        logged.withLock { entries in entries.append((subsystem, category, level, message, publicFields, privateFields)) }
+                    },
+                )
+            },
+        )
         let logger = Logging.Logger(label: label) { _ in handler }
         logger.notice("dropped", metadata: ["count": .stringConvertible(3), "path": "/Users/a/b", "tool": "\("view", privacy: .public)"])
-        let logged = try OSLogStore(scope: .currentProcessIdentifier).getEntries(matching: NSPredicate(format: "subsystem == %@", service)).compactMap { entry in entry as? OSLogEntryLog }
-        expectNoDifference(logged.map(\.category), [label])
-        expectNoDifference(logged.map(\.level), [.notice])
-        expectNoDifference(logged.map { entry in entry.composedMessage.hasPrefix("dropped count=3 tool=view") }, [true])
+        let entries = logged.withLock { entries in entries }
+        expectNoDifference(entries.map(\.subsystem), [service])
+        expectNoDifference(entries.map(\.category), [label])
+        expectNoDifference(entries.map(\.level), [.default])
+        expectNoDifference(entries.map { entry in "\(entry.message)\(entry.publicFields)" }, ["dropped count=3 tool=view"])
+        expectNoDifference(entries.map(\.privateFields), [" path=/Users/a/b"])
     }
 
     @Test

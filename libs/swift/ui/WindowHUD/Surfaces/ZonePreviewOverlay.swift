@@ -1,9 +1,11 @@
 public import AppKit
+internal import Appearance
 public import CoreGraphics
 public import Effects
 internal import Foundation
-public import MetalPipeline
+internal import MetalPipeline
 public import Motion
+internal import QuartzCore
 public import SwiftUI
 public import WindowLayout
 public import Windowing
@@ -31,12 +33,12 @@ public enum ZonePreviewCurve: Equatable, Sendable {
             case .linear:
                 return t
             case .easeOut:
-                return CubicBezierCurve(c1x: 0, c1y: 0, c2x: 0.58, c2y: 1).solve(t)
+                return CubicBezierCurve.easeOut.value(atProgress: t)
             case .spring(let token):
                 let spring = motionScale.spring(for: token) ?? .snappy
                 return spring.value(target: 1, initialVelocity: 0, time: t * spring.settlingDuration)
             case .cubicBezier(let p1, let p2):
-                return CubicBezierCurve(c1x: p1.x, c1y: p1.y, c2x: p2.x, c2y: p2.y).solve(t)
+                return CubicBezierCurve(p1x: p1.x, p1y: p1.y, p2x: p2.x, p2y: p2.y).value(atProgress: t)
         }
     }
 
@@ -173,30 +175,29 @@ public final class ZonePreviewOverlayController {
         configuration: ZonePreviewConfiguration = .default,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        presenter: SurfacePanelPresenter = .live,
     ) {
         self.configuration = configuration
-        var profile = PanelArchetype.hud.profile
-        profile.level = .floating
-        profile.constrainToVisibleFrame = false
-        profile.chrome.glassStyle = configuration.appearance == .glass ? .clear : nil
-        profile.chrome.hasShadow = false
         self.panel = SurfacePanel(
             archetype: .hud,
-            profileOverride: profile,
+            profileOverride: .hudOverlay(),
             makePanel: makePanel,
             spaceBinder: spaceBinder,
+            presenter: presenter,
         ) {
             ZonePreviewOverlayView(snapshot: nil, transition: nil, configuration: configuration)
         }
     }
 
-    public func makeSnapPresenter() -> ZonePreviewPresenter {
+    public func makeSnapPresenter(
+        cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    ) -> ZonePreviewPresenter {
         { [weak self] appKitFrame, snap in
             guard let self else { return nil }
-            presentSnap(frame: appKitFrame, snap: snap)
+            presentSnap(frame: appKitFrame, snap: snap, cursorLocation: cursorLocation())
             return ZonePreviewHandle(
                 update: { [weak self] nextFrame, nextSnap in
-                    self?.presentSnap(frame: nextFrame, snap: nextSnap)
+                    self?.presentSnap(frame: nextFrame, snap: nextSnap, cursorLocation: cursorLocation())
                 },
                 dismiss: { [weak self] in
                     self?.dismiss()
@@ -208,6 +209,7 @@ public final class ZonePreviewOverlayController {
     public func presentSnap(
         frame appKitFrame: CGRect,
         snap: EdgeSnapState<CGDirectDisplayID>,
+        cursorLocation: CGPoint? = nil,
         referenceScreen: NSScreen? = nil,
     ) {
         let nextTransition = ZonePreviewGeometry.transition(
@@ -215,7 +217,7 @@ public final class ZonePreviewOverlayController {
             nextDisplayID: snap.displayID,
             targetRect: appKitFrame,
             origin: configuration.origin,
-            cursorLocation: NSEvent.mouseLocation,
+            cursorLocation: cursorLocation,
         )
         let paddedBounds = appKitFrame.insetBy(dx: -configuration.padding, dy: -configuration.padding)
         let nextSnapshot = ZonePreviewSnapshot(
@@ -235,20 +237,22 @@ public final class ZonePreviewOverlayController {
         activeIndices: Set<Int> = [],
         spannedIndices: Set<Int> = [],
         guide: TilingGuideInstanceInput? = nil,
+        cursorLocation: CGPoint? = nil,
         referenceScreen: NSScreen? = nil,
     ) {
         let zoneRects = layout.resolvedZoneRects(in: displayBounds)
-        let targetUnion = ZonePreviewGeometry.combinedTargetRect(
-            rects: zoneRects,
-            spannedIndices: spannedIndices,
-            activeIndices: activeIndices,
-        ) ?? displayBounds
+        let targetUnion =
+            ZonePreviewGeometry.combinedTargetRect(
+                rects: zoneRects,
+                spannedIndices: spannedIndices,
+                activeIndices: activeIndices,
+            ) ?? displayBounds
         let nextTransition = ZonePreviewGeometry.transition(
             previous: transition,
             nextDisplayID: displayID,
             targetRect: targetUnion,
             origin: configuration.origin,
-            cursorLocation: NSEvent.mouseLocation,
+            cursorLocation: cursorLocation,
         )
         let nextSnapshot = ZonePreviewSnapshot(
             displayID: displayID,
@@ -282,12 +286,7 @@ public final class ZonePreviewOverlayController {
                 configuration: configuration,
             )
         )
-        let frame = nextSnapshot.canvasBounds
-        if panel.isPresented {
-            panel.updateFrame(at: .frame(frame), size: frame.size, referenceScreen: referenceScreen)
-        } else {
-            panel.show(at: .frame(frame), size: frame.size, referenceScreen: referenceScreen)
-        }
+        panel.presentOrUpdate(frame: nextSnapshot.canvasBounds, referenceScreen: referenceScreen)
         isVisible = true
     }
 }
@@ -340,10 +339,9 @@ public enum ZonePreviewGeometry: Sendable {
         spannedIndices: Set<Int>,
         activeIndices: Set<Int>,
     ) -> CGRect? {
-        let preferred = !spannedIndices.isEmpty ? spannedIndices : activeIndices
-        let selected = preferred.sorted().compactMap { index in rects.indices.contains(index) ? rects[index] : nil }
-        guard let first = selected.first else { return nil }
-        return selected.dropFirst().reduce(first) { partial, rect in partial.union(rect) }
+        let preferred = spannedIndices.isEmpty ? activeIndices : spannedIndices
+        let selected = preferred.compactMap { index in rects.indices.contains(index) ? rects[index] : nil }
+        return selected.first.map { first in selected.dropFirst().reduce(first) { partial, rect in partial.union(rect) } }
     }
 
     public static func lerpRect(from start: CGRect, to end: CGRect, t: Double) -> CGRect {
@@ -365,11 +363,9 @@ public enum ZonePreviewGeometry: Sendable {
         reduceMotion: Bool,
         progress: Float,
     ) -> ZonePassInput {
-        let baseFlags: ZonePassFlags = [
-            configuration.continuousCorners ? .continuousCorners : [],
-            reduceMotion ? .reduceMotion : [],
-            context.reduceTransparency ? .reduceTransparency : [],
-        ].reduce(into: ZonePassFlags()) { partial, flag in partial.formUnion(flag) }
+        let baseFlags: ZonePassFlags = (configuration.continuousCorners ? ZonePassFlags.continuousCorners : [])
+            .union(reduceMotion ? .reduceMotion : [])
+            .union(context.reduceTransparency ? .reduceTransparency : [])
 
         let instances: [ZoneInstanceInput] = snapshot.zoneRects.enumerated().map { index, zoneRect in
             let effectiveRect =
@@ -378,19 +374,13 @@ public enum ZonePreviewGeometry: Sendable {
                 } else {
                     zoneRect
                 }
-            let localRect = CGRect(
-                x: effectiveRect.minX - snapshot.canvasBounds.minX,
-                y: snapshot.canvasBounds.maxY - effectiveRect.maxY,
-                width: effectiveRect.width,
-                height: effectiveRect.height,
-            )
+            let localRect = effectiveRect.flippedTopLeft(in: snapshot.canvasBounds)
             let isActive = snapshot.activeIndices.contains(index)
             let isSpanned = snapshot.spannedIndices.contains(index)
-            let zoneFlags: ZonePassFlags = [
-                baseFlags,
-                isActive ? .active : [],
-                isSpanned ? .spanned : [],
-            ].reduce(into: ZonePassFlags()) { partial, flag in partial.formUnion(flag) }
+            let zoneFlags: ZonePassFlags =
+                baseFlags
+                .union(isActive ? .active : [])
+                .union(isSpanned ? .spanned : [])
 
             return ZoneInstanceInput(
                 bounds: localRect,
@@ -443,65 +433,66 @@ public struct ZonePreviewOverlayView: View {
     }
 
     public var body: some View {
-        Group {
-            if let snapshot {
-                HUDMetalCanvas(configuration: HUDPasses.makeSurfaceConfiguration()) { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
-                    let target = drawable.texture
-                    let device = target.device
-                    let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: snapshot.canvasBounds.size)
-                    let duration = configuration.curve.duration(motionScale: theme.motion, policy: motionPolicy)
-                    let rawProgress: Double = duration > 0 ? min(max((timestamp - animationStart) / duration, 0), 1) : 1
-                    let activeRect = transition?.interpolatedRect(
-                        at: rawProgress,
-                        curve: configuration.curve,
-                        motionScale: theme.motion,
+        if let snapshot {
+            HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(MetalPipelineError) in
+                let target = drawable.texture
+                let device = target.device
+                let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: snapshot.canvasBounds.size)
+                let duration = configuration.curve.duration(motionScale: theme.motion, policy: motionPolicy)
+                let rawProgress: Double = duration > 0 ? min(max((timestamp - animationStart) / duration, 0), 1) : 1
+                let activeRect = transition?.interpolatedRect(
+                    at: rawProgress,
+                    curve: configuration.curve,
+                    motionScale: theme.motion,
+                )
+                let passInput = ZonePreviewGeometry.makeZonePassInput(
+                    snapshot: snapshot,
+                    interpolatedSingleZoneRect: activeRect,
+                    viewport: viewport,
+                    context: context,
+                    configuration: configuration,
+                    reduceMotion: !motionPolicy.permitsSpatialMotion || !budget.permitsShaders,
+                    progress: 1,
+                )
+                let isSpanned = snapshot.isSpannedField
+                let zonePass: HUDShaderPass =
+                    isSpanned
+                    ? .zoneField(appearance: configuration.appearance)
+                    : .zoneQuad(appearance: configuration.appearance)
+                let zonePipeline = HUDPipelineRegistry.shared.cachedPipeline(
+                    for: zonePass,
+                    pixelFormat: target.pixelFormat,
+                    device: device,
+                )
+                let renderedZones = zonePipeline != nil && !passInput.instances.isEmpty
+                if let zonePipeline {
+                    try HUDPasses.encodeZoneOverlay(
+                        passInput,
+                        spannedField: isSpanned,
+                        pipeline: zonePipeline,
+                        target: target,
+                        into: &graph,
                     )
-                    let passInput = ZonePreviewGeometry.makeZonePassInput(
-                        snapshot: snapshot,
-                        interpolatedSingleZoneRect: activeRect,
-                        viewport: viewport,
-                        context: context,
-                        configuration: configuration,
-                        reduceMotion: !motionPolicy.permitsSpatialMotion || !budget.permitsShaders,
-                        progress: 1,
-                    )
-                    let isSpanned = snapshot.isSpannedField
-                    let zonePass: HUDShaderPass =
-                        isSpanned
-                        ? .zoneField(appearance: configuration.appearance)
-                        : .zoneQuad(appearance: configuration.appearance)
-                    if let zonePipeline = HUDPipelineRegistry.shared.cachedPipeline(
-                        for: zonePass,
+                }
+                if let guide = snapshot.guide,
+                    let guidePipeline = HUDPipelineRegistry.shared.cachedPipeline(
+                        for: .tilingGuide(kind: guide.kind),
                         pixelFormat: target.pixelFormat,
                         device: device,
-                    ) {
-                        try HUDPasses.encodeZoneOverlay(
-                            passInput,
-                            spannedField: isSpanned,
-                            pipeline: zonePipeline,
-                            target: target,
-                            into: &graph,
-                        )
-                    }
-                    if let guide = snapshot.guide,
-                        let guidePipeline = HUDPipelineRegistry.shared.cachedPipeline(
-                            for: .tilingGuide(kind: guide.kind),
-                            pixelFormat: target.pixelFormat,
-                            device: device,
-                        )
-                    {
-                        try HUDPasses.encodeTilingGuides(
-                            viewport: viewport,
-                            guides: [guide],
-                            pipeline: guidePipeline,
-                            target: target,
-                            into: &graph,
-                        )
-                    }
+                    )
+                {
+                    try HUDPasses.encodeTilingGuides(
+                        viewport: viewport,
+                        guides: [guide],
+                        pipeline: guidePipeline,
+                        target: target,
+                        into: &graph,
+                        loadAction: renderedZones ? .load : .clear,
+                    )
                 }
-                .onChange(of: transition) { _, _ in
-                    animationStart = CACurrentMediaTime()
-                }
+            }
+            .onChange(of: transition) { _, _ in
+                animationStart = CACurrentMediaTime()
             }
         }
     }

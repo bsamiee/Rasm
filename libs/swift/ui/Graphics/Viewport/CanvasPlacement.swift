@@ -51,18 +51,24 @@ public struct CanvasPointSnapping: Equatable, Sendable {
             let target = worldPoint.applying(transform)
             return hypot(target.x - point.x, target.y - point.y)
         }
-        let nearest: (target: [UUID: CGPoint].Element, distance: CGFloat)? = targets.reduce(into: nil) { best, target in
-            guard target.key != excludedID else { return }
-            let correction = distance(target.value)
-            guard correction <= viewportRadii.lowerBound else { return }
-            if let best, (best.distance, best.target.key) <= (correction, target.key) { return }
-            best = (target, correction)
+        let closest = targets.min { lhs, rhs in
+            let lhsScore = lhs.key == excludedID ? CGFloat.infinity : distance(lhs.value)
+            let rhsScore = rhs.key == excludedID ? CGFloat.infinity : distance(rhs.value)
+            return (lhsScore, lhs.key) < (rhsScore, rhs.key)
         }
+        let nearestDistance = closest.flatMap { target -> CGFloat? in
+            guard target.key != excludedID else { return nil }
+            let correction = distance(target.value)
+            return correction <= viewportRadii.lowerBound ? correction : nil
+        }
+        let nearestTarget = nearestDistance != nil ? closest : nil
         guard let lockedID, lockedID != excludedID, let lockedPoint = targets[lockedID],
             case let lockedDistance = distance(lockedPoint), lockedDistance <= viewportRadii.upperBound
-        else { return nearest?.target }
+        else { return nearestTarget }
         let switchMargin: CGFloat = 2
-        if let nearest, nearest.distance + switchMargin < lockedDistance { return nearest.target }
+        if let nearestDistance, let nearestTarget, nearestDistance + switchMargin < lockedDistance {
+            return nearestTarget
+        }
         return (lockedID, lockedPoint)
     }
 }
@@ -126,7 +132,7 @@ extension View {
         keyboardStep: CGFloat = 1,
         handleAlignment: Alignment = .topTrailing,
         snapping: CanvasPointSnapping? = nil,
-        @ViewBuilder handle: () -> Handle,
+        @ContentBuilder handle: () -> Handle,
     ) -> some View {
         modifier(
             MovableCanvasPlacement(

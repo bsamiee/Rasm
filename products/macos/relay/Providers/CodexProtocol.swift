@@ -56,6 +56,8 @@ nonisolated enum CodexProtocol {
         let usedPercent: Double
         let windowDurationMins: Int?
         let resetsAt: Int?
+
+        var isWeeklyOrLonger: Bool { (windowDurationMins ?? 0) >= 7 * 24 * 60 }
     }
 
     struct RateLimitSnapshot: Decodable, Sendable {
@@ -78,11 +80,25 @@ nonisolated enum CodexProtocol {
             guard let limits = rateLimitsByLimitId?[RateLimitSnapshot.codexLimitID] ?? fallback else {
                 throw AccountError(subject: "Codex \(RateLimitSnapshot.codexLimitID) rate limits", reason: .missing)
             }
-            let weekly: [RateLimitWindow] = [limits.primary, limits.secondary].compactMap(\.self).filter { window in (window.windowDurationMins ?? 0) >= 7 * 24 * 60 }
-            let windows = try AggregateError.traverse(weekly) { window in
+            let primary = limits.primary.flatMap { window in window.isWeeklyOrLonger ? window : nil }
+            let secondary = limits.secondary.flatMap { window in window.isWeeklyOrLonger ? window : nil }
+            let weekly: [(kind: RateLimitKind, window: RateLimitWindow)] =
+                switch (primary, secondary) {
+                    case (nil, nil): []
+                    case (let only?, nil), (nil, let only?): [(.weekly, only)]
+                    case (let first?, let second?) where first.windowDurationMins != second.windowDurationMins:
+                        [(.weekly, first), (.secondaryWeekly, second)]
+                    case (let first?, let second?):
+                        [(.weekly, first), (.weekly, second)]
+                }
+            let windows = try AggregateError.traverse(weekly) { entry in
                 AggregateError.lift(
                     Result { () throws(AccountError) in
-                        try Relay.RateLimitWindow(kind: .weekly, percent: window.usedPercent, resetsAt: window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
+                        try Relay.RateLimitWindow(
+                            kind: entry.kind,
+                            percent: entry.window.usedPercent,
+                            resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) },
+                        )
                     },
                     \.self,
                 )

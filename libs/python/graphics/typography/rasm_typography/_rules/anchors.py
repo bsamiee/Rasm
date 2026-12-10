@@ -10,11 +10,12 @@ lazy from itertools import accumulate, groupby, pairwise
 lazy import math
 
 import msgspec
-lazy from expression import Error, Ok, option, Some
+lazy from expression import Error, Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy from scipy.optimize import root_scalar
+lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
 lazy from ufo2ft.filters.propagateAnchors import AnchorData, anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy from ufoLib2.objects import Component
 
@@ -70,9 +71,9 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                 )
                 marks = tuple((glyph.name.codes[:1], paths.Box.of(rect).width) for glyph in source.by_role(Mark) if (rect := source.bounds(glyph.name.text)) is not None)
                 widths = (self.wide * max((width for codes, width in marks for code in codes if code in script.recipes), default=stem.width), max((width for _, width in marks), default=stem.width))
-                carrier = option.of_optional(script.carrier).map(source.key).to_optional()
+                anchorable = {glyph.name.text for role in (Letter, Ligature, Mark) for glyph in source.by_role(role)} | ({source.key(script.carrier)} if script.carrier is not None else set())
                 anchored = partial(_anchored, above, below, stack, widths, stem)
-                placed = source.replaced(*(anchored(glyph) for glyph in source.glyphs if (isinstance(glyph.role, Letter | Ligature | Mark) or glyph.name.text == carrier) and not glyph.components))
+                placed = source.replaced(*(anchored(glyph) for glyph in source.glyphs if glyph.name.text in anchorable and not glyph.components))
                 models = {side: placed.key(code) for side, code in ((Side.ABOVE, script.stem), (Side.BELOW, script.kashida)) if code is not None}
                 spaced = placed.replaced(
                     *(
@@ -94,22 +95,21 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                 propagated: dict[str, list[AnchorData]] = {}
                 base_counts: dict[str, int] = {}
                 for name in TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order():
-                    glyph = next(
-                        (
-                            copy.replace(held, components=(base_part, copy.replace(mark_part, transform=Offset(bx - mx, by - my).transform(mark_part.transform))))
-                            for held in (named[name],)
-                            if len(held.components) == 2
-                            for base_part, mark_part in (held.components,)
-                            if isinstance(named[mark_part.name].role, Mark)
-                            for base_map, mark_map in ((Transform(*base_part.transform), Transform(*mark_part.transform)),)
-                            for base_scale, mark_scale in ((get_xy_rotation(base_map), get_xy_rotation(mark_map)),)
-                            for anchors in ({rename_anchor_for_scale(anchor.name, *base_scale): base_map.transformPoint((anchor.x, anchor.y)) for anchor in named[base_part.name].anchors},)
-                            for foot in named[mark_part.name].anchors
-                            if foot.name.startswith("_") and (point := anchors.get(rename_anchor_for_scale(foot.name, *mark_scale).removeprefix("_"))) is not None
-                            for (bx, by), (mx, my) in ((point, mark_map.transformPoint((foot.x, foot.y))),)
-                        ),
-                        named[name],
-                    )
+                    glyph = named[name]
+                    match glyph.components:
+                        case (base_part, mark_part) if isinstance(named[mark_part.name].role, Mark):
+                            glyph = next(
+                                (
+                                    copy.replace(glyph, components=(base_part, copy.replace(mark_part, transform=Offset(bx - mx, by - my).transform(mark_part.transform))))
+                                    for base_map, mark_map in ((Transform(*base_part.transform), Transform(*mark_part.transform)),)
+                                    for base_scale, mark_scale in ((get_xy_rotation(base_map), get_xy_rotation(mark_map)),)
+                                    for anchors in ({rename_anchor_for_scale(anchor.name, *base_scale): base_map.transformPoint((anchor.x, anchor.y)) for anchor in named[base_part.name].anchors},)
+                                    for foot in named[mark_part.name].anchors
+                                    if foot.name.startswith(MARK_PREFIX) and (point := anchors.get(rename_anchor_for_scale(foot.name, *mark_scale).removeprefix(MARK_PREFIX))) is not None
+                                    for (bx, by), (mx, my) in ((point, mark_map.transformPoint((foot.x, foot.y))),)
+                                ),
+                                glyph,
+                            )
                     propagate = partial(
                         anchors_traversing_components,
                         glyph_name=name,
@@ -120,11 +120,9 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                         base_glyph_counts=base_counts,
                     )
                     inherited = propagate(existing_anchors=glyph.anchors)
-                    match glyph.components, inherited:
-                        case (_, *_), [] if (isinstance(glyph.role, Letter | Ligature | Mark) or name == carrier) and (own := anchored(glyph.decomposed(named)).anchors):
-                            propagated[name] = propagate(existing_anchors=own)
-                        case _:
-                            propagated[name] = inherited
+                    propagated[name] = (
+                        propagate(existing_anchors=own) if not inherited and glyph.components and name in anchorable and (own := anchored(glyph.decomposed(named)).anchors) else inherited
+                    )
                     named[name] = copy.replace(glyph, anchors=msgspec.convert(propagated[name], tuple[Anchor, ...], from_attributes=True))
                 done = copy.replace(spaced, glyphs=tuple(named[glyph.name.text] for glyph in spaced.glyphs))
                 letters, bases = accumulate(tuple(drawn for glyph in done.by_role(role) if (drawn := done.drawn(glyph.name.text)).contours) for role in (Letter, Ligature))
@@ -134,12 +132,12 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                     glyph.name.text: (body, parts, tuple(*group for group, _ in parts))
                     for glyph in letters
                     for body, dots in (measures.dotted(glyph, nuqta),)
-                    if dots and (own := paths.bounds(body))
+                    if dots and (frame := paths.bounds(body))
                     if (
                         parts := tuple(
                             (group, box)
                             for above in (True, False)
-                            for group in (paths.union(*(dot for dot in dots for extent in (paths.bounds(dot),) if extent and (extent.middle[1] > own.middle[1]) is above)),)
+                            for group in (paths.union(*(dot for dot in dots for extent in (paths.bounds(dot),) if extent and (extent.middle[1] > frame.middle[1]) is above)),)
                             if (box := paths.bounds(group))
                         )
                     )
@@ -166,9 +164,9 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                     if any(any(move) for move in motion)
                 )
                 shifts = {
-                    (name, motion): copy.replace(held, suffixes=(*held.suffixes, suffix))
+                    (name, motion): copy.replace(label, suffixes=(*label.suffixes, suffix))
                     for index, (name, motion) in enumerate(dict.fromkeys((name, motion) for name, _, motion, _ in moves), 1)
-                    for held, suffix in ((done.named[name].name, f"calt{index}"),)
+                    for label, suffix in ((done.named[name].name, f"calt{index}"),)
                 }
                 variants = {name: (name, *(alias.text for _, alias in group)) for name, group in groupby(shifts.items(), key=lambda item: item[0][0])}
                 alternates = tuple(
@@ -189,7 +187,7 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                     for (name, after, move), group in groupby(moves, key=lambda row: row[:3])
                     for others in (tuple(*variants.get(other, (other,)) for *_, other in group),)
                 )
-                clearance, held = self.clearance * done.upm, step or 1.0
+                clearance, unit = self.clearance * done.upm, step or 1.0
                 lifts = tuple(
                     Lifts(
                         features=frozendict(mark=frozendict()),
@@ -227,19 +225,19 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                             for owner, other, after, shift in ((first, second, True, -second.advance), (second, first, False, second.advance))
                             if owner.name.text in seated and _near(seated[owner.name.text][1], boxes[other.name.text], shift, clearance)
                             for (outline, seat), own in ((seated[owner.name.text], boxes[owner.name.text]),)
-                            for carrying, near in ((False, other.contours), *((True, paths.union(other.contours, carried)) for carried, _ in option.of_optional(seated.get(other.name.text)).to_list()))
+                            for carrying, near in ((False, other.contours), *(((True, paths.union(other.contours, seated[other.name.text][0])),) if other.name.text in seated else ()))
                             for short in (_short(outline, near, shift, clearance),)
                             if short
                             for lift in (
                                 next(
                                     (
-                                        (otRound(ux * count * held), otRound(uy * count * held))
+                                        (otRound(ux * count * unit), otRound(uy * count * unit))
                                         for (ux, uy), limit in (
                                             ((0.0, sign), self.lifts[first.name.form.left] * done.upm),
                                             ((1.0, 0.0), own.xmax - seat.middle[0]) if after else ((-1.0, 0.0), seat.middle[0] - own.xmin),
                                         )
-                                        for counts in (range(max(1, math.ceil(short / held)), math.floor(limit / held) + 1),)
-                                        for clears in (partial(_clears, outline, near, shift, clearance, ux * held, uy * held),)
+                                        for counts in (range(max(1, math.ceil(short / unit)), math.floor(limit / unit) + 1),)
+                                        for clears in (partial(_clears, outline, near, shift, clearance, ux * unit, uy * unit),)
                                         if counts and clears(counts[-1])
                                         for count in (counts[bisect_left(counts, x=True, key=clears)],)
                                     ),
@@ -257,9 +255,9 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                         lookups=(
                             *done.lookups,
                             *(
-                                Contextual(features=frozendict(calt=frozendict()), order=max((lookup.order for lookup in done.lookups), default=0) + 1, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=rules)
-                                for rules in (dotted,)
-                                if rules
+                                (Contextual(features=frozendict(calt=frozendict()), order=max((lookup.order for lookup in done.lookups), default=0) + 1, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=dotted),)
+                                if dotted
+                                else ()
                             ),
                             *lifts,
                         ),
@@ -278,7 +276,7 @@ def _anchors(glyph: Glyph, x: float, above: float, below: float, widths: tuple[f
     """Top and bottom anchors of the vowel and wide classes over the outline column of each width at x and under it or the baseline, each name ending in a suffix, `_<component>` on a ligature component."""
     return tuple(
         Anchor(name=f"{side}{tier}{suffix}", x=x, y=y)
-        for tier, width in zip(("", "wide"), widths, strict=False)
+        for tier, width in zip(("", "wide"), widths, strict=True)
         if (column := paths.bounds(paths.strip(glyph.contours, x - width / 2, x + width / 2)) or paths.bounds(glyph.contours))
         for side, y in ((Side.ABOVE, column.ymax + above), (Side.BELOW, min(column.ymin, 0.0) - below))
     )
@@ -291,31 +289,30 @@ def _anchored(above: float, below: float, stack: float, widths: tuple[float, flo
             return glyph
         case paths.Box(middle=(x, _), ymin=ymin, ymax=ymax, width=width), Mark(side=side):
             foot, head = (ymin, ymax + stack) if side is Side.ABOVE else (ymax, ymin - stack)
-            return copy.replace(glyph, anchors=(Anchor(name=f"_{side}{'wide' if width > widths[0] else ''}", x=x, y=foot), *(Anchor(name=f"{side}{tier}", x=x, y=head) for tier in ("", "wide"))))
+            return copy.replace(
+                glyph, anchors=(Anchor(name=f"{MARK_PREFIX}{side}{'wide' if width > widths[0] else ''}", x=x, y=foot), *(Anchor(name=f"{side}{tier}", x=x, y=head) for tier in ("", "wide")))
+            )
         case box, Ligature(components=components):
-            spans = (
-                Some(stem.ymin + 0.8 * stem.height)
-                .filter(lambda threshold: threshold < box.ymax)
-                .map(
-                    lambda threshold: tuple(
-                        sorted(
-                            (
-                                arm.grown(-stem.width / 2)
-                                for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, threshold, box.ymax, axis="y"), stem.width / 2))
-                                if (arm := paths.bounds(piece))
-                            ),
-                            key=lambda arm: -arm.xmax,
-                        )
-                    )[: len(components)]
-                )
-                .filter(lambda arms: len(arms) == len(components))
-                .default_with(lambda: box.band(0.0, glyph.advance).strips(len(components))[::-1])
+            threshold = stem.ymin + 0.8 * stem.height
+            arms = (
+                sorted(
+                    (arm.grown(-stem.width / 2) for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, threshold, box.ymax, axis="y"), stem.width / 2)) if (arm := paths.bounds(piece))),
+                    key=lambda arm: -arm.xmax,
+                )[: len(components)]
+                if threshold < box.ymax
+                else []
+            )
+            step = glyph.advance / len(components)
+            middles, carets = (
+                (tuple(arm.middle[0] for arm in arms), tuple((right.xmin + left.xmax) / 2 for right, left in pairwise(arms)))
+                if len(arms) == len(components)
+                else (tuple(glyph.advance - (index - 0.5) * step for index in range(1, len(components) + 1)), tuple(glyph.advance - index * step for index in range(1, len(components))))
             )
             return copy.replace(
                 glyph,
                 anchors=(
-                    *(*_anchors(glyph, span.middle[0], above, below, widths, f"_{index}") for index, span in enumerate(spans, 1)),
-                    *(Anchor(name=f"caret_{index}", x=(right.xmin + left.xmax) / 2, y=0.0) for index, (right, left) in enumerate(pairwise(spans), 1)),
+                    *(*_anchors(glyph, x, above, below, widths, f"{LIGA_SEPARATOR}{index}") for index, x in enumerate(middles, 1)),
+                    *(Anchor(name=f"caret_{index}", x=x, y=0.0) for index, x in enumerate(carets, 1)),
                 ),
             )
         case box, _:
@@ -329,7 +326,7 @@ def _anchored(above: float, below: float, stack: float, widths: tuple[float, flo
 def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[str, ...]], /) -> dict[str, tuple[str, ...]]:
     """Glyphs each mapped to the class of glyphs holding the same rest of every row naming them, with their `calt` variants, so rules over the classes stay class-based."""
     signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
-    shared = {signature: tuple(variant for name, held in signatures.items() if held == signature for variant in variants.get(name, (name,))) for signature in set(signatures.values())}
+    shared = {signature: tuple(variant for name, rests in signatures.items() if rests == signature for variant in variants.get(name, (name,))) for signature in set(signatures.values())}
     return {name: shared[signature] for name, signature in signatures.items()}
 
 

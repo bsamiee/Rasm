@@ -1,4 +1,4 @@
-public import ApplicationServices
+public import ApplicationServices.HIServices
 public import CasePaths
 public import Desktop
 public import Errors

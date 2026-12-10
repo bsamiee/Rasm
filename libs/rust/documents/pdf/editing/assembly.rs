@@ -55,8 +55,7 @@ struct Tagging {
 
 enum Link {
     Kept,
-    Redirected(Vec<Object>),
-    Unlinked,
+    Rewritten(Option<Vec<Object>>),
     Dropped,
 }
 
@@ -116,8 +115,8 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let opens = |assembly: &Assembly, explicit: &[Object]| matches!(explicit, [Object::Reference(page), ..] if assembly.held.contains(page));
     let planned = |(key, value): (&'static [u8], Option<Object>)| value.map(|value| (key.to_vec(), value));
     let linked = |assembly: &mut Assembly, page: ObjectId, dests: &BTreeMap<Vec<u8>, Vec<Object>>| -> Result<(), lopdf::Error> {
-        let link = |current: &Assembly, annotation: &Dictionary| -> Result<Link, lopdf::Error> {
-            let structure = &current.structure;
+        let link = |annotation: &Dictionary| -> Result<Link, lopdf::Error> {
+            let structure = &assembly.structure;
             let action = entry(structure, annotation, A)?.map(Object::as_dict).transpose()?;
             let destination = match (entry(structure, annotation, DEST)?, action) {
                 (Some(destination), _) => Some(destination),
@@ -126,12 +125,12 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             };
             let dead = match entry(structure, annotation, SUBTYPE)? {
                 Some(Object::Name(b"Link")) => Link::Dropped,
-                Some(_) | None => Link::Unlinked,
+                Some(_) | None => Link::Rewritten(None),
             };
             Ok(match destination {
                 None => Link::Kept,
-                Some(Object::Array(explicit)) if opens(current, explicit) => Link::Kept,
-                Some(Object::Name(name) | Object::String(name, _)) => dests.get(name).filter(|explicit| opens(current, explicit)).map_or(dead, |explicit| Link::Redirected(explicit.clone())),
+                Some(Object::Array(explicit)) if opens(assembly, explicit) => Link::Kept,
+                Some(Object::Name(name) | Object::String(name, _)) => dests.get(name).filter(|explicit| opens(assembly, explicit)).map_or(dead, |explicit| Link::Rewritten(Some(explicit.clone()))),
                 Some(_) => dead,
             })
         };
@@ -149,41 +148,29 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                 other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_)) => Ok(other),
             }
         };
-        entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?
-            .map(Object::as_array)
-            .transpose()?
-            .cloned()
-            .map(|listed| {
-                listed
-                    .into_iter()
-                    .map(|element| {
-                        let verdict = match resolved(&assembly.structure, &element)? {
-                            Object::Dictionary(annotation) => link(assembly, annotation)?,
-                            Object::Null
-                            | Object::Boolean(_)
-                            | Object::Integer(_)
-                            | Object::Real(_)
-                            | Object::Name(_)
-                            | Object::String(_, _)
-                            | Object::Array(_)
-                            | Object::Stream(_)
-                            | Object::Reference(_) => Link::Dropped,
-                        };
-                        Ok::<_, lopdf::Error>((element, verdict))
-                    })
-                    .try_collect::<Vec<_>>()?
-                    .into_iter()
-                    .map(|(element, verdict)| match verdict {
-                        Link::Kept => Ok(Some(element)),
-                        Link::Redirected(explicit) => edited(&mut assembly.structure, element, Some(explicit)).map(Some),
-                        Link::Unlinked => edited(&mut assembly.structure, element, None).map(Some),
-                        Link::Dropped => Ok(None),
-                    })
-                    .filter_map(Result::transpose)
-                    .try_collect::<Vec<_>>()
+        let Some(listed) = entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.cloned() else {
+            return Ok(());
+        };
+        let verdicts = listed
+            .into_iter()
+            .map(|element| {
+                let verdict = match resolved(&assembly.structure, &element)? {
+                    Object::Dictionary(annotation) => link(annotation)?,
+                    Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
+                        Link::Dropped,
+                };
+                Ok::<_, lopdf::Error>((element, verdict))
             })
-            .transpose()?
-            .map_or(Ok(()), |retained| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, retained)))
+            .try_collect::<Vec<_>>()?;
+        let retained = verdicts
+            .into_iter()
+            .filter_map(|(element, verdict)| match verdict {
+                Link::Kept => Some(Ok(element)),
+                Link::Rewritten(destination) => Some(edited(&mut assembly.structure, element, destination)),
+                Link::Dropped => None,
+            })
+            .try_collect::<Vec<_>>()?;
+        assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, retained))
     };
     let mut merged = lopdf::Document::with_version(parts.nonempty_iter().map(|(source, _)| source.structure.version.as_str()).max());
     let placed = parts.nonempty_iter().map(|&(source, chosen)| placed(source, &mut merged, chosen)).collect::<Result<NEVec<_>, _>>()?;
@@ -223,18 +210,20 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let directory = |catalog: &Dictionary| -> Result<Directory, lopdf::Error> {
         let structure = &assembly.structure;
         let name = |key: &Object| key.as_str().map(<[u8]>::to_vec);
-        let legacy = entry(structure, catalog, DESTS)?.map(Object::as_dict).transpose()?.into_iter().flat_map(Dictionary::iter).map(|(key, value)| (key.clone(), value.clone())).collect();
-        entry(structure, catalog, NAMES)?
+        let mut trees = entry(structure, catalog, NAMES)?
             .map(Object::as_dict)
             .transpose()?
             .into_iter()
             .flat_map(Dictionary::iter)
-            .map(|(kind, root)| resolved(structure, root).and_then(Object::as_dict).and_then(|root| crate::leaves(structure, root, NAMES, &name)).map(|found| (kind.clone(), found)))
-            .try_fold(Directory::from([(DESTS.to_vec(), legacy)]), |mut trees, tree| {
-                let (kind, found) = tree?;
-                trees.entry(kind).or_default().extend(found);
-                Ok(trees)
+            .map(|(kind, root)| {
+                resolved(structure, root).and_then(Object::as_dict).and_then(|root| crate::leaves(structure, root, NAMES, &name)).map(|found| (kind.clone(), found.into_iter().collect()))
             })
+            .try_collect::<Directory>()?;
+        let dests = trees.entry(DESTS.to_vec()).or_default();
+        entry(structure, catalog, DESTS)?.map(Object::as_dict).transpose()?.into_iter().flat_map(Dictionary::iter).for_each(|(key, value)| {
+            dests.entry(key.clone()).or_insert_with(|| value.clone());
+        });
+        Ok(trees)
     };
     let trees = catalogs.iter().map(directory).try_collect::<Vec<_>>()?;
     let explicit = |value: &Object| -> Result<Option<Vec<Object>>, lopdf::Error> {
@@ -266,7 +255,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         .try_collect::<Vec<_>>()?
         .into_iter()
         .flatten()
-        .map(|field| retained(&mut assembly, field, &widgets, &mut HashSet::from([field])).map(|keep| keep.then_some(Object::Reference(field))))
+        .map(|field| retained(&mut assembly, field, &widgets, &mut HashSet::new()).map(|keep| keep.then_some(Object::Reference(field))))
         .filter_map(Result::transpose)
         .try_collect::<Vec<_>>()?;
     let resources = forms
@@ -289,16 +278,11 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             first.entry(category).or_default().as_hashmap_mut().extend(entries);
             first
         });
-    let appearances = forms
-        .iter()
-        .flatten()
-        .map(|form| entry(&assembly.structure, form, NEED_APPEARANCES).map(|needed| matches!(needed, Some(Object::Boolean(true)))))
-        .try_fold(false, |any, needed| needed.map(|needed| any || needed))?;
-    let interactive = forms.iter().flatten().next().zip(NEVec::try_from_vec(fields)).map(|(form, fields)| {
+    let appearances = forms.iter().flatten().try_fold(false, |any, form| entry(&assembly.structure, form, NEED_APPEARANCES).map(|needed| any || matches!(needed, Some(Object::Boolean(true)))))?;
+    let interactive = forms.into_iter().flatten().next().zip(NEVec::try_from_vec(fields)).map(|(form, fields)| {
         let resources = (!resources.is_empty()).then(|| Object::Dictionary(resources.into_iter().map(|(category, entries)| (category, Object::Dictionary(entries))).collect()));
-        form.iter()
+        form.into_iter()
             .filter(|(key, _)| key.as_slice() != XFA)
-            .map(|(key, value)| (key.clone(), value.clone()))
             .chain([(FIELDS, Some(Object::Array(fields.into()))), (DR, resources), (NEED_APPEARANCES, appearances.then_some(Object::Boolean(true)))].into_iter().filter_map(planned))
             .collect::<Dictionary>()
     });
@@ -328,7 +312,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         },
         Some(_) => false,
     };
-    let structure = NEVec::try_from_vec(tagged)
+    let tree = NEVec::try_from_vec(tagged)
         .map(|tagged| {
             let unioned = |key: &[u8]| {
                 let found = tagged.iter().map(|tagging| entry(&assembly.structure, &tagging.tree, key)?.map(Object::as_dict).transpose()).try_collect::<Vec<_>>()?;
@@ -347,23 +331,24 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         })
         .transpose()?;
     let catalog = catalogs
-        .first()
-        .iter()
+        .into_nonempty_iter()
+        .next()
+        .0
+        .into_iter()
         .filter(|(key, _)| ![OUTLINES, PAGE_LABELS, DESTS, NAMES, ACRO_FORM, STRUCT_TREE_ROOT, OCPROPERTIES].contains(&key.as_slice()) && (opening || key.as_slice() != OPEN_ACTION))
-        .map(|(key, value)| (key.clone(), value.clone()))
         .chain(
             [
                 (PAGES, Some(Object::Reference(page_tree))),
                 (NAMES, (!names.is_empty()).then_some(Object::Dictionary(names))),
                 (ACRO_FORM, interactive.map(Object::Dictionary)),
-                (STRUCT_TREE_ROOT, structure.as_ref().map(|_| Object::Reference(structure_root))),
-                (MARK_INFO, structure.as_ref().map(|_| Object::Dictionary(dictionary! { "Marked" => true }))),
+                (STRUCT_TREE_ROOT, tree.as_ref().map(|_| Object::Reference(structure_root))),
+                (MARK_INFO, tree.as_ref().map(|_| Object::Dictionary(dictionary! { "Marked" => true }))),
             ]
             .into_iter()
             .filter_map(planned),
         )
         .collect::<Dictionary>();
-    assembly.structure.objects.extend(iter::once((*roots.first(), Object::Dictionary(catalog))).chain(structure.map(|structure| (structure_root, Object::Dictionary(structure)))));
+    assembly.structure.objects.extend(iter::once((*roots.first(), Object::Dictionary(catalog))).chain(tree.map(|tree| (structure_root, Object::Dictionary(tree)))));
     assembly.structure.trailer = placed.first().trailer.iter().filter(|(key, _)| ![PREV, XREF_STM, ENCRYPT].contains(&key.as_slice())).map(|(key, value)| (key.clone(), value.clone())).collect();
     assembly.structure.prune_objects();
     let bindings = placed.iter().flat_map(|placement| &placement.groups).map(|(id, group)| (*id, group)).collect::<HashMap<_, _>>();
@@ -372,17 +357,8 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
         .objects
         .iter()
         .filter_map(|(&id, object)| match object {
-            Object::Dictionary(node) if node.has_type(OCG) => Some((id, node)),
-            Object::Null
-            | Object::Boolean(_)
-            | Object::Integer(_)
-            | Object::Real(_)
-            | Object::Name(_)
-            | Object::String(_, _)
-            | Object::Array(_)
-            | Object::Dictionary(_)
-            | Object::Stream(_)
-            | Object::Reference(_) => None,
+            Object::Dictionary(node) => node.has_type(OCG).then_some((id, node)),
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) => None,
         })
         .map(|(id, node)| {
             bindings.get(&id).map_or_else(
@@ -427,8 +403,7 @@ fn placed(source: &Source, merged: &mut lopdf::Document, chosen: &[(usize, Objec
             match object {
                 Object::Reference(id) => yield *id,
                 Object::Array(items) => pending.extend(items.iter().rev()),
-                Object::Dictionary(entries) => pending.extend(entries.iter().rev().map(|(_, value)| value)),
-                Object::Stream(stream) => pending.extend(stream.dict.iter().rev().map(|(_, value)| value)),
+                Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => pending.extend(entries.iter().rev().map(|(_, value)| value)),
                 Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) => {}
             }
         }
@@ -504,24 +479,19 @@ fn annotations(assembly: &Assembly, page: ObjectId) -> Result<Vec<ObjectId>, lop
 
 #[stacksafe::stacksafe]
 fn retained(assembly: &mut Assembly, root: ObjectId, widgets: &HashSet<ObjectId>, active: &mut HashSet<ObjectId>) -> Result<bool, lopdf::Error> {
-    match entry(&assembly.structure, assembly.structure.get_dictionary(root)?, KIDS)?.map(Object::as_array).transpose()?.cloned() {
-        None => Ok(widgets.contains(&root)),
+    active.insert(root).ok_or(lopdf::Error::ReferenceCycle(root))?;
+    let keep = match entry(&assembly.structure, assembly.structure.get_dictionary(root)?, KIDS)?.map(Object::as_array).transpose()?.cloned() {
+        None => widgets.contains(&root),
         Some(kids) => {
-            let kept = kids
-                .into_iter()
-                .map(|kid| {
-                    let node = kid.as_reference()?;
-                    active.insert(node).ok_or(lopdf::Error::ReferenceCycle(node))?;
-                    let keep = retained(assembly, node, widgets, active)?;
-                    active.remove(&node);
-                    Ok::<_, lopdf::Error>(keep.then_some(kid))
-                })
-                .filter_map(Result::transpose)
-                .try_collect::<Vec<_>>()?;
+            let kept =
+                kids.into_iter().map(|kid| Ok::<_, lopdf::Error>(retained(assembly, kid.as_reference()?, widgets, active)?.then_some(kid))).filter_map(Result::transpose).try_collect::<Vec<_>>()?;
             let keep = !kept.is_empty() || widgets.contains(&root);
-            assembly.structure.get_dictionary_mut(root).map(|node| node.set(KIDS, kept)).map(|()| keep)
+            assembly.structure.get_dictionary_mut(root)?.set(KIDS, kept);
+            keep
         }
-    }
+    };
+    active.remove(&root);
+    Ok(keep)
 }
 
 fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, ObjectId)], base: i64, root: ObjectId) -> Result<Option<Tagging>, lopdf::Error> {
@@ -532,15 +502,23 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
             Some(_) => Some(false),
             None => inherited,
         };
+        active.insert(root).ok_or(lopdf::Error::ReferenceCycle(root))?;
         let node = structure.get_dictionary(root)?;
         let here = placed(node, page);
-        let items = match entry(structure, node, K)?.cloned() {
-            Some(Object::Array(items)) => Some(Either::Left(items.into_iter())),
-            Some(single) => Some(Either::Right(iter::once(single))),
-            None => None,
-        };
-        match items {
-            None => Ok(here != Some(false)),
+        let items = entry(structure, node, K)?.cloned().map(|content| match content {
+            Object::Array(items) => Either::Left(items.into_iter()),
+            single @ (Object::Null
+            | Object::Boolean(_)
+            | Object::Integer(_)
+            | Object::Real(_)
+            | Object::Name(_)
+            | Object::String(_, _)
+            | Object::Dictionary(_)
+            | Object::Stream(_)
+            | Object::Reference(_)) => Either::Right(iter::once(single)),
+        });
+        let keep = match items {
+            None => here != Some(false),
             Some(items) => {
                 let kept = items
                     .map(|item| {
@@ -548,12 +526,7 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                             (Object::Integer(_), _) => here == Some(true),
                             (Object::Dictionary(reference), _) => placed(reference, here) == Some(true),
                             (Object::Reference(_), Object::Dictionary(reference)) if reference.has_type(b"MCR") || reference.has_type(OBJR) => placed(reference, here) == Some(true),
-                            (Object::Reference(element), Object::Dictionary(_)) => {
-                                active.insert(*element).ok_or(lopdf::Error::ReferenceCycle(*element))?;
-                                let keep = marked(structure, held, *element, here, active)?;
-                                active.remove(element);
-                                keep
-                            }
+                            (Object::Reference(element), Object::Dictionary(_)) => marked(structure, held, *element, here, active)?,
                             _ => false,
                         };
                         Ok::<_, lopdf::Error>(keep.then_some(item))
@@ -561,9 +534,12 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                     .filter_map(Result::transpose)
                     .try_collect::<Vec<_>>()?;
                 let keep = !kept.is_empty();
-                structure.get_dictionary_mut(root).map(|element| element.set(K, kept)).map(|()| keep)
+                structure.get_dictionary_mut(root)?.set(K, kept);
+                keep
             }
-        }
+        };
+        active.remove(&root);
+        Ok(keep)
     }
     let Some(tree) = entry(&assembly.structure, catalog, STRUCT_TREE_ROOT)?.map(Object::as_dict).transpose()?.cloned() else {
         return Ok(None);
@@ -592,36 +568,35 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
         .map(|&id| (id, STRUCT_PARENTS))
         .chain(annotated.iter().map(|&id| (id, STRUCT_PARENT)))
         .chain(forms.iter().map(|&id| (id, STRUCT_PARENTS)))
-        .map(|(id, key)| {
-            let holder = match assembly.structure.get_object_mut(id)? {
-                Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) => Some(holder),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Reference(_) => None,
-            };
-            let own = holder.as_deref().and_then(|holder| holder.as_hashmap().get(key)).map(Object::as_i64).transpose()?;
-            holder
-                .zip(own)
-                .map(|(holder, own)| {
-                    let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
-                    holder.set(key, shifted);
-                    Ok::<_, lopdf::Error>(numbers.get(&own).map(|value| (shifted, value.clone())))
-                })
-                .transpose()
-                .map(Option::flatten)
+        .map(|(id, key)| match assembly.structure.get_object_mut(id)? {
+            Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) => holder.as_hashmap().get(key).map(Object::as_i64).transpose()?.map_or(Ok::<_, lopdf::Error>(None), |own| {
+                let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
+                holder.set(key, shifted);
+                Ok(numbers.get(&own).map(|value| (shifted, value.clone())))
+            }),
+            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Reference(_) => Ok(None),
         })
         .filter_map(Result::transpose)
         .try_collect::<Vec<_>>()?;
-    let kids = match entry(&assembly.structure, &tree, K)?.cloned() {
-        Some(Object::Array(kids)) => kids,
-        Some(single) => vec![single],
-        None => Vec::new(),
-    };
+    let kids = entry(&assembly.structure, &tree, K)?.cloned().map_or_else(Vec::new, |content| match content {
+        Object::Array(kids) => kids,
+        single @ (Object::Null
+        | Object::Boolean(_)
+        | Object::Integer(_)
+        | Object::Real(_)
+        | Object::Name(_)
+        | Object::String(_, _)
+        | Object::Dictionary(_)
+        | Object::Stream(_)
+        | Object::Reference(_)) => vec![single],
+    });
     let tops = kids
         .into_iter()
         .filter_map(|kid| match kid {
             Object::Reference(element) => Some(element),
             Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_) => None,
         })
-        .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &mut HashSet::from([element])).map(|keep| keep.then_some(element)))
+        .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &mut HashSet::new()).map(|keep| keep.then_some(element)))
         .filter_map(Result::transpose)
         .try_collect::<Vec<_>>()?;
     tops.iter().try_for_each(|&element| assembly.structure.get_dictionary_mut(element).map(|node| node.set(P, root)))?;

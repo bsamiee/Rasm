@@ -1,5 +1,6 @@
 import AppKit
 package import Applications
+import AsyncAlgorithms
 import Automation
 import CasePathsCore
 import Diagnostics
@@ -121,7 +122,13 @@ package enum AutomationServer {
                 }
                 return await Array(group)
             }
-            switch AggregateError(outcomes.compactMap { outcome in outcome[case: \.failure] }) {
+            let failures: [LaunchdError] = outcomes.compactMap { outcome in
+                switch outcome {
+                    case .success: nil
+                    case .failure(let error): error
+                }
+            }
+            switch AggregateError(failures) {
                 case nil:
                     break
                 case let refused? where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }):
@@ -227,8 +234,8 @@ package enum AutomationServer {
                 if let data, !data.isEmpty { continuation.yield(Data(data)) }
                 switch (error, done) {
                     case (Errno.canceled.rawValue, _), (0, true): continuation.finish()
-                    case (let code, _) where code != 0: continuation.finish(throwing: Errno(rawValue: code))
-                    default: break
+                    case (0, false): break
+                    case (let code, _): continuation.finish(throwing: Errno(rawValue: code))
                 }
             }
         }

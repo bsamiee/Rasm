@@ -166,6 +166,8 @@ const maxMacosVersion = (platforms: readonly { readonly name: string; readonly v
         onNonEmpty: Array.max((left, right) => Order.Number(left.localeCompare(right, undefined, { numeric: true }), 0)),
     });
 
+const usesBenchmarkPlugin = (pluginUsages: SwiftPackage['dumped']['targets'][number]['pluginUsages']) => (pluginUsages ?? []).some(({ plugin }) => plugin?.[0] === 'BenchmarkPlugin');
+
 const describePackage = ({
     file,
     decoded: { described, dumped, ...bins },
@@ -186,6 +188,7 @@ const describePackage = ({
     const folder = dirname(file);
     const { name, root } = builder ?? { name: described.name, root: folder };
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
+    const isBenchmarkPackage = dumped.targets.some(({ pluginUsages }) => usesBenchmarkPlugin(pluginUsages));
     const targets = described.targets.map(({ resources = [], ...target }) => {
         const at = join(folder, target.path);
         const { exclude = [], dependencies = [], publicHeadersPath = 'include', settings = [], pluginUsages = null } = stated.get(target.name) ?? {};
@@ -202,7 +205,7 @@ const describePackage = ({
             ...target,
             resources: resources.map(({ path }) => relativize(path)),
             at,
-            root: target.type === 'test' || target.name === described.name ? root : at,
+            root: isBenchmarkPackage || target.type === 'test' || target.name === described.name ? root : at,
             product: described.products.findLast(({ targets: members }) => target.type === 'executable' && members.includes(target.name))?.name,
             plist: bundled.find((held) => held === join(at, 'Info.plist')),
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
@@ -221,7 +224,7 @@ const describePackage = ({
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
     const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => paths.fileset(folder, entry));
-    return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
+    return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
 };
 
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
@@ -476,7 +479,7 @@ const base = Plugin({
                   const buildMembers = (local: DescribedPackage, products?: readonly string[]) => reach([local, ...linkedTargets(local, products).filter(({ type }) => type !== 'test')]);
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
-                          const { file, folder, name, root, title, built, platforms, products, published, targets, requirements, ...bins } = local;
+                          const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, ...bins } = local;
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
                           const resolvedLock = paths.fileset(folder, 'Package.resolved');
@@ -546,6 +549,36 @@ const base = Plugin({
                                                   },
                                               ]),
                                     ]),
+                              ...(isBenchmarkPackage
+                                  ? [
+                                        {
+                                            verb: 'bench',
+                                            standalone: true,
+                                            technology: 'swift' as const,
+                                            target: {
+                                                executor: executor('bench'),
+                                                cache: false,
+                                                parallelism: false,
+                                                inputs: [...buildInputs, paths.fileset(folder, 'Thresholds/6.4', '**/*')],
+                                                options: { packagePath: folder },
+                                                defaultConfiguration: 'check',
+                                                configurations: {
+                                                    ...Record.fromIterableWith(
+                                                        targets.filter((target) => target.type === 'executable' && !usesBenchmarkPlugin(target.pluginUsages)),
+                                                        (target) => [target.name.replace(/(?<=.)Host$/u, '').toLowerCase(), { mode: 'executable', executable: target.name }] as const,
+                                                    ),
+                                                    check: { mode: 'benchmark', subcommand: 'check' },
+                                                    update: { mode: 'benchmark', subcommand: 'update' },
+                                                    stacks: { mode: 'benchmark', subcommand: 'stacks' },
+                                                },
+                                                metadata: {
+                                                    description: `Runs Release benchmarks for ${title} via ordo-one/benchmark and companion executables`,
+                                                    help: { command: 'swift package benchmark --help', example: { options: { subcommand: 'check' } } },
+                                                },
+                                            },
+                                        },
+                                    ]
+                                  : []),
                               {
                                   verb: 'upgrade',
                                   technology: 'swift',
@@ -598,9 +631,9 @@ const base = Plugin({
                                     ];
                           };
                           const main = targets.find((target) => target.name === title);
-                          const modules = targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: tidyTargets(target), clean: undefined }));
+                          const modules = isBenchmarkPackage ? [] : targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: tidyTargets(target), clean: undefined }));
                           return [{ name, root, target: main, rows: [...packageTargets, ...Array.fromNullishOr(main).flatMap(tidyTargets)], clean: packageClean }, ...modules].map(({ target, rows, clean, ...part }): ProjectPart => {
-                              const [product, plist, entitlements = []] = [target?.product, target?.plist, target?.entitlements];
+                              const [product, plist, entitlements = []] = [isBenchmarkPackage ? undefined : target?.product, target?.plist, target?.entitlements];
                               const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], clean };
                               return Option.match(Option.fromUndefinedOr(product), {
                                   onNone: () => ({ ...shared, manifest: undefined, targets: rows }),

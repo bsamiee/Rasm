@@ -111,18 +111,18 @@ def plan($base; $files; $engines):
         files: ($files | length),
         rows: (rows | length),
         matrix: [rows[] | . as $row | select($fired[.when])
-            | .hk |= ([select(.kind == "step").steps[], (select(.kind == "skip-step") | [rows[] | select(.runner == $row.runner).hk.steps[]?] | unique[]) | "--\($row.hk.kind) \(.)"] | join(" "))
+            | .hk |= ([(select(.kind == "skip-step") | .steps = ([rows[] | select(.runner == $row.runner).hk.steps[]?] | unique)), select(.kind == "step") | "--\(.kind) \(.steps[])"] | join(" "))
             | del(.when)],
-        selected: [rows[] | select($fired[.when]) | {row: .name, runner, mise, triggers: ($fired[.when] | join("` `"))} | map_values("`\(.)`")],
+        selected: [rows[] | select($fired[.when]) | {row: "`\(.name)`", runner: "`\(.runner)`", mise: "`\(.mise)`", triggers: "`\($fired[.when] | join("` `"))`"}],
         skipped: [rows[] | select($fired[.when] | not).name],
         hits: [$hits | del(.any) | to_entries[] | {trigger: "`\(.key)`", files: (.value | length), first_file: "`\(.value[0])`"}],
         engines: ($engines | select($fired.unreal) // [])
       };
 
-def summary($server; $repository; $head):
+def summary($repository; $head):
     "### [CI_PLAN]", "",
     (select(.base == "") | "Plan selected all \(.rows) rows without a comparison base:")
-        // "Plan selected \(.matrix | length) of \(.rows) rows from \(.files) files changed since [`\(.base[:7])`](\($server)/\($repository)/compare/\(.base)...\($head))\((.matrix | select(length > 0) | ":") // "")",
+        // "Plan selected \(.matrix | length) of \(.rows) rows from \(.files) files changed since [`\(.base[:7])`](\($repository)/compare/\(.base)...\($head))\((.matrix | select(length > 0) | ":") // "")",
     (.selected | select(length > 0) | "", table({})),
     (.hits | select(length > 0) | "", "Changed files per trigger:", "", table({files: "-:"})),
     (.skipped | select(length > 0) | "", "Skipped rows: `\(join("`, `"))`"),
@@ -132,23 +132,25 @@ def summary($server; $repository; $head):
 
 def members($group; $affected):
     ({
-        ts: [{when: {technologies: ["rust", "python", "blender", "dotnet", "cpp", "unreal", "playwright", "webdriverio", "webdriver"]}, then: false}, {when: {root: ["tests/products/developer/nx/dotnet", "tests/products/developer/nx/cpp", "tests/products/developer/nx/python", "tests/products/developer/nx/rust"]}, then: false}, {when: {platforms: [null, "linux"], host: [null, "adobe"], technologies: ["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]}, then: true}],
-        python: [{when: {platforms: [null, "linux"], technologies: ["python", "blender"]}, then: true}, {when: {root: ["tests/products/developer/nx/python"]}, then: true}],
-        "dotnet-linux": [{when: {platforms: [null, "linux"], host: [null], technologies: ["dotnet"]}, then: true}, {when: {root: ["tests/products/developer/nx/dotnet"]}, then: true}],
-        "dotnet-darwin": [{when: {platforms: ["darwin"], host: [null], technologies: ["dotnet"]}, then: true}],
-        "dotnet-win32": [{when: {host: ["metal"]}, then: false}, {when: {platforms: ["win32"], technologies: ["dotnet"]}, then: true}],
-        "cpp-linux": [{when: {platforms: [null, "linux"], technologies: ["cpp"]}, then: true}, {when: {root: ["tests/products/developer/nx/cpp"]}, then: true}],
-        "cpp-darwin": [{when: {platforms: [null, "darwin"], technologies: ["cpp"]}, then: true}],
-        "rust-linux": [{when: {platforms: [null, "linux"], technologies: ["rust"]}, then: true}, {when: {root: ["tests/products/developer/nx/rust"]}, then: true}],
-        "rust-win32": [{when: {platforms: [null, "win32"], technologies: ["rust"]}, then: true}],
-        "rust-darwin": [{when: {platforms: ["darwin"], technologies: ["rust"]}, then: true}],
-        browser: [{when: {technologies: ["playwright", "webdriverio", "webdriver"]}, then: true}, {when: {host: ["browser"]}, then: true}],
-        apple: [{when: {platforms: ["darwin"], host: [null], technologies: ["swift", "xcode", "typescript", "vite", "vitest"]}, then: true}],
-        unreal: [{when: {technologies: ["unreal"]}, then: true}]
-      }[$group] // error({kind: "unknown_group", $group, $__loc__}) | map(.when |= to_entries)) as $rules
+        ts: [{when: {technologies: ["rust", "python", "blender", "dotnet", "cpp", "unreal", "playwright", "webdriverio", "webdriver"]}, then: false}, {when: {root: ["dotnet", "cpp", "python", "rust"]}, then: false}, {when: {technologies: ["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"], platforms: [null, "linux"], host: [null, "adobe"]}}],
+        python: [{when: {technologies: ["python", "blender"], platforms: [null, "linux"]}}, {when: {root: ["python"]}}],
+        "dotnet-linux": [{when: {technologies: ["dotnet"], platforms: [null, "linux"], host: [null]}}, {when: {root: ["dotnet"]}}],
+        "dotnet-darwin": [{when: {technologies: ["dotnet"], platforms: ["darwin"], host: [null]}}],
+        "dotnet-win32": [{when: {host: ["metal"]}, then: false}, {when: {technologies: ["dotnet"], platforms: ["win32"]}}],
+        "cpp-linux": [{when: {technologies: ["cpp"], platforms: [null, "linux"]}}, {when: {root: ["cpp"]}}],
+        "cpp-darwin": [{when: {technologies: ["cpp"], platforms: [null, "darwin"]}}],
+        "rust-linux": [{when: {technologies: ["rust"], platforms: [null, "linux"]}}, {when: {root: ["rust"]}}],
+        "rust-win32": [{when: {technologies: ["rust"], platforms: [null, "win32"]}}],
+        "rust-darwin": [{when: {technologies: ["rust"], platforms: ["darwin"]}}],
+        browser: [{when: {technologies: ["playwright", "webdriverio", "webdriver"]}}, {when: {host: ["browser"]}}],
+        apple: [{when: {technologies: ["swift", "xcode", "typescript", "vite", "vitest"], platforms: ["darwin"], host: [null]}}],
+        unreal: [{when: {technologies: ["unreal"]}}]
+      }[$group] // error({kind: "unknown_group", $group, $__loc__}) | map(.when.root[]? |= "tests/products/developer/nx/" + . | .when |= to_entries)) as $rules
+    | ($affected | INDEX(.)) as $in
+    | [.nodes[] | select($in[.name]).data]
     | {
-        list: [.nodes[$affected[]] | select(.data.root != ".") | select((.data | .metadata + {root}) as $node | first($rules[] | select(all(.when[]; .value - ($node[.key] | arrays // [.]) != .value))).then) | .name] | join(","),
-        root: [.nodes[$affected[]] | select(.data.root == ".").name] | join(",")
+        list: [.[] | select(.root != ".") | select((.metadata + {root}) as $node | first($rules[] | select(all(.when[]; .value - [$node[.key] | .[]? // .] != .value))).then != false).name] | join(","),
+        root: [.[] | select(.root == ".").name] | join(",")
       };
 
 def configurations($projects):

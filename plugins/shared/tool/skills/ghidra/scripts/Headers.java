@@ -19,16 +19,11 @@ import headless.Arguments;
 import headless.Functions;
 import headless.Report;
 
-import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.function.IOStream;
 import org.apache.commons.lang3.mutable.MutableInt;
 import org.apache.commons.lang3.reflect.FieldUtils;
 
 import util.CollectionUtils;
-
-import utilities.util.FileUtilities;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,11 +41,11 @@ public class Headers extends GhidraScript {
 
     private static final Pattern ARRAY_PARAMETER =
             Pattern.compile(
-                    "(\\*(?:\\s*(?:(?:__)?(?:const|volatile|restrict)|_Atomic)\\b)*)\\s*\\[[^\\]]*\\](?=\\s*[,)])");
+                    "(\\*(?:\\s*(?:(?:__)?(?:const|volatile|restrict)|_Atomic)(?!\\w))*)\\s*\\[[^\\]]*\\](?=\\s*[,)])");
 
     private static final Pattern FLOAT_SUFFIX =
             Pattern.compile(
-                    "(?<![\\w.])((?:\\d+\\.\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?|\\d+[eE][-+]?\\d+)(?:[lL]|[fF]16)\\b");
+                    "(?<![\\w.])((?:\\d+\\.\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?|\\d+[eE][-+]?\\d+)(?:[lL]|[fF]16)(?!\\w)");
 
     // --- [ARGUMENTS]
 
@@ -76,9 +71,9 @@ public class Headers extends GhidraScript {
                                 .orElseGet(() ->
                                         new Report.Failure<>(
                                                 "Header `%s` names no file".formatted(header)));
-                case String unknown ->
+                case String _ ->
                         new Report.Failure<>(
-                                "Argument `%s` matches no usage form".formatted(unknown));
+                                "Argument `%s` matches no usage form".formatted(token));
             };
         }
     }
@@ -94,12 +89,9 @@ public class Headers extends GhidraScript {
                 parser.setParseFileName(file.toString());
                 String pointers =
                         ARRAY_PARAMETER
-                                .matcher(output.toString(StandardCharsets.ISO_8859_1))
+                                .matcher(output.toString(Charset.defaultCharset()))
                                 .replaceAll("$1 *");
-                parser.parse(
-                        IOUtils.toInputStream(
-                                FLOAT_SUFFIX.matcher(pointers).replaceAll("$1"),
-                                StandardCharsets.ISO_8859_1));
+                parser.parse(FLOAT_SUFFIX.matcher(pointers).replaceAll("$1"));
                 return new Report.Success<>(file.toString());
             } catch (ParseException
                     | ghidra.app.util.cparser.CPP.ParseException
@@ -128,22 +120,21 @@ public class Headers extends GhidraScript {
         void patch(Path overlay, List<Path> includes, List<Path> later) throws IOException {
             try (Stream<Path> files =
                     Files.find(directory, Integer.MAX_VALUE, (_, file) -> file.isRegularFile())) {
-                IOStream.adapt(files)
-                        .forEach(file -> {
-                            String text = Files.readString(file, StandardCharsets.ISO_8859_1);
-                            IOStream.of(
-                                            resolve(
-                                                    text,
-                                                    ListUtils.union(
-                                                            includes, List.of(file.getParent())),
-                                                    later))
-                                    .filter(resolved -> !resolved.equals(text))
-                                    .forEach(resolved ->
-                                            FileUtils.write(
-                                                    copy(overlay, file).toFile(),
-                                                    resolved,
-                                                    StandardCharsets.ISO_8859_1));
-                        });
+                for (Path file : files.toList()) {
+                    String text = Files.readString(file, StandardCharsets.ISO_8859_1);
+                    String resolved =
+                            resolve(
+                                    text,
+                                    Stream.concat(includes.stream(), Stream.of(file.getParent()))
+                                            .toList(),
+                                    later);
+                    if (!resolved.equals(text)) {
+                        FileUtils.write(
+                                copy(overlay, file).toFile(),
+                                resolved,
+                                StandardCharsets.ISO_8859_1);
+                    }
+                }
             }
         }
 
@@ -153,17 +144,14 @@ public class Headers extends GhidraScript {
                             .matcher(text)
                             .replaceAll(check -> {
                                 String name = check.group(2);
-                                List<Path> searched =
-                                        switch (check.group(1)) {
-                                            case null -> current;
-                                            case String _ -> later;
-                                        };
-                                return searched.stream()
-                                        .map(Path::toString)
-                                        .filter(path -> CParserUtils.getFile(path, name) != null)
-                                        .findFirst()
-                                        .map(_ -> "1")
-                                        .orElse("0");
+                                return (check.group(1) == null ? current : later)
+                                                .stream()
+                                                        .map(Path::toString)
+                                                        .anyMatch(path ->
+                                                                CParserUtils.getFile(path, name)
+                                                                        != null)
+                                        ? "1"
+                                        : "0";
                             });
             return SCOPED_CONDITION.matcher(checked).replaceAll("$1 0");
         }
@@ -190,11 +178,9 @@ public class Headers extends GhidraScript {
                                 Gatherer.Integrator.ofGreedy((pending, token, sink) ->
                                         switch (pending.poll()) {
                                             case null ->
-                                                    switch (token) {
-                                                        case "-imacros" -> pending.add(token);
-                                                        case String argument ->
-                                                                sink.push(Argument.of(argument));
-                                                    };
+                                                    Objects.equals(token, "-imacros")
+                                                            ? pending.add(token)
+                                                            : sink.push(Argument.of(token));
                                             case String _ -> sink.push(Macros.read(token));
                                         }),
                                 (pending, sink) ->
@@ -214,31 +200,33 @@ public class Headers extends GhidraScript {
 
         @Override
         public String getParams(StringBuffer buf, int start, char endChar) {
-            if (start >= buf.length()) {
-                return "";
+            String text = buf.substring(Math.min(start, buf.length()));
+            if (text.isEmpty() || (endChar == 0 && (start == 0 || buf.charAt(start - 1) == ','))) {
+                return text;
             }
-            String text = buf.substring(start);
             String stop = String.valueOf(endChar);
-            return Stream.of(text)
-                    .filter(_ -> endChar != 0 || (start > 0 && buf.charAt(start - 1) != ','))
-                    .flatMap(rest -> TOKEN.matcher(rest).results())
+            return TOKEN.matcher(text)
+                    .results()
                     .gather(
                             Gatherer.<MatchResult, MutableInt, Integer>ofSequential(
                                     MutableInt::new,
-                                    Gatherer.Integrator.ofGreedy((depth, token, sink) -> {
-                                        int level =
-                                                switch (token.group()) {
-                                                    case "(" -> depth.incrementAndGet();
-                                                    case ")" -> depth.decrementAndGet();
-                                                    case String _ -> depth.intValue();
-                                                };
+                                    Gatherer.Integrator.ofGreedy((state, token, sink) -> {
+                                        int depth =
+                                                state.addAndGet(
+                                                        switch (token.group()) {
+                                                            case "(" -> 1;
+                                                            case ")" -> -1;
+                                                            case String _ -> 0;
+                                                        });
                                         return switch (token.group()) {
                                             case String group
-                                                    when level < 0
-                                                            || (level == 0 && group.equals(stop)) ->
+                                                    when depth < 0
+                                                            || (depth == 0
+                                                                    && Objects.equals(
+                                                                            group, stop)) ->
                                                     sink.push(token.start());
                                             case String group
-                                                    when level == 0
+                                                    when depth == 0
                                                             && endChar == 0
                                                             && Objects.equals(group, ")") ->
                                                     sink.push(token.end());
@@ -312,18 +300,15 @@ public class Headers extends GhidraScript {
             var cpp = new PreProcessor(InputStream.nullInputStream());
             FieldUtils.writeField(cpp, "defs", new Defines(), true);
             cpp.setArgs(select(arguments, Define.class).map(Define::option).toArray(String[]::new));
-            cpp.addIncludePaths(
-                    IOStream.adapt(IntStream.range(0, includes.size()).boxed())
-                            .flatMap(index -> {
-                                includes.get(index)
-                                        .patch(
-                                                overlays.get(index),
-                                                directories,
-                                                directories.subList(index + 1, directories.size()));
-                                return IOStream.of(overlays.get(index), directories.get(index));
-                            })
-                            .map(Path::toString)
-                            .toArray(String[]::new));
+            for (int index = 0; index < includes.size(); index++) {
+                includes.get(index)
+                        .patch(
+                                overlays.get(index),
+                                directories,
+                                directories.subList(index + 1, directories.size()));
+                cpp.addIncludePath(overlays.get(index).toString());
+                cpp.addIncludePath(directories.get(index).toString());
+            }
             cpp.setMonitor(monitor);
             cpp.setOutputStream(OutputStream.nullOutputStream());
             String prelude =
@@ -380,7 +365,8 @@ public class Headers extends GhidraScript {
                             runCommand(
                                     new ApplyFunctionDataTypesCmd(
                                             category, null, SourceType.USER_DEFINED, true, false)));
-            var applied = definitions.stream().flatMap(this::applied).toList();
+            List<Report.Result<String>> applied =
+                    definitions.stream().flatMap(this::applied).toList();
             var sections =
                     List.of(
                             Report.Section.rows(
@@ -401,7 +387,7 @@ public class Headers extends GhidraScript {
                                     applied.stream().flatMap(Report.Result::failures).toList()));
             println(Report.write(out, currentProgram, sections, tokens));
         } finally {
-            FileUtilities.deleteDir(overlay);
+            FileUtils.deleteQuietly(overlay.toFile());
         }
     }
 }

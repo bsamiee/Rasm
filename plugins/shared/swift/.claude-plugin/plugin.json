@@ -1,12 +1,20 @@
 {
     "name": "swift",
-    "description": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
+    "description": "Swift value types, ownership, typed throws, structured concurrency, deterministic Swift Testing and Release benchmarking, and debugging",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Swift",
-        "shortDescription": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
+        "shortDescription": "Swift coding, Swift Testing and benchmarks, and debugging",
         "brandColor": "#090909"
-    }
+    },
+    "keywords": [
+        "swift",
+        "concurrency",
+        "testing",
+        "benchmarking",
+        "debugging",
+        "macos"
+    ]
 }
