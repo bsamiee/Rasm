@@ -67,6 +67,7 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
+                  ref: ${{ github.ref }} # Branch tip when the job starts, as a run can queue past later pushes
                   fetch-depth: 0
                   persist-credentials: false
             - &xcode
@@ -96,6 +97,7 @@ jobs:
                   PROJECTS: ${{ inputs.projects }}
                   DRY_RUN: ${{ inputs.dry-run }}
               run: |-
+                  git pull --ff-only
                   git tag > "${RUNNER_TEMP}/tags"
                   nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run="${DRY_RUN}"
             - id: released
