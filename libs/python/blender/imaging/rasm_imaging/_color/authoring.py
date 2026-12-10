@@ -3,10 +3,11 @@
 from collections.abc import Callable
 import copy
 from functools import partial, reduce
+from itertools import product
 import pathlib
 from typing import Self
 
-from expression import Ok, option
+from expression import option
 import msgspec
 import PyOpenColorIO
 
@@ -52,19 +53,15 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             Build, or `FAILED` faults of an earlier transform that no longer resolves.
         """
         held = frozenset(base.getViewTransformNames())
-        own = frozenset(view.getName() for view in self.view_transforms)
-
-        def resolved(view: PyOpenColorIO.ViewTransform) -> Outcome[PyOpenColorIO.ViewTransform]:
-            copied = copy.deepcopy(view)
-            return accumulated(
-                processor(prior, transform).map(PyOpenColorIO.Processor.createGroupTransform).map(partial(copied.setTransform, direction=direction))
-                for direction in PyOpenColorIO.ViewTransformDirection.__members__.values()
-                for transform in option.of_optional(view.getTransform(direction)).to_list()
-            ).map(lambda _: copied)
-
-        return accumulated(Ok(view) if view.getName() in own else resolved(view) for view in prior.getViewTransforms() if view.getName() not in held).map(
-            lambda kept: msgspec.structs.replace(self, view_transforms=tuple({view.getName(): view for view in (*kept, *self.view_transforms)}.values()))
-        )
+        own = {view.getName(): view for view in self.view_transforms}
+        kept = {name: view if name in own else copy.deepcopy(view) for view in prior.getViewTransforms() if (name := view.getName()) not in held}
+        return accumulated(
+            processor(prior, transform).map(PyOpenColorIO.Processor.createGroupTransform).map(partial(view.setTransform, direction=direction))
+            for name, view in kept.items()
+            if name not in own
+            for direction in PyOpenColorIO.ViewTransformDirection.__members__.values()
+            for transform in option.of_optional(view.getTransform(direction)).to_list()
+        ).map(lambda _: msgspec.structs.replace(self, view_transforms=tuple((kept | own).values())))
 
     def staged(self, base: PyOpenColorIO.Config, stage: pathlib.Path) -> Outcome[PyOpenColorIO.Config]:
         """Merges rows into `base` with base files, LUT folders, and generated CLF tables staged in `stage`.
@@ -72,7 +69,6 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Merged config, or `FAILED` and `UNWRITABLE` faults.
         """
-        stage = stage.absolute()
         clf = next(row for row in LutFormat.writable() if row.extension == "clf")
 
         def tabled(transform: PyOpenColorIO.Transform) -> tuple[PyOpenColorIO.Transform, tuple[tuple[str, str], ...]]:
@@ -93,12 +89,12 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             scene = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="ACES2065-1")
             display = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65")
             displays, views, looks, rules = copy.deepcopy((self.displays, self.view_transforms, self.looks, self.file_rules))
-            slots: tuple[tuple[PyOpenColorIO.Transform, Callable[[PyOpenColorIO.Transform], None]], ...] = (
+            slots: tuple[tuple[PyOpenColorIO.Transform | None, Callable[[PyOpenColorIO.Transform], None]], ...] = (
                 *((space.getTransform(side), partial(space.setTransform, direction=side)) for space in displays for side in PyOpenColorIO.ColorSpaceDirection.__members__.values()),
                 *((view.getTransform(side), partial(view.setTransform, direction=side)) for view in views for side in PyOpenColorIO.ViewTransformDirection.__members__.values()),
                 *(slot for look in looks for slot in ((look.getTransform(), look.setTransform), (look.getInverseTransform(), look.setInverseTransform))),
             )
-            tables = tuple((write, *tabled(held)) for transform, write in slots for held in option.of_optional(transform).to_list())
+            tables = tuple((write, *tabled(held)) for held, write in slots if held is not None)
             for write, table, _ in tables:
                 write(table)
             given = base.getFileRules()
@@ -125,9 +121,8 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             names = tuple(view.getName() for view in self.view_transforms)
             for name in names:
                 config.addSharedView(name, name, PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME)
-            for display in dict.fromkeys((*config.getDisplaysAll(), *built)):
-                for name in names if option.of_optional(config.getColorSpace(display)).is_some() else ():
-                    config.addDisplaySharedView(display, name)
+            for display, name in product(filter(config.getColorSpace, dict.fromkeys((*config.getDisplaysAll(), *built))), names):
+                config.addDisplaySharedView(display, name)
             for name in built if config.getActiveDisplays() else ():
                 config.addActiveDisplay(name)
             for name in names if config.getActiveViews() else ():
@@ -141,7 +136,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                     if config.isInactiveColorSpace(space.getName()) or f"{space.getFamily()}{separator}".startswith(inactive)
                 )
             )
-            config.setWorkingDir(str(stage))
+            config.setWorkingDir(str(stage.absolute()))
             return config
 
         return paired(called(authored, stage), accumulated(called(PyOpenColorIO.Config.CreateFromFile, path, str(path)) for path in self.sources)).bind(

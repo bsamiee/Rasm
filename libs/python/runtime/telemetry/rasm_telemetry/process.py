@@ -92,21 +92,20 @@ def instrumented(
     root = logging.getLogger()
     sites: defaultdict[tuple[str, int], count[int]] = defaultdict(count)
 
-    def abandoned(path: Path, /) -> os.stat_result | None:
+    def abandoned(path: Path, /) -> Generator[os.stat_result]:
         with suppress(portalocker.AlreadyLocked, FileNotFoundError), portalocker.Lock(path, "rb", fail_when_locked=True) as probe:
-            return os.fstat(probe.fileno())
-        return None
+            yield os.fstat(probe.fileno())
 
     def released() -> None:
-        owned = tuple(held for held in (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider()) if isinstance(held, TracerProvider | MeterProvider | LoggerProvider))
-        flushes = tuple(threading.Thread(target=held.shutdown, daemon=True) for held in owned)
+        providers = (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider())
+        flushes = {held.shutdown: threading.Thread(target=held.shutdown, daemon=True) for held in providers if isinstance(held, TracerProvider | MeterProvider | LoggerProvider)}
         ends = time.monotonic() + release.total_seconds()
-        for held, flush in zip(owned, flushes):
-            atexit.unregister(held.shutdown)
+        for shutdown, flush in flushes.items():
+            atexit.unregister(shutdown)
             flush.start()
-        for flush in flushes:
+        for flush in flushes.values():
             flush.join(max(ends - time.monotonic(), 0.0))
-        if any(flush.is_alive() for flush in flushes):
+        if any(flush.is_alive() for flush in flushes.values()):
             logging.getLogger(_SDK.name).addHandler(logging.NullHandler())
 
     with ExitStack() as stack:
@@ -118,17 +117,17 @@ def instrumented(
                 exporter(record, method, dict(ProcessorFormatter.remove_processors_meta(None, method, add_log_level(None, method, dict(event_dict)))))
             return event_dict
 
-        handlers = [stack.enter_context(closing(settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))]
-        handlers[0].addFilter(lambda record: not _SDK.filter(record) or not next(sites[record.name, record.lineno]))
+        entries = stack.enter_context(closing(settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))
+        entries.addFilter(lambda record: not _SDK.filter(record) or not next(sites[record.name, record.lineno]))
+        stack.callback(root.removeHandler, entries)
+        root.addHandler(entries)
         if isinstance(sink, Path) and sys.stderr.isatty():
             console = logging.StreamHandler()
             console.setLevel(logging.WARNING)
             console.addFilter(lambda record: record.name != service and not _SDK.filter(record))
             console.setFormatter(ProcessorFormatter(foreign_pre_chain=(ExtraAdder(),), processors=(add_log_level, ProcessorFormatter.remove_processors_meta, ConsoleRenderer(colors=False))))
-            handlers.append(console)
-        for handler in handlers:
-            stack.callback(root.removeHandler, handler)
-            root.addHandler(handler)
+            stack.callback(root.removeHandler, console)
+            root.addHandler(console)
         levels = stack.enter_context(ExitStack())
 
         def reload(held: LogSettings, /) -> None:
@@ -167,7 +166,7 @@ def instrumented(
                     faulthandler.enable(locked())
 
             named = re.compile(rf"{re.escape(service)}\.\d+\.crash\.log")
-            ended = {path: held for path in sink.iterdir() if named.fullmatch(path.name) and path != crashed() and (held := abandoned(path))}
+            ended = {path: held for path in sink.iterdir() if named.fullmatch(path.name) and path != crashed() for held in abandoned(path)}
             kept = nlargest(settings.files, (path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns)
             for path in ended.keys() - kept:
                 path.unlink(missing_ok=True)

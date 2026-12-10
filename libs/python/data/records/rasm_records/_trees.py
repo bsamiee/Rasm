@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from difflib import SequenceMatcher
-from itertools import chain, groupby
+from itertools import chain, groupby, islice
 from operator import eq
 from types import MappingProxyType
 from typing import Self
@@ -51,7 +51,7 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
     @classmethod
     def joined(cls, trees: Collection[Self]) -> Self:
         """Concatenates trees in order."""
-        return cls(roots=tuple(key for tree in trees for key in tree.roots), rows=tuple({key: owner for tree in trees for key, owner in tree.rows}.items()))
+        return cls(roots=tuple(key for tree in trees for key in tree.roots), rows=tuple(dict(row for tree in trees for row in tree.rows).items()))
 
     def merged(self, other: Self) -> Self:
         """Returns owners of both trees, an owner both hold taking other's children and other's values over this tree's.
@@ -62,9 +62,9 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
         Returns:
             Tree with this tree's roots, then other's roots it lacks.
         """
-        held, entering = self.owners, other.owners
-        shared = {key: msgspec.structs.replace(entering[key], rows=tuple(dict(chain(held[key].rows, entering[key].rows)).items())) for key in held.keys() & entering.keys()}
-        return type(self)(roots=tuple(dict.fromkeys((*self.roots, *other.roots))), rows=tuple({**held, **entering, **shared}.items()))
+        held = self.owners
+        entering = {key: msgspec.structs.replace(owner, rows=tuple(dict(chain(held[key].rows, owner.rows)).items())) if key in held else owner for key, owner in other.rows}
+        return type(self)(roots=tuple(dict.fromkeys((*self.roots, *other.roots))), rows=tuple({**held, **entering}.items()))
 
     def places(self) -> dict[K, Place[K]]:
         """Returns place per owner."""
@@ -100,27 +100,18 @@ class Moved[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Reparametrized[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True):
-    """Owner values changed or removed as prior rows, and changed or added as later rows."""
+    """Owner values by name, changed or removed ones as before, and changed or added ones as after."""
 
     key: K
-    prior: tuple[tuple[N, V], ...] = ()
-    later: tuple[tuple[N, V], ...] = ()
-
-    @property
-    def before(self) -> Mapping[N, V]:
-        """Prior values by name."""
-        return MappingProxyType(dict(self.prior))
-
-    @property
-    def after(self) -> Mapping[N, V]:
-        """Later values by name."""
-        return MappingProxyType(dict(self.later))
+    before: Mapping[N, V]
+    after: Mapping[N, V]
 
     @classmethod
     def of(cls, key: K, before: Mapping[N, V], after: Mapping[N, V], *, equal: Callable[[V, V], bool] = eq) -> Option[Self]:
         """Returns changed, removed, and added values."""
-        prior, later = (tuple((name, value) for name, value in held.items() if name not in other or not equal(other[name], value)) for held, other in ((before, after), (after, before)))
-        return Some(cls(key=key, prior=prior, later=later)) if prior or later else NOTHING
+        kept = frozenset(name for name, value in before.items() if name in after and equal(after[name], value))
+        prior, later = ({name: value for name, value in held.items() if name not in kept} for held in (before, after))
+        return Some(cls(key=key, before=MappingProxyType(prior), after=MappingProxyType(later))) if prior or later else NOTHING
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -136,8 +127,8 @@ def diff[V, K: Hashable, N: Hashable](before: Tree[V, K, N], after: Tree[V, K, N
         key
         for _, siblings in groupby((key for key, place in now.items() if key in was and was[key].parent == place.parent), key=lambda key: now[key].parent)
         for target in (tuple(siblings),)
-        for block in SequenceMatcher(None, sorted(target, key=lambda key: was[key].index), target, autojunk=False).get_matching_blocks()
-        for key in target[block.b : block.b + block.size]
+        for _, start, size in SequenceMatcher(None, sorted(target, key=lambda key: was[key].index), target, autojunk=False).get_matching_blocks()
+        for key in target[start : start + size]
     )
     return (
         *(Deleted(key=key, place=was[key], rows=owner.rows) for key, owner in old.items() if key not in new),
@@ -153,7 +144,7 @@ def merge[V, K: Hashable, N: Hashable](state: Tree[V, K, N], edits: Iterable[Edi
     lifted = gone.union(edit.key for edit in held if isinstance(edit, Moved))
     rows = dict(chain(((key, owner.rows) for key, owner in state.rows if key not in gone), ((edit.key, edit.rows) for edit in held if isinstance(edit, Inserted))))
     for edit in (edit for edit in held if isinstance(edit, Reparametrized) and edit.key in rows):
-        rows[edit.key] = tuple({**{name: value for prior in (edit.before,) for name, value in rows[edit.key] if name not in prior}, **edit.after}.items())
+        rows[edit.key] = tuple({**{name: value for name, value in rows[edit.key] if name not in edit.before}, **edit.after}.items())
     order = {parent: [key for key in children if key not in lifted] for parent, children in chain(((NOTHING, state.roots),), ((Some(key), owner.children) for key, owner in state.rows))}
     for edit in sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index):
         order.setdefault(edit.place.parent, []).insert(edit.place.index, edit.key)
@@ -167,8 +158,8 @@ def transfer[V, K: Hashable, N: Hashable](target: Tree[V, K, N], source: Tree[V,
         edit
         for key, owner in source.owners.items()
         if key in held
-        for before, after in ((held[key].values, owner.values),)
-        for edit in Reparametrized[V, K, N].of(key, {name: value for name, value in before.items() if name in after}, {name: value for name, value in after.items() if name in before}, equal=equal).to_list()
+        for old, new in ((held[key].values, owner.values),)
+        for edit in Reparametrized[V, K, N].of(key, {name: value for name, value in old.items() if name in new}, {name: value for name, value in new.items() if name in old}, equal=equal).to_list()
     )
 
 
@@ -179,9 +170,9 @@ def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterabl
         undone
         for edit in applied
         if edit.key in owners
-        for values, prior in ((owners[edit.key].values, edit.before),)
-        for kept in ({name: value for name, value in edit.after.items() if name in prior and name in values and equal(values[name], value)},)
-        for undone in Reparametrized[V, K, N].of(edit.key, kept, {name: value for name, value in prior.items() if name in kept}, equal=equal).to_list()
+        for values in (owners[edit.key].values,)
+        for kept in ({name: value for name, value in edit.after.items() if name in edit.before and name in values and equal(values[name], value)},)
+        for undone in Reparametrized[V, K, N].of(edit.key, kept, {name: value for name, value in edit.before.items() if name in kept}, equal=equal).to_list()
     )
 
 
@@ -190,14 +181,11 @@ def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterabl
 
 def reached[T: Hashable](seeds: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Block[T]:
     """Returns seeds and every node children reach from them, depth first in child order, each node once at its first reach."""
-    seen, pending = dict[T, None](), [iter(seeds)]
-    while pending:
-        match next(((node,) for node in pending[-1] if node not in seen), ()):
-            case (node,):
-                seen[node] = None
-                pending.append(iter(children(node)))
-            case _:
-                pending.pop()
+    seen, pending = dict[T, None](), [None, iter(seeds)]
+    for nodes in iter(pending.pop, None):
+        for node in islice((node for node in nodes if node not in seen), 1):
+            seen[node] = None
+            pending.extend((nodes, iter(children(node))))
     return Block(seen)
 
 

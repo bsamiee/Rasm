@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from datetime import timedelta
 from enum import auto, StrEnum
+from io import BytesIO
 from pathlib import Path
 import socket
 import socketserver
@@ -15,6 +16,7 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import portalocker
+from portalocker.utils import LOCK_METHOD
 
 from rasm_records import Fault, Outcome, Reason
 
@@ -68,7 +70,7 @@ class QueueControl:
         self._lock = Lock()
         self._cancelled = Event()
         self._phase: Request | None = Request.STOP
-        self._worker: IO[bytes] | None = None
+        self._worker: IO[bytes] = BytesIO()
 
     @property
     def stopped(self) -> bool:
@@ -83,8 +85,7 @@ class QueueControl:
                     return self._phase is Request.STOP and not self.stopped
                 case self._phase:
                     self._cancelled.set()
-                    if self._worker is not None:
-                        self._worker.close()
+                    self._worker.close()
                     return True
                 case _:
                     return False
@@ -92,7 +93,7 @@ class QueueControl:
     def worker(self, pipe: IO[bytes] | None) -> None:
         """Holds the pipe that a later stop request closes to notify the worker, `stopped` reporting an earlier one."""
         with self._lock:
-            self._worker = pipe
+            self._worker = pipe or BytesIO()
 
     def finish(self, phase: Request | None) -> bool:
         """Closes the current phase, opens the next one unless stopped, and reports whether the closed phase completed."""
@@ -125,28 +126,25 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
             except (OSError, msgspec.DecodeError):
                 return
 
-    with socketserver.TCPServer((_ADDRESS, 0), Handler) as server:
+    with socketserver.TCPServer((_ADDRESS, 0), Handler) as server, ExitStack() as scope:
         Thread(target=server.serve_forever).start()
-        try:
-            yield ControlAddress(port=server.server_address[1], attempt=attempt)
-        finally:
-            server.shutdown()
+        scope.callback(server.shutdown)
+        yield ControlAddress(port=server.server_address[1], attempt=attempt)
 
 
 @contextmanager
-def locked(path: Path, *, wait: bool = False) -> Generator[bool]:
+def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generator[bool]:
     """Grants exclusive ownership of a stable file while its descriptor stays open."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as handle:
-        flags = portalocker.LockFlags.EXCLUSIVE if wait else portalocker.LockFlags.EXCLUSIVE | portalocker.LockFlags.NON_BLOCKING
         yield catch(portalocker.lock, exception=portalocker.AlreadyLocked)(handle, flags).is_ok()
 
 
-def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, wait: bool = False) -> Outcome[T]:
+def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[T]:
     """Runs an operation while holding its queue's lease."""
     with ExitStack() as scope:
         try:
-            acquired = scope.enter_context(locked(path, wait=wait))
+            acquired = scope.enter_context(locked(path, flags=flags))
         except (OSError, portalocker.LockException) as error:
             return Error(Fault.of(Reason.FAILED, path, error))
         return operation() if acquired else Error(Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))

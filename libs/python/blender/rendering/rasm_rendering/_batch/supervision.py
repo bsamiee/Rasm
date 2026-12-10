@@ -153,7 +153,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(prune(key) for key in runs if key not in held).map(lambda _: None)
 
     def _retained[T](self, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
-        return leased(Path(self.folder, ".leases", ".retention"), operation, wait=True)
+        return leased(Path(self.folder, ".leases", ".retention"), operation, flags=portalocker.LockFlags.EXCLUSIVE)
 
     def _retired(self, key: str, queue: RenderQueue) -> Outcome[None]:
         owned = tuple(

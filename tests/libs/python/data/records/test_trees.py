@@ -85,7 +85,7 @@ def test_tree_diff_respects_custom_value_equality_tolerance() -> None:
     after = Tree(roots=("n",), rows=(("n", Owner(rows=(("near", 11), ("far", 15)))),))
 
     edits = diff(before, after, equal=lambda left, right: abs(left - right) <= 1)
-    assert edits == (Reparametrized(key="n", prior=(("far", 10),), later=(("far", 15),)),)
+    assert edits == (Reparametrized(key="n", before={"far": 10}, after={"far": 15}),)
 
 
 def test_tree_diff_and_merge_handle_chains_deeper_than_twice_recursion_limit() -> None:
@@ -176,10 +176,10 @@ def test_revert_undoes_untouched_applied_values_while_preserving_post_apply_user
 
 def test_revert_skips_deleted_owners_and_honors_custom_equality() -> None:
     """`revert` ignores applied edits whose owner was deleted from `current` and uses the supplied `equal` predicate."""
-    applied = (Reparametrized(key="gone", prior=(("x", 1),), later=(("x", 10),)), Reparametrized(key="kept", prior=(("a", 0), ("b", 0)), later=(("a", 10), ("b", 10))))
+    applied = (Reparametrized(key="gone", before={"x": 1}, after={"x": 10}), Reparametrized(key="kept", before={"a": 0, "b": 0}, after={"a": 10, "b": 10}))
     current = Tree(roots=("kept",), rows=(("kept", Owner(rows=(("a", 11), ("b", 20)))),))
     undone = revert(current, applied, equal=lambda left, right: abs(left - right) <= 1)
-    assert undone == (Reparametrized(key="kept", prior=(("a", 10),), later=(("a", 0),)),)
+    assert undone == (Reparametrized(key="kept", before={"a": 10}, after={"a": 0}),)
 
 
 # --- [WALKS]
