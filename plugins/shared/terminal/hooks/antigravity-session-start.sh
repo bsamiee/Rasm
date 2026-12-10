@@ -1,41 +1,24 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-skip() {
-    printf '{}\n'
-    exit 0
-}
+set -Eeuo pipefail
+shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
+trap 'printf "defect: %s exited %s at %s:%s in %s\n" "${BASH_COMMAND}" "$?" "${BASH_SOURCE[0]}" "${LINENO}" "${FUNCNAME[*]-main}" >&2' ERR
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-resume_bin=$(command -v zellij-agent-resume 2>/dev/null || true)
-[[ -n ${ZELLIJ_PANE_ID-} && -n ${resume_bin} && -x ${resume_bin} ]] || skip
-payload=$(cat)
-
-conv_id=""
-transcript=""
-{
-    IFS= read -r conv_id || true
-    IFS= read -r transcript || true
-} < <(printf '%s' "${payload}" | jq -r '(.conversationId // ""), (.transcriptPath // "")' 2>/dev/null || true)
-
-if [[ -n ${conv_id} && ${transcript} == */brain/* ]]; then
-    app_data="${transcript%/brain/*}"
-    db="${app_data}/conversation_summaries.db"
-    depth=""
-    if [[ -f ${db} ]] && command -v sqlite3 >/dev/null 2>&1; then
-        depth=$(sqlite3 -batch -noheader -list -readonly "${db}" \
-            "SELECT COALESCE(nesting_depth, 0) FROM conversation_summaries WHERE conversation_id = '${conv_id//\'/\'\'}' LIMIT 1;" 2>/dev/null || true)
-        [[ -z ${depth} || ${depth} == "0" ]] || skip
-    fi
-    if [[ -z ${depth} && -d "${app_data}/brain" && ! -f "${app_data}/brain/${conv_id}/.system_generated/swarm/members.json" ]]; then
-        conv_lit="${conv_id//\\E/\\E\\\\E\\Q}"
-        rg -q --hidden --no-ignore --max-depth 7 --pcre2 \
-            --glob '!{steps,logs,messages,scratch,browser_recordings,tasks,.user_uploaded}' --glob 'members.json' \
-            -e "\"conversation_id\"\s*:\s*\"\Q${conv_lit}\E\"" "${app_data}/brain" 2>/dev/null && skip
-    fi
-fi
-
-printf '%s' "${payload}" | "${resume_bin}" agy
+[[ -n ${ZELLIJ_PANE_ID-} ]] && hash zellij-agent-resume 2>/dev/null && mapfile -d '' payload &&
+    hook=${ jq -r '.conversationId // "", .transcriptPath // ""' <<<"${payload[*]}";} && ! {
+        [[ ${hook} =~ ^([[:xdigit:]-]{36})$'\n'(.*)/brain/ ]] &&
+            id=${BASH_REMATCH[1]} app=${BASH_REMATCH[2]} db=${app}/conversation_summaries.db &&
+            case ${ [[ -f ${db} ]] && hash sqlite3 2>/dev/null && sqlite3 -batch -noheader -list -readonly "${db}" \
+                "SELECT nesting_depth FROM conversation_summaries WHERE conversation_id = '${id}'";} in
+                '') [[ ! -f ${app}/brain/${id}/.system_generated/swarm/members.json ]] &&
+                    swarm=("${app}"/brain/*/.system_generated/swarm/members.json) && ((${#swarm[@]})) &&
+                    rg -q -e "\"conversation_id\"\s*:\s*\"${id}\"" -- "${swarm[@]}" ;;
+                0) false ;;
+                *) ;;
+            esac
+    } && {
+        zellij-agent-resume agy <<<"${payload[*]}"
+        exit
+    }
+printf '{}\n'
