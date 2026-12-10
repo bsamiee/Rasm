@@ -54,9 +54,8 @@ inline auto gaussian_weight(const T x, const float sigma) -> T {
     };
     const auto blurred = [&]() -> half4 {
         const float2 spread = radius * float2(0.45F, -0.45F);
-        // A diagonal plus its quarter turn lands on an axis at twice the spread
-        const auto corner = [&](const float2 diagonal) { return weighed(tap(diagonal), 2.0H) + weighed(tap(diagonal + float2(-diagonal.y, diagonal.x)), 1.0H); };
-        const metal::half2x4 sum = weighed(center, 4.0H) + corner(spread.xx) + corner(spread.xy) + corner(spread.yx) + corner(spread.yy);
+        const auto ring = [&](const auto... diagonal) { return (weighed(center, 4.0H) + ... + (weighed(tap(diagonal), 2.0H) + weighed(tap(diagonal + float2(-diagonal.y, diagonal.x)), 1.0H))); };
+        const metal::half2x4 sum = ring(spread.xx, spread.xy, spread.yx, spread.yy);
         return sum[0] / sum[1];
     };
     return radius >= 0.25F ? blurred() : center;
@@ -181,25 +180,25 @@ inline auto gaussian_weight(const T x, const float sigma) -> T {
     const float radius = uniforms.params0.x;
     const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
     const half4 center = tap(float2(0.0F));
-    const auto filtered = [&](const auto... index) -> half4 {
+    const auto filtered = [&]() -> half4 {
+        constexpr float sectors = 8.0F;
         const auto slope = [&](const float2 side) { return float3(tap(side).rgb) - float3(tap(-side).rgb); };
         const float3 across = slope(float2(1.0F, 0.0F));
         const float3 down = slope(float2(0.0F, 1.0F));
         const float angle = 0.5F * metal::atan2(2.0F * metal::dot(across, down), metal::length_squared(across) - metal::length_squared(down));
         const float reach = metal::max(radius * 0.5F, 0.75F);
         const auto polar = [&](const float theta, const float ring) { return float4(tap(float2(metal::cos(theta), metal::sin(theta)) * (ring * reach))); };
-        const auto sector = [&](const float turn) -> metal::float2x4 {
-            const float theta = angle + turn * (math_tau / float(sizeof...(index)));
+        const auto summed = [&](const auto& self, const metal::float2x4 sum, const float turn) -> half4 {
+            const float theta = angle + turn * (math_tau / sectors);
             const float4 inner = polar(theta - 0.11F, 1.0F);
             const float4 outer = polar(theta + 0.11F, 2.0F);
-            // Two taps deviate from their mean by half their distance, so 10 deviations are 5 distances
             const float weight = 1.0F / (1.0F + metal::powr(5.0F * metal::distance(inner.rgb, outer.rgb), uniforms.params0.y));
-            return weight * metal::float2x4((inner + outer) * 0.5F, float4(1.0F));
+            const metal::float2x4 next = sum + weight * metal::float2x4((inner + outer) * 0.5F, float4(1.0F));
+            return turn + 1.0F < sectors ? self(self, next, turn + 1.0F) : half4(next[0] / metal::max(next[1], 1e-4F));
         };
-        const metal::float2x4 sum = (... + sector(index));
-        return half4(sum[0] / metal::max(sum[1], 1e-4F));
+        return summed(summed, metal::float2x4(0.0F), 0.0F);
     };
-    return radius >= 0.75F && center.a >= 1e-4H ? filtered(0.0F, 1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F) : center;
+    return radius >= 0.75F && center.a >= 1e-4H ? filtered() : center;
 }
 
 [[stitchable]] half4 adaptive_sharpen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {

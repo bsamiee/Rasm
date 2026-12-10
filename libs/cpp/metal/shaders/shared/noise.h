@@ -428,7 +428,8 @@ cell_averaged(const int rank, const float4 point, const rasm_metal_octaves_param
         const float4 scaled = active * scale;
         const bool4 finite = metal::isfinite(scaled);
         const float4 local = metal::select(float4(0.0F), scaled, finite);
-        const Noise_sample found = width == 0.0F ? cell_ranked(rank, local, exponent, randomness, field, ranked) : cell_smoothed(rank, local, exponent, randomness, float2(width, site_width), field, reach);
+        const Noise_sample found =
+            width == 0.0F ? cell_ranked(rank, local, exponent, randomness, field, ranked) : cell_smoothed(rank, local, exponent, randomness, float2(width, site_width), field, reach);
         const float share = amplitude * weight;
         const float total = held[0].y + share;
         const float distance = metal::mix(held[0].x, found.value, share / total);

@@ -181,7 +181,7 @@ inline auto zone_curve(const rasm_metal_table_texture zones, const uint row, con
     const float4 header = zones.read(uint2(0U, row));
     const Zone_curve_code mode = static_cast<Zone_curve_code>(uint(header.x));
     const float4 tail = mode == zone_curve_code_tailed ? zones.read(uint2(1U, row)) : float4(NAN);
-    const auto solved = [&]() {
+    const auto solved = [=]() {
         const bool forward = mode == zone_curve_code_forward;
         const float at = metal::select((t - header.y) * header.z + header.y, t, forward);
         const metal::float2x3 knots = curve_knots(uint(zones.read(uint2(2U, row)).x), at, [&](const uint index) {
@@ -210,7 +210,7 @@ inline auto tone_applied(const float3 color, const Tone_parameters parameters) -
 
 inline auto curve_value(const rasm_metal_table_texture curves, const uint row, const float t, const float identity) -> float {
     const float4 header = curves.read(uint2(0U, row));
-    const auto solved = [&]() {
+    const auto solved = [header, curves, row, t]() {
         const float whole = metal::select(0.0F, metal::floor(t), header.z != 0.0F);
         const float at = t - whole;
         const metal::float2x3 knots = curve_knots(uint(header.x), at, [&](const uint index) { return curves.read(uint2(1U + index, row)).xyz; });

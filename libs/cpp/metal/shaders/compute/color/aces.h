@@ -232,7 +232,7 @@ inline auto aces_output_inverse(const Aces_rendering parameters, const rasm_meta
 
 template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
-    const auto narrowed = [=](const auto self, const float3 points, const float3 margins, const float3 steps, const uint budget) -> float {
+    const auto narrowed = [=](const auto& self, const float3 points, const float3 margins, const float3 steps, const uint budget) -> float {
         const bool3 widened = bool3(metal::sign(margins.y) == metal::sign(margins.z));
         const float3 bracket = metal::select(points, points.xyx, widened);
         const float3 heights = metal::select(margins, margins.xyx, widened);

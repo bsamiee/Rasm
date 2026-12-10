@@ -101,8 +101,8 @@ inline auto butterfly(const T value, const F op, integer_sequence<ushort, Mask..
 - Samples enter as `float3(float(present), select(0.0F, x, present), 0.0F)`, so an absent one is `float3(0.0F)`, the identity of `merge`
 - `butterfly(m, merge, integer_sequence<ushort, 16, 8, 4, 2, 1>{})` unrolls through `operator|` at compile time and leaves the result in every lane
 - `simd_sum`, `simd_max`, and `simd_prefix_inclusive_sum` hold built-in monoids, and `butterfly` holds every other
-- Run-time trip counts, barriers included, tail-call under one `?:`, a loop when its closures are built before it and take step values as arguments
-- Tail calls pass what a step derives beside its state, a best candidate with its distance, as the loop recomputes every value its arguments omit
+- Run-time trip counts, barriers included, tail-call under one `?:` through `const auto& self`, and steps return a scalar, vector, or flat record
+- Steps pass what they derive beside the state, a best candidate with its distance, and end a matrix or nested state in `done(state)` or `then(a, b)`
 - AIR from `metal -S -emit-llvm` shows recursion left as calls in a function calling itself, and a stack slot in thread memory as `alloca`
 - Tail calls over a 2D window step `at` with `select(at + int2(1, 0), int2(first.x, at.y + 1), bool2(at.x == last.x))`, so nested loops become one
 - Sums over a run-time window subtract the prefix-sum entries at its ends, so reads stay constant and rounding grows with the running total
@@ -160,7 +160,7 @@ Kernel bodies are the imperative shell: each reads, calls pure functions, runs c
 
 ## [07]-[DENSITY]
 
-Variants collapse along the axis they vary: element types into one template, flags into function constants, lanes and taps into pack expansions:
+Variants collapse along the axis they vary: element types into one template, flags into function constants, lanes and single-read taps into pack expansions, and multi-read taps into a tail call over a constant count:
 
 ```metal
 constant bool accumulating [[function_constant(0)]];

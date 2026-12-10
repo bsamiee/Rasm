@@ -192,12 +192,13 @@
         const float3 light = metal::select(float3(0.0F), float3(tap.rgb) * (excess / (1.0F + 0.08F * dist)), bool3(lit));
         return lit || step == steps ? light : self(self, ray, step + 1U);
     };
-    const auto traced = [&](const float turn) { return marched(marched, float2(metal::cospi(2.0F * turn), metal::sinpi(2.0F * turn)), 1U); };
-    const auto gathered = [&](const auto... index) {
-        constexpr float share = 1.0F / float(sizeof...(index));
-        return share * (... + traced(jitter + share * index));
+    const auto gathered = [&](const auto& self, const float3 sum, const float index) -> float3 {
+        constexpr float rays = 8.0F;
+        const float turn = jitter + index / rays;
+        const float3 next = sum + marched(marched, float2(metal::cospi(2.0F * turn), metal::sinpi(2.0F * turn)), 1U);
+        return index + 1.0F < rays ? self(self, next, index + 1.0F) : next / rays;
     };
-    const float3 gi = gathered(0.0F, 1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F) * uniforms.params0.y;
+    const float3 gi = gathered(gathered, float3(0.0F), 0.0F) * uniforms.params0.y;
     const half4 base = swiftui_sample_clamped(layer, position, bounds);
     return half4(base.rgb + half3(gi), base.a);
 }

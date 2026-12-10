@@ -13,8 +13,7 @@
 [[stitchable]] half4 multi_wave_ripple(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_ripple_uniforms uniforms = load_uniforms<Swiftui_ripple_uniforms>(ptr, size);
-    const auto live = [&](const uint index) { return index < uniforms.count && uniforms.time > uniforms.waves[index].origin_time.z; };
-    const auto wave = [&](const uint index) -> float3 {
+    const auto rippled = [&](const auto& self, const float3 sum, const uint index) -> float3 {
         const auto [origin_time, shape] = uniforms.waves[index];
         const auto [amplitude, freq, speed, decay] = shape;
         const float elapsed = uniforms.time - origin_time.z;
@@ -22,9 +21,11 @@
         const float lag = metal::length(delta) - speed * elapsed;
         const float ring = metal::exp(-metal::abs(lag) * decay - elapsed * 0.9F);
         const float phase = lag * freq;
-        return ring * float3(safe_normalize(delta) * (amplitude * metal::sin(phase)), 0.25F * metal::max(metal::cos(phase), 0.0F));
+        const float3 next =
+            sum + metal::select(float3(0.0F), ring * float3(safe_normalize(delta) * (amplitude * metal::sin(phase)), 0.25F * metal::max(metal::cos(phase), 0.0F)), bool3(elapsed > 0.0F));
+        return index + 1U < metal::min(uniforms.count, uint(sizeof(uniforms.waves) / sizeof(uniforms.waves[0]))) ? self(self, next, index + 1U) : next;
     };
-    const float3 ripple = [&](const auto... index) { return (... + (live(index) ? wave(index) : float3(0.0F))); }(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U);
+    const float3 ripple = uniforms.count > 0U ? rippled(rippled, float3(0.0F), 0U) : float3(0.0F);
     const half4 sampled = swiftui_sample_clamped(layer, position - ripple.xy, bounds);
     return sampled + half4(half3(half(ripple.z)), 0.0H) * sampled.a;
 }
