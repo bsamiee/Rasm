@@ -9,12 +9,5 @@
         "shortDescription": "Swift coding, Swift Testing and benchmarks, and debugging",
         "brandColor": "#090909"
     },
-    "keywords": [
-        "swift",
-        "concurrency",
-        "testing",
-        "benchmarking",
-        "debugging",
-        "macos"
-    ]
+    "keywords": ["swift", "concurrency", "testing", "benchmarking", "debugging", "macos"]
 }

@@ -33,9 +33,7 @@ class Values extends Schema.Opaque<Values>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const applyEntry = (prefix: string, current: Values, entry: { readonly key: string; readonly value: unknown }) =>
-    Option.liftPredicate(entry.key.slice(prefix.length), (field) => entry.key.startsWith(prefix) && field in Values.fields).pipe(
-        Option.match({ onNone: () => Effect.succeed(current), onSome: (field) => Schema.decodeEffect(Values)({ ...current, [field]: entry.value }) }),
-    );
+    Option.liftPredicate(entry.key.slice(prefix.length), (field) => entry.key.startsWith(prefix) && field in Values.fields).pipe(Option.match({ onNone: () => Effect.succeed(current), onSome: (field) => Schema.decodeEffect(Values)({ ...current, [field]: entry.value }) }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

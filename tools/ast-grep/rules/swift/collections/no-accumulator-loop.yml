@@ -5,7 +5,17 @@ utils:
     collection-type:
         any:
             - has: { kind: type_annotation, has: { field: name, any: [{ kind: array_type }, { kind: dictionary_type }, { kind: user_type, has: { kind: type_identifier, regex: '^(Array|ContiguousArray|Set|Dictionary|OrderedSet|OrderedDictionary|String|Data)$' } }] } }
-            - has: { field: value, any: [{ kind: array_literal }, { kind: dictionary_literal }, { kind: line_string_literal }, { kind: call_expression, has: { nthChild: 1, any: [{ kind: 'array_type, dictionary_type' }, { kind: user_type, has: { kind: type_identifier, regex: '^(Array|ContiguousArray|Set|Dictionary|OrderedSet|OrderedDictionary|String|Data)$' } }] } }] }
+            - has:
+                  {
+                      field: value,
+                      any:
+                          [
+                              { kind: array_literal },
+                              { kind: dictionary_literal },
+                              { kind: line_string_literal },
+                              { kind: call_expression, has: { nthChild: 1, any: [{ kind: 'array_type, dictionary_type' }, { kind: user_type, has: { kind: type_identifier, regex: '^(Array|ContiguousArray|Set|Dictionary|OrderedSet|OrderedDictionary|String|Data)$' } }] } },
+                          ],
+                  }
     loop-node:
         kind: for_statement, while_statement, repeat_while_statement
     mutation-site:
@@ -45,7 +55,23 @@ rule:
               all:
                   - not: { has: { regex: '^await$' } }
                   - not: { has: { field: collection, kind: value_pack_expansion } }
-                  - not: { has: { field: condition, any: [{ kind: simple_identifier, pattern: $ACC }, { kind: call_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: navigation_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: comparison_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: conjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: disjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }, { kind: prefix_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } }] } }
+                  - not:
+                        {
+                            has:
+                                {
+                                    field: condition,
+                                    any:
+                                        [
+                                            { kind: simple_identifier, pattern: $ACC },
+                                            { kind: call_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                            { kind: navigation_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                            { kind: comparison_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                            { kind: conjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                            { kind: disjunction_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                            { kind: prefix_expression, has: { stopBy: end, kind: simple_identifier, pattern: $ACC } },
+                                        ],
+                                },
+                        }
                   - not: { has: { stopBy: { matches: swift-function-scope }, kind: await_expression } }
                   - not: { has: { stopBy: { matches: swift-function-scope }, kind: control_transfer_statement, regex: '^return(?-u:\b)' } }
                   - not: { has: { stopBy: { matches: swift-function-scope }, kind: try_operator } }

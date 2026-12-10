@@ -106,9 +106,7 @@ class Memories extends Context.Service<
                     ),
                     Effect.orElseSucceed(() => path.resolve(target)),
                 );
-            const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(
-                Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`),
-            );
+            const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`));
             const fallbackRoot = Effect.gen(function* () {
                 const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(Schema.decodeUnknownOption(Schema.NonEmptyString))));
                 const derived = yield* Option.match(configured, {

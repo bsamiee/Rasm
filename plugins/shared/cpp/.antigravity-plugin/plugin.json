@@ -7,15 +7,5 @@
     "author": {
         "name": "Bardia Samiee"
     },
-    "keywords": [
-        "c++",
-        "objective-c++",
-        "memory",
-        "simd",
-        "cmake",
-        "vcpkg",
-        "clang-tidy",
-        "metal",
-        "unreal-mcp"
-    ]
+    "keywords": ["c++", "objective-c++", "memory", "simd", "cmake", "vcpkg", "clang-tidy", "metal", "unreal-mcp"]
 }

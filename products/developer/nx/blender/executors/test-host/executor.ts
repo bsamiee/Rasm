@@ -56,9 +56,7 @@ const testHost = executor(
         yield* Console.log(`Blender test artifacts: ${artifacts}`);
         const report = path.join(artifacts, 'pytest.xml');
         const verdict = path.join(artifacts, 'session-exit.json');
-        const benchmarkArgs = spec.benchmark
-            ? ['--benchmark-save-data', '--benchmark-json', path.join(artifacts, 'benchmark.json'), ...(smoke === true ? ['--benchmark-disable'] : [])]
-            : [];
+        const benchmarkArgs = spec.benchmark ? ['--benchmark-save-data', '--benchmark-json', path.join(artifacts, 'benchmark.json'), ...(smoke === true ? ['--benchmark-disable'] : [])] : [];
         const { stdout } = yield* run(
             [
                 'uv',
@@ -101,7 +99,12 @@ const testHost = executor(
         );
         const output = String.trim(stdout);
         yield* Effect.when(Console.log(output), Effect.succeed(String.isNonEmpty(output)));
-        yield* fs.exists(verdict).pipe(Effect.filterOrFail((present) => present, () => NxError.of({ _tag: 'Missing', expected: verdict }, subject)));
+        yield* fs.exists(verdict).pipe(
+            Effect.filterOrFail(
+                (present) => present,
+                () => NxError.of({ _tag: 'Missing', expected: verdict }, subject),
+            ),
+        );
         const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
         const [suite] = yield* fs.readFileString(report).pipe(
             Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
