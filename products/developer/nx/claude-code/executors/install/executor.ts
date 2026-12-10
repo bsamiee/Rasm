@@ -33,12 +33,12 @@ const install = executor(
         const [fs, path, delivery] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.promise(() => import('@rasm/nx/delivery/install'))]);
         const files = yield* sources;
         const manifest = yield* Effect.fromOption(
-            Array.head(
-                Array.sortWith(
+            Option.map(
+                Option.liftPredicate(
                     files.filter((file) => file.endsWith(Manifest.file)),
-                    String.length,
-                    Order.Number,
+                    Array.isArrayNonEmpty,
                 ),
+                Array.min(Order.mapInput(Order.Number, String.length)),
             ),
             () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, `${project.name}:${targetName}`),
         );
@@ -52,7 +52,13 @@ const install = executor(
         });
         const { pluginId } = yield* claude(Installed, 'install', ...selection, ...__unparsed__);
         const plugins = yield* claude(Plugins, 'list');
-        const target = yield* Effect.fromOption(Option.flatMapNullishOr(Array.findFirst(plugins, ({ id }) => id === pluginId), Struct.get('installPath')), () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId));
+        const target = yield* Effect.fromOption(
+            Option.flatMapNullishOr(
+                Array.findFirst(plugins, ({ id }) => id === pluginId),
+                Struct.get('installPath'),
+            ),
+            () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId),
+        );
         const [folder, staged] = [posix.dirname(posix.dirname(manifest)), yield* fs.makeTempDirectoryScoped()];
         yield* Effect.forEach(
             files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => paths.isContained(entry)),
