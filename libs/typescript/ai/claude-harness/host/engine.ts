@@ -1,5 +1,5 @@
 import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
-import { Array, ByteSize, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
+import { Array, ByteSize, Cause, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
@@ -62,6 +62,12 @@ function makeEngine(
 ) {
     const surfaces = HostCall.engine('session.surfaces', 'session', () => $.session.surfaces());
     const limits = HostCall.engine('agent.limits', 'session', () => $.agent.limits());
+    const print = (text: string) =>
+        surfaces.pipe(
+            Effect.map((active) => (Array.isReadonlyArrayNonEmpty(active) ? 'transcript' : 'debug')),
+            Effect.orElseSucceed(() => 'debug' as const),
+            Effect.flatMap((to) => Effect.sync(() => $.ui.log(text, { to }))),
+        );
     const appendUserMessage = (text: string, agent: Option.Option<string>) =>
         Effect.asVoid(
             HostCall.engine('session.append', Option.getOrElse(agent, Function.constant('main')), {
@@ -147,7 +153,7 @@ function makeEngine(
                         Effect.uninterruptible,
                         Semaphore.withPermit(bandPermits),
                     ),
-                    Transcript: ({ text }) => Effect.flatMap(surfaces, (active) => Effect.sync(() => $.ui.log(text, { to: Array.isReadonlyArrayNonEmpty(active) ? 'transcript' : 'debug' }))),
+                    Transcript: ({ text }) => print(text),
                     Note: ({ text, agent }) => appendUserMessage(text, agent),
                     Message: ({ text, agent }) =>
                         isRunning(agent).pipe(
@@ -300,7 +306,7 @@ function makeEngine(
                         FiberSet.run(background)(
                             effect.pipe(
                                 Effect.provideContext(context),
-                                Effect.catchCause((cause) => Effect.logWarning(`${label} detached task failed`, cause)),
+                                Effect.catchCause((cause) => Effect.logWarning(`${label} failed`, cause).pipe(Effect.andThen(Effect.when(print(`${label} failed: ${Cause.prettyErrors(cause).map(Struct.get('message')).join('; ')}`), Effect.succeed(!Cause.hasInterruptsOnly(cause)))))),
                                 Effect.asVoid,
                             ),
                         ),
