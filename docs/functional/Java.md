@@ -38,6 +38,7 @@ record Id<T>(UUID value) {}
 
 Functional interfaces extending `Function1` are algebras: lambdas are their values, defaults their combinators, statics their constructors:
 - Parameters run from most stable to the data, so `Function3.of(Pricing::quote).apply(rate, fee)` returns the data-last stage
+- `FunctionN` has `curried()`, `tupled()`, `reversed()`, and `memoized()`, and its `lift` and `liftTry` return total forms over `Option` or `Try`
 - Dependencies take the narrowest function type, so a map lookup, a cache, or a lambda fits one `Function1` parameter
 
 ```java
@@ -60,7 +61,7 @@ Branches are exhaustive `switch` expressions over a sealed sum, a `Pair` of sums
 - `Fault.within` refines inside `Either`, so `Pay` takes one arm in place of a guard and its negation
 - `case 200, 204 -> OK; case int code when code >= 500 -> RETRY; case int _ -> FAIL;` mixes constants with a primitive pattern
 - `switch (express) { case true -> AIR; case false -> GROUND; }` replaces a ternary, and `count instanceof int exact` binds a lossless narrowing
-- Code without preview keeps `?:`, as a guarded `case T x` beside `case T _` on the selector's type is an `if`/`else`, and `case null` takes no guard
+- Code without preview keeps `?:` for a two-way choice, as a guarded `case T x` and a `case T _` on the selector's own type form an `if`/`else`
 - `Either.cond`, `Validation.cond`, and `Option.when` build carriers from a test, and `Option.when(test, x).forEach(effect)` replaces a lone `if`
 - Without Vavr, around checked exceptions, or where `Option.when` is longer, a lone `if` stays in place of `Optional.of(x).filter(_ -> test)`
 - Range chains become a `NavigableMap` from floor to enum constant built from `values()`, read by `floorEntry`
@@ -79,9 +80,11 @@ static Either<Fault, Cart> step(Cart cart, Command command) {
 ## [04]-[ITERATION]
 
 Core loops become Gatherer stages holding the state a loop kept in locals, Vavr sequence operations, or one fold method on a recursive sum:
+- `bundle.fold(Item::cents, Monoid.of(0L, Math::addExact)::combineAll)` totals a `Tree<Item>`, and the monoid's identity covers an empty node
 - `windowSliding(2)` pairs neighbors, `windowFixed(n)` chunks, `scan` emits each running state, `fold` the last, and `andThen` fuses stages
 - `Gatherer.ofSequential` replaces recursion over `subList` and `Stream.concat`, its state an `AtomicReference` or an `ArrayDeque` the finisher drains
 - `Stream.iterate(seed, hasNext, next)` and `List.unfoldRight(seed, next)` unfold, `iterate(x, f).gather(windowSliding(2))` meets a fixed point
+- `For(xs, ys).yield(f)` replaces nested loops, `zipWithIndex` and `zip(Stream.iterate(base, next))` replace counters, and `slideBy(key)` groups runs
 - `Trampoline.defer(() -> next)` and `run()` from higher-kinded-j make deep and mutual recursion stack-safe
 
 ```java
@@ -106,8 +109,8 @@ Expected failures are `Fault` cases in Vavr or local sealed carriers, defects st
 - `Either.traverse` and `sequence` collect every `Left`, and `traverseRight` and `sequenceRight` stop at the first one
 - `Try` wraps one throwing call: `toEither(f)` or `toValidation(f)` leaves it, and `Try.withResources(open).of(use)` closes each resource
 - `attempt` converts `IOException` alone, as `recover(Class, f)` handles that class and `get()` rethrows every other cause
-- Lookups take the owner's type filter so a foreign kind lands absent in place of a `ClassCastException`, and never-null getters take no null fallback
-- Transactions run in the owner's callback overload that commits on return and aborts on a throw, in place of abort and commit marks
+- Lookups pass the owner's type filter in place of a downcast throwing `ClassCastException`, and a never-null result takes no fallback
+- Transactions run in the owner's overload that commits on return and aborts on a throw, in place of hand-placed commit and abort marks
 
 ```java
 sealed interface Fault {
@@ -129,19 +132,15 @@ sealed interface Fault {
 
 ## [06]-[EFFECTS]
 
-Cores return values, and shells alone run I/O, bind context, own threads, and keep effect loops in `for` statements calling pure functions:
+Cores return values, and shells alone run I/O, bind context, open each fork scope in `try`-with-resources, and run effect loops as statements:
 - `decide(State, Command)` returns `Either<Fault, Seq<Event>>`, `evolve(State, Event)` returns `State`, and shells rebuild state by `foldLeft`
-- Forks precede `join`, and Java has no expression form for that sequence, so a shell holds one `try`-with-resources statement per scope
 - `StructuredTaskScope<T, R, R_X>` types `join`: `allSuccessfulOrThrow` returns a `List<T>` in fork order, `anySuccessfulOrThrow` the first success
 - `CompletionException::new` sets the unchecked exception `join` throws, and forks return `Either`, so a defect alone cancels siblings
 - `ScopedValue.where(ACCOUNT, account).call(op)` binds for `op` and every fork inside it, and rethrows the checked type of `op`
 - `Gatherers.mapConcurrent(n, f)` runs at most `n` virtual threads in encounter order, and its threads inherit no `ScopedValue` binding
-- `LazyConstant.of(f)`, `List.ofLazy(size, f)`, and `Map.ofLazy(keys, f)` compute once on first read, and the JIT can fold `static final` ones
-- `StructuredTaskScope` and `LazyConstant` need `--enable-preview`, and without it one `whenComplete` or `handle` stage reads each `CompletableFuture`
-- Framework initializers replace hand-written setup only at the same position, as one writing before client inputs lets an input override its value
-- Bytes decode once in their writer's charset (`Charset.defaultCharset()` for a `PrintStream` without one), and ISO-8859-1 alone copies bytes exactly
-- `new InputStreamReader(in, charset.newDecoder())` reports malformed input that a `Charset` argument replaces, in place of a channel adapter
-- Patterns over decoded text end an ASCII token with `(?!\w)`, as `\b` counts a combining mark after a word character as part of the word
+- Preview `LazyConstant.of(f)`, `List.ofLazy(size, f)`, and `Map.ofLazy(keys, f)` compute once on first read, and the JIT can fold `static final` ones
+- Without `--enable-preview`, one `whenComplete` or `handle` stage reads each `CompletableFuture` outcome in place of a `StructuredTaskScope`
+- Bytes decode once in their writer's charset, and a reader on `charset.newDecoder()` reports malformed input that a `Charset` argument replaces
 
 ```java
 record Checkout(Function1<Id<Cart>, Either<Fault, Long>> total, Function1<Account, Either<Fault, Long>> limit) {
@@ -166,11 +165,11 @@ Near-identical declarations collapse into one generic method, one table keyed by
 - Enum constants holding method references (`ADD(Math::addExact)`) replace a class or `switch` arm per operation
 - `getPermittedSubclasses()`, `getRecordComponents()`, and `values()` enumerate a declaration, so registries and decoders derive from it
 - `@GenerateAssembly` replaces `Validation.combine(a, b).ap(Item::new)`, positional and capped at 8 inputs, with stages in component order
+- Each stage prefixes its `FieldError` paths with its component name, and `assemble()` returns a constructor throw as a `FieldError`
 - `@GenerateMapping` derives `build` and accumulating `parse` against a wire record another system owns, with `StandardCodecs` leaves
 - Files open with `import module java.base;`, single-type imports name only types outside it, and import savings never offset a longer body
 - On-demand imports shadow `import module java.base;`, so `io.vavr.collection.*` turns unqualified `List`, `Stream`, and `TreeMap` into Vavr's
-- Calls take the overload or framework member accepting the value held (a register over its address and size, `parse(String)` over a stream)
-- One operation takes the library a file already imports, and a third-party member joins only where it deletes a statement or declaration
+- Calls take the member accepting the value held (`parse(String)` over a stream), and a library the file lacks joins only to delete code
 - `var` declares a local whose initializer names its type (`new`, a cast, a static factory such as `List.of`), and other locals declare their type
 
 ```java
@@ -193,7 +192,8 @@ Each smell beside its rebuild:
 | :-----: | :------------------------------------------------------- | :----------------------------------------------------------- |
 |  [01]   | Class hierarchy with a kind field and `instanceof` chain | Sealed interface of records                                  |
 |  [02]   | Boolean flag or protocol word selecting behavior         | Enum or sealed case matched by `switch`                      |
-|  [03]   | Local record or nested `Map.entry` pairing values        | `Pair` and its record pattern                                |
+|  [03]   | Local record or nested `Map.entry` pairing values        | Higher-kinded-j `Pair` and its record pattern                |
 |  [04]   | Parallel lists or accumulators filled by one loop        | One `Seq` of records and one pipeline over an accessor table |
 |  [05]   | `CompletableFuture` with `orTimeout` and `whenComplete`  | `StructuredTaskScope`, `Joiner`, `withTimeout` under preview |
 |  [06]   | Cache read with early returns and `put` in a lambda      | `memoized()`, or `Map.ofLazy` over known keys                |
+|  [07]   | Same first-wins `Collectors.toMap` repeated              | `distinctBy(key).toLinkedMap(key, value)`                    |

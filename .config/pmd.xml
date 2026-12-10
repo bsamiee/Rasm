@@ -49,12 +49,19 @@
 
     <rule ref="category/java/errorprone.xml">
         <exclude name="AvoidCatchingGenericException" />
+        <exclude name="CloseResource" />
         <exclude name="EmptyCatchBlock" />
         <exclude name="NonSerializableClass" />
     </rule>
     <rule ref="category/java/errorprone.xml/AvoidCatchingGenericException">
         <properties>
             <property name="violationSuppressXPath" value="./ancestor::TryStatement[1]/Block//MethodCall[pmd-java:matchesSig('ghidra.app.script.GhidraScript#runScript(java.lang.String,java.lang.String[],ghidra.app.script.GhidraState)')]" />
+        </properties>
+    </rule>
+    <rule ref="category/java/errorprone.xml/CloseResource">
+        <properties>
+            <!-- Accepted channels outlive the accepting method in the connection set and close in callbacks -->
+            <property name="violationSuppressXPath" value="./ancestor-or-self::LocalVariableDeclaration[VariableDeclarator/MethodCall[pmd-java:matchesSig('java.nio.channels.ServerSocketChannel#accept()')]]" />
         </properties>
     </rule>
     <rule ref="category/java/errorprone.xml/EmptyCatchBlock">

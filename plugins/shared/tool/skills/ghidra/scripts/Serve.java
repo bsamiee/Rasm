@@ -14,7 +14,6 @@ import ghidra.util.task.CancelledListener;
 import headless.Report;
 
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.function.IOStream;
 import org.apache.commons.io.function.Uncheck;
 import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.lang3.StringUtils;
@@ -165,30 +164,29 @@ public class Serve extends GhidraScript {
             Set<SocketChannel> clients,
             BlockingQueue<Report.Result<Connection>> pending) {
         try {
-            IOStream.adapt(Stream.generate(() -> server).takeWhile(ServerSocketChannel::isOpen))
-                    .map(ServerSocketChannel::accept)
-                    .forEach(channel -> {
-                        if (clients.size() >= CONNECTIONS) {
-                            channel.close();
-                            return;
-                        }
-                        clients.add(channel);
-                        var _ =
-                                CompletableFuture.supplyAsync(() -> read(channel), transfers)
-                                        .orTimeout(TRANSFER_SECONDS, TimeUnit.SECONDS)
-                                        .whenComplete((result, failure) -> {
-                                            if (result instanceof Report.Success<Connection>) {
-                                                pending.add(result);
-                                                return;
-                                            }
-                                            disconnect(channel, clients);
-                                            String cause =
-                                                    result instanceof Report.Failure(var message)
-                                                            ? message
-                                                            : String.valueOf(failure);
-                                            printerr("Request intake failed, %s".formatted(cause));
-                                        });
-                    });
+            while (server.isOpen()) {
+                SocketChannel channel = server.accept();
+                if (clients.size() >= CONNECTIONS) {
+                    channel.close();
+                    continue;
+                }
+                clients.add(channel);
+                var _ =
+                        CompletableFuture.supplyAsync(() -> read(channel), transfers)
+                                .orTimeout(TRANSFER_SECONDS, TimeUnit.SECONDS)
+                                .whenComplete((result, failure) -> {
+                                    if (result instanceof Report.Success<Connection>) {
+                                        pending.add(result);
+                                        return;
+                                    }
+                                    disconnect(channel, clients);
+                                    String cause =
+                                            result instanceof Report.Failure(var message)
+                                                    ? message
+                                                    : String.valueOf(failure);
+                                    printerr("Request intake failed, %s".formatted(cause));
+                                });
+            }
         } catch (IOException exception) {
             pending.add(new Report.Failure<>(exception.toString()));
         } finally {

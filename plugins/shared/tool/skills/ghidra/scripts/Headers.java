@@ -52,25 +52,25 @@ public class Headers extends GhidraScript {
     sealed interface Argument {
         static Report.Result<Argument> of(String token) {
             return switch (token) {
-                case String include when include.startsWith("-I") ->
-                        Optional.of(Path.of(include.substring(2)).toAbsolutePath().normalize())
+                case String _ when token.startsWith("-I") ->
+                        Optional.of(Path.of(token.substring(2)).toAbsolutePath().normalize())
                                 .filter(Files::isDirectory)
                                 .<Report.Result<Argument>>map(
                                         path -> new Report.Success<>(new Include(path)))
                                 .orElseGet(() ->
                                         new Report.Failure<>(
                                                 "Include `%s` names no directory"
-                                                        .formatted(include)));
-                case String define when DEFINE.matcher(define).matches() ->
-                        new Report.Success<>(new Define(define));
-                case String header when !header.startsWith("-") ->
-                        Optional.of(Path.of(header).toAbsolutePath().normalize())
+                                                        .formatted(token)));
+                case String _ when DEFINE.matcher(token).matches() ->
+                        new Report.Success<>(new Define(token));
+                case String _ when !token.startsWith("-") ->
+                        Optional.of(Path.of(token).toAbsolutePath().normalize())
                                 .filter(Files::isRegularFile)
                                 .<Report.Result<Argument>>map(
                                         path -> new Report.Success<>(new Header(path)))
                                 .orElseGet(() ->
                                         new Report.Failure<>(
-                                                "Header `%s` names no file".formatted(header)));
+                                                "Header `%s` names no file".formatted(token)));
                 case String _ ->
                         new Report.Failure<>(
                                 "Argument `%s` matches no usage form".formatted(token));
