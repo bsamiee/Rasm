@@ -1,7 +1,6 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Rasm.Rhino.Widgets;
-using Rasm.Testing;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;

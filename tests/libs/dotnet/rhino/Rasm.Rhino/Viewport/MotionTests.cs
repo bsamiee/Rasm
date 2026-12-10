@@ -5,7 +5,6 @@ using CsCheck;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Viewport;
-using Rasm.Testing;
 using Rhino;
 using Rhino.Display;
 using Xunit;

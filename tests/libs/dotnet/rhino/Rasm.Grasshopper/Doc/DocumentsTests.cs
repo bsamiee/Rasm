@@ -9,7 +9,6 @@ using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Rhino;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Doc;

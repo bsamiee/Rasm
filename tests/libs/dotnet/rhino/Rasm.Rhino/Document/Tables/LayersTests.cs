@@ -2,7 +2,6 @@ using System.Drawing;
 using CsCheck;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Tables;
-using Rasm.Testing;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;

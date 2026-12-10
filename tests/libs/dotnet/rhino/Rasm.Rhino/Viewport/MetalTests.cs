@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Rhino.Display;
-using Rasm.Testing;
 using Rhino;
 using Rhino.Display;
 using Xunit;

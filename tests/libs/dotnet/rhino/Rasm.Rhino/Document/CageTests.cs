@@ -2,7 +2,6 @@
 using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Objects;
-using Rasm.Testing;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;

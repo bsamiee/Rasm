@@ -1,5 +1,4 @@
 using Rasm.Rhino.Document.Files;
-using Rasm.Testing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
-using Rasm.Testing;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
