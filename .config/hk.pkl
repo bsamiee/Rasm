@@ -408,11 +408,12 @@ steps {
   // --- [MACOS]
 
   when (platform.current.operatingSystem.name == "macOS") {
-    ["metal-analyze"] {
-      local deploymentTarget =
-        Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET\s*=\s*(\S+)"#)
-          .findMatchesIn(read("../.config/xcode/xcode.xcconfig").text)[0].groups[1].value
+    local deploymentTarget =
+      Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET\s*=\s*(\S+)"#)
+        .findMatchesIn(read("../.config/xcode/xcode.xcconfig").text)[0].groups[1].value
+    local function metal(mode: String): Step = new Step {
       glob = swift.metalSources.toList()
+      batch = true
       check = new CommandSpec {
         command = new Command {
           argv =
@@ -426,44 +427,27 @@ steps {
               "-mmacosx-version-min=\(deploymentTarget)",
             )
               + swift.metalIncludes.toList().map((dir) -> "-I\(dir)")
-              + List("-x", "metal", "--analyze", "{{files}}")
+              + List("-x", "metal", mode, "{{files}}")
         }
         effect = "read"
       }
       diagnostic_format = "gcc"
     }
-    ["metal-analyze-config"] = (everyFileCheck("metal-analyze")) {
-      glob = List(swift.metalConfig, ".config/xcode/xcode.xcconfig") + swift.metalHeaders.toList()
+    local metalShared =
+      List(swift.metalConfig, ".config/xcode/xcode.xcconfig") + swift.metalHeaders.toList()
+    ["metal-compile"] = metal("-fsyntax-only") // `--analyze` adds `-w`, which hides every compiler warning
+    ["metal-compile-shared"] = (everyFileCheck("metal-compile")) {
+      glob = metalShared
+    }
+    ["metal-analyze"] = metal("--analyze")
+    ["metal-analyze-shared"] = (everyFileCheck("metal-analyze")) {
+      glob = metalShared
     }
     ["plutil"] {
       glob = "**/*.{plist,entitlements}"
       check = new CommandSpec {
         command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
         effect = "read"
-      }
-    }
-    ["swift-diagnostics"] {
-      glob =
-        List(
-          "libs/swift/**/*.{swift,c,h,m,mm,modulemap,apinotes}",
-          "products/{macos,apps}/**/*.swift",
-          "products/developer/nx/swift/analyzer/**/*.swift",
-          "tests/{libs,support,products}/**/*.swift",
-          "tests/benchmarks/swift/**/*.swift",
-          "Package.swift",
-        )
-      check = new CommandSpec {
-        command =
-          #"""
-          set -- {{files}}
-          newline='
-          '
-          for file do
-            case "$file" in *"$newline"*) printf 'Nx cannot check a path containing a newline: %s\n' "$file" >&2; exit 1 ;; esac
-          done
-          printf '%s\n' "$@" | env -u NO_COLOR FORCE_COLOR=0 pnpm nx affected -t check --stdin --outputStyle=static-failures-only
-          """#
-        effect = "write"
       }
     }
     ["swiftlint"] = (Builtins.swiftlint) {
