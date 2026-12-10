@@ -31,7 +31,6 @@ enable_tools = [
     "pulumi",
     "ripgrep",
     "rust",
-    "sd",
     "uv",
     "yq",
 ]
