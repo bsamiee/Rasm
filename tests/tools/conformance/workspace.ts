@@ -60,19 +60,24 @@ const reported =
                     loadedRules: [
                         {
                             ruleSpecifier: rule.name,
-                            ruleModule: {
-                                ...rule,
-                                implementation: (context) => rule.implementation({ ...context, ruleOptions }),
-                            },
+                            ruleModule: { ...rule, implementation: (context) => rule.implementation({ ...context, ruleOptions }) },
                         },
                     ],
                     applyFixGenerators: false,
                 }),
             );
             const [result] = ruleResults;
-            return (result?.details.violations ?? []).map(({ sourceProject, file, message }) => ({
+            const checked = yield* Effect.fromNullishOr(result).pipe(
+                Effect.filterOrFail(
+                    ({ severity }) => severity === 'high',
+                    (held) => `Expected rule "${rule.name}" to report high severity, received ${held.severity}`,
+                ),
+                Effect.orDie,
+            );
+            return checked.details.violations.map(({ sourceProject, file, workspaceViolation, message }) => ({
                 ...(sourceProject !== undefined && { sourceProject }),
                 ...(file !== undefined && { file }),
+                ...(workspaceViolation !== undefined && { workspaceViolation }),
                 message,
             }));
         }).pipe(Effect.scoped, Effect.runPromise);

@@ -82,7 +82,10 @@ describe('boundaries', () => {
             { sourceProject: 'test-b', file: 'tests/b/suite.test.ts', message: 'Circular dependency detected: test-a <-> test-b' },
         ];
 
-        const violations = await reported(rule, LAYERS)({
+        const violations = await reported(
+            rule,
+            LAYERS,
+        )({
             projects: {
                 app: { root: 'products/apps/web', type: 'app', projectFiles: ['main.ts'] },
                 'test-app': { root: 'tests/products/apps/web', projectFiles: ['app.test.ts'], depsItCreates: ['app'] },
@@ -122,6 +125,37 @@ describe('boundaries', () => {
                 core: { root: 'libs/swift/core/Core', projectFiles: ['Core.swift'], depsItCreates: ['private-spi', 'window-hud'] },
                 'window-hud': { root: 'libs/swift/ui/WindowHUD', projectFiles: ['Hud.swift'], depsItCreates: ['graphics', 'private-spi', 'app'] },
                 app: { root: 'products/apps/relay', projectFiles: ['Main.swift'], depsItCreates: ['graphics'] },
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
+
+    it('passes through depConstraints with sourceTag and allSourceTags and enforces empty dependsOn leaf layers', async () => {
+        const expected = [
+            { sourceProject: 'leaf', file: 'libs/leaf/entry.ts', message: 'A project tagged with "layer:libs/leaf" cannot depend on any projects with tags (found "core")' },
+            { sourceProject: 'edge', file: 'libs/edge/entry.ts', message: 'A project tagged with release" and "docker cannot depend on any projects with tags: "experimental" (found "exp")' },
+            { sourceProject: 'solo', file: 'libs/solo/entry.ts', message: 'A project tagged with "restricted" can only depend on projects with tags: "allowed" (found "core")' },
+        ];
+
+        const violations = await reported(rule, {
+            layers: {
+                libs: { dependsOn: ['libs'] },
+                'libs/leaf': { dependsOn: [] },
+            },
+            depConstraints: [
+                { allSourceTags: ['release', 'docker'], notDependOnProjectsWithTags: ['experimental'] },
+                { sourceTag: 'restricted', onlyDependOnProjectsWithTags: ['allowed'] },
+            ],
+        })({
+            projects: {
+                core: { root: 'libs/core', projectFiles: ['entry.ts'] },
+                ok: { root: 'libs/ok', tags: ['allowed'], projectFiles: ['entry.ts'] },
+                exp: { root: 'libs/exp', tags: ['experimental'], projectFiles: ['entry.ts'] },
+                leaf: { root: 'libs/leaf', projectFiles: ['entry.ts'], depsItCreates: ['core'] },
+                edge: { root: 'libs/edge', tags: ['release', 'docker'], projectFiles: ['entry.ts'], depsItCreates: ['exp', 'core'] },
+                solo: { root: 'libs/solo', tags: ['restricted'], projectFiles: ['entry.ts'], depsItCreates: ['ok', 'core'] },
             },
         });
 

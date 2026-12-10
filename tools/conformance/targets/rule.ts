@@ -1,49 +1,54 @@
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, type ExecutorContext, joinPathFragments, parseJson, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
+import { paths } from '@rasm/nx/workspace/paths';
 import { Ajv } from 'ajv';
 import { Array, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RELEASE_PUBLISH_EXECUTORS = new Set(['@rasm/nx:release-publish', '@nx/js:release-publish']);
+const RELEASE_PUBLISH_EXECUTORS = new Set([`${paths.library.name}:release-publish`, '@nx/js:release-publish']);
 const MULTI_COMMAND = /(?:\r?\n|&&|\|\||;)/u;
-const QUOTED_SEGMENT = /"(?:\\.|[^"\\])*"|'[^']*'/gu;
+const QUOTED_SEGMENT = /"(?:\\.|[^"\\])*"|'[^']*'|\\./gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const CommandEntry = Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]);
 
-const TargetCommands = Schema.Struct({
+const CommandBlock = Schema.Struct({
     command: Schema.optionalKey(Schema.String),
-    options: Schema.Struct({
-        command: Schema.optionalKey(Schema.String),
-        commands: CommandEntry.pipe(Schema.Array, Schema.optionalKey),
-    }).pipe(Schema.optionalKey),
-    configurations: Schema.Record(
-        Schema.String,
-        Schema.Struct({
-            command: Schema.optionalKey(Schema.String),
-            commands: CommandEntry.pipe(Schema.Array, Schema.optionalKey),
-        }),
-    ).pipe(Schema.optionalKey),
+    commands: CommandEntry.pipe(Schema.Array, Schema.optionalKey),
 });
 
-const PackageTargets = Schema.Struct({
-    nx: Schema.Struct({
-        targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    }).pipe(Schema.optionalKey),
-});
+const TargetCommands = Schema.Union([
+    Schema.String,
+    Schema.Struct({
+        command: Schema.optionalKey(Schema.String),
+        options: Schema.optionalKey(CommandBlock),
+        configurations: Schema.Record(Schema.String, CommandBlock).pipe(Schema.optionalKey),
+    }),
+]);
 
 const ProjectTargets = Schema.Struct({
     targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+});
+
+const PackageTargets = Schema.Struct({
+    nx: Schema.optionalKey(ProjectTargets),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
 const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const TARGET_SOURCES = [
+    { filename: 'package.json', prefix: 'nx.targets', decode: (parsed: unknown) => Schema.decodeUnknownOption(PackageTargets)(parsed).pipe(Option.flatMapNullishOr(({ nx }) => nx?.targets)) },
+    { filename: 'project.json', prefix: 'targets', decode: (parsed: unknown) => Schema.decodeUnknownOption(ProjectTargets)(parsed).pipe(Option.flatMapNullishOr(Struct.get('targets'))) },
+] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -70,17 +75,15 @@ const rule = createConformanceRule({
             }),
         );
         const declaredTargets = nodes.flatMap(({ name, data: { root } }) =>
-            [
-                { file: joinPathFragments(root, 'package.json'), prefix: 'nx.targets', extract: (parsed: unknown) => Schema.decodeUnknownOption(PackageTargets)(parsed).pipe(Option.flatMapNullishOr(({ nx }) => nx?.targets)) },
-                { file: joinPathFragments(root, 'project.json'), prefix: 'targets', extract: (parsed: unknown) => Schema.decodeUnknownOption(ProjectTargets)(parsed).pipe(Option.flatMapNullishOr(Struct.get('targets'))) },
-            ].flatMap(({ file, prefix, extract }) =>
-                Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
+            TARGET_SOURCES.flatMap(({ filename, prefix, decode }) => {
+                const file = joinPathFragments(root, filename);
+                return Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
                     Option.flatMap((text) => Result.getSuccess(Result.try((): unknown => parseJson(text)))),
-                    Option.flatMap(extract),
+                    Option.flatMap(decode),
                     Option.map((declared) => Record.collect(declared, (targetName, configuration) => ({ name, file, prefix, targetName, configuration }))),
                     Option.getOrElse(Array.empty),
-                ),
-            ),
+                );
+            }),
         );
         const violations = [
             ...Array.filterMap(nodes, ({ name, data }) => (VALIDATE_PROJECT(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: PROJECT_VALIDATOR.errorsText(VALIDATE_PROJECT.errors, { dataVar: 'project' }) }))),
@@ -105,14 +108,14 @@ const rule = createConformanceRule({
                 .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
             ...declaredTargets
                 .filter(({ configuration }) =>
-                    Schema.decodeUnknownOption(TargetCommands)(configuration).pipe(
-                        Option.map(({ command, options, configurations }) => [
-                            ...Array.fromNullishOr(command),
-                            ...Array.fromNullishOr(options?.command),
-                            ...(options?.commands ?? []).flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
-                            ...Record.values(configurations ?? {}).flatMap((nested) => [...Array.fromNullishOr(nested.command), ...(nested.commands ?? []).flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))]),
-                        ]),
-                        Option.exists((commands) => commands.some((cmd) => MULTI_COMMAND.test(cmd.replaceAll(QUOTED_SEGMENT, '')))),
+                    Option.exists(Schema.decodeUnknownOption(TargetCommands)(configuration), (target) =>
+                        (Predicate.isString(target)
+                            ? [target]
+                            : [
+                                  ...Array.fromNullishOr(target.command),
+                                  ...[...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap((block) => [...Array.fromNullishOr(block.command), ...(block.commands ?? []).flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))]),
+                              ]
+                        ).some((cmd) => MULTI_COMMAND.test(cmd.replaceAll(QUOTED_SEGMENT, ''))),
                     ),
                 )
                 .map(({ name, file, prefix, targetName }) => ({ sourceProject: name, file, message: `${prefix}.${targetName} contains a multi-command shell string` })),

@@ -2,18 +2,19 @@ import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import rule from '@rasm/conformance/tasks/rule';
+import type { Record } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { reported } from '#/workspace';
 
-// --- [CONSTANTS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const IGNORED = { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Readonly<Record<string, string>>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
+const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Record.ReadonlyRecord<string, string>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
 
-const cleaned = (targets: Readonly<Record<string, TargetConfiguration>>) => ({ clean: { executor: '@rasm/nx:clean' }, ...targets });
+const cleaned = (targets: Record.ReadonlyRecord<string, TargetConfiguration>) => ({ clean: { executor: '@rasm/nx:clean' }, ...targets });
 
 const tool = (data: Omit<ProjectConfiguration, 'root'> = {}) => ({ metadata: { js: { packageName: '@rasm/tool' } }, projectFiles: ['executor.ts'], ...data });
 
@@ -181,6 +182,7 @@ describe('tasks', () => {
             { sourceProject: 'lib', message: 'lib:build runs in ../outside outside the workspace, run it inside' },
             { sourceProject: 'lib', message: String.raw`lib:build runs in C:\temp outside the workspace, run it inside` },
             { sourceProject: 'lib', message: 'lib:self hashes .artifacts/tsc/self/**/* inside its own output .artifacts/tsc/self, exclude outputs from its inputs' },
+            { sourceProject: 'lib', message: 'lib:ignored-self hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' },
         ];
         const lib = {
             targets: cleaned({
@@ -198,11 +200,12 @@ describe('tasks', () => {
                     },
                 },
                 self: run({ cache: true, inputs: ['{projectRoot}/src/**/*', '{workspaceRoot}/.artifacts/tsc/self/**/*'], outputs: ['{workspaceRoot}/.artifacts/tsc/self'] }),
+                'ignored-self': run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/dist'] }),
             }),
             projectFiles: ['src/index.ts'],
         };
 
-        const violations = await checked({ files: IGNORED, projects: { lib } });
+        const violations = await checked({ files: { ...IGNORED, 'libs/lib/dist/stale.js': '' }, projects: { lib } });
 
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
         expect(violations).toHaveLength(expected.length);

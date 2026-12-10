@@ -31,23 +31,43 @@
             "description": "Additional tag-based dependency constraints passed through to @nx/conformance/enforce-project-boundaries",
             "type": "array",
             "items": {
-                "type": "object",
-                "properties": {
-                    "sourceTag": { "type": "string" },
-                    "allSourceTags": {
-                        "type": "array",
-                        "items": { "type": "string" }
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "properties": {
+                            "sourceTag": { "type": "string" },
+                            "onlyDependOnProjectsWithTags": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                            },
+                            "notDependOnProjectsWithTags": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                            }
+                        },
+                        "required": ["sourceTag"],
+                        "additionalProperties": false
                     },
-                    "onlyDependOnProjectsWithTags": {
-                        "type": "array",
-                        "items": { "type": "string" }
-                    },
-                    "notDependOnProjectsWithTags": {
-                        "type": "array",
-                        "items": { "type": "string" }
+                    {
+                        "type": "object",
+                        "properties": {
+                            "allSourceTags": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                            },
+                            "onlyDependOnProjectsWithTags": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                            },
+                            "notDependOnProjectsWithTags": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                            }
+                        },
+                        "required": ["allSourceTags"],
+                        "additionalProperties": false
                     }
-                },
-                "additionalProperties": false
+                ]
             }
         }
     },

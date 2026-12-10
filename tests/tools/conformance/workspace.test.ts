@@ -41,9 +41,8 @@ describe('workspace', () => {
             { sourceProject: 'app', message: 'carries unapproved tag lang:rust, use an allowed tag or project metadata instead' },
             { sourceProject: 'app', message: 'carries unapproved tag scope:custom, use an allowed tag or project metadata instead' },
             { sourceProject: 'app', message: 'states invalid metadata, Expected "darwin" | "linux" | "win32"\n  at ["platforms"][0]' },
-            { sourceProject: 'dup', message: 'states invalid metadata, Expected an array with unique items\n  at ["platforms"]' },
+            { sourceProject: 'dup', message: 'states invalid metadata, Expected an array with unique items\n  at ["platforms"]\nExpected an array with unique items\n  at ["technologies"]' },
             { sourceProject: 'empty', message: 'states invalid metadata, Missing key\n  at ["technologies"][0]' },
-            { sourceProject: 'dup', message: 'states invalid metadata, Expected an array with unique items\n  at ["technologies"]' },
             { sourceProject: 'blank', message: 'states invalid metadata, Expected a value with a length of at least 1\n  at ["host"]' },
         ];
 
@@ -62,12 +61,24 @@ describe('workspace', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
+    it('honors custom allowedTags ruleOptions over defaults', async () => {
+        const expected = [{ sourceProject: 'lib', message: 'carries unapproved tag release, use an allowed tag or project metadata instead' }];
+
+        const violations = await reported(rule, { allowedTags: ['custom-tag'] })({
+            files: { 'nx.json': { release: { projects: ['tag:custom-tag'] } } },
+            projects: { lib: { tags: ['custom-tag', 'release'] } },
+        });
+
+        expect(violations).toStrictEqual(expected);
+    });
+
     it('reports nx.json schema errors, split migration-group versions, missing plugin collections or schemas, and invalid or unselected release config', async () => {
         const expected = [
             { file: 'nx.json', message: matching(/^nx\.json\/parallel /u) },
-            { message: 'Installs nx and its migration group at 24.2.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace), move each to one version' },
+            { workspaceViolation: true, message: 'Installs nx and its migration group at 24.2.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace), move each to one version' },
             { sourceProject: 'bad', file: 'libs/bad/generators.json', message: 'generators names a missing collection' },
             { sourceProject: 'bad', file: 'libs/bad/executors.json', message: 'entry "run" names missing schema libs/bad/executors/run/missing.json' },
+            { sourceProject: 'corrupt', file: 'libs/corrupt/executors.json', message: matching(/^executors collection does not parse,/u) },
             { sourceProject: 'app', message: 'holds release configuration outside nx.json release projects, select the project or drop it' },
         ];
 
@@ -76,9 +87,11 @@ describe('workspace', () => {
                 'nx.json': { parallel: 'many', release: { projects: ['tag:release'] } },
                 'libs/bad/package.json': { name: '@test/bad', executors: './executors.json', generators: './generators.json' },
                 'libs/bad/executors.json': { executors: { alias: './dist/executors/alias/executor#execute', run: { implementation: './dist/executors/run/executor#execute', schema: './executors/run/missing.json' } } },
+                'libs/corrupt/package.json': { name: '@test/corrupt', executors: './executors.json' },
+                'libs/corrupt/executors.json': '{ invalid json',
             },
             externalNodes: installed({ nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }),
-            projects: { lib: { tags: ['release'] }, bad: {}, app: { release: { version: {} } } },
+            projects: { lib: { tags: ['release'] }, bad: {}, corrupt: {}, app: { release: { version: {} } } },
         });
 
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
@@ -89,7 +102,7 @@ describe('workspace', () => {
         await expect(checked({ files: { 'nx.json': { release: {} } }, projects: { lib: { release: {} }, app: {} } })).resolves.toStrictEqual([{ file: 'nx.json', message: matching(/^release RELEASE_GROUP_MATCHES_NO_PROJECTS/u) }]);
     });
 
-    it('reports git-tracked files matched by .gitignore without flagging regular tracked files', async () => {
+    it('reports git-tracked files matched by .gitignore without flagging regular tracked files or git submodules', async () => {
         const violations = await checked({
             files: {
                 'nx.json': { release: { projects: ['tag:release'] } },
@@ -102,6 +115,7 @@ describe('workspace', () => {
                 execFileSync('git', ['init', '-q'], { cwd: root });
                 execFileSync('git', ['add', '.gitignore', 'libs/lib/entry.ts'], { cwd: root });
                 execFileSync('git', ['add', '-f', 'ignored/leaked.txt'], { cwd: root });
+                execFileSync('git', ['update-index', '--add', '--cacheinfo', '160000,1111111111111111111111111111111111111111,ignored/sub'], { cwd: root });
             },
         });
 
@@ -131,10 +145,12 @@ describe('workspace', () => {
             { rule: './tools/conformance/targets/rule.ts', options: { unknown: true } },
             { rule: './tools/conformance/tasks/rule.ts', options: { unknown: true } },
             { rule: './tools/conformance/boundaries/rule.ts', options: {} },
+            { rule: './tools/conformance/boundaries/rule.ts', options: { layers: {}, depConstraints: [{}] } },
+            { rule: './tools/conformance/boundaries/rule.ts', options: { layers: {}, depConstraints: [{ sourceTag: 'a', allSourceTags: ['b'] }] } },
         ] as const;
 
         const rejected = await Promise.all(invalidSpecs.map((spec) => resolveRule(spec)));
 
-        expect(rejected.map(({ data }) => data)).toStrictEqual([null, null, null, null, null]);
+        expect(rejected.map(({ data }) => data)).toStrictEqual(Array.from({ length: invalidSpecs.length }, () => null));
     });
 });

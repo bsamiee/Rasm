@@ -42,7 +42,7 @@ describe('targets', () => {
                 files: {
                     'libs/lib/package.json': {
                         name: '@test/lib',
-                        nx: { targets: { query: { command: "jq '.a; .b' input.json" } } },
+                        nx: { targets: { query: { command: "jq '.a; .b' input.json" }, find: { command: String.raw`find . -name '*.ts' -exec echo {} \;` } } },
                     },
                 },
             }),
@@ -105,8 +105,12 @@ describe('targets', () => {
         const expected = [
             { sourceProject: 'named', message: 'named:nx-release-publish is cached, drop cache on a release publish target' },
             { sourceProject: 'custom', message: 'custom:publish is cached, drop cache on a release publish target' },
+            { sourceProject: 'nxjs', message: 'nxjs:publish is cached, drop cache on a release publish target' },
             { sourceProject: 'pkg', file: 'libs/pkg/package.json', message: 'nx.targets.codegen contains a multi-command shell string' },
+            { sourceProject: 'pkg', file: 'libs/pkg/package.json', message: 'nx.targets.shorthand contains a multi-command shell string' },
             { sourceProject: 'proj', file: 'libs/proj/project.json', message: 'targets.deploy contains a multi-command shell string' },
+            { sourceProject: 'proj', file: 'libs/proj/project.json', message: 'targets.batch contains a multi-command shell string' },
+            { sourceProject: 'proj', file: 'libs/proj/project.json', message: 'targets.configured contains a multi-command shell string' },
         ];
 
         const violations = await checked({
@@ -115,12 +119,19 @@ describe('targets', () => {
                 valid: { targets: { 'nx-release-publish': run() } },
                 named: { targets: { 'nx-release-publish': run({ cache: true }) } },
                 custom: { targets: { publish: { executor: '@rasm/nx:release-publish', cache: true, options: { commands: ['echo ok'] } } } },
+                nxjs: { targets: { publish: { executor: '@nx/js:release-publish', cache: true } } },
                 pkg: { targets: {} },
                 proj: { targets: {} },
             },
             files: {
-                'libs/pkg/package.json': { name: '@test/pkg', nx: { targets: { codegen: { command: 'echo a && echo b' } } } },
-                'libs/proj/project.json': { targets: { deploy: { options: { command: 'step1; step2' } } } },
+                'libs/pkg/package.json': { name: '@test/pkg', nx: { targets: { codegen: { command: 'echo a && echo b' }, shorthand: 'echo a || echo b' } } },
+                'libs/proj/project.json': {
+                    targets: {
+                        deploy: { options: { command: 'step1; step2' } },
+                        batch: { options: { commands: [{ command: 'line1\nline2' }] } },
+                        configured: { configurations: { ci: { commands: ['first && second'] } } },
+                    },
+                },
             },
         });
 

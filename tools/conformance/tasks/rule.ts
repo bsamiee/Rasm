@@ -5,7 +5,7 @@ import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/workspace/paths';
-import { Array, Cause, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Filter, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
@@ -36,7 +36,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
         ),
         Match.when(Predicate.isReadonlyObject, (held) => Record.toEntries(held).flatMap(([key, inner]) => collectStrings(inner, `${at}.${key}`))),
         Match.when(Predicate.isString, (text) => [[at, text] as const]),
-        Match.orElse(() => []),
+        Match.orElse(Array.empty<readonly [at: string, text: string]>),
     );
 
 const literalFolder = (pattern: string) => posix.normalize(Array.takeWhile(posix.normalize(normalizePath(pattern)).split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
@@ -82,8 +82,7 @@ const rule = createConformanceRule({
                 configured.flatMap(({ node, target, id, label, options }) =>
                     getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                         .filter((output) => !output.startsWith('!'))
-                        .map(literalFolder)
-                        .map((base) => ({ owner: id, project: node.name, label, base })),
+                        .map((output) => ({ owner: id, project: node.name, label, base: literalFolder(output) })),
                 ),
             );
             const uniqueOutputs = Array.dedupeWith(outputFolders, (left, right) => left.owner === right.owner && left.base === right.base);
@@ -137,7 +136,10 @@ const rule = createConformanceRule({
                     ].map(([at, text]) => ({ project: name, at, text })),
                 );
             const hashedEnv = inspected.flatMap(({ task: { id, target }, environment }) => Array.dedupe(environment).map((variable) => ({ id, project: target.project, variable })));
-            const [staticEnv, dynamicEnv] = Array.partition(hashedEnv, (item) => (MACHINE_ENV_VARS.has(item.variable) ? Result.succeed(item) : Result.fail(item)));
+            const [staticEnv, dynamicEnv] = Array.partition(
+                hashedEnv,
+                Filter.fromPredicate(({ variable }) => MACHINE_ENV_VARS.has(variable)),
+            );
             const taskViolations = [
                 ...Array.filter(cleaning, ({ cache }) => cache).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` })),
                 ...tasks.flatMap(({ id, target }) =>
@@ -153,7 +155,8 @@ const rule = createConformanceRule({
                 ...uniqueOutputs
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
-                        [inner.base, ...paths.ancestors(inner.base)]
+                        paths
+                            .ancestorsOrSelf(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])
                             .filter((outer) => outer.owner !== inner.owner)
                             .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),
@@ -162,10 +165,11 @@ const rule = createConformanceRule({
                     pipe(
                         Option.fromUndefinedOr(getExecutorNameForTask(task, projectGraph)),
                         Option.map(parseExecutor),
-                        Option.flatMap(([provider]) => Option.fromUndefinedOr(packages.get(provider))),
+                        Option.flatMapNullishOr(([provider]) => packages.get(provider)),
                         Option.filter(({ name }) => !files.some((file) => owners.get(file) === name)),
+                        Option.map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, state the modules it loads in its inputs` })),
                         Option.toArray,
-                    ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, state the modules it loads in its inputs` })),
+                    ),
                 ),
                 ...configStrings.filter(({ text }) => matchesMachinePath(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
                 ...outputFolders.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, write it under an ignored folder inside` })),
@@ -185,9 +189,13 @@ const rule = createConformanceRule({
             ];
             const envViolations = yield* Effect.filterMapEffect(dynamicEnv, ({ id, project, variable }) =>
                 Config.option(Config.String(variable)).pipe(
-                    Config.map(Option.filter((held) => matchesMachinePath(held) || outside(held))),
-                    Config.map(Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` }))),
-                    Config.map(Result.fromOption(Function.constVoid)),
+                    Config.map((found) =>
+                        found.pipe(
+                            Option.filter((held) => matchesMachinePath(held) || outside(held)),
+                            Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` })),
+                            Result.fromOption(Function.constVoid),
+                        ),
+                    ),
                 ),
             ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
             return { severity: 'high' as const, details: { violations: [...taskViolations, ...envViolations] } };
