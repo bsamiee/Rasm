@@ -20,8 +20,10 @@ xcrun xctrace record --template 'Time Profiler' --no-prompt --time-limit 10s --o
 |  [05]   | SwiftUI body invalidations, frame hitches | `SwiftUI`, `Animation Hitches` |
 
 - Run `xcrun xctrace toc <trace> --format markdown` for tracks, then `xcrun xctrace show <trace> --track 'Time Profiler' --calltree 'Profile'`
+- Pass `--include-source-info` to `show` for the file and line of each call tree symbol
 - Pass `--function invert-calltree` to rank hot leaf functions first, and `xcrun xctrace symbolicate --input <trace> --dsym <dSYM>` for symbols
 - Run `xcrun xctrace triage <trace> --style hangs --format markdown` for main-thread hangs (`High CPU` -> profiler; `Low CPU` -> System Trace)
+- `triage` reads traces holding the Hangs and Time Profiler instruments, which the `Time Profiler` template records together
 
 ## [02]-[SWIFTUI_REDRAW_DIAGNOSTICS]
 

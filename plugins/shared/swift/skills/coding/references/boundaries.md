@@ -32,12 +32,12 @@ extension OpenCoded: Codable where Known.RawValue: Codable {
 
 ## [02]-[FILE_DESCRIPTOR_LOCKS_AND_CONFINEMENT]
 
-Use `System.FileDescriptor` in place of legacy `Foundation.FileHandle`. Pair kernel-enforced advisory locking (`O_EXLOCK`) and path confinement (`AT_RESOLVE_BENEATH`) with inode identity checks so writers serialize across processes and untrusted relative names cannot escape a root directory:
+Use `System.FileDescriptor` in place of legacy `Foundation.FileHandle`. Pair kernel-enforced advisory locking (`O_EXLOCK`) and path confinement (`O_RESOLVE_BENEATH`) with inode identity checks so writers serialize across processes and untrusted relative names cannot escape a root directory:
 
 ```swift
 func openConfinedLocked(relativePath: FilePath, inside rootDirectory: FileDescriptor) throws(Errno) -> FileDescriptor {
     let raw = unsafe relativePath.withPlatformString { cName in
-        unsafe openat(rootDirectory.rawValue, cName, O_RDWR | O_CREAT | O_CLOEXEC | O_EXLOCK | O_NOFOLLOW, 0o600)
+        unsafe openat(rootDirectory.rawValue, cName, O_RDWR | O_CREAT | O_CLOEXEC | O_EXLOCK | O_NOFOLLOW | O_RESOLVE_BENEATH, 0o600)
     }
     guard raw >= 0 else { throw Errno(rawValue: errno) }
     return FileDescriptor(rawValue: raw)
@@ -52,7 +52,8 @@ func sameInode(descriptor: FileDescriptor, path: FilePath) -> Bool {
 }
 ```
 
-- `openat` with `O_RESOLVE_BENEATH` (or `System` `Stat.Flags.resolveBeneath`) rejects `..` traversal and escaping symlinks with `ENOTCAPABLE`
+- `O_RESOLVE_BENEATH` rejects `..` traversal and escaping symlinks with `ENOTCAPABLE`, as `O_NOFOLLOW` guards the last component alone
+- `*at` calls other than `openat` take `AT_RESOLVE_BENEATH`, and `System` `Stat` takes `Stat.Flags.resolveBeneath`
 - `O_EXLOCK` acquires an advisory exclusive lock atomically at `open`, removing race windows between open and separate `flock` calls
 - Comparing `(st_dev, st_ino)` detects unlinked or atomically replaced files across concurrent writers
 - Paths from `proc_pidpath` resolve via `realpath` before comparing with `URL` paths because `resolvingSymlinksInPath()` strips `/private`
@@ -62,12 +63,17 @@ func sameInode(descriptor: FileDescriptor, path: FilePath) -> Bool {
 `Subprocess.run` executes children directly without `/bin/sh` or `Foundation.Process`. Identify already-running processes by `(pid_t, ri_proc_start_abstime)` from `proc_pid_rusage` to defeat PID reuse, and watch exits synchronously via `kqueue` `EVFILT_PROC` (`NOTE_EXIT | NOTE_EXITSTATUS`):
 
 ```swift
+struct ToolFailure: Error { let status: TerminationStatus, diagnostics: String }
+
 func runTool(_ executable: FilePath, arguments: [String]) async throws -> String {
-    try await Subprocess.run(
+    let run = try await Subprocess.run(
         .path(executable),
         arguments: Arguments(arguments),
         output: .string(limit: 1_048_576),
-    ).standardOutput
+        error: .string(limit: 65_536),
+    )
+    guard run.terminationStatus.isSuccess else { throw ToolFailure(status: run.terminationStatus, diagnostics: run.standardError) }
+    return run.standardOutput
 }
 ```
 
@@ -102,8 +108,10 @@ func awaitProcessExitStatus(pid: pid_t) -> Int32? {
 }
 ```
 
+- `Subprocess.run` throws on a failed launch or output past its `limit`, and a nonzero exit only shows in `terminationStatus`
 - `Subprocess.run` with `.unicodeScalarSequence(["\n"])` avoids splitting JSON strings on unescaped U+2028 or U+2029 line separators
 - Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
+- `toProcessGroup: true` without `createSession` or a `processGroupID` signals the inherited group, the calling process included
 - Kernel `filt_procattach` returns `EACCES` unless the observer is a parent, tracer, or permitted to signal the target process
 - `EVFILT_PROC` returns exact wait status in `event.data`, unlike `DispatchSource.makeProcessSource`
 
@@ -123,6 +131,8 @@ func runManagedService(config: ConfigReader, services: [any Service], logger: Lo
 }
 ```
 
+- `int(forKey:default:)` also answers its default for a value failing conversion, seen by `AccessReporter` alone; `requiredInt(forKey:)` throws
+- `withLogger(_:_:)` binds `Logger.current` across child tasks in place of a logger parameter, and `Task.detached` drops the binding
 - Encode sensitive config keys in `SecretsSpecifier` so `AccessReporter` redacts credentials in startup diagnostics automatically
 - Run `ReloadingFileProvider` and OTel exporters directly inside `ServiceGroup` so `SIGTERM` flushes pending spans and metrics cleanly
 - Wrap non-cancellable blocking shutdown calls inside `cancelOnGracefulShutdown` inside `Service.run()`

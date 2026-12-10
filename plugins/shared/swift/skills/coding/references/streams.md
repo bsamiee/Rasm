@@ -9,7 +9,7 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 | [INDEX] | [SOURCE_SHAPE]                             | [PRIMITIVE]                                              |
 | :-----: | :----------------------------------------- | :------------------------------------------------------- |
 |  [01]   | Host callback delivering events            | `AsyncStream.makeStream`, cleanup in `onTermination`     |
-|  [02]   | System notifications                       | `NotificationCenter.messages(of:for:bufferSize:)`        |
+|  [02]   | `AsyncMessage` system notifications        | `NotificationCenter.messages(of:for:bufferSize:)`        |
 |  [03]   | `@Observable` state changes                | `Observations { ... }`                                   |
 |  [04]   | Producer paced by slow consumer            | `AsyncChannel` (`await send(_:)`)                        |
 |  [05]   | Combining, debouncing, or batching streams | `merge`, `combineLatest`, `zip`, `debounce(for:clock:)`  |
@@ -27,10 +27,13 @@ func observeDebouncedTitles(
 }
 ```
 
-- Replace `flatMapLatest` with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
+- `flatMapLatest` traps with `Already have downstream continuation` when outer elements arrive back to back (AsyncAlgorithms 1.1.7)
+- Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
+- `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
 - Keep one-shot operations as `async throws(E)` functions; reserve `AsyncSequence` for multi-value streams
 - Pass `bufferSize:` to `NotificationCenter.messages(of:for:bufferSize:)` to bound memory under slow consumers
+- `MainActorMessage` types (`NSApplication.DidBecomeActiveMessage`) have no `messages` sequence and take `addObserver(of:for:using:)`
 
 ## [02]-[MULTI_PRODUCER_AND_REPLAY_MULTICAST]
 
@@ -39,28 +42,31 @@ func observeDebouncedTitles(
 ```swift
 actor BoundedIngestQueue<Packet: Sendable> {
     private var latest: Packet?
-    private let lock = Mutex<[UUID: AsyncStream<Packet>.Continuation]>([:])
+    private let lock = Mutex<[UUID: AsyncStream<Packet>.Continuation]?>([:])
 
     func registerAndReplay() -> AsyncStream<Packet> {
         let (stream, continuation) = AsyncStream<Packet>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let id = UUID()
         latest.map { _ = continuation.yield($0) }
-        continuation.onTermination = { [weak self] _ in self?.lock.withLock { _ = $0.removeValue(forKey: id) } }
-        lock.withLock { $0[id] = continuation }
+        continuation.onTermination = { [weak self] _ in self?.lock.withLock { _ = $0?.removeValue(forKey: id) } }
+        let finished = lock.withLock { $0?[id] = continuation; return $0 == nil }
+        if finished { continuation.finish() }
         return stream
     }
 
     func publish(_ packet: Packet) {
         latest = packet
-        lock.withLock { Array($0.values) }.forEach { _ = $0.yield(packet) }
+        lock.withLock { $0 ?? [:] }.values.forEach { _ = $0.yield(packet) }
     }
+
+    func finish() { lock.withLock { $0.take() }?.values.forEach { $0.finish() } }
 }
 ```
 
-- Extracting `Array(table.values)` under `Mutex.withLock` keeps `yield` and `finish` outside the critical section
+- Copying or taking the table under `Mutex.withLock` keeps `yield` and `finish` outside the critical section
 - `bufferingPolicy: .bufferingNewest(n)` bounds memory when slow consumers fall behind bursty producers
 - `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
-- Tear down multicast subscribers via `lock.withLock { Array(exchange(&$0, with: [:]).values) }.forEach { $0.finish() }`
+- Teardown leaves the table `nil`, so a later subscriber ends after its replay, where an emptied table holds it waiting forever
 
 ## [03]-[BACK_PRESSURE_AND_DYNAMIC_FAN_IN]
 
@@ -68,7 +74,7 @@ Select buffering by whether producers can suspend or must drop stale events unde
 
 | [INDEX] | [PRODUCER_CONSTRAINT]                   | [CHANNEL_OR_OPERATOR]                              |
 | :-----: | :-------------------------------------- | :------------------------------------------------- |
-|  [01]   | Async tasks pacing at high/low marks    | `AsyncChannel` (`await send(_:)`)                  |
+|  [01]   | Producers pacing at high/low marks      | `MultiProducerSingleConsumerAsyncChannel`          |
 |  [02]   | Pull source buffering bounded lookahead | `.buffer(policy: .bounded(n))` (`AsyncAlgorithms`) |
 |  [03]   | Coalescing latest state from callbacks  | `AsyncStream.makeStream(.bufferingNewest(1))`      |
 |  [04]   | Keeping earliest events under burst     | `AsyncStream.makeStream(.bufferingOldest(n))`      |
@@ -95,6 +101,9 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 - Dynamic source arrays cannot pass to variadic `merge(_:_:)`; forward each source inside `withDiscardingTaskGroup`
 - Starting the forwarding `Task` outside `AsyncStream.init` lets `onTermination` capture and cancel the task handle cleanly
 - `AsyncChannel.send(_:)` suspends until a consumer calls `next()` or `finish()` resumes suspended senders
+- `makeChannel(of:backpressureStrategy: .watermark(low:high:))` gives `takeChannel()` to the consumer, which iterates `elements()`
+- Each added producer sends through `makeAdditionalSource()`, and a host callback resumes through `send(_:onProduceMore:)`
+- `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source, and a late consumer starts at the next element
 - `share(bufferingPolicy:)` cancels upstream source iteration when the final consumer drops its iterator; cancel consumer tasks explicitly at teardown
 
 ## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]

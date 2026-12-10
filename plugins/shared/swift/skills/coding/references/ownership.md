@@ -23,8 +23,8 @@ func isValidASCII(_ utf8Bytes: Span<UInt8>) -> Bool? {
 ```
 
 - `OutputSpan.finalize(for:)` and `OutputRawSpan.finalize(for:)` freeze initialized capacity into a read-only span for safe byte extraction
-- `RawSpan.load(fromByteOffset:as:_:)` checks natural alignment by default; pass `.littleEndian` or `.bigEndian` for unaligned loads
-- `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads unaligned `BitwiseCopyable` structs explicitly under `unsafe` markers
+- `RawSpan.load(fromByteOffset:as:_:)` reads `ConvertibleFromBytes` values at any alignment, with `.littleEndian` or `.bigEndian` fixing byte order
+- `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads other `BitwiseCopyable` structs under `unsafe` markers
 - `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` writes `ConvertibleToBytes` values with compile-time byte-order selection
 - `withTemporaryAllocation(of:capacity:_:)` stack-promotes bounded scratch buffers when capacity fits ABI stack limits
 - Pass large `InlineArray<N, T>` (`[N of T]`) values `borrowing` or `inout` to prevent unintended bitwise copies
@@ -89,7 +89,7 @@ struct SegmentTable: ~Copyable {
 - `borrow` accessors return read-only projections of stored properties directly without coroutine frame allocation
 - `mutate` accessors require a paired `borrow` accessor (`borrow { storage[i] } mutate { &storage[i] }`) without `yield` statements
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
-- `Array`, `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` support `~Copyable` elements through conditional conformances
+- `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values; `Array` and tuples reject them
 
 ## [04]-[TRIVIAL_DISCARD_AND_RESOURCE_TEARDOWN]
 

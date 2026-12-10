@@ -76,6 +76,7 @@ Select the expectation primitive matching failure continuation, structural compa
 |  [04]   | `let err = #expect(throws: MyError.self) { }`   | Captures typed error value for `Reason` assertions      |
 |  [05]   | `#expect(throws: exactError) { }`               | Checks `Equatable` equality against exact thrown value  |
 |  [06]   | `withKnownIssue("...", isIntermittent: false)`  | Asserts known bug stays failing until resolved          |
+|  [07]   | `try Test.cancel("...")`                        | Ends a running test as cancelled, without a failure     |
 
 ```swift
 @Test(arguments: [-10, -1])
@@ -88,9 +89,9 @@ func rejectsNegativeOrderCounts(count: Int) {
 }
 ```
 
-- Conform `@Test(arguments:)` values to `Sendable` and `CustomTestArgumentEncodable` so runners re-execute individual cases
+- Runners re-execute one case when each argument is `CustomTestArgumentEncodable`, `Encodable`, or `RawRepresentable` or `Identifiable` over one
 - Capture returned errors from `let err = #expect(throws: E.self) { ... }` in place of deprecated `performing:throws:` overloads
-- Bind complex booleans and `Comment` instances before `try #require` to keep compiler expression typechecking fast
+- `#expect(a == b)` reports both operands, and a boolean bound first reports `same → false`, so its `Comment` carries the values
 - Depend on `IssueReportingTestSupport` in test targets so library `reportIssue` calls record Swift Testing failures
 
 ## [03]-[ASYNC_AND_CLOCKS]
@@ -117,6 +118,8 @@ Async tests observe events directly through `confirmation`, `AsyncStream` spies,
 ```
 
 - Pass `Date` and `some Clock<Duration>` over `Date.now` or `Task.sleep`, injecting `ImmediateClock` or `TestClock` (`advance(by:)`)
+- `ImmediateClock.now` moves to each sleep's deadline, so a test asserts the waited time from it
+- `confirmation` counts until its body returns, so the body awaits the work calling `confirm`
 - Model "work stays pending until cancelled" via `withCheckedContinuation` or indefinite `clock.sleep` with cancellation checks
 - Finish spy `AsyncStream` continuations after the act phase before reading collected counts so zero-event assertions stay exact
 

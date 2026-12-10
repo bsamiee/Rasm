@@ -117,6 +117,7 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 ```
 
 - `defer { group.cancelAll() }` cancels the losing child as soon as the winning child yields
+- Groups await every child before returning, so work never checking cancellation holds the race past its deadline
 - Returning `nil` from the deadline child on cancellation guarantees a cancelled caller receives the work child's actual outcome
 - `addImmediateTask(name:operation:)` and `addImmediateTaskUnlessCancelled` start synchronous work up to the first suspension immediately
 - Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child via `for await`

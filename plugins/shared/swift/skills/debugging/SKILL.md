@@ -136,6 +136,7 @@ Off-main AppKit and UIKit calls stop through Main Thread Checker:
 
 Swift's runtime prints a crash of a process with no session attached:
 - `SWIFT_BACKTRACE=enable=yes,interactive=no` prints the crashed thread with file and line, `format=json` as one JSON object
+- `xcodebuild` passes a variable to its test runner under the prefix `TEST_RUNNER_` alone (`TEST_RUNNER_SWIFT_BACKTRACE=enable=yes`)
 - Default `enable=tty` prints only the `Fatal error` line without a terminal, and traps exit with status 133
 - Capture programmatic traces in process via `Runtime.Backtrace.capture(algorithm: .auto)` and symbolicate lazily off hot paths
 

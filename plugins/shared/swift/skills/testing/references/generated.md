@@ -55,7 +55,7 @@ Built-in generators combine drawing and shrinking automatically; use `Gen.freque
 When a check fails, `PropertyBased` shrinks inputs deterministically and prints `.fixedSeed("<base64>")`:
 1. Apply printed `.fixedSeed("<base64>")` temporarily on the failing `@Test` to observe the minimal shrunk counterexample
 2. Promote the minimal counterexample into a permanent named `@Test` case before fixing production code
-3. Remove `.fixedSeed` (never commit fixed-seed traits) and fold the discovered edge class into a `Gen.frequency` branch
+3. Remove `.fixedSeed`, which runs one iteration and records an issue once the property holds, and fold the edge class into a `Gen.frequency` branch
 4. Inject random sources through `inout some RandomNumberGenerator` in production code so tests pass deterministic `Xoshiro`:
 
 ```swift

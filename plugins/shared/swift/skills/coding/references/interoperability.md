@@ -57,7 +57,7 @@ Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` imp
 
 ## [04]-[CORE_FOUNDATION_TYPEID_AND_UNMANAGED]
 
-CoreFoundation `CFTypeRef` values returned from heterogeneous arrays or attribute queries decode through `CFGetTypeID(_:)` before `unsafeDowncast`. Always check `CFBooleanGetTypeID()` before `CFNumberGetTypeID()` because `CFBoolean` bridges to `NSNumber`:
+CoreFoundation `CFTypeRef` values returned from heterogeneous arrays or attribute queries decode through `CFGetTypeID(_:)` before `unsafeDowncast`. Type ids tell a boolean from a number, where `as? NSNumber` and `as? Double` read `CFBoolean` as `1`:
 
 ```swift
 enum DecodedAttribute: Equatable, Sendable {
@@ -81,6 +81,7 @@ enum DecodedAttribute: Equatable, Sendable {
 ```
 
 - Conditional `as? CFString` or `as? CFNumber` always succeeds at runtime against `CFTypeRef` and triggers compiler errors; check `CFGetTypeID` first
+- `AXUIElementCopyMultipleAttributeValues` reads attributes in one round trip, an unreadable one as an `AXValue` of type `.axError` in its slot
 - Unannotated `Create`/`Copy` C APIs import as `Unmanaged<T>?` (`.takeRetainedValue()`); `Get` APIs borrow via `.takeUnretainedValue()`
 - Annotate custom C headers with `CF_RETURNS_RETAINED` / `CF_RETURNS_NOT_RETAINED` and `#pragma clang assume_nonnull` to avoid manual `Unmanaged`
 

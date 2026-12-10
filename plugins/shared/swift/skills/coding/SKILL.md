@@ -218,6 +218,7 @@ struct Cart<Stage>: ~Copyable {
 - `RawRepresentable` structs validate once in `init?(rawValue:)`, causing synthesized `Codable` to reject invalid wire values automatically
 - `TaggedID<Owner, UUID>` inherits `Hashable`, `Comparable`, and `Codable` without unifying with another owner's identifier
 - `@CasePathable` derives prisms (`.is(\.draft)`, `phase.placed`, `.modify(\.placed) { ... }`), hashable `value.case` keys, and `allCasePaths`
+- `result[case: \.success]` crashes the Swift 6.4.4 compiler with signal 11 where `Success` is a tuple, and compiles over a struct
 - Collapse parallel kind enums and lookup tables into one raw-value enum with a computed `traits` tuple `switch`
 - Replace wrapper structs restating each inner field with `subscript(dynamicMember:)` forwarding a `KeyPath`
 - Type fixed compile-time sizes with `InlineArray<N, T>` (`[N of T]`) and value generic parameters (`struct Matrix<let rows: Int, let columns: Int>`)
