@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, HashMap, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
 import { AutomationError } from '#/errors';
@@ -40,7 +40,6 @@ class Control extends Schema.Opaque<Control>()(
 ) {}
 class Container extends Schema.Opaque<Container>()(Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(Control) }))) {}
 class Pointer extends Schema.Opaque<Pointer>()(Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
-const PointerJson = Schema.toCodecJson(Pointer);
 const Operation = Schema.TaggedUnion({
     pointer: { locator: LocatorPath, input: Action.PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
     press: { locator: LocatorPath, to: Schema.optionalKey(Element.Value) },
@@ -50,7 +49,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         Schema.makeFilter(
             ({ containers }) => {
                 const held = locators(containers);
-                return HashSet.size(HashSet.fromIterable(held)) === held.length;
+                return Array.dedupe(held).length === held.length;
             },
             { expected: 'one locator per container, control, and option' },
         ),
@@ -73,7 +72,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     );
     static readonly serve = <R = never, EP extends Error = never, RP = never>(source: Omit<Source<typeof AutomationError.Thrown.Type, R, EP, RP>, 'roots'>) => ({
         handlers: InterfaceDescription.Rpcs.toLayer(Struct.pick(source, ['describe', 'operate'])),
-        pointer: Stream.mapEffect(source.pointer ?? Stream.empty, (pointer) => Schema.encodeEffect(PointerJson)(pointer).pipe(Effect.orDie)).pipe(Stream.map((detail) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(detail) }))),
+        pointer: Stream.map(source.pointer ?? Stream.empty, (pointer) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(Schema.encodeSync(Pointer)(pointer)) })),
     });
 
     // --- [SOURCES]
@@ -101,21 +100,19 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             readonly apply: (input: (typeof Action.PointerInput)['Type']) => Effect.Effect<Omit<typeof Action.Route.cases.source.Type, '_tag'>, E | SearchError, R>;
         };
     }) => {
-        const state = Effect.map(Effect.all([current, pointer], { concurrency: 'unbounded' }), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies Pointer }));
+        const state = Effect.zipWith(current, pointer, (tool, held) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies Pointer }), { concurrent: true });
         const description = Effect.gen(function* () {
-            const [{ tool, pointer: read }, tools, view] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
+            const [{ tool, pointer: read }, tools, view] = yield* Effect.all([state, listed ?? Effect.undefined, canvas?.view ?? Effect.succeedNone], { concurrency: 'unbounded' });
             const settings = yield* options?.describe(toolAt(tool.id)) ?? Effect.succeed([]);
-            const choice = Control.make({
+            const choice: Control = {
                 locator: CHOICE,
                 kind: 'choice',
                 label: { text: 'tool' },
                 selected: 'attribute',
-                ...Option.match(tools, {
-                    onNone: () => ({ value: { _tag: 'text' as const, value: tool.id } }),
-                    onSome: (every) => ({ value: { _tag: 'text' as const, value: tool.label }, options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }),
-                }),
-            });
-            const region = Option.map(view, ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
+                value: { _tag: 'text', value: tools === undefined ? tool.id : tool.label },
+                ...UndefinedOr.map(tools, (every) => ({ options: Array.map(every, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) })),
+            };
+            const region = Option.map(view, ({ frame }): Control => ({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: read });
         });
         const take = (id: string) =>
@@ -128,9 +125,9 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return {
             roots: Effect.succeed([TOOLBAR]),
-            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : SearchError.of({ subject: 'toolbar container', query: Option.some(Formatter.format(within)), candidates: [Formatter.format(TOOLBAR)] })),
+            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Effect.fail(SearchError.of({ subject: 'toolbar container', query: Option.some(Formatter.format(within)), candidates: [Formatter.format(TOOLBAR)] }))),
             operate: Operation.match({
-                pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type) {
+                pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type): Effect.fn.Return<typeof Action.Route.cases.source.Type, E | SearchError | Cause.NoSuchElementError, R> {
                     const active = yield* Effect.fromOption(
                         Option.filter(Option.fromUndefinedOr(canvas), () => Equal.equals(locator, CANVAS)),
                         () => SearchError.of({ subject: 'canvas', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }),
@@ -142,7 +139,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     const place = ([x, y, ...rest]: (typeof Action.PointerInput.Type)['pointer']): (typeof Action.PointerInput.Type)['pointer'] => [a * (x - left) + c * (y - top) + tx, b * (x - left) + d * (y - top) + ty, ...rest];
                     return Action.Route.cases.source.make(yield* active.apply({ ...input, pointer: place(input.pointer), ...UndefinedOr.map(input.path, (path) => ({ path: Array.map(path, place) })) }));
                 }),
-                press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type) {
+                press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type): Effect.fn.Return<void, E | SearchError | Cause.IllegalArgumentError, R> {
                     const [root, control, ...below] = locator;
                     const [role, key] = yield* Effect.fromOption(
                         Option.filter(Option.fromUndefinedOr(control), () => Equal.equals([root], TOOLBAR)),
@@ -150,14 +147,13 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     );
                     yield* Match.value({ role, path: Array.map(below, Tuple.get(1)), to }).pipe(
                         Match.withReturnType<Effect.Effect<unknown, E | SearchError | Cause.IllegalArgumentError, R>>(),
-                        Match.when({ role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string }, ({ to: named }) =>
-                            Effect.flatMap(
+                        Match.when(
+                            { role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string },
+                            ({ to: named }) =>
                                 listed?.pipe(
                                     Effect.flatMap((tools) => SearchError.single(tools, { subject: 'tool', query: Option.some(named), names: ({ id, label }) => [label, id] })),
-                                    Effect.map(Struct.get('id')),
-                                ) ?? Effect.succeed(named),
-                                take,
-                            ),
+                                    Effect.flatMap(({ id }) => take(id)),
+                                ) ?? take(named),
                         ),
                         Match.when({ role: 'tool', path: Array.isReadonlyArrayEmpty, to: Match.undefined }, () => take(key)),
                         Match.when({ role: 'tool', path: Array.isReadonlyArrayNonEmpty }, ({ path }) =>
@@ -172,7 +168,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                                 Effect.flatMap((toolOptions) => toolOptions.operate(key, path, to)),
                             ),
                         ),
-                        Match.orElse(() => new Cause.IllegalArgumentError(`${role} ${key}: expected tool name for choice, no value for tool, or option value, received ${typeof to}`)),
+                        Match.orElse(() => Effect.fail(new Cause.IllegalArgumentError(`${role} ${key}: expected tool name for choice, no value for tool, or option value, received ${typeof to}`))),
                     );
                 }),
             }),
@@ -182,7 +178,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                         Stream.mapEffect(() => reading),
                         Stream.prepend([seed]),
                         Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
-                        Stream.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer read failed', Cause.fail(error)) })),
+                        Stream.tap((read) => Effect.ignore(Effect.fromResult(read), { log: 'Warn', message: 'pointer read failed' })),
                         Stream.filterMap(Function.identity),
                         Stream.changes,
                         Stream.drop(Result.isSuccess(seed) ? 1 : 0),
@@ -231,11 +227,11 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             onSome: ({ options = [], value }) => {
                 const held = new Map(Array.map(options, (option) => [Array.lastNonEmpty(option.locator)[1], option] as const));
                 const complete = (id: string, stated: Partial<Omit<Tool, 'id'>> = {}) => {
-                    const declared = HashMap.get(tools, id).pipe(Option.getOrElse((): Partial<Omit<Tool, 'id'>> => ({})));
-                    return { ...declared, ...stated, label: [stated.label, declared.label].find((label) => label !== undefined && label !== id) ?? id };
+                    const declared = tools.pipe(HashMap.get(id), Option.getOrUndefined);
+                    return { ...declared, ...stated, label: [stated.label, declared?.label].find((label) => label !== undefined && label !== id) ?? id };
                 };
                 const text = value?._tag === 'text' ? value.value : undefined;
-                const current = held.entries().find(([, option]) => option.label === text);
+                const current = Option.getOrUndefined(Array.findFirst(held, ([, option]) => option.label === text));
                 const declared = Array.map(Array.dedupe([...held.keys(), ...toolbar]), (id) => ({ ...complete(id, held.get(id)), locator: toolAt(id) }));
                 const choice = {
                     ...UndefinedOr.map(current, ([id, option]) => ({ value: { _tag: 'text' as const, value: complete(id, option).label } })),
@@ -250,7 +246,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         });
     static readonly compose = Effect.fnUntraced(function* <E, R>(tree: typeof Element.InterfaceTree.Type, { containers, pointer }: InterfaceDescription, intern: (locators: readonly (typeof Element.Locator.Type)[]) => Effect.Effect<readonly (typeof Element.Ref.Type)[], E, R>) {
         const paths = Array.dedupe([...locators(containers), ...Array.flatMapNullishOr(containers, Struct.get('parent')), ...Array.flatMapNullishOr(Array.flatMap(containers, Struct.get('controls')), Struct.get('opens'))]);
-        const texts = yield* Effect.forEach(paths, (path) => Effect.orDie(Schema.encodeEffect(LocatorPath)(path)));
+        const texts = Array.map(paths, (path) => Schema.encodeSync(LocatorPath)(path));
         const refs = yield* intern(texts).pipe(
             Effect.filterOrFail(
                 (held) => held.length >= paths.length,

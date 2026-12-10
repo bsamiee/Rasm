@@ -14,10 +14,6 @@ const Content = Data.taggedEnum<Content>();
 class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: Content; readonly refusals: readonly { readonly origin: Origin; readonly certain: boolean }[] }> {
     // --- [READING]
 
-    get many(): boolean {
-        return this.content._tag === 'List' || (this.content._tag === 'Unknown' && this.content.many);
-    }
-
     get named(): boolean {
         return this.origin._tag === 'Variable' && Scope.identifier.test(this.origin.name);
     }
@@ -33,10 +29,10 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     set(text: Option.Option<string>): Parameter {
-        return Option.match(text, { onNone: () => this.obscure(false), onSome: (value) => this.#hold(Content.Scalar({ text: value })) });
+        return Option.match(text, { onNone: () => this.obscure({ many: false }), onSome: (value) => this.#hold(Content.Scalar({ text: value })) });
     }
 
-    obscure(many = this.many, origin: Origin = this.origin): Parameter {
+    obscure({ many = this.content._tag === 'List' || (this.content._tag === 'Unknown' && this.content.many), origin = this.origin }: { readonly many?: boolean; readonly origin?: Origin } = {}): Parameter {
         return this.#hold(Content.Unknown({ origin, many }));
     }
 
@@ -49,7 +45,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             Unset: (): Parameter => this,
             Unknown: (): Parameter => this,
             Scalar: ({ text }) => this.set(change(text)),
-            List: ({ items, spread }) => Option.match(Option.all(items.map(change)), { onNone: () => this.obscure(true), onSome: (changed) => this.#hold(Content.List({ items: changed, spread })) }),
+            List: ({ items, spread }) => Option.match(Option.all(items.map(change)), { onNone: () => this.obscure({ many: true }), onSome: (changed) => this.#hold(Content.List({ items: changed, spread })) }),
         });
     }
 
@@ -60,7 +56,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     // --- [SELECTING]
 
     refer(scope: Scope): Parameter {
-        return this.content._tag === 'Scalar' && /^(?:[A-Za-z_]\w*|\d+|[@*#])$/u.test(this.content.text) ? this.adopt(Parameter.read(this.content.text, scope)) : this.obscure(false);
+        return this.content._tag === 'Scalar' && (Scope.identifier.test(this.content.text) || /^(?:\d+|[@*#])$/u.test(this.content.text)) ? this.adopt(Parameter.read(this.content.text, scope)) : this.obscure({ many: false });
     }
 
     first(): Parameter {
@@ -72,23 +68,23 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             Unset: () => this.#hold(Content.List({ items: [], spread })),
             Scalar: ({ text }) => this.#hold(Content.List({ items: [text], spread })),
             List: ({ items }) => this.#hold(Content.List({ items, spread })),
-            Unknown: () => this.obscure(true),
+            Unknown: () => this.obscure({ many: true }),
         });
     }
 
-    index(position: Integer, { zsh, options }: Dialect): Parameter {
-        const element = (items: string | readonly string[]) => (position._tag === 'Known' && (position.value !== 0n || options.ksharrays) ? this.#hold(Content.Scalar({ text: items.at(Number.Number(position.value) - (position.value < 0n || options.ksharrays ? 0 : 1)) ?? '' })) : this.obscure(false));
-        return Match.value({ content: this.content, zsh }).pipe(
-            Match.when({ content: { _tag: 'List' } }, ({ content: { items } }) => (zsh || this.named ? element(items) : this.obscure(false))),
-            Match.when({ content: { _tag: 'Scalar' }, zsh: true }, ({ content: { text } }) => Option.match(ascii(text), { onNone: () => this.obscure(false), onSome: element })),
-            Match.when({ content: { _tag: 'Scalar' } }, () => Integer.$match(position, { Known: ({ value }) => (value === 0n ? this : this.#hold(Content.Unset())), Unknown: () => this.obscure(false), Refused: () => this.obscure(false) })),
+    index(position: Integer, { zsh, options: { ksharrays } }: Dialect): Parameter {
+        const offset = Option.flatMap(Option.liftPredicate(position, Integer.$is('Known')), ({ value }) => Option.liftPredicate(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1), () => value !== 0n || ksharrays));
+        const element = (items: Option.Option<string | readonly string[]>) => this.set(Option.zipWith(items, offset, (held, at) => held.at(at) ?? ''));
+        return Match.value(this.content).pipe(
+            Match.tag('List', ({ items }) => element(Option.liftPredicate(items, () => zsh || this.named))),
+            Match.tag('Scalar', ({ text }) => (zsh ? element(ascii(text)) : Option.match(offset, { onNone: () => this.obscure({ many: false }), onSome: (at) => (at === 0 ? this : this.#hold(Content.Unset())) }))),
             Match.orElse((): Parameter => this),
         );
     }
 
     slice(bounds: readonly Integer[], zero: string, dialect: Dialect): Parameter {
         const [from = 0n, count] = bounds.map((bound) => (bound._tag === 'Known' ? bound.value : 0n));
-        const unknown = this.obscure(this.many, Origin.Arithmetic());
+        const unknown = this.obscure({ origin: Origin.Arithmetic() });
         const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(items: A, write: (kept: A) => Content): Parameter => {
             const begin = Number.Number(from) + (from < 0n ? items.length : 0);
             const end = (count === undefined || count < 0n ? items.length : begin) + Number.Number(count ?? 0n);
@@ -96,12 +92,13 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             return within && end < begin ? unknown : this.#hold(write(items.slice(within ? begin : items.length, end)));
         };
         const refused = bounds.some(Integer.$is('Refused')) || ((count ?? 0n) < 0n && (this.content._tag === 'List' || !dialect.supports('negative')));
-        return Match.value({ settled: !refused && bounds.every(Integer.$is('Known')), content: this.content }).pipe(
-            Match.when({ settled: false }, () => unknown.refuse({ origin: Origin.Arithmetic(), certain: refused })),
-            Match.when({ content: { _tag: 'Scalar' } }, ({ content: { text } }) => Option.match(ascii(text), { onNone: () => this.obscure(false), onSome: (plain) => cut(plain, (kept) => Content.Scalar({ text: kept })) })),
-            Match.when({ content: { _tag: 'List' } }, ({ content: { items, spread } }) => cut(this.named ? items : [zero, ...items], (kept) => Content.List({ items: kept, spread }))),
-            Match.orElse((): Parameter => this),
-        );
+        return refused || !bounds.every(Integer.$is('Known'))
+            ? unknown.refuse({ origin: Origin.Arithmetic(), certain: refused })
+            : Match.value(this.content).pipe(
+                  Match.tag('Scalar', ({ text }) => Option.match(ascii(text), { onNone: () => this.obscure({ many: false }), onSome: (plain) => cut(plain, (kept) => Content.Scalar({ text: kept })) })),
+                  Match.tag('List', ({ items, spread }) => cut(this.named ? items : [zero, ...items], (kept) => Content.List({ items: kept, spread }))),
+                  Match.orElse((): Parameter => this),
+              );
     }
 
     exists(): Parameter {
@@ -111,7 +108,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     measure(): Parameter {
         return Content.$match(this.content, {
             Unset: () => this.#hold(Content.Scalar({ text: '0' })),
-            Unknown: ({ origin }) => this.obscure(false, origin),
+            Unknown: ({ origin }) => this.obscure({ many: false, origin }),
             Scalar: ({ text }) => this.set(Option.map(ascii(text), (plain) => `${plain.length}`)),
             List: ({ items }) => this.#hold(Content.Scalar({ text: `${items.length}` })),
         });
@@ -119,11 +116,10 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
 
     // --- [REWRITING]
 
-    remove(pattern: Field, { prefix, largest }: { readonly prefix: boolean; readonly largest: boolean }): Parameter {
+    remove(pattern: Field, cut: (step: number, length: number) => readonly [start: number, end: number]): Parameter {
         return this.map((text) => {
-            const cuts = Iterable.makeBy((at) => (prefix === largest ? text.length - at : at), { length: text.length + 1 });
-            const found = first(cuts, (at) => pattern.matches(prefix ? text.slice(0, at) : text.slice(at)));
-            return Option.map(found, Option.match({ onNone: () => text, onSome: (at) => (prefix ? text.slice(at) : text.slice(0, at)) }));
+            const cuts = Iterable.makeBy((step) => cut(step, text.length), { length: text.length + 1 });
+            return Option.map(first(text, pattern, cuts), Option.match({ onNone: () => text, onSome: ([start, end]) => `${text.slice(0, start)}${text.slice(end)}` }));
         });
     }
 
@@ -132,15 +128,15 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             const longest = Iterable.makeBy(
                 (at) =>
                     first(
+                        text,
+                        pattern,
                         Iterable.makeBy((back) => [at, text.length - back] as const, { length: Option.contains(mark, '%') ? 1 : text.length - at + 1 }),
-                        (span) => pattern.matches(text.slice(...span)),
                     ),
                 { length: Option.contains(mark, '#') ? 1 : text.length + 1 },
             );
             return Option.flatMap(Option.all(longest), (found) => {
                 const matches = Array.getSomes(found).filter(([at, end]) => end > at || Option.exists(mark, (held) => held !== '/'));
-                const spans = Array.chop(matches, (left) => [left[0], Option.contains(mark, '/') ? Array.dropWhile(left, ([at]) => at < left[0][1]) : []]);
-                const [cursor, parts] = Array.mapAccum(spans, 0, (from, [at, end]) => [end, Option.map(put(text.slice(at, end)), (written) => `${text.slice(from, at)}${written}`)]);
+                const [cursor, parts] = Array.mapAccum(Option.contains(mark, '/') ? matches : Array.take(matches, 1), 0, (from, [at, end]) => (at < from ? [from, Option.some('')] : [end, Option.map(put(text.slice(at, end)), (written) => `${text.slice(from, at)}${written}`)]));
                 return Option.map(Option.all(parts), (kept) => `${kept.join('')}${text.slice(cursor)}`);
             });
         });
@@ -164,18 +160,17 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             const part = (by: string, items: readonly string[]) => {
                 const parts = items.flatMap((item) => item.split(by));
                 const kept = quoted && apart === undefined ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
-                return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: kept, spread: true }));
+                return by === '' ? joined.obscure({ many: true }) : joined.#hold(Content.List({ items: kept, spread: true }));
             };
             const split = UndefinedOr.match(f === undefined ? s : '\n', {
-                onUndefined: () => joined,
+                onUndefined: () => (apart !== undefined && joined.content._tag === 'List' ? joined.spread(true) : joined),
                 onDefined: (by) => Content.$match(joined.content, { Scalar: ({ text }) => part(by, [text]), List: ({ items }) => part(by, items), Unset: () => joined.spread(true), Unknown: () => joined.spread(true) }),
             });
-            const cased = Match.value({ U, L }).pipe(
+            return Match.value({ U, L }).pipe(
                 Match.when({ U: Match.string }, () => split.recase(String.toUpperCase)),
                 Match.when({ L: Match.string }, () => split.recase(String.toLowerCase)),
                 Match.orElse(() => split),
             );
-            return apart !== undefined && cased.content._tag === 'List' ? cased.spread(true) : cased;
         });
     }
 
@@ -204,8 +199,8 @@ const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option
     u: (text) => Option.map(ascii(text), String.toUpperCase),
     a: (text, pwd) => Option.flatMap(text.startsWith('/') || text === '' ? Option.some('/') : pwd, (base) => Field.known(text).resolve(Field.known(base)).text),
 };
-const first = <A>(candidates: Iterable<A>, decide: (candidate: A) => Option.Option<boolean>): Option.Option<Option.Option<A>> =>
-    Array.findFirst(candidates, (candidate) => Option.liftPredicate(decide(candidate), (verdict) => !Option.contains(verdict, false)).pipe(Option.map(Option.as(Option.some(candidate))))).pipe(Option.getOrElse(() => Option.some(Option.none<A>())));
+const first = <A extends readonly [start: number, end: number]>(text: string, pattern: Field, spans: Iterable<A>): Option.Option<Option.Option<A>> =>
+    Array.findFirst(spans, (span) => Option.liftPredicate(pattern.matches(text.slice(...span)), (verdict) => !Option.contains(verdict, false)).pipe(Option.map(Option.as(Option.some(span))))).pipe(Option.getOrElse(() => Option.some(Option.none())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

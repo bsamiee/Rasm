@@ -148,8 +148,8 @@ const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Param
     const direct = Parameter.read(exp.param?.value ?? '', scope);
     const base = Match.value(exp).pipe(
         Match.when({ nestedParam: { type: 'ParamExp' } }, ({ nestedParam }) => direct.adopt(look(nestedParam, scope, frame)[1])),
-        Match.when({ nestedParam: Match.defined }, () => direct.obscure(false, Origin.Substitution({ programs: [] }))),
-        Match.whenOr({ excl: true, index: Match.defined }, { excl: true, names: (names: ParNamesOperator) => names !== ParNamesOperator.None }, () => direct.obscure(true)),
+        Match.when({ nestedParam: Match.defined }, () => direct.obscure({ many: false, origin: Origin.Substitution({ programs: [] }) })),
+        Match.whenOr({ excl: true, index: Match.defined }, { excl: true, names: (names: ParNamesOperator) => names !== ParNamesOperator.None }, () => direct.obscure({ many: true })),
         Match.when({ excl: true }, () => direct.refer(scope)),
         Match.orElse(() => direct),
     );
@@ -184,7 +184,7 @@ const substitute =
         const [next, chunks] = Option.fromNullishOr(exp.exp?.word).pipe(Option.filter(Function.constant(given)), Option.match({ onNone: (): Step => [scope, []], onSome: ({ parts }) => expandParts(parts, scope, { ...frame, result: true }) }));
         return Boolean.match(plain, {
             onTrue: () => ({ value, scope: next, splice: Option.some(Array.match(chunks, { onEmpty: () => [Boolean.match(given, { onTrue: () => Chunk.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }), onFalse: () => emit('', frame, exp) })], onNonEmpty: Function.identity })) }),
-            onFalse: () => ({ value: Boolean.match(!frame.quoted && splits(frame, exp), { onTrue: () => value.obscure(true), onFalse: () => value.set(spell(chunks)) }).refuse(...chunks.filter(Chunk.$is('Refusal'))), scope: next, splice: Option.none() }),
+            onFalse: () => ({ value: Boolean.match(!frame.quoted && splits(frame, exp), { onTrue: () => value.obscure({ many: true }), onFalse: () => value.set(spell(chunks)) }).refuse(...chunks.filter(Chunk.$is('Refusal'))), scope: next, splice: Option.none() }),
         });
     };
 const assign: Operator =
@@ -201,11 +201,11 @@ const test =
     (carry) =>
         Option.match(carry.value.empty(colon), { onNone: () => unknown, onSome: Boolean.match({ onTrue: () => empty, onFalse: () => full }) })(exp, frame, plain)(carry);
 const remove =
-    (prefix: boolean, largest: boolean): Operator =>
+    (cut: Parameters<Parameter['remove']>[1]): Operator =>
     (exp, frame) =>
     (carry) => {
         const [next, pattern] = expandPattern(exp.exp?.word?.parts, carry, frame);
-        return Option.match(pattern, { onNone: () => next, onSome: (field) => ({ ...next, value: next.value.remove(field, { prefix, largest }) }) });
+        return Option.match(pattern, { onNone: () => next, onSome: (field) => ({ ...next, value: next.value.remove(field, cut) }) });
     };
 const support =
     (feature: Parameters<Dialect['supports']>[0], change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
@@ -221,10 +221,10 @@ const operators = {
     [ParExpOperator.AssignUnsetOrNull]: test(true, { empty: assign, full: keep }),
     [ParExpOperator.ErrorUnset]: test(false, { empty: refuse(true), full: keep, unknown: refuse(false) }),
     [ParExpOperator.ErrorUnsetOrNull]: test(true, { empty: refuse(true), full: keep, unknown: refuse(false) }),
-    [ParExpOperator.RemSmallPrefix]: remove(true, false),
-    [ParExpOperator.RemLargePrefix]: remove(true, true),
-    [ParExpOperator.RemSmallSuffix]: remove(false, false),
-    [ParExpOperator.RemLargeSuffix]: remove(false, true),
+    [ParExpOperator.RemSmallPrefix]: remove((step) => [0, step]),
+    [ParExpOperator.RemLargePrefix]: remove((step, length) => [0, length - step]),
+    [ParExpOperator.RemSmallSuffix]: remove((step, length) => [length - step, length]),
+    [ParExpOperator.RemLargeSuffix]: remove((step, length) => [step, length]),
     [ParExpOperator.UpperFirst]: recase(String.capitalize),
     [ParExpOperator.UpperAll]: recase(String.toUpperCase),
     [ParExpOperator.LowerFirst]: recase(String.uncapitalize),
@@ -436,7 +436,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                 .flag(written, quoted)
                                 .pipe(
                                     Option.filter(Function.constant(!(exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl)))),
-                                    Option.match({ onNone: () => render(carry.value.obscure(true)), onSome: (final) => Option.getOrElse(carry.splice, () => render(final)) }),
+                                    Option.match({ onNone: () => render(carry.value.obscure({ many: true })), onSome: (final) => Option.getOrElse(carry.splice, () => render(final)) }),
                                 ),
                         ],
                     ];

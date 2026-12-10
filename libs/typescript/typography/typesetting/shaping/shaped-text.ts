@@ -41,7 +41,7 @@ const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASSES = Array.sortWith(Struct.keys(GlyphClass), (name) => GlyphClass[name], Order.Number);
 const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
 const PRECISE = Function.memoize((font: Font) => {
-    const units = font.face.upem * 2 ** Math.ceil(-Math.log2(Path.Tolerance.binary32(font.face.upem)));
+    const units = font.face.upem * Number.nextPow2(1 / Path.Tolerance.binary32(font.face.upem));
     const scaled = font.subFont();
     scaled.setScale(units, units);
     return { font: scaled, em: (value: number) => value / units };
@@ -144,9 +144,9 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         });
     };
     static readonly measureKerning = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: Run, style = UNSTYLED) => {
-        const { kerned, unkerned } = Record.map({ kerned: [], unkerned: UNKERNED }, (added) => position(face, { ...run, features: [...run.features, ...added] }, style).glyphs);
+        const { kerned, unkerned } = Record.map({ kerned: run, unkerned: { ...run, features: [...run.features, ...UNKERNED] } }, (given) => position(face, given, style).glyphs);
         const edges = (span: Span) => {
-            const within = ({ cluster }: { readonly cluster: number }) => span.contains(cluster);
+            const within = ({ cluster }: (typeof kerned)[number]) => span.contains(cluster);
             return Option.all({ first: Array.findFirstIndex(kerned, within), last: Array.findLastIndex(kerned, within) });
         };
         return (preceding: Span, following: Span) =>
@@ -165,12 +165,11 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     extents() {
         return Box.fromPoints(
             this.placed(Point.zero).flatMap(({ pen, xOffset, yOffset, extents }) =>
-                Option.toArray(extents)
-                    .filter((box) => box.width !== 0 || box.height !== 0)
-                    .flatMap((box) => {
-                        const corner = Point.of(pen.x + xOffset + box.xBearing, pen.y + yOffset + box.yBearing);
-                        return [corner, Point.of(corner.x + box.width, corner.y + box.height)];
-                    }),
+                Option.toArray(extents).flatMap(({ xBearing, yBearing, width, height }) => {
+                    const x = pen.x + xOffset + xBearing;
+                    const y = pen.y + yOffset + yBearing;
+                    return width === 0 && height === 0 ? [] : [Point.of(x, y), Point.of(x + width, y + height)];
+                }),
             ),
         );
     }
@@ -187,11 +186,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 
 const spaced = ({ glyphs, span, direction }: Pick<ShapedText, 'glyphs' | 'span' | 'direction'>, rows: Iterable<readonly [offset: number, amount: number]>) => {
     const indexed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
-    const trailing = new Map(
-        Array.window([...Array.sortWith(direction === 'TTB' ? indexed : Direction.reorder(direction, indexed), Struct.get('cluster'), Order.Number), { cluster: span.end, at: -1 }], 2)
-            .filter(([own, next]) => next.cluster > own.cluster)
-            .map(([own, next]) => [next.cluster, own.at] as const),
-    );
+    const trailing = new Map(Array.window([...Array.sortWith(direction === 'TTB' ? indexed : Direction.reorder(direction, indexed), Struct.get('cluster'), Order.Number), { cluster: span.end, at: -1 }], 2).flatMap(([own, next]) => (next.cluster > own.cluster ? [[next.cluster, own.at] as const] : [])));
     const added = Map.groupBy(rows, ([offset]) => trailing.get(offset));
     return glyphs.map((glyph, at) => {
         const advance = Math.sumPrecise((added.get(at) ?? []).map(Tuple.get(1)));
@@ -219,9 +214,13 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
     const scripts = style.tracking === 0 ? [] : owners;
     const units = (style.caps === 'normal' ? [] : owners).flatMap((owner) => {
         const { letters, candidates } = CAPITALS[style.caps];
-        const native = Array.findFirst(candidates, ({ caps }) => CAPITALS[caps].tags.every((tag) => layout.supports(tag, owner.code)));
-        const synthesized = Option.isNone(native) && style.synthesis.smallCaps === 'auto';
-        const folded = Option.match(native, { onNone: () => Option.liftPredicate('lower' as const, () => synthesized), onSome: Struct.get('folded') });
+        const { caps, folded, scale } = Option.match(
+            Array.findFirst(candidates, (candidate) => CAPITALS[candidate.caps].tags.every((tag) => layout.supports(tag, owner.code))),
+            {
+                onNone: () => ({ caps: 'normal' as const, ...{ auto: { folded: Option.some('lower' as const), scale: style.smallCapScale }, none: { folded: Option.none(), scale: 1 } }[style.synthesis.smallCaps] }),
+                onSome: (candidate) => ({ ...candidate, scale: 1 }),
+            },
+        );
         const transform = Option.map(folded, (letter) => TextTransform.of(text, [{ span: owner.span, style: { transform: { ...UNSTYLED.transform, case: LETTERS[letter].folding }, language: style.language } }]));
         return Span.graphemes(text, owner.span).map((unit) => {
             const source = unit.slice(text);
@@ -234,11 +233,8 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             return {
                 unit,
                 owner,
-                caps: native.pipe(
-                    Option.filter(() => own || Option.isNone(folded)),
-                    Option.match({ onNone: () => 'normal' as const, onSome: Struct.get('caps') }),
-                ),
-                scale: synthesized && own ? style.smallCapScale : 1,
+                caps: own || Option.isNone(folded) ? caps : ('normal' as const),
+                scale: own ? scale : 1,
                 piece,
                 mapped: piece !== source,
             };
@@ -256,7 +252,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             }));
         },
     });
-    const directed = vertical ? Option.some('TTB' as const) : Option.firstSomeOf([formatted.direction, style.direction, Option.liftPredicate(BidiInfo.base(span.slice(text)), () => segments.length > 1)]);
+    const directed = Option.firstSomeOf([Option.liftPredicate('TTB' as const, () => vertical), formatted.direction, style.direction, Option.map(Array.get(segments, 1), () => BidiInfo.base(span.slice(text)))]);
     const precise = PRECISE(font);
     const laid = (styled: CharacterStyle, { size, offset }: { readonly size: Point; readonly offset: Point }) => {
         const parts = segments.map((segment) => {

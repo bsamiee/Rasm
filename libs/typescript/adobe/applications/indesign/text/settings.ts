@@ -99,21 +99,17 @@ class Settings extends Schema.Class<Settings, { readonly brand: unique symbol }>
         return Option.getOrUndefined(Schema.encodeOption(Schema.toCodecJson(Settings))(this));
     }
 }
-const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decodeTo(Schema.Finite, SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
+const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decode(SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);
 class Placement extends Schema.Opaque<Placement>()(Schema.Struct({ paragraphDirection: DirectionMember, side: Schema.optionalKey(Schema.Literals(Struct.keys(SPINE_TO_FORE))) })) {}
 const alignmentMembers = Schema.Struct({ justification: Schema.Literals(Struct.keys(ALIGNMENTS)), singleWordJustification: Schema.optionalKey(Schema.Literals(Struct.keys(SINGLE_WORDS))) });
 const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(NUMBERING)) }).pipe(
     Schema.decodeTo(Schema.toType(CharacterStyle.fields.numberingSystem), {
         decode: SchemaGetter.transform(({ digitsType }) => Option.flatMap(Option.fromNullOr(NUMBERING[digitsType]), Digits.of)),
-        encode: SchemaGetter.transformEffect((system) => {
-            const digits = system.pipe(Option.map(Struct.get('system')), Option.getOrNull);
-            return Effect.all({ digitsType: inverse(NUMBERING, Equal.equals(digits), `No digitsType member for ${digits}`) });
-        }),
+        encode: SchemaGetter.transformEffect(flow(Option.map(Struct.get('system')), Option.getOrNull, (digits) => Effect.all({ digitsType: inverse(NUMBERING, Equal.equals(digits), `No digitsType member for ${digits}`) }))),
     }),
 );
-const kashidaWidth = Schema.Literals(Record.values(kashidaWidths));
-const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', 'KASHIDAS_OFF'] satisfies MemberName<typeof KashidasOptions>[]), paragraphJustification: Schema.optionalKey(Schema.Literals(Struct.keys(JUSTIFICATIONS))), paragraphKashidaWidth: kashidaWidth }).pipe(
+const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', 'KASHIDAS_OFF'] satisfies MemberName<typeof KashidasOptions>[]), paragraphJustification: Schema.optionalKey(Schema.Literals(Struct.keys(JUSTIFICATIONS))), paragraphKashidaWidth: Schema.Literals(Record.values(kashidaWidths)) }).pipe(
     Schema.decodeTo(Schema.toType(ParagraphStyle.fields.kashida), {
         decode: SchemaGetter.transform(({ kashidas, paragraphJustification = 'DEFAULT_JUSTIFICATION', paragraphKashidaWidth }) =>
             kashidas === 'KASHIDAS_OFF' || paragraphKashidaWidth === kashidaWidths.None
@@ -125,7 +121,7 @@ const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', '
                 Effect.all({
                     kashidas: Effect.succeed('DEFAULT_KASHIDAS' as const),
                     paragraphJustification: inverse(JUSTIFICATIONS, Equal.equals({ _tag, fractional }), `No paragraphJustification for ${_tag}`),
-                    paragraphKashidaWidth: Effect.fromOption(Option.liftPredicate(lower, Predicate.and(Schema.is(kashidaWidth), Equal.equals(upper))), () => new SchemaIssue.InvalidValue({ message: `No paragraphKashidaWidth for [${lower}, ${upper}]` })),
+                    paragraphKashidaWidth: Effect.fromOption(Array.findFirst(Record.values(kashidaWidths), Predicate.and(Equal.equals(lower), Equal.equals(upper))), () => new SchemaIssue.InvalidValue({ message: `No paragraphKashidaWidth for [${lower}, ${upper}]` })),
                 }),
             ),
         ),
@@ -140,32 +136,28 @@ const features = Schema.Struct({
 }).pipe(
     Schema.decodeTo(Schema.toType(CharacterStyle.fields.features), {
         decode: SchemaGetter.transform(({ otfStylisticSets, opentypeFeatures = [], ...held }) => ({
-            ...Record.fromIterableWith([...InDesign.stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => Option.getOrElse(Record.get(table, held[name]), Array.empty)).flat()], (tag) => [tag, 1]),
+            ...Record.fromIterableWith([...InDesign.stylisticSets.filter((_, bit) => Math.floor(otfStylisticSets / 2 ** bit) % 2 === 1), ...Record.collect(FEATURE_MEMBERS, (name, table) => table[held[name]] ?? []).flat()], (tag) => [tag, 1]),
             ...Record.mapEntries(FEATURE_FLAGS, (tag, flag) => [tag, Number.Number(held[flag])]),
             ...Record.fromEntries(opentypeFeatures),
         })),
-        encode: SchemaGetter.transform((chosen) => {
+        encode: SchemaGetter.transformEffect((chosen) => {
             const isFlagged = (tag: string) => Option.exists(Record.get(chosen, tag), Number.isGreaterThan(0));
-            const members = Record.getSomes(
-                Record.map(
-                    FEATURE_MEMBERS,
-                    Record.findFirst((tags) => tags.every(isFlagged)),
-                ),
-            );
-            const owned = new Set<string>([...InDesign.stylisticSets, ...Record.values(FEATURE_FLAGS), ...Record.values(members).flatMap(([, tags]) => tags)]);
-            return {
-                otfStylisticSets: Number.sumAll(InDesign.stylisticSets.map((tag, bit) => Number.Number(isFlagged(tag)) * 2 ** bit)),
-                ...Record.map(FEATURE_FLAGS, isFlagged),
-                ...Record.map(members, ([member]) => member),
-                ...Record.getSomes({ opentypeFeatures: Option.liftPredicate(Record.toEntries(Record.filter(chosen, (_, tag) => !owned.has(tag))), Array.isReadonlyArrayNonEmpty) }),
-            };
+            return Effect.map(Effect.all(Record.map(FEATURE_MEMBERS, (table, name) => inverse(table, (tags) => tags.every(isFlagged), `No ${name} member for the chosen features`))), (members) => {
+                const owned = new Set<string>([...InDesign.stylisticSets, ...Record.values(FEATURE_FLAGS), ...Record.collect(members, (name, member) => FEATURE_MEMBERS[name][member] ?? []).flat()]);
+                return {
+                    otfStylisticSets: Number.sumAll(InDesign.stylisticSets.map((tag, bit) => Number.Number(isFlagged(tag)) * 2 ** bit)),
+                    ...Record.map(FEATURE_FLAGS, isFlagged),
+                    ...members,
+                    ...Record.getSomes({ opentypeFeatures: Option.liftPredicate(Record.toEntries(Record.filter(chosen, (_, tag) => !owned.has(tag))), Array.isReadonlyArrayNonEmpty) }),
+                };
+            });
         }),
     }),
 );
 const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING), Record.values), percent)).pipe(
     Schema.decodeTo(Schema.toType(ParagraphStyle.fields.spacing), {
         decode: SchemaGetter.transform((members) => Record.map(SPACING, (bounds) => Record.map(bounds, (member) => members[member]))),
-        encode: SchemaGetter.transform((values) => Record.fromEntries(Record.collect(SPACING, (axis, bounds) => Record.collect(bounds, (bound, member) => [member, values[axis][bound]] as const)).flat())),
+        encode: SchemaGetter.transform((values) => Record.collect(SPACING, (axis, bounds) => Struct.renameKeys(values[axis], bounds)).reduce((all, each) => Struct.assign(all, each))),
     }),
 );
 class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({
@@ -256,9 +248,9 @@ const inverse = <K extends string, V>(table: Record.ReadonlyRecord<K, V>, wanted
         Option.map(Record.findFirst(table, wanted), ([member]) => member),
         () => new SchemaIssue.InvalidValue({ message }),
     );
-const sections = ({ paragraphDirection, side: page = 'SINGLE_SIDED' }: Placement) => {
+const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: Placement) => {
     const [left, right] = Direction.toVisual(paragraphDirection, 'start' as const, 'end' as const);
-    const [spine, fore] = Direction.toVisual(SPINE_TO_FORE[page], left, right);
+    const [spine, fore] = Direction.toVisual(SPINE_TO_FORE[side], left, right);
     const sided = { left, center: 'center', right, justified: 'justified', spine, fore } as const;
     const justifications = Record.map(ALIGNMENTS, ({ _tag, edge }) => ({ _tag, side: sided[edge] }));
     const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = {
@@ -281,7 +273,7 @@ const sections = ({ paragraphDirection, side: page = 'SINGLE_SIDED' }: Placement
                                     ),
                                     encode: SchemaGetter.transformEffect(
                                         ParagraphStyle.fields.alignment.schema.match({
-                                            Aligned: ({ _tag, side }) => Effect.all({ justification: inverse(justifications, Equal.equals({ _tag, side }), `No justification member for ${_tag} ${side}`) }),
+                                            Aligned: (aligned) => Effect.all({ justification: inverse(justifications, Equal.equals(aligned), `No justification member for ${aligned._tag} ${aligned.side}`) }),
                                             Justified: ({ _tag, last, single }) =>
                                                 Effect.all({
                                                     justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`),
