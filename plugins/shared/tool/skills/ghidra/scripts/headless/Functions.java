@@ -138,7 +138,7 @@ public final class Functions {
             TaskMonitor monitor)
             throws Exception {
         int timeout = Arguments.Setting.TIMEOUT.read(settings);
-        DecompileOptions options = new DecompileOptions();
+        var options = new DecompileOptions();
         options.grabFromProgram(program);
         options.setMaxPayloadMBytes(Arguments.Setting.PAYLOAD.read(settings));
         DecompilerCallback<DecompileResults> callback =

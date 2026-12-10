@@ -13,7 +13,7 @@ import java.util.Optional;
 public class Drop extends GhidraScript {
     @Override
     public void run() throws Exception {
-        Arguments.Usage usage = new Arguments.Usage(getScriptName(), "<report> <path>...");
+        var usage = new Arguments.Usage(getScriptName(), "<report> <path>...");
         String[] args = getScriptArgs();
         Path out = usage.out(args);
         List<String> paths = usage.operands(args);
@@ -27,7 +27,7 @@ public class Drop extends GhidraScript {
                                         .<Report.Result<String>>map(_ -> new Report.Success<>(path))
                                         .orElseGet(() -> new Report.Failure<>(path)))
                         .toList();
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         Report.Section.rows(
                                 "REMOVED",

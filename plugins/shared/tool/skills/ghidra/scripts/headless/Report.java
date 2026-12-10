@@ -119,7 +119,7 @@ public final class Report {
                                         .filter(Predicate.not(List::isEmpty))
                                         .map(each -> "args=" + String.join(" ", each)))
                         .collect(Collectors.joining(" "));
-        Stream<String> index =
+        var index =
                 Stream.of(
                         divider("INDEX"),
                         "// %s %s %s"

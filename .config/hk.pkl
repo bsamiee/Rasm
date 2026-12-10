@@ -219,8 +219,7 @@ steps {
         "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
         "RequireExplicitNullMarking",
         "UnnecessaryLambda", // Rejects functions held in fields, the form a function value takes
-        "Var", // AGENTS.md disallows checks that require `@Var` on reassigned locals
-        "Varifier" // PMD's `UseExplicitTypes` rejects `var` added by fix
+        "Var" // AGENTS.md disallows checks that require `@Var` on reassigned locals
       )
     local lint = "-path" // Ghidra's release omits JARs its manifests list in `Class-Path`
     check = new CommandSpec {

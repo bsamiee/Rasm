@@ -202,7 +202,7 @@ public class CallSites extends GhidraScript {
                         .toList();
         Map<Function, List<Call>> calls =
                 sorted.stream().collect(Collectors.groupingBy(call -> call.callee().target()));
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         new Report.Section(
                                 "CALLS",

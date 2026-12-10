@@ -290,7 +290,7 @@ public final class Arguments {
 
     public static Request parse(
             String script, Set<Setting> accepted, Program program, String... args) {
-        Usage usage =
+        var usage =
                 new Usage(
                         script,
                         "<out> <seed>... %s\nseed: %s"

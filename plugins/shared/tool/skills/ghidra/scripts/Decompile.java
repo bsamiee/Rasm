@@ -301,10 +301,10 @@ public class Decompile extends GhidraScript {
                                 Collectors.toCollection(() ->
                                         new TreeSet<>(
                                                 Comparator.comparing(DataType::getPathName))));
-        StringWriter declarations = new StringWriter();
+        var declarations = new StringWriter();
         new DataTypeWriter(currentProgram.getDataTypeManager(), declarations, false)
                 .write(List.copyOf(types), monitor);
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         new Report.Section(
                                 "FUNCTIONS",

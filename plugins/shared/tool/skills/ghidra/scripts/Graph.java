@@ -26,7 +26,7 @@ public class Graph extends GhidraScript {
                         .filter(Predicate.not(Function::isThunk))
                         .filter(Predicate.not(Functions::isStub))
                         .toList();
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         Report.Section.rows(
                                 "CALLS",

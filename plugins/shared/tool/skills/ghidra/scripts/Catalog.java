@@ -122,7 +122,7 @@ public class Catalog extends GhidraScript {
         BiFunction<String, Stream<? extends Row>, Report.Section> section =
                 (name, rows) ->
                         Report.Section.rows(name, rows.sorted(Row.ORDER).map(Row::text).toList());
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         section.apply(
                                 "STRINGS",

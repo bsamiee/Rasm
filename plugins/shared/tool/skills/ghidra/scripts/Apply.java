@@ -303,7 +303,7 @@ public class Apply extends GhidraScript {
             Rename target,
             Report.Result<Map<String, HighSymbol>> symbols) {
         DataTypeManager types = currentProgram.getDataTypeManager();
-        DataTypeParser parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
+        var parser = new DataTypeParser(types, types, null, AllowedDataTypes.ALL);
         Report.Result<HighSymbol> symbol =
                 symbols.flatMap(found ->
                         Optional.ofNullable(found.get(local))
@@ -369,7 +369,7 @@ public class Apply extends GhidraScript {
 
     @Override
     public void run() throws Exception {
-        Arguments.Usage usage =
+        var usage =
                 new Arguments.Usage(
                         getScriptName(),
                         """
@@ -387,7 +387,7 @@ public class Apply extends GhidraScript {
                         Stream.concat(
                                 files.stream()
                                         .<Report.Result<Row>>flatMap(file -> {
-                                            Path path = Path.of(file);
+                                            var path = Path.of(file);
                                             try {
                                                 List<String> lines = Files.readAllLines(path);
                                                 return IntStream.range(0, lines.size())
@@ -438,7 +438,7 @@ public class Apply extends GhidraScript {
                                                                     "`%s` holds no function name"
                                                                             .formatted(prototype)));
                                                 }
-                                                ApplyFunctionSignatureCmd command =
+                                                var command =
                                                         new ApplyFunctionSignatureCmd(
                                                                 address,
                                                                 definition,

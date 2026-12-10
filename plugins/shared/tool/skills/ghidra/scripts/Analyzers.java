@@ -16,7 +16,7 @@ import java.util.stream.Stream;
 public class Analyzers extends GhidraScript {
     @Override
     public void run() {
-        Arguments.Usage usage = new Arguments.Usage(getScriptName(), "<analyzer>...");
+        var usage = new Arguments.Usage(getScriptName(), "<analyzer>...");
         String[] args = getScriptArgs();
         Set<String> analyzers =
                 ClassSearcher.getInstances(Analyzer.class).stream()

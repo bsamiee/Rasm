@@ -183,7 +183,7 @@ public class Rtti extends GhidraScript {
     @Override
     public void run() throws Exception {
         Path out = new Arguments.Usage(getScriptName(), "<out>").only(getScriptArgs());
-        Image image = Image.of(currentProgram);
+        var image = Image.of(currentProgram);
         Memory memory = currentProgram.getMemory();
         List<Report.Result<TypeInfo>> parsed =
                 CollectionUtils.asStream(
@@ -230,7 +230,7 @@ public class Rtti extends GhidraScript {
                                                                 .matcher(name)
                                                                 .replaceFirst("")))
                                 .orElse(address.toString());
-        AddressSet typeinfos = new AddressSet();
+        var typeinfos = new AddressSet();
         types.forEach(type -> typeinfos.add(type.address(), type.address().add(type.size() - 1)));
         List<Map.Entry<TypeInfo, Address>> headers =
                 types.stream()
@@ -241,7 +241,7 @@ public class Rtti extends GhidraScript {
                                         .map(from ->
                                                 Map.entry(type, from.subtract(image.pointer()))))
                         .toList();
-        AddressSet ends = new AddressSet(typeinfos);
+        var ends = new AddressSet(typeinfos);
         headers.forEach(
                 entry -> ends.add(entry.getValue(), image.point(entry.getValue()).subtract(1)));
         BiFunction<Address, Address, Report.Result<Optional<Slot>>> slotAt =
@@ -329,7 +329,7 @@ public class Rtti extends GhidraScript {
                         .flatMap(Report.Result::values)
                         .sorted(Comparator.comparing(Vtable::address))
                         .toList();
-        List<Report.Section> sections =
+        var sections =
                 List.of(
                         Report.Section.rows(
                                 "TYPEINFO", types.stream().map(type -> type.row(names)).toList()),
