@@ -109,6 +109,7 @@ public actor ThemeStore {
     private static let logger = Logger(label: String(reflecting: ThemeStore.self))
 
     public let directory: URL
+    private let moveToTrash: @Sendable (URL) throws -> Void
     private let identity = UUID()
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
     private let observation = Mutex(Observation())
@@ -116,7 +117,12 @@ public actor ThemeStore {
     private var catalog = Catalog(themes: [:], issues: [], entries: [:], reserved: [])
 
     public init(directory: URL) {
+        self.init(directory: directory) { file in try file.trash() }
+    }
+
+    init(directory: URL, moveToTrash: @escaping @Sendable (URL) throws -> Void) {
         self.directory = directory.resolvingSymlinksInPath()
+        self.moveToTrash = moveToTrash
     }
 
     deinit { finishUpdates() }
@@ -195,7 +201,7 @@ public actor ThemeStore {
                 throw ThemeError(document: id, reason: .staleDocument(id))
             }
             try Self.validate(entry, at: file)
-            try Self.withFile(file) { try file.trash() }
+            try Self.withFile(file) { try moveToTrash(file) }
             _ = try reconcile(in: directory)
         }
     }
@@ -212,7 +218,7 @@ public actor ThemeStore {
             guard matches, Self.revision(of: file) == .success(revision.metadata) else {
                 throw ThemeError(file: file, reason: .staleFile(file))
             }
-            try Self.withFile(file) { try file.trash() }
+            try Self.withFile(file) { try moveToTrash(file) }
             _ = try reconcile(in: directory)
         }
     }

@@ -2,6 +2,7 @@ import AppKit
 import OrderedCollections
 import SwiftUI
 import Testing
+import TestSupport
 @testable import Windowing
 
 @Suite("Windowing MenuBar")
@@ -100,23 +101,22 @@ struct MenuBarTests {
 
     @MainActor
     @Test
-    func preferencePreservationAndHostedMenuOrdering() {
-        let suiteName = "windowing.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    func preferencePreservationAndHostedMenuOrdering() async throws {
+        try await withTemporaryDirectory { folder in
+            let defaults = try #require(UserDefaults(suiteName: folder.appending(component: "preferences").path(percentEncoded: false)))
+            let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
+            let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
+            defaults.set(false, forKey: visibleKey)
+            defaults.set(184.5, forKey: positionKey)
 
-        let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: "RelayStatus")
-        let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: "RelayStatus")
-        defaults.set(false, forKey: visibleKey)
-        defaults.set(184.5, forKey: positionKey)
-
-        let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
-        defaults.set(true, forKey: visibleKey)
-        StatusItemPreferenceKeys.restore(preserved, into: defaults)
-        let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
-        let restoredPosition = defaults.double(forKey: positionKey) == 184.5
-        #expect(restoredVisibleFalse)
-        #expect(restoredPosition)
+            let preserved = StatusItemPreferenceKeys.preservedValues(for: "RelayStatus", in: defaults)
+            defaults.set(true, forKey: visibleKey)
+            StatusItemPreferenceKeys.restore(preserved, into: defaults)
+            let restoredVisibleFalse = defaults.bool(forKey: visibleKey) == false
+            let restoredPosition = defaults.double(forKey: positionKey) == 184.5
+            #expect(restoredVisibleFalse)
+            #expect(restoredPosition)
+        }
 
         let glyph = NSImage(size: NSSize(width: 14, height: 14))
         let item = HostedMenu.makeMenuItem(

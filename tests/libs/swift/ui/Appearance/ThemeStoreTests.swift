@@ -137,7 +137,7 @@ struct ThemeStoreTests {
     func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
         try await withTemporaryDirectory { folder in
             let library = folder.appending(component: "Themes")
-            let store = ThemeStore(directory: library)
+            let store = ThemeStore(directory: library) { file in try FileManager.default.removeItem(at: file) }
             let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30))
             let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31))
             let original = ThemeDocument(name: "Studio", id: docID)
@@ -212,7 +212,7 @@ struct ThemeStoreTests {
     @Test
     func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
         try await withTemporaryDirectory { folder in
-            let store = ThemeStore(directory: folder.appending(component: "StreamThemes"))
+            let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file in try FileManager.default.removeItem(at: file) }
             let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40))
             let secondID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 41))
             _ = try await store.create(ThemeDocument(name: "Initial", id: docID))

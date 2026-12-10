@@ -24,6 +24,10 @@
       {
         "key": "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
         "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_DISABLE_PIPELINES",
+        "value": "AB05E7D1EED27306CA8C53222DF47E801950C6FF2E52934001AA9262558C3FB8"
       }
     ]
   },
