@@ -1,40 +1,30 @@
-use core::iter;
 use core::ops::ControlFlow;
+use core::{iter, mem};
 use std::rc::Rc;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::res::MaybeQPath as _;
 use clippy_utils::source::snippet;
 use clippy_utils::visitors::{for_each_expr, is_const_evaluatable};
-use clippy_utils::{SpanlessHash, peel_blocks, peel_hir_expr_refs, peel_hir_expr_while};
+use clippy_utils::{SpanlessHash, peel_blocks, peel_hir_expr_refs};
 use itertools::Itertools as _;
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
 use rustc_errors::listify;
-use rustc_hir::def::{CtorOf, DefKind};
-use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_hir::{Block, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, HirId, Node};
-use rustc_lint::{LateContext, LateLintPass};
+use rustc_hir::def::DefKind;
+use rustc_hir::def_id::LocalDefId;
+use rustc_hir::{Block, Closure, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, Node};
+use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind, PointerCoercion};
 use rustc_middle::ty::print::{PrintTraitRefExt as _, with_forced_trimmed_paths};
-use rustc_middle::ty::{self, EarlyBinder, GenericArg, GenericArgs, TraitRef, Ty, TyCtxt, TypeFoldable, TypeVisitableExt as _, TypeckResults};
+use rustc_middle::ty::{self, EarlyBinder, GenericArg, GenericArgs, TraitRef, Ty, TyCtxt, TypeFoldable, TypeVisitableExt as _, TypeckResults, Unnormalized};
 use rustc_span::Symbol;
 use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
+use rustc_type_ir::Upcast as _;
 
-use super::{Bodies, Callable, owner, substitute_types};
+use super::{Bodies, owner, substitute_types};
 use crate::{constructed, derived_impl, expanded_externally, impl_owner, is_error, item_path, literal_or_const, parameter};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REPEATS: &str = "repeated here";
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-enum Difference<'tcx> {
-    Value(Option<DefId>, FxIndexSet<HirId>),
-    ConstantPerType(DefId, FxIndexSet<HirId>),
-    Type { from: Ty<'tcx>, traits: Vec<TraitRef<'tcx>>, direct: Option<DefId> },
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -56,320 +46,169 @@ lint!(Pass<'_>;
 fn value(tcx: TyCtxt<'_>, function: LocalDefId) -> &Expr<'_> {
     let value = peel_blocks(tcx.hir_body_owned_by(function).value);
     match value.kind {
-        ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn))) => match tcx.hir_body(closure.body).value.kind {
-            ExprKind::Block(Block { expr: Some(tail), .. }, _) =>
-                peel_blocks(peel_hir_expr_while(tail, |inner| if let ExprKind::DropTemps(kept) = inner.kind { Some(peel_blocks(kept)) } else { None })),
-            _ => value,
-        },
+        ExprKind::Closure(&Closure { kind: ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn)), body, .. })
+            if let ExprKind::Block(Block { expr: Some(tail), .. }, _) = tcx.hir_body(body).value.kind =>
+            peel_blocks(tail.peel_drop_temps()),
         _ => value,
     }
 }
 
 fn substantive(tcx: TyCtxt<'_>, function: LocalDefId) -> bool {
-    let mut operations = 0_usize;
-    for_each_expr(tcx, value(tcx, function), |expr| {
-        if !matches!(expr.kind, ExprKind::Lit(_) | ExprKind::Path(_) | ExprKind::Block(..) | ExprKind::DropTemps(_) | ExprKind::AddrOf(..) | ExprKind::Closure(_)) {
-            operations = operations.saturating_add(1);
-        }
-        if operations > 1 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    let mut operated = false;
+    for_each_expr(tcx, value(tcx, function), |expr| match expr.kind {
+        ExprKind::Lit(_) | ExprKind::Path(_) | ExprKind::Block(..) | ExprKind::DropTemps(_) | ExprKind::AddrOf(..) | ExprKind::Closure(_) => ControlFlow::Continue(()),
+        _ if mem::replace(&mut operated, true) => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
     })
     .is_some()
 }
 
-fn bound_to_trait<'tcx>(cx: &LateContext<'tcx>, function: LocalDefId, implemented: DefId) -> bool {
+fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
     fn rebased<'tcx, T>(tcx: TyCtxt<'tcx>, value: T, arguments: GenericArgs<'tcx>, owner: Ty<'tcx>) -> T
     where T: TypeFoldable<TyCtxt<'tcx>> {
         substitute_types(tcx, EarlyBinder::bind(tcx, value).instantiate(tcx, arguments).skip_normalization(), |held| (held == owner).then_some(tcx.types.self_param))
     }
 
-    let tcx = cx.tcx;
-    let (Some(declaration), Some(original_owner)) = (tcx.trait_item_of(function), owner(tcx, function)) else { return false };
-    if declaration.as_local().is_some_and(|declaration| tcx.parent_module_from_def_id(declaration) != tcx.parent_module_from_def_id(function)) {
-        return false;
-    }
-    let implementation = tcx.impl_trait_ref(tcx.parent(function.to_def_id())).instantiate_identity().skip_normalization();
+    let module = |item: LocalDefId| tcx.parent_module_from_def_id(item);
+    let Some(declaration) = tcx.trait_item_of(function).filter(|declaration| declaration.as_local().is_none_or(|declaration| module(declaration) == module(function))) else { return false };
+    let implementation = tcx.parent(function.to_def_id());
+    let implemented = tcx.parent(declaration);
+    let header = tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization();
     let declared = GenericArgs::identity_for_item(tcx, declaration);
-    let inherited = tcx.generics_of(function).parent_count;
-    let arguments = GenericArgs::identity_for_item(tcx, function)
+    let inherited = GenericArgs::identity_for_item(tcx, implementation)
         .iter()
-        .enumerate()
-        .map(|(index, argument)| {
-            if index >= inherited {
-                declared.get(tcx.generics_of(declaration).parent_count + (index - inherited))
-            } else {
-                implementation.args.iter().zip(declared).find_map(|(held, target)| (held == argument).then_some(target))
-            }
-        })
+        .map(|argument| iter::zip(header.args, declared).find_map(|(held, target)| (held == argument).then_some(target)))
         .collect::<Option<Vec<_>>>();
-    let Some(arguments) = arguments else { return false };
-    let arguments = tcx.mk_args(&arguments);
-    let owner = EarlyBinder::bind(tcx, original_owner).instantiate(tcx, arguments).skip_normalization();
-    if rebased(tcx, implementation, arguments, owner) != TraitRef::identity(tcx, implemented) {
-        return false;
-    }
+    let Some(inherited) = inherited else { return false };
+    let arguments = declared.rebase_onto(tcx, implemented, tcx.mk_args(&inherited));
+    let original_owner = header.self_ty();
+    let owner = tcx.type_of(implementation).instantiate(tcx, arguments).skip_normalization();
+    let [body_owner, declared_owner] = [original_owner, owner].map(|held| tcx.erase_and_anonymize_regions(held));
     let typeck = tcx.typeck(function);
-    let body_owner = tcx.erase_and_anonymize_regions(original_owner);
-    let declared_owner = tcx.erase_and_anonymize_regions(owner);
     let param_env = tcx.param_env(declaration);
+    let sized = tcx.require_lang_item(LangItem::Sized, tcx.def_span(function));
     let known = tcx.liberate_late_bound_regions(declaration, tcx.fn_sig(declaration).instantiate_identity().skip_normalization()).inputs_and_output.iter().collect();
-    test_region_obligations(tcx, function, param_env, &known, |infcx| {
-        let obligations = ObligationCtxt::new(infcx);
-        let cause = ObligationCause::dummy();
-        let clauses = tcx.mk_clauses_from_iter(tcx.clauses_of(function).instantiate_identity(tcx).clauses.into_iter().map(ty::Unnormalized::skip_normalization));
-        obligations.register_obligations(rebased(tcx, clauses, arguments, owner).iter().map(|clause| Obligation::new(tcx, cause.clone(), param_env, clause)));
-        let unavailable = for_each_expr(tcx, tcx.hir_body_owned_by(function).value, |expr| {
-            let depends = |held: Ty<'tcx>| held.walk().filter_map(GenericArg::as_type).any(|held| held == body_owner);
-            let adjustments = typeck.expr_adjustments(expr);
-            let coerced = iter::once(typeck.expr_ty(expr)).chain(adjustments.iter().map(|adjustment| adjustment.target)).zip(adjustments).any(|(source, adjustment)| {
-                matches!(adjustment.kind, Adjust::Pointer(PointerCoercion::Unsize) | Adjust::Deref(DerefAdjustKind::Overloaded(_) | DerefAdjustKind::Pin) | Adjust::GenericReborrow(_))
-                    && (depends(source) || depends(adjustment.target))
-            });
-            let affected = iter::once(typeck.expr_ty(expr))
-                .chain(adjustments.iter().map(|adjustment| adjustment.target))
-                .filter(|&held| depends(held))
-                .map(|held| (held, rebased(tcx, held.peel_refs(), arguments, declared_owner)))
-                .collect::<Vec<_>>();
-            let resolved = typeck.type_dependent_def_id(expr.hir_id).or_else(|| expr.res(typeck).opt_def_id());
-            if matches!(expr.kind, ExprKind::Field(base, _) if typeck.expr_ty_adjusted(base).peel_refs() == body_owner)
-                || resolved.and_then(|item| impl_owner(tcx, item)).is_some_and(|implementor| implementor == original_owner)
-                || typeck.expr_ty_adjusted(expr).peel_refs() == body_owner && constructed(typeck, expr).is_some()
-                || coerced
-                || affected.iter().any(|(_, held)| held.has_erased_regions())
-            {
-                return ControlFlow::Break(());
-            }
-            for (source, held) in affected {
-                obligations.register_obligation(Obligation::new(tcx, cause.clone(), param_env, ty::Binder::dummy(ty::ClauseKind::WellFormed(held.into()))));
-                match (source.is_ref(), tcx.lang_items().sized_trait()) {
-                    (true, _) => (),
-                    (false, Some(sized)) => obligations.register_bound(cause.clone(), param_env, held, sized),
-                    (false, None) => return ControlFlow::Break(()),
-                }
-            }
-            match resolved
-                .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn | DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }))
-                .map(|called| (called, typeck.node_args(expr.hir_id)))
-                .filter(|&(_, called_args)| called_args.iter().filter_map(GenericArg::as_type).any(depends))
-                .map(|(called, called_args)| (called, rebased(tcx, called_args, arguments, declared_owner)))
-            {
-                Some((_, called_args)) if called_args.has_erased_regions() => ControlFlow::Break(()),
-                Some((called, called_args)) => {
-                    obligations.register_obligations(
-                        tcx.clauses_of(called).instantiate(tcx, called_args).clauses.into_iter().map(|clause| Obligation::new(tcx, cause.clone(), param_env, clause.skip_normalization())),
-                    );
+    rebased(tcx, header, arguments, owner) == TraitRef::identity(tcx, implemented)
+        && test_region_obligations(tcx, function, param_env, &known, |infcx| {
+            let obligations = ObligationCtxt::new(infcx);
+            let required = |clause: ty::Clause<'tcx>| Obligation::new(tcx, ObligationCause::dummy(), param_env, clause);
+            obligations
+                .register_obligations(tcx.clauses_of(function).instantiate_identity(tcx).clauses.into_iter().map(|clause| required(rebased(tcx, clause.skip_normalization(), arguments, owner))));
+            let available = for_each_expr(tcx, tcx.hir_body_owned_by(function).value, |expr| {
+                let adjustments = typeck.expr_adjustments(expr);
+                let types = iter::once(typeck.expr_ty(expr)).chain(adjustments.iter().map(|adjustment| adjustment.target));
+                let coerced = iter::zip(types.clone(), adjustments).any(|(source, adjustment)| {
+                    matches!(adjustment.kind, Adjust::Pointer(PointerCoercion::Unsize) | Adjust::Deref(DerefAdjustKind::Overloaded(_) | DerefAdjustKind::Pin) | Adjust::GenericReborrow(_))
+                        && (source.contains(body_owner) || adjustment.target.contains(body_owner))
+                });
+                let affected = types.filter(|held| held.contains(body_owner)).map(|held| (held, rebased(tcx, held.peel_refs(), arguments, declared_owner))).collect::<Vec<_>>();
+                let resolved = typeck.type_dependent_def_id(expr.hir_id).or_else(|| expr.res(typeck).opt_def_id());
+                let called = resolved
+                    .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn | DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }))
+                    .map(|called| (called, typeck.node_args(expr.hir_id)))
+                    .filter(|(_, called_args)| called_args.types().any(|held| held.contains(body_owner)))
+                    .map(|(called, called_args)| (called, rebased(tcx, called_args, arguments, declared_owner)));
+                if matches!(expr.kind, ExprKind::Field(base, _) if typeck.expr_ty_adjusted(base).peel_refs() == body_owner)
+                    || resolved.and_then(|item| impl_owner(tcx, item)) == Some(original_owner)
+                    || typeck.expr_ty_adjusted(expr).peel_refs() == body_owner && constructed(typeck, expr).is_some()
+                    || coerced
+                    || affected.iter().any(|(_, held)| held.has_erased_regions())
+                    || called.is_some_and(|(_, called_args)| called_args.has_erased_regions())
+                {
+                    ControlFlow::Break(())
+                } else {
+                    let formed = affected
+                        .into_iter()
+                        .flat_map(|(source, held)| iter::once(ty::ClauseKind::WellFormed(held.into()).upcast(tcx)).chain((!source.is_ref()).then(|| TraitRef::new(tcx, sized, [held]).upcast(tcx))));
+                    let bounds = called.into_iter().flat_map(|(called, called_args)| tcx.clauses_of(called).instantiate(tcx, called_args).clauses).map(Unnormalized::skip_normalization);
+                    obligations.register_obligations(formed.chain(bounds).map(required));
                     ControlFlow::Continue(())
                 }
-                None => ControlFlow::Continue(()),
-            }
+            })
+            .is_none();
+            (available && obligations.evaluate_obligations_error_on_ambiguity().no_errors()).ok_or(())
         })
-        .is_some();
-        (!unavailable && obligations.evaluate_obligations_error_on_ambiguity().no_errors()).ok_or(())
-    })
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        fn families<'tcx, T, F>(bucket: &[(LocalDefId, T)], varied: F) -> FxIndexMap<LocalDefId, (Vec<LocalDefId>, Difference<'tcx>)>
-        where
-            T: Copy,
-            F: Fn(LocalDefId, T, LocalDefId, T) -> Option<Difference<'tcx>>,
-        {
-            bucket
-                .iter()
-                .fold(FxIndexMap::<LocalDefId, (T, Option<(Vec<LocalDefId>, Difference<'tcx>)>)>::default(), |mut families, &(later, data)| match later {
-                    _ if families.iter_mut().any(|(&root, (earlier, family))| match (family, varied(root, *earlier, later, data)) {
-                        (family @ None, Some(form @ (Difference::Value(..) | Difference::ConstantPerType(..) | Difference::Type { .. }))) => {
-                            *family = Some((vec![later], form));
-                            true
-                        }
-                        (Some((members, Difference::Value(called, sites))), Some(Difference::Value(other, added))) => {
-                            *called = called.filter(|&called| Some(called) == other);
-                            sites.extend(added);
-                            members.push(later);
-                            true
-                        }
-                        (Some((members, Difference::ConstantPerType(implemented, sites))), Some(Difference::ConstantPerType(other, added))) if *implemented == other => {
-                            sites.extend(added);
-                            members.push(later);
-                            true
-                        }
-                        (Some((members, Difference::Type { from, traits, direct })), Some(Difference::Type { from: other_from, traits: added, direct: other })) if *from == other_from => {
-                            *direct = direct.filter(|&called| Some(called) == other);
-                            *traits = traits.iter().copied().chain(added).unique().collect();
-                            members.push(later);
-                            true
-                        }
-                        (None | Some((_, Difference::Value(..) | Difference::ConstantPerType(..) | Difference::Type { .. })), None)
-                        | (Some((_, Difference::Value(..))), Some(Difference::ConstantPerType(..) | Difference::Type { .. }))
-                        | (Some((_, Difference::ConstantPerType(..))), Some(Difference::Value(..) | Difference::ConstantPerType(..) | Difference::Type { .. }))
-                        | (Some((_, Difference::Type { .. })), Some(Difference::Value(..) | Difference::ConstantPerType(..) | Difference::Type { .. })) => false,
-                    }) =>
-                        families,
-                    _ => {
-                        families.insert(later, (data, None));
-                        families
-                    }
-                })
-                .into_iter()
-                .filter_map(|(root, (_, family))| Some((root, family?)))
-                .collect()
+        fn clustered<T>(tcx: TyCtxt<'_>, mut pending: Vec<LocalDefId>, mut varied: impl FnMut(LocalDefId, LocalDefId) -> Option<T>) -> impl Iterator<Item = (Vec<LocalDefId>, Option<T>)>
+        where T: Clone + PartialEq {
+            let expansion = move |function: LocalDefId| tcx.def_span(function).macro_backtrace().last().and_then(|expansion| expansion.macro_def_id);
+            iter::from_fn(move || {
+                let &root = pending.first()?;
+                let written = expansion(root);
+                let mut shared = None;
+                let mut joins = |found: T| *shared.get_or_insert_with(|| found.clone()) == found;
+                let functions =
+                    pending.extract_if(.., |&mut function| function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)).collect();
+                Some((functions, shared))
+            })
         }
 
-        fn parameterized<'tcx>(cx: &LateContext<'tcx>, root: LocalDefId, members: &[LocalDefId], form: &Difference<'tcx>) {
-            let tcx = cx.tcx;
-            let root_path = item_path(cx, root.to_def_id());
-            let functions = [&[root], members].concat();
-            let (Some(listed), Some(every)) =
-                (listify(members, |&member| format!("`{}`", item_path(cx, member.to_def_id()))), listify(&functions, |&function| format!("`{}`", item_path(cx, function.to_def_id()))))
-            else {
-                return;
-            };
-            let repeat = if let [_] = members { "repeats" } else { "repeat" };
-            let values = |differing: &FxIndexSet<HirId>| {
-                let written = differing.iter().map(|&value| snippet(cx, tcx.hir_span(value), "..")).unique().collect::<Vec<_>>();
-                let other = match &written {
-                    [_] => "another value",
-                    _ => "other values",
-                };
-                listify(&written, |value| format!("`{value}`")).map(|shown| format!("{other} in place of {shown}"))
-            };
-            let varied = with_forced_trimmed_paths!(match form {
-                Difference::Type { from, .. } => Some(format!("another type in place of `{from}`")),
-                Difference::Value(_, differing) | Difference::ConstantPerType(_, differing) => values(differing),
-            });
-            let help = with_forced_trimmed_paths!(match form {
-                Difference::Value(Some(callee), _) => Some(format!("call `{}` directly at each call site of {every}", item_path(cx, *callee))),
-                Difference::Value(None, differing) =>
-                    Some(format!("replace {every} with one function that takes {}", if differing.len() == 1 { "the value as a parameter" } else { "the values as parameters" })),
-                Difference::ConstantPerType(implemented, _) => listify(&functions.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| format!("`{held}`"))
-                    .map(|owners| format!("replace {owners} with one type holding the value as a field and one `{}` impl", tcx.item_name(*implemented))),
-                Difference::Type { direct: Some(method), .. } => Some(format!("call `{}` directly in place of {every}", item_path(cx, *method))),
-                Difference::Type { traits, direct: None, .. } =>
-                    Some(format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|implemented| implemented.print_only_trait_path().to_string()).join(" + "))),
-            });
-            let (Some(varied), Some(help)) = (varied, help) else { return };
-            let message = format!("{listed} {repeat} the body of `{root_path}` with {varied}");
-            span_lint_hir_and_then(cx, PARAMETERIZABLE_BODY, tcx.local_def_id_to_hir_id(root), tcx.def_span(root), message, |diag| {
-                diag.span_note(members.iter().map(|&member| tcx.def_span(member)).collect::<Vec<_>>(), REPEATS);
+        fn report(cx: &LateContext<'_>, lint: &'static Lint, function: LocalDefId, message: String, repeats: &[LocalDefId], help: String) {
+            span_lint_hir_and_then(cx, lint, cx.tcx.local_def_id_to_hir_id(function), cx.tcx.def_span(function), message, |diag| {
+                diag.span_note(repeats.iter().map(|&repeat| cx.tcx.def_span(repeat)).collect::<Vec<_>>(), "repeated here");
                 diag.help(help);
             });
         }
 
-        fn varied_type<'tcx>(
-            bodies: &Bodies<'tcx>,
-            cx: &LateContext<'tcx>,
-            earlier: LocalDefId,
-            later: LocalDefId,
-            earlier_contract: &Callable<'tcx>,
-            later_contract: &Callable<'tcx>,
-        ) -> Option<Difference<'tcx>> {
+        fn varied_type<'tcx>(bodies: &Bodies<'tcx>, cx: &LateContext<'tcx>, earlier: LocalDefId, later: LocalDefId) -> Option<(Ty<'tcx>, FxIndexSet<TraitRef<'tcx>>)> {
             let tcx = cx.tcx;
-            let (earlier_signature, later_signature) = (earlier_contract.signature, later_contract.signature);
-            if owner(tcx, earlier) != owner(tcx, later) || !substantive(tcx, earlier) {
-                return None;
-            }
-            let adts = |types: &[Ty<'tcx>]| types.iter().flat_map(|held| held.walk()).filter_map(GenericArg::as_type).filter(|held| held.is_adt()).collect::<Vec<_>>();
-            let (from_types, to_types) = (adts(earlier_signature.skip_binder().inputs_and_output), adts(later_signature.skip_binder().inputs_and_output));
-            let mut candidates = from_types.iter().copied().filter(|held| !to_types.contains(held)).collect::<Vec<_>>();
-            candidates.sort_by_key(|held| held.walk().count());
-            let (from, to) = candidates.into_iter().flat_map(|from| to_types.iter().copied().filter(|held| !from_types.contains(held)).map(move |to| (from, to))).find(|&(from, to)| {
+            let (earlier_contract, later_contract) =
+                (owner(tcx, earlier) == owner(tcx, later) && substantive(tcx, earlier)).then(|| bodies.callable(tcx, earlier).zip(bodies.callable(tcx, later)))??;
+            let [from_types, to_types] = [&earlier_contract, &later_contract]
+                .map(|contract| contract.signature.skip_binder().inputs_and_output.iter().flat_map(Ty::walk).filter_map(GenericArg::as_type).filter(|held| held.is_adt()).collect::<FxIndexSet<_>>());
+            let swapped = |from: Ty<'tcx>, to: Ty<'tcx>| move |held: Ty<'tcx>| (held == to).then_some(from);
+            let (from, to) = (&from_types - &to_types).into_iter().sorted_by_key(|held| held.walk().count()).cartesian_product(&to_types - &from_types).find(|&(from, to)| {
                 from.ty_adt_def() != to.ty_adt_def()
-                    && substitute_types(tcx, (later_signature, later_contract.clauses), |held| (held == to).then_some(from)) == (earlier_signature, earlier_contract.clauses)
+                    && substitute_types(tcx, (later_contract.signature, later_contract.clauses), swapped(from, to)) == (earlier_contract.signature, earlier_contract.clauses)
             })?;
-            let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| match *held.kind() {
-                ty::FnDef(ctor, _) if let DefKind::Ctor(CtorOf::Struct, _) = tcx.def_kind(ctor) => adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)),
-                _ => false,
-            };
+            let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| matches!(*held.kind(), ty::FnDef(ctor, _) if adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)));
             bodies.equal(
                 cx,
                 earlier,
                 later,
                 |left_typeck, left_expr, right_typeck, right_expr| {
-                    let (left_ty, right_ty) = (tcx.erase_and_anonymize_regions(left_typeck.expr_ty(left_expr)), tcx.erase_and_anonymize_regions(right_typeck.expr_ty(right_expr)));
-                    matches!((left_expr.kind, right_expr.kind), (ExprKind::Path(_), ExprKind::Path(_)))
-                        && matches!((left_ty.kind(), right_ty.kind()), (ty::FnDef(..) | ty::Adt(..), ty::FnDef(..) | ty::Adt(..)))
-                        && (substitute_types(tcx, right_ty, |held| (held == to).then_some(from)) == left_ty || ctor_of(left_ty, from) && ctor_of(right_ty, to))
+                    let [left_ty, right_ty] = [left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)].map(|held| tcx.erase_and_anonymize_regions(held));
+                    [(left_expr, left_ty), (right_expr, right_ty)].into_iter().all(|(expr, held)| matches!((expr.kind, held.kind()), (ExprKind::Path(_), ty::FnDef(..) | ty::Adt(..))))
+                        && (substitute_types(tcx, right_ty, swapped(from, to)) == left_ty || ctor_of(left_ty, from) && ctor_of(right_ty, to))
                 },
-                |left, right| substitute_types(tcx, right, |held| (held == to).then_some(from)) == left,
+                |left, right| substitute_types(tcx, right, swapped(from, to)) == left,
             )?;
-            let mut calls = Vec::new();
-            let _: Option<()> = for_each_expr(tcx, (tcx.hir_body_owned_by(earlier).value, tcx.hir_body_owned_by(later).value), |expr| {
-                let typeck = tcx.typeck(expr.hir_id.owner.def_id);
-                calls
-                    .extend(typeck.type_dependent_def_id(expr.hir_id).or_else(|| expr.res(typeck).opt_def_id().filter(|&item| tcx.def_kind(item) == DefKind::AssocFn)).map(|item| (expr.hir_id, item)));
-                ControlFlow::Continue(())
-            });
-            let foreign = [(earlier, from), (later, to)]
-                .iter()
-                .any(|&(function, held)| calls.iter().any(|&(node, item)| node.owner.def_id == function && impl_owner(tcx, item).is_some_and(|owner| owner.ty_adt_def() == held.ty_adt_def())));
-            let owned = tcx.hir_body_owned_by(earlier);
-            let body = peel_blocks(owned.value);
             let typeck = tcx.typeck(earlier);
-            let traits = calls
-                .iter()
-                .filter(|&&(node, _)| node.owner.def_id == earlier && typeck.node_args_opt(node).and_then(|args| args.types().next()).is_some_and(|receiver| receiver.peel_refs() == from))
-                .filter_map(|&(node, item)| Some((node, tcx.trait_of_assoc(item)?)))
-                .map(|(node, implemented)| TraitRef::new_from_args(tcx, implemented, typeck.node_args(node).truncate_to(tcx, tcx.generics_of(implemented))))
-                .map(|bound| substitute_types(tcx, bound, |written| (written == from).then(|| Ty::new_param(tcx, 0, Symbol::intern("S")))))
-                .unique()
-                .collect::<Vec<_>>();
-            let passed = |argument: &Expr<'_>| parameter(owned, argument).is_some();
-            let direct = match body.kind {
-                ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if arguments.iter().all(passed) => typeck.qpath_res(&qpath, hir_id).opt_def_id(),
-                ExprKind::MethodCall(_, receiver, arguments, _) if passed(receiver) && arguments.iter().all(passed) => typeck.type_dependent_def_id(body.hir_id),
-                _ => None,
-            }
-            .filter(|&called| tcx.trait_of_assoc(called).is_some_and(|implemented| traits.iter().any(|bound| bound.def_id == implemented)));
-            (!foreign && !traits.is_empty()).then_some(Difference::Type { from, traits, direct })
-        }
-
-        fn varied_value<'tcx>(cx: &LateContext<'tcx>, earlier: LocalDefId, later: LocalDefId, differences: &[(HirId, HirId)]) -> Option<Difference<'tcx>> {
-            let tcx = cx.tcx;
-            let typeck = tcx.typeck(earlier);
-            let body = peel_blocks(tcx.hir_body_owned_by(earlier).value);
-            let fieldless =
-                |function: LocalDefId| owner(tcx, function).filter(|held| held.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.all_fields().next().is_none()) && !is_error(cx, *held));
-            let direct = |arguments: &[Expr<'_>]| differences.iter().all(|&(differing, _)| arguments.iter().any(|argument| argument.hir_id == differing));
-            let called = match body.kind {
-                ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if direct(arguments) => typeck.qpath_res(&qpath, hir_id).opt_def_id(),
-                ExprKind::MethodCall(_, _, arguments, _) if direct(arguments) => typeck.type_dependent_def_id(body.hir_id),
-                _ => None,
-            }
-            .filter(|&callee| matches!(tcx.def_kind(callee), DefKind::Fn | DefKind::AssocFn));
-            let compared = |differing: HirId| matches!(tcx.parent_hir_node(differing), Node::Expr(parent) if matches!(parent.kind, ExprKind::Binary(operator, ..) if operator.node.is_comparison()));
-            let tabled = |differing: HirId| matches!(tcx.parent_hir_node(differing), Node::Arm(arm) if arm.body.hir_id == differing);
-            let differing = differences.iter().map(|&(differing, _)| differing).collect::<Vec<_>>();
-            if is_const_evaluatable(tcx, typeck, value(tcx, earlier)) || differing.iter().all(|&differing| tabled(differing)) {
-                None
-            } else if owner(tcx, earlier) == owner(tcx, later) && [earlier, later].into_iter().any(|function| tcx.trait_item_of(function).is_none()) {
-                (substantive(tcx, earlier) && (called.is_some() || !differing.iter().all(|&differing| compared(differing)))).then(|| Difference::Value(called, differing.into_iter().collect()))
-            } else if fieldless(earlier).is_some()
-                && fieldless(later).is_some()
-                && let Some(declaration) = tcx.trait_item_of(earlier)
-                && tcx.trait_item_of(later) == Some(declaration)
-                && [earlier, later].into_iter().all(|function| bound_to_trait(cx, function, tcx.parent(declaration)))
-            {
-                Some(Difference::ConstantPerType(tcx.parent(declaration), differing.into_iter().collect()))
-            } else {
-                None
-            }
+            let mut traits = FxIndexSet::default();
+            let foreign = for_each_expr(tcx, tcx.hir_body_owned_by(earlier).value, |expr| {
+                let called = typeck.type_dependent_def_id(expr.hir_id).or_else(|| expr.res(typeck).opt_def_id().filter(|&item| tcx.def_kind(item) == DefKind::AssocFn));
+                let arguments = typeck.node_args(expr.hir_id);
+                traits.extend(
+                    called
+                        .filter(|_| arguments.types().next().map(Ty::peel_refs) == Some(from))
+                        .and_then(|item| tcx.trait_of_assoc(item))
+                        .map(|implemented| TraitRef::from_assoc(tcx, implemented, arguments))
+                        .map(|bound| substitute_types(tcx, bound, |written| (written == from).then(|| Ty::new_param(tcx, 0, Symbol::intern("S"))))),
+                );
+                match called.and_then(|item| impl_owner(tcx, item)).and_then(Ty::ty_adt_def) {
+                    Some(inherent) if [from, to].into_iter().any(|held| held.ty_adt_def() == Some(inherent)) => ControlFlow::Break(()),
+                    _ => ControlFlow::Continue(()),
+                }
+            })
+            .is_some();
+            (!foreign && !traits.is_empty()).then_some((from, traits))
         }
 
         fn duplicated(cx: &LateContext<'_>, group: &[LocalDefId]) {
             let tcx = cx.tcx;
-            if group.first().is_some_and(|&first| is_const_evaluatable(tcx, tcx.typeck(first), value(tcx, first))) {
-                return;
-            }
-            let deletable = |function: LocalDefId| tcx.trait_impl_of_assoc(function.to_def_id()).is_none() && tcx.trait_of_assoc(function.to_def_id()).is_none();
-            let shared = |left: LocalDefId, right: LocalDefId| owner(tcx, left) == owner(tcx, right);
+            let [first, rest @ ..] = group else { return };
+            let deletable = |function: LocalDefId| !matches!(tcx.assoc_parent(function.to_def_id()), Some((_, DefKind::Trait | DefKind::Impl { of_trait: true })));
             let pairs = group.iter().enumerate().filter(|&(_, &function)| deletable(function)).filter_map(|(index, &duplicate)| {
-                let (earlier, later) = group.split_at_checked(index)?;
-                earlier.iter().find(|&&kept| shared(kept, duplicate)).or_else(|| later.iter().skip(1).find(|&&kept| !deletable(kept) && shared(kept, duplicate))).map(|&kept| (duplicate, kept))
+                let (_, &kept) = group.iter().enumerate().find(|&(at, &kept)| (at < index || !deletable(kept)) && owner(tcx, kept) == owner(tcx, duplicate))?;
+                Some((duplicate, kept))
             });
             for (duplicate, kept) in pairs {
-                let (duplicate_path, kept_path) = (item_path(cx, duplicate.to_def_id()), item_path(cx, kept.to_def_id()));
+                let [duplicate_path, kept_path] = [duplicate, kept].map(|function| item_path(cx, function.to_def_id()));
                 span_lint_hir_and_then(
                     cx,
                     DUPLICATE_BODY,
@@ -379,42 +218,36 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     |diag| _ = diag.span_note(tcx.def_span(kept), format!("`{kept_path}` declared here")).help(format!("delete `{duplicate_path}` and call `{kept_path}` at each call site")),
                 );
             }
-            let forwards = |function: LocalDefId| {
-                let read = peel_hir_expr_refs(value(tcx, function)).0;
-                matches!(read.kind, ExprKind::Field(base, _) if parameter(tcx.hir_body_owned_by(function), base) == Some(0))
-                    || matches!(read.kind, ExprKind::Call(callee, _)
-                        if callee.res(tcx.typeck(function)).opt_def_id().is_some_and(|called| tcx.inherent_impl_of_assoc(called).is_some() && impl_owner(tcx, called) == owner(tcx, function)))
-            };
-            let [first, rest @ ..] = group else { return };
-            if group.iter().all(|&function| forwards(function)) {
-                return;
-            }
-            let Some(declaration) = tcx.trait_item_of(*first).filter(|&declaration| group.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration))) else { return };
+            let forwarded = group.iter().all(|&function| match peel_hir_expr_refs(value(tcx, function)).0.kind {
+                ExprKind::Field(base, _) => parameter(tcx.hir_body_owned_by(function), base) == Some(0),
+                ExprKind::Call(callee, _) =>
+                    callee.res(tcx.typeck(function)).opt_def_id().is_some_and(|called| tcx.inherent_impl_of_assoc(called).is_some() && impl_owner(tcx, called) == owner(tcx, function)),
+                _ => false,
+            });
+            let Some(declaration) = tcx.trait_item_of(*first).filter(|&declaration| !forwarded && rest.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration))) else { return };
             let implemented = tcx.parent(declaration);
-            let (method, name) = (tcx.item_name(declaration), tcx.item_name(implemented));
-            let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(cx, function, implemented)));
-            let every = defaultable.filter(|_| tcx.local_trait_impls(implemented).len() == group.len());
+            let [method, name] = [declaration, implemented].map(|item| tcx.item_name(item));
+            let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(tcx, function)));
             let adt = |function: LocalDefId| owner(tcx, function).and_then(Ty::ty_adt_def);
             let generic = adt(*first).filter(|common| !common.is_fundamental() && rest.iter().all(|&function| adt(function) == Some(*common)));
-            let help = match (every, defaultable, implemented.is_local(), generic) {
-                (Some(_), ..) | (None, None, true, _) => None,
-                (None, Some(_), ..) => Some(format!("move the body into `{name}::{method}` as its default and delete each repeated `{method}`")),
-                (None, None, false, Some(common)) => Some(format!("replace the impls with one `{name}` impl generic over `{}` type arguments", tcx.def_path_str(common.did()))),
-                (None, None, false, None) => Some(format!("replace the implementing types with one type holding what they differ by as a field and one `{name}` impl")),
+            let shared = |help: String| {
+                let owners = listify(&group.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| with_forced_trimmed_paths!(format!("`{held}`")))?;
+                Some((*first, format!("`{name}` impls for {owners} have the same `{method}` body"), rest, help))
             };
-            match (every, help) {
-                (Some(local), _) =>
-                    span_lint_hir_and_then(cx, DUPLICATE_BODY, tcx.local_def_id_to_hir_id(local), tcx.def_span(declaration), format!("every `{name}` impl has the same `{method}` body"), |diag| {
-                        diag.span_note(group.iter().map(|&function| tcx.def_span(function)).collect::<Vec<_>>(), REPEATS);
-                        diag.help(format!("move the body into `{name}::{method}` as its default and delete `{method}` from each impl"));
-                    }),
-                (None, Some(help))
-                    if let Some(owners) = listify(&group.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| with_forced_trimmed_paths!(format!("`{held}`"))) =>
-                    span_lint_hir_and_then(cx, DUPLICATE_BODY, tcx.local_def_id_to_hir_id(*first), tcx.def_span(*first), format!("`{name}` impls for {owners} have the same `{method}` body"), |diag| {
-                        diag.span_note(rest.iter().map(|&function| tcx.def_span(function)).collect::<Vec<_>>(), REPEATS);
-                        diag.help(help);
-                    }),
-                (None, _) => {}
+            let finding = match (defaultable, generic) {
+                (Some(local), _) if tcx.local_trait_impls(implemented).len() == group.len() => Some((
+                    local,
+                    format!("every `{name}` impl has the same `{method}` body"),
+                    group,
+                    format!("move the body into `{name}::{method}` as its default and delete `{method}` from each impl"),
+                )),
+                (Some(_), _) => shared(format!("move the body into `{name}::{method}` as its default and delete each repeated `{method}`")),
+                (None, _) if implemented.is_local() => None,
+                (None, Some(common)) => shared(format!("replace the impls with one `{name}` impl generic over `{}` type arguments", tcx.def_path_str(common.did()))),
+                (None, None) => shared(format!("replace the implementing types with one type holding what they differ by as a field and one `{name}` impl")),
+            };
+            if let Some((function, message, repeats, help)) = finding {
+                report(cx, DUPLICATE_BODY, function, message, repeats, help);
             }
         }
 
@@ -429,59 +262,116 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
             .filter_map(|function| Some((function, bodies.callable(tcx, function)?)))
             .collect::<Vec<_>>();
-        let by_signature = functions.iter().fold(FxIndexMap::<_, Vec<LocalDefId>>::default(), |mut buckets, (function, signature)| {
-            buckets.entry(Rc::clone(signature)).or_default().push(*function);
-            buckets
-        });
-        let one_expansion = |earlier: LocalDefId, later: LocalDefId| {
-            let written = |function: LocalDefId| tcx.def_span(function).macro_backtrace().last().and_then(|expansion| expansion.macro_def_id);
-            written(earlier).is_some() && written(earlier) == written(later)
-        };
+        let mut by_signature = FxIndexMap::<_, Vec<LocalDefId>>::default();
+        for (function, contract) in &functions {
+            by_signature.entry(contract).or_default().push(*function);
+        }
         let literal_difference = |left_typeck: &TypeckResults<'tcx>, left_expr: &Expr<'_>, right_typeck: &TypeckResults<'tcx>, right_expr: &Expr<'_>| {
             literal_or_const(left_typeck, left_expr)
                 && literal_or_const(right_typeck, right_expr)
                 && tcx.erase_and_anonymize_regions(left_typeck.expr_ty(left_expr)) == tcx.erase_and_anonymize_regions(right_typeck.expr_ty(right_expr))
         };
         let mut compared = FxHashMap::default();
-        let groups = by_signature.values().flat_map(|bucket| {
-            bucket
-                .iter()
-                .fold(FxIndexMap::<LocalDefId, Vec<LocalDefId>>::default(), |mut groups, &function| {
-                    let mut matching = groups
-                        .keys()
-                        .filter(|&&kept| !one_expansion(kept, function))
-                        .filter_map(|&kept| bodies.equal(cx, kept, function, literal_difference, |first, second| first == second).map(|differences| (kept, differences)))
-                        .take_while_inclusive(|(_, differences)| !differences.is_empty())
-                        .collect::<Vec<_>>();
-                    let equal = matching.pop_if(|(_, differences)| differences.is_empty()).map(|(kept, _)| kept);
-                    compared.extend(matching.into_iter().filter(|_| equal.is_none()).map(|(kept, differences)| ((kept, function), differences)));
-                    groups.entry(equal.unwrap_or(function)).or_default().extend(equal.map(|_| function));
-                    groups
+        let groups = by_signature
+            .into_values()
+            .map(|bucket| {
+                clustered(tcx, bucket, |kept, function| {
+                    let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
+                    compared.entry((kept, function)).insert_entry(differences).get().is_empty().then_some(())
                 })
-                .into_iter()
-                .map(|(root, members)| iter::once(root).chain(members).collect::<Vec<_>>())
-        });
-        let (repeated, distinct) = groups.partition::<Vec<_>, _>(|group| group.len() > 1);
-        let distinct = repeated.iter().filter_map(|group| group.first()).chain(distinct.iter().flatten()).copied().collect::<FxHashSet<_>>();
-        for group in &repeated {
+                .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        for (group, _) in groups.iter().flatten().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))) {
             duplicated(cx, group);
         }
-        let valued = by_signature.values().map(|bucket| bucket.iter().copied().filter(|function| distinct.contains(function)).map(|function| (function, ())).collect::<Vec<_>>());
-        let typed = functions.iter().filter(|(function, _)| distinct.contains(function)).fold(FxIndexMap::<_, Vec<(LocalDefId, &Callable<'tcx>)>>::default(), |mut buckets, (function, contract)| {
+        let distinct = groups.iter().flatten().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
+        let mut by_shape = FxIndexMap::<_, Vec<LocalDefId>>::default();
+        for (function, contract) in functions.iter().filter(|(function, _)| distinct.contains(function)) {
             let mut hasher = SpanlessHash::new(cx);
             hasher.hash_body(tcx.hir_body_owned_by(*function).id());
-            buckets.entry((hasher.finish(), contract.attributes)).or_default().push((*function, contract.as_ref()));
-            buckets
-        });
-        let families = valued
-            .flat_map(|bucket| families(&bucket, |earlier, (), later, ()| compared.get(&(earlier, later)).and_then(|differences| varied_value(cx, earlier, later, differences))))
-            .chain(typed.values().flat_map(|bucket| {
-                families(bucket, |earlier, earlier_signature, later, later_signature| {
-                    (!one_expansion(earlier, later)).then(|| varied_type(bodies, cx, earlier, later, earlier_signature, later_signature)).flatten()
+            by_shape.entry((hasher.finish(), contract.attributes)).or_default().push(*function);
+        }
+        let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
+        let valued = groups
+            .iter()
+            .flat_map(|bucket| {
+                clustered(tcx, bucket.iter().filter_map(|(group, _)| group.first()).copied().collect(), |earlier, later| {
+                    let differences = compared.get(&(earlier, later))?;
+                    let [earlier_owner, later_owner] = [earlier, later].map(|function| owner(tcx, function));
+                    let fieldless = |held: Ty<'tcx>| held.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.all_fields().next().is_none()) && !is_error(cx, held);
+                    match (tcx.trait_item_of(earlier), tcx.trait_item_of(later)) {
+                        _ if is_const_evaluatable(tcx, tcx.typeck(earlier), value(tcx, earlier))
+                            || differences.iter().all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Arm(arm) if arm.body.hir_id == site)) =>
+                            None,
+                        (None, _) | (_, None) => (earlier_owner == later_owner
+                            && substantive(tcx, earlier)
+                            && !differences
+                                .iter()
+                                .all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Expr(Expr { kind: ExprKind::Binary(operator, ..), .. }) if operator.node.is_comparison())))
+                        .then_some(None),
+                        (Some(declaration), Some(other)) =>
+                            (other == declaration && [earlier_owner, later_owner].into_iter().flatten().all(fieldless) && [earlier, later].into_iter().all(|function| bound_to_trait(tcx, function)))
+                                .then(|| Some(tcx.parent(declaration))),
+                    }
                 })
-            }));
-        for (root, (members, form)) in families {
-            parameterized(cx, root, &members, &form);
+            })
+            .filter_map(|(family, shared)| {
+                let implemented = shared?;
+                let every = names(&family)?;
+                let (&root, members) = family.split_first()?;
+                let sites = members.iter().filter_map(|member| compared.get(&(root, *member))).flatten().map(|&(site, _)| site).collect::<FxIndexSet<_>>();
+                let written = sites.iter().map(|&site| snippet(cx, tcx.hir_span(site), "..")).unique().collect::<Vec<_>>();
+                let other = match &written {
+                    [_] => "another value",
+                    _ => "other values",
+                };
+                let varied = format!("{other} in place of {}", listify(&written, |value| format!("`{value}`"))?);
+                let typeck = tcx.typeck(root);
+                let body = peel_blocks(tcx.hir_body_owned_by(root).value);
+                let passed = |arguments: &[Expr<'_>]| sites.iter().all(|&site| arguments.iter().any(|argument| argument.hir_id == site));
+                let direct = match body.kind {
+                    ExprKind::Call(callee, arguments) if passed(arguments) => callee.res(typeck).opt_def_id(),
+                    ExprKind::MethodCall(_, _, arguments, _) if passed(arguments) => typeck.type_dependent_def_id(body.hir_id),
+                    _ => None,
+                }
+                .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn));
+                let help = with_forced_trimmed_paths!(match (implemented, direct) {
+                    (Some(implemented), _) => format!(
+                        "replace {} with one type holding the value as a field and one `{}` impl",
+                        listify(&family.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| format!("`{held}`"))?,
+                        tcx.item_name(implemented)
+                    ),
+                    (None, Some(called)) => format!("call `{}` directly at each call site of {every}", item_path(cx, called)),
+                    (None, None) => format!(
+                        "replace {every} with one function that takes {}",
+                        match sites.len() {
+                            1 => "the value as a parameter",
+                            _ => "the values as parameters",
+                        }
+                    ),
+                });
+                Some((family, varied, help))
+            });
+        let typed = by_shape.into_values().flat_map(|bucket| clustered(tcx, bucket, |earlier, later| varied_type(bodies, cx, earlier, later))).filter_map(|(family, shared)| {
+            let (from, traits) = shared?;
+            let every = names(&family)?;
+            Some(with_forced_trimmed_paths!((
+                family,
+                format!("another type in place of `{from}`"),
+                format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|bound| bound.print_only_trait_path()).format(" + "))
+            )))
+        });
+        for (family, varied, help) in valued.chain(typed) {
+            if let [root, members @ ..] = &family
+                && let Some(listed) = names(members)
+            {
+                let repeat = match members {
+                    [_] => "repeats",
+                    _ => "repeat",
+                };
+                report(cx, PARAMETERIZABLE_BODY, *root, format!("{listed} {repeat} the body of `{}` with {varied}", item_path(cx, root.to_def_id())), members, help);
+            }
         }
     }
 }
