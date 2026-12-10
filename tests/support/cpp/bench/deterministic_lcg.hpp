@@ -8,6 +8,7 @@
 #include <ranges>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace rasm::bench {
@@ -34,7 +35,8 @@ public:
     constexpr auto state() const noexcept -> std::uint32_t { return state_; }
 
     constexpr auto next_u32() noexcept -> std::uint32_t {
-        state_ = (state_ * multiplier) + increment;
+        const std::uint64_t next = (static_cast<std::uint64_t>(state_) * multiplier) + increment;
+        state_ = static_cast<std::uint32_t>(next & 0xFFFF'FFFFULL);
         return state_;
     }
 
@@ -54,10 +56,12 @@ public:
         if (bound <= 1U) {
             return 0U;
         }
-        if (bound <= std::numeric_limits<std::uint32_t>::max()) {
-            return static_cast<std::size_t>(next_u32()) % bound;
+        if constexpr (sizeof(std::size_t) > sizeof(std::uint32_t)) {
+            if (bound > std::numeric_limits<std::uint32_t>::max()) {
+                return static_cast<std::size_t>(next_u64() % static_cast<std::uint64_t>(bound));
+            }
         }
-        return static_cast<std::size_t>(next_u64() % static_cast<std::uint64_t>(bound));
+        return static_cast<std::size_t>(next_u32()) % bound;
     }
 
     constexpr auto next_perturbation(double amplitude) noexcept -> Perturbation_3d {
@@ -76,22 +80,21 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <std::ranges::random_access_range Range>
-    requires std::ranges::sized_range<Range> && std::permutable<std::ranges::iterator_t<Range>>
-constexpr auto shuffle(Range& range, Deterministic_lcg& lcg) noexcept(std::is_nothrow_swappable_v<std::ranges::range_reference_t<Range>>) -> void {
-    const std::size_t count = std::ranges::size(range);
+    requires(std::ranges::sized_range<Range> && std::permutable<std::ranges::iterator_t<Range>> && (std::is_lvalue_reference_v<Range> || std::ranges::borrowed_range<Range>))
+constexpr auto shuffle(Range&& range, Deterministic_lcg& lcg) noexcept(std::is_nothrow_swappable_v<std::ranges::range_reference_t<Range>>) -> void {
+    const auto count = static_cast<std::size_t>(std::ranges::size(range));
     if (count < 2U) {
         return;
     }
-    const auto begin = std::ranges::begin(range);
-    std::ranges::for_each(
-        std::views::iota(std::size_t{1U}, count) | std::views::reverse,
-        [&](std::size_t upper) noexcept(std::is_nothrow_swappable_v<std::ranges::range_reference_t<Range>>) {
-            const std::size_t swap_index = lcg.next_index(upper + 1U);
-            std::ranges::iter_swap(std::ranges::next(begin, static_cast<std::ptrdiff_t>(upper)), std::ranges::next(begin, static_cast<std::ptrdiff_t>(swap_index)));
-        });
+    const auto begin = std::ranges::begin(std::forward<Range>(range));
+    using Difference = std::ranges::range_difference_t<Range>;
+    std::ranges::for_each(std::views::iota(std::size_t{1U}, count) | std::views::reverse, [&](std::size_t upper) noexcept(std::is_nothrow_swappable_v<std::ranges::range_reference_t<Range>>) {
+        const std::size_t swap_index = lcg.next_index(upper + 1U);
+        std::ranges::iter_swap(std::ranges::next(begin, static_cast<Difference>(upper)), std::ranges::next(begin, static_cast<Difference>(swap_index)));
+    });
 }
 
-inline auto shuffled_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vector<std::size_t> {
+constexpr auto shuffled_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vector<std::size_t> {
     std::vector<std::size_t> indices = std::views::indices(count) | std::ranges::to<std::vector>();
     shuffle(indices, lcg);
     return indices;
@@ -99,11 +102,11 @@ inline auto shuffled_indices(std::size_t count, Deterministic_lcg& lcg) -> std::
 
 constexpr auto perturb_scalar(double value, double amplitude, Deterministic_lcg& lcg) noexcept -> double { return value + (lcg.next_signed_unit() * amplitude); }
 
-inline auto perturb_coordinates(std::span<double> coordinates, double amplitude, Deterministic_lcg& lcg) noexcept -> void {
+constexpr auto perturb_coordinates(std::span<double> coordinates, double amplitude, Deterministic_lcg& lcg) noexcept -> void {
     std::ranges::for_each(coordinates, [&](double& coordinate) noexcept { coordinate += lcg.next_signed_unit() * amplitude; });
 }
 
-inline auto perturbed_values(std::size_t count, double amplitude, Deterministic_lcg& lcg) -> std::vector<double> {
+constexpr auto perturbed_values(std::size_t count, double amplitude, Deterministic_lcg& lcg) -> std::vector<double> {
     return std::views::indices(count) | std::views::transform([&](std::size_t) noexcept { return lcg.next_signed_unit() * amplitude; }) | std::ranges::to<std::vector>();
 }
 

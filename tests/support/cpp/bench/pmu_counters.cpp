@@ -9,6 +9,9 @@
 #include <sys/qos.h>
 #include <sys/resource.h>
 #include <unistd.h>
+
+#include <array>
+#include <bit>
 #endif
 
 #include <optional>
@@ -19,12 +22,19 @@ namespace rasm::bench {
 
 Pmu_scope::Pmu_scope(benchmark::State& state)
     : state_{state} {
-    if (const std::optional<Pmu_sample> sample = read_pmu_sample()) {
-        start_ = *sample;
+    if (read_pmu_sample().has_value()) {
         instructions_ = &state_.counters["instructions_per_iter"];
         cycles_ = &state_.counters["cycles_per_iter"];
         ipc_ = &state_.counters["ipc"];
         phys_footprint_ = &state_.counters["phys_footprint_bytes"];
+        if (const std::optional<Pmu_sample> sample = read_pmu_sample()) {
+            start_ = *sample;
+        } else {
+            instructions_ = nullptr;
+            cycles_ = nullptr;
+            ipc_ = nullptr;
+            phys_footprint_ = nullptr;
+        }
     }
 }
 
@@ -45,10 +55,13 @@ Pmu_scope::~Pmu_scope() noexcept {
 
 auto read_pmu_sample() noexcept -> std::optional<Pmu_sample> {
 #ifdef __APPLE__
-    rusage_info_v4 info{};
-    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, static_cast<rusage_info_t*>(static_cast<void*>(&info))) != 0) {
+    static_assert(sizeof(rusage_info_v4) % sizeof(rusage_info_t) == 0U);
+    static_assert(alignof(rusage_info_v4) <= alignof(rusage_info_t));
+    std::array<rusage_info_t, sizeof(rusage_info_v4) / sizeof(rusage_info_t)> buffer{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, buffer.data()) != 0) {
         return std::nullopt;
     }
+    const auto info = std::bit_cast<rusage_info_v4>(buffer);
     return Pmu_sample{
         .instructions = info.ri_instructions,
         .cycles = info.ri_cycles,

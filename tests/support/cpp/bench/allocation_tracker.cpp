@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #endif
 
 namespace rasm::bench {
@@ -30,12 +29,8 @@ auto Allocation_tracker::Start() -> void {
 auto Allocation_tracker::Stop(Result& result) -> void {
 #ifdef __APPLE__
     constexpr auto clamped_delta = [](std::size_t after, std::size_t before) static noexcept -> std::int64_t {
-        if (after <= before) {
-            return 0;
-        }
-        const std::size_t difference = after - before;
-        constexpr auto max_value = static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max());
-        return static_cast<std::int64_t>(std::ranges::min(difference, max_value));
+        constexpr auto max_value = static_cast<std::size_t>(benchmark::MemoryManager::TombstoneValue - 1);
+        return after <= before ? 0 : static_cast<std::int64_t>(std::ranges::min(after - before, max_value));
     };
     malloc_statistics_t stats{};
     malloc_zone_statistics(nullptr, &stats);

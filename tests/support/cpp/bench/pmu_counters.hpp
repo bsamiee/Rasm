@@ -59,10 +59,9 @@ constexpr auto pmu_delta(Pmu_sample before, Pmu_sample after) noexcept -> Pmu_de
     const std::uint64_t instructions = after.instructions >= before.instructions ? after.instructions - before.instructions : 0U;
     const std::uint64_t cycles = after.cycles >= before.cycles ? after.cycles - before.cycles : 0U;
     constexpr auto max_signed = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    const std::int64_t footprint_delta =
-        after.phys_footprint_bytes >= before.phys_footprint_bytes
-            ? static_cast<std::int64_t>(std::ranges::min(after.phys_footprint_bytes - before.phys_footprint_bytes, max_signed))
-            : -static_cast<std::int64_t>(std::ranges::min(before.phys_footprint_bytes - after.phys_footprint_bytes, max_signed));
+    const std::int64_t footprint_delta = after.phys_footprint_bytes >= before.phys_footprint_bytes
+                                             ? static_cast<std::int64_t>(std::ranges::min(after.phys_footprint_bytes - before.phys_footprint_bytes, max_signed))
+                                             : -static_cast<std::int64_t>(std::ranges::min(before.phys_footprint_bytes - after.phys_footprint_bytes, max_signed));
     return Pmu_delta{
         .instructions = instructions,
         .cycles = cycles,
