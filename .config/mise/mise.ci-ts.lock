@@ -47,27 +47,27 @@ url = "https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-hd6e31c0_1.c
 checksum = "sha256:01b3fe073a66e321970d09e04b388708f8cbdca5cdfbfcb7c9eeb470ad10383d"
 
 [[tools.claude]]
-version = "2.1.337"
+version = "2.1.341"
 backend = "aqua:anthropics/claude-code"
 specifiers = ["latest"]
 
 [tools.claude."platforms.linux-x64"]
-checksum = "sha256:9aabbc5c3ee3c6e3bc2af573ee547ce209f6d5d763cf27096693d6da6b9bd978"
+checksum = "sha256:524fc7cbeff59b7a862634f3aabe953f3597c8c381fab92e1ffaf06e149c483f"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128892"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856635621"
 
 [tools.claude."platforms.macos-arm64"]
-checksum = "sha256:707bc55bcef0f89d7d91e1c8c70184154f626d75b1a35927b434d2e551bc5af8"
+checksum = "sha256:9a5058c7230d88e2fcfa19626412f52a3b678d59d8fbeff67a7b0984739544ee"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128443"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856634957"
 
 [tools.claude."platforms.windows-x64"]
-checksum = "sha256:b153e5b55be19df57485f9a905975fbd62f2f4710b10d33d003e192389e7e692"
+checksum = "sha256:0d3ac5f85b927077275390782d02f9b4e79590a6523e6d85d0386add76fbe652"
 checksum_source = "mise-versions"
-url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-win32-x64.zip"
-url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128940"
+url = "https://github.com/anthropics/claude-code/releases/download/v2.1.341/claude-win32-x64.zip"
+url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/856635660"
 
 [[tools."conda:zsh"]]
 version = "5.9.2"
