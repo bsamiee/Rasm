@@ -32,7 +32,7 @@ error: cannot read absent.size: [os error]
 
 - `assert_snapshot!` takes `Display` text and `assert_json_snapshot!` a `Serialize` value, each with its name before the value
 - Inline snapshots take no name, `assert_snapshot!(<value>, @"<literal>")`, and a leading name there is snapshotted as the value
-- Names come from the row (an `rstest` column or `context.description`), and unnamed assertions take their function's name and a counter
+- Names come from the row (an `rstest` column or `context.description`), and unnamed ones their function's name, with a counter from the second on
 - `prepend_module_to_snapshot => false` writes `snapshots/<snapshot>.snap` beside the asserting file, `<snapshot>` the assertion's name
 - Inputs a test controls stay fixed at their source: a working folder and relative paths, an instant passed as a parameter, a seed
 - `filters` (feature `filters`) rewrite text a test cannot fix (an OS error's wording, a version) through regex replacements over every snapshot kind

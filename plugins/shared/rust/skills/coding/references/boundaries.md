@@ -35,8 +35,7 @@ where T: Deserialize<'de> {
     let mut json = serde_json::Deserializer::from_slice(text);
     let mut track = Track::new();
     let tracked = serde_path_to_error::Deserializer::new(&mut json, &mut track);
-    let value = Object::<T>::deserialize_as(tracked).and_then(|value| json.end().map(|()| value));
-    value.map_err(|source| Error::new(track.path(), source))
+    Object::<T>::deserialize_as(tracked).and_then(|value| json.end().map(|()| value)).map_err(|source| Error::new(track.path(), source))
 }
 ```
 
@@ -155,7 +154,8 @@ Encodings belong to a field, and the field keeps its domain type. Adapters go in
 |  [10]   | Undeclared keys refused            | `#[serde(deny_unknown_fields)]`                   |
 
 `#[serde_as]` and `#[skip_serializing_none]` precede the derive, and adapters nest inside containers (`Vec<DisplayFromStr>`, `Option<Base64>`):
-- `Option` adapters decode an absent key as `None`
+- `Option` fields decode an absent key as `None`, adapted ones included
+- Attributes repeated across fields are one `#[serde_with::apply(<type> => #[serde(..)])]`, and a case rule for variant fields one `rename_all_fields`
 - Plain maps keep the last of equal keys, and `MapPreventDuplicates` refuses a second at the map's path
 - `deny_unknown_fields` beside `flatten` refuses a key no member reads, naming its record in place of the key
 - `Base64` and `Hex` take serde_with's `base64` and `hex` features, jiff types its `jiff_1` feature, and `RawValue` serde_json's `raw_value` feature
@@ -208,7 +208,7 @@ pub struct Args {
 ```
 
 `Retention` derives `ValueEnum` and `Default`, and `TOKEN=<token> <program> --settings a.toml run -x` decodes every field:
-- Flags and variables take the field's name (`--token`, `TOKEN`), and a dependency's variable takes its constant (`env = EnvFilter::DEFAULT_ENV`)
+- Variables a dependency names take its constant (`env = EnvFilter::DEFAULT_ENV`)
 - Help states a field's purpose alone, as clap prints each default from `default_value_t`
 - `hide_env_values` keeps a secret out of `--help`, `SecretString` redacts `Debug`, and `expose_secret` reads it at the call sending it
 - `value_parser` refuses at parse a value the type's `FromStr` accepts and its consumer refuses (an address without a port)
@@ -230,12 +230,16 @@ pub fn settings(files: Vec<Table>) -> Result<Settings, serde_path_to_error::Erro
 
 #[must_use]
 pub fn layered(tables: impl IntoIterator<Item = Table>) -> Table {
-    let values = tables.into_iter().flatten().into_grouping_map();
-    let merged = values.reduce(|below, _, above| match (below, above) {
-        (Value::Table(below), Value::Table(above)) => layered([below, above]).into(),
-        (_, above) => above,
-    });
-    merged.into_iter().collect()
+    tables
+        .into_iter()
+        .flatten()
+        .into_grouping_map()
+        .reduce(|below, _, above| match (below, above) {
+            (Value::Table(below), Value::Table(above)) => layered([below, above]).into(),
+            (_, above) => above,
+        })
+        .into_iter()
+        .collect()
 }
 ```
 
@@ -251,10 +255,11 @@ Each file parses through `toml::from_str::<Table>`, and a syntax error names its
 fn main() -> ExitCode {
     let args = Args::parse();
     let runtime = Builder::new_current_thread().enable_all().build().map_err(Failure::Runtime);
-    runtime.and_then(|runtime| runtime.block_on(run(args))).map_or_else(reported, |()| ExitCode::Ok)
+    match runtime.and_then(|runtime| runtime.block_on(run(args))) {
+        Ok(()) => ExitCode::Ok,
+        Err(error) => writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()),
+    }
 }
-
-fn reported(error: Failure) -> ExitCode { writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()) }
 ```
 
 `ExitCode` is `sysexits::ExitCode`, `run` returns `Result<(), Failure>`, and `Failure` is the crate error converting into `ExitCode`:
@@ -330,6 +335,5 @@ pub fn locked(path: &Path) -> io::Result<Option<fs_err::File>> {
 
 Dropping a file releases its lock, and `truncate(false)` keeps a second opener from emptying a file the holder wrote:
 - Each open `File` holds its own lock, and a second open in one process meets `WouldBlock` as another process does
-- `lock` blocks until its holder releases, and async code runs it in `spawn_blocking` or retries `try_lock` after a sleep
-- `lock_shared` and `try_lock_shared` let readers share a lock no writer holds
+- `lock` blocks until its holder releases, and async code runs it in `spawn_blocking`
 - Locks are advisory on Unix (`flock`), and a process opening the file without a lock reads and writes it freely

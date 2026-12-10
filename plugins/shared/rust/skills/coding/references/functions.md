@@ -23,13 +23,6 @@ where K: Ord {
 Rules differing per case are rows of one `const` table, each naming a field, the cases refusing it, and its test, and one adapter reads every row:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Carrier {
-    Post,
-    Courier,
-    Freight,
-}
-
 pub fn refused(carrier: Carrier, parcel: &Parcel) -> impl Iterator<Item = Field> {
     const RULES: [(Field, &[Carrier], fn(&Parcel) -> bool); 4] = [
         (Field::Weight, &[Carrier::Post], |parcel| parcel.grams > 2_000),
@@ -41,9 +34,7 @@ pub fn refused(carrier: Carrier, parcel: &Parcel) -> impl Iterator<Item = Field>
 }
 ```
 
-`Parcel` holds `grams`, `insured`, and `signed`, and `Field` names each of them:
-- `RULES`'s type names its `fn` column, and each closure capturing nothing coerces to it
-- New carriers and rules are one row each
+`Carrier` and `Field` are fieldless enums, `Parcel` holds a value per `Field`, and a closure capturing nothing coerces to the `fn` column `RULES` declares.
 
 ## [03]-[FINDINGS]
 
@@ -67,8 +58,7 @@ pub fn findings(order: &Order) -> impl Iterator<Item = Finding> {
 }
 ```
 
-`findings(order).collect::<Vec<_>>()` reports every violated check, and `findings(order).next().is_none()` stops at the first finding to test a pass:
-- `VariantArray` lists the variants, and a new variant fails to compile until its predicate exists
+`findings(order).collect::<Vec<_>>()` reports every violated check, and `findings(order).next().is_none()` stops at the first. `VariantArray` lists the variants, and a new one fails to compile until its predicate exists.
 
 ## [04]-[RETURNED_CLOSURES]
 

@@ -102,7 +102,6 @@ where S: Sensor {
 
 `sample` consumes an `Interval` holding its period and missed-tick policy, and each tick yields a reading or an `Err` item while the stream continues:
 - `interval` ticks at once, then each period, and `set_missed_tick_behavior` replaces its default `Burst` of missed ticks with `Delay` or `Skip`
-- `then` runs one read at a time
 - Consumers stop at the first `Err` through `try_for_each`, or record each failure and continue through `for_each` over a `match`
 - `ready_chunks(limit.get())` batches waiting items into one write or one commit per batch
 - Sources of different item types merge in arrival order through `stream::select` into `Either` for a pair, `stream_select!` over an enum for more
@@ -219,10 +218,7 @@ where S: Source {
 - `with_jitter`, `with_max_times`, `with_max_delay`, and `with_total_delay` reshape the schedule, and `with_jitter_seed` fixes a test's jitter
 - `ExponentialBuilder` multiplies each delay as `f32` seconds, and a first delay `f32` cannot hold exactly (100 ms) drifts by nanoseconds each step
 - `retry` takes any `Duration` iterator as schedule, and exact delays a test or protocol fixes step by `iter::successors` over `checked_mul`
-- Successes and failures `when` refuses return at once, and the last failure returns once the schedule ends
 - `notify` records each retried failure with its delay, waits run on the runtime clock, and cancellation drops each wait
 - `TryFutureExt::or_else` runs a lower-priority fallback after the preferred effect fails, each policy reading only the result it wraps
-- Recovery maps a final failure to a value at the entry point
-- `timeout(limit, future)` returns `Err(Elapsed)` once the limit passes, and one `timeout` around a composed future bounds every step inside it
-- `timeout_at(deadline, future)` takes an `Instant`, and steps in separate calls sharing one budget receive one deadline
+- One `timeout` bounds every step of the future it wraps, and steps in separate calls share one deadline `Instant` through `timeout_at`
 - Served routes take the same policies as `tower` layers on one `ServiceBuilder` (`load_shed`, `concurrency_limit`, `timeout`), outermost first

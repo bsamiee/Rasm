@@ -5,18 +5,10 @@ Code meeting an engine, a peer, a clock, or a log takes the crate form of each `
 ## [01]-[REAL_SERVICES]
 
 Behavior that is an engine's answer (a query, a migration, a protocol exchange) runs against that engine:
-- Feature `watchdog` removes every started container on SIGINT, SIGTERM, and SIGQUIT, where a killed test otherwise leaves its container running
+- `ContainerAsync` removes its container on drop unless `TESTCONTAINERS_COMMAND=keep`, and feature `watchdog` on SIGINT, SIGTERM, and SIGQUIT
 - `testcontainers-modules` images default to old pinned tags or `latest`, and `ImageExt::with_tag` pins the release production runs
 - Code driving an engine itself (a Docker client, a supervisor) runs its own driver against that engine, as a second client checks itself alone
 - Each test owns a database named from its `<row>` or `NEXTEST_TEST_NAME`, drops a leftover of that name, creates it, and drops it on a pass
-
-`testcontainers` runs each container step through one member:
-
-| [INDEX] | [STEP]           | [MEMBER]                                                    |
-| :-----: | :--------------- | :---------------------------------------------------------- |
-|  [01]   | Start image      | `AsyncRunner::start`                                        |
-|  [02]   | Map port         | `get_host_port_ipv4`                                        |
-|  [03]   | Remove container | `ContainerAsync` drop, unless `TESTCONTAINERS_COMMAND=keep` |
 
 Docker hosts resolve from the first source set in row order, and a Docker context sets none:
 
@@ -123,7 +115,7 @@ async fn line_inside_the_deadline_is_read_and_silence_ends_at_it() -> Result<(),
 ```
 
 `line` reads one line under a deadline and a byte limit, and `Instant` is `tokio::time::Instant`:
-- `start_paused = true` needs tokio's `test-util` feature and the current-thread flavor, and `multi_thread` with it fails to compile
+- `start_paused = true` compiles under the current-thread flavor alone
 - Paused time jumps to the next timer once every task idles, and `timeout` and `sleep` finish at once with `elapsed()` equal to the deadline
 - Absence holds exactly: a `timeout` on a channel that never answers ends once every task idles, and the test asserts nothing arrived
 - Peers under a paused clock are in memory (`duplex`, `Builder`), as answers from a real socket or child process lose to a timer the clock jumps to

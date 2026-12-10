@@ -22,7 +22,7 @@ Debug info of a profile decides what a stop reads, and `cargo build -v` prints t
 |  [02]   | `debug`, and `dev` or `test` at `2` | Locals, parameters, and types                |
 |  [03]   | `release`, no `debuginfo` flag      | Symbols alone, see `references/optimized.md` |
 
-Cargo's newest nightly builds move the default of `dev` and `test` from `2` to `line-tables-only`.
+Cargo defaults `dev` and `test` to `2` on stable and to `line-tables-only` on its newest nightly builds.
 
 Built-in profile `debug` inherits `dev` with `debug = true` and writes into `dev`'s folder, where `target/debug/<bin>` is whichever profile built last:
 - `cargo build --profile debug` builds it once, and `build.profile = "debug"` in `.cargo/config.toml` makes `cargo build` and `cargo test` take it

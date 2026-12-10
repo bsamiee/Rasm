@@ -30,10 +30,8 @@ Float code takes its order, conversions, and formulas from std and package membe
 ## [03]-[TOLERANCES]
 
 Tolerances and limits are values a caller passes, and comparisons read them:
-- Computed floats compare within a tolerance parameter
 - Tolerances pair an absolute part for values near zero with a relative part for values of any magnitude
 - Comparisons call `approx::relative_eq!(next, last, epsilon = absolute, max_relative = relative)` in place of a hand-written bound
-- Tests assert computed floats through `approx::assert_relative_eq!` with the tolerance their oracle states
 - Solvers take the caller's tolerance and iteration limit through their setters (`with_abs_tol`, `with_max_iter`)
 - Limits a callee derives from its input (a schedule's length) are `Option`, `None` where the input yields none
 - Absent limits stay `None` through every read, a stand-in (`f64::INFINITY`, `u64::MAX`) appearing only as a foreign call's plain argument
@@ -62,7 +60,6 @@ where
 
 Plain values meet quantities at fixed points:
 - Kernels over `f64` read each quantity once through `get::<meter>()` and return through `Length::new::<meter>`
-- Coordinates are one point type (`Point2<f64>`)
 - Durations build through their unit's constructor (`Duration::from_mins`, `SignedDuration::from_hours`)
 
 ## [05]-[SOLVERS]

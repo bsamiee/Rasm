@@ -93,7 +93,7 @@ enum Failure {
     Io(#[from] io::Error),
     #[error(transparent)]
     Size(#[from] SizeError),
-    #[error("{file}: {source}")]
+    #[error("{file} holds no count")]
     Count { file: PathBuf, source: ParseIntError },
 }
 ```

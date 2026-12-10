@@ -26,19 +26,18 @@ Pipeline steps take these members, top to bottom in order of work:
 |  [18]   | Walk iterables in lockstep              | `izip!` yielding one flat tuple                                      |
 |  [19]   | Number items in a target integer type   | `iter::zip(0_u32.., items)`                                          |
 |  [20]   | Treat the first or last item apart      | `with_position`                                                      |
+|  [21]   | Take the first match, else the first    | `find_or_first`                                                      |
+|  [22]   | Fill existing slots in order            | `slots.iter_mut().set_from(values)`                                  |
 
 Gaps in a sorted series are the instants each window expects before its next reading:
 
 ```rust
 pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timestamp> {
-    readings.array_windows().flat_map(move |[before, after]| {
-        let expected = iter::successors(Some(before.at), move |at| at.checked_add(step.get()).ok());
-        expected.skip(1).take_while(|at| *at < after.at)
-    })
+    readings.array_windows().flat_map(move |[before, after]| before.at.series(step.into_inner()).skip(1).take_while(|at| *at < after.at))
 }
 ```
 
-`Step` holds a positive `SignedDuration`, and each series ends where `checked_add` overflows or `take_while` reaches `after`:
+`Step` is a `nutype` over a positive `Span`, as `Timestamp::series` over an empty one repeats its instant without end:
 - `array_windows` binds each `[before, after]` window by pattern, and `Itertools::array_windows` clones each item into its windows
 - `map_windows` (`iter_map_windows`) lends each window of an iterator to a closure, cloning none
 - `coalesce` compares each merged item with the next, and ranges sorted by start merge every overlap in one pass
@@ -66,9 +65,7 @@ pub fn pinned<'list>(name: &str, list: &'list str) -> Option<(&'list str, &'list
 
 Each line of `list` holds a name, a version, and a digest:
 - `collect_array` returns `None` for a line holding fewer or more than `N` fields
-- `next_array` reads a record by its leading `N` fields and leaves the rest
-- `next_chunk` (`iter_next_chunk`) returns `Err` holding the fields it read, for a parser naming them in its refusal
-- `split_once` splits at the first separator, `rsplit_once` at the last, each returning `None` where the separator is absent
+- `next_chunk` (`iter_next_chunk`) reads a record's leading `N` fields and leaves the rest, its `Err` holding the fields a short record had
 - Keyed lines read through `strip_prefix` chained by `?` (`line.strip_prefix(key)?.strip_prefix('=')`)
 
 ## [03]-[GROUPING]
@@ -85,7 +82,6 @@ pub fn sessions(gap: SignedDuration, events: &[Event]) -> impl Iterator<Item = &
 `Reading` holds `sensor` and `at`, and `Event` holds `at`:
 - `into_grouping_map_by` keeps one accumulator per key, reduced through `max_by_key`, `minmax_by_key`, `sum`, or `fold`, or gathered by `collect`
 - `into_group_map_by` keeps every member for a consumer reading members
-- `counts_by` keeps one count per key
 - Itertools `chunk_by` groups runs of an iterator, its groups borrowing the `ChunkBy` value inside the function creating it
 
 ## [04]-[GENERATORS]

@@ -18,9 +18,9 @@ pub enum Refusal {
 pub fn accepted(limit: u32, order: Order) -> Result<Order, NEVec<Refusal>> {
     let listed = order.lines.iter().map(|line| line.sku).collect::<BTreeSet<_>>();
     let repeated = order.lines.iter().map(|line| line.sku).duplicates().map(|sku| Refusal::Duplicate { sku });
-    let lines = order.lines.iter().flat_map(|&Line { sku, quantity, ref bundles }| {
-        let unresolved = bundles.iter().filter(|missing| !listed.contains(missing)).map(move |&missing| Refusal::Unresolved { sku, missing });
-        unresolved.chain((quantity > limit).then_some(Refusal::Exceeded { sku, quantity, limit }))
+    let lines = order.lines.iter().flat_map(|Line { sku, quantity, bundles }| {
+        let unresolved = bundles.iter().filter(|missing| !listed.contains(missing)).map(|&missing| Refusal::Unresolved { sku: *sku, missing });
+        unresolved.chain((*quantity > limit).then_some(Refusal::Exceeded { sku: *sku, quantity: *quantity, limit }))
     });
     NEVec::try_from_vec(repeated.chain(lines).collect()).map_or(Ok(order), Err)
 }
@@ -80,8 +80,8 @@ impl Placed {
     pub fn from_form(headroom: &BTreeMap<UnitId, u32>, form: &BidForm) -> Result<Self, NEVec<BidError>> {
         let bid = Bid::from_form(form).ok()?;
         let refused = |reason| BidError::Refused { unit: form.unit, reason };
-        let held = headroom.get(&form.unit).ok_or(refused(Reason::Missing))?;
-        let left = held.checked_sub(bid.volume.into_inner()).ok_or(refused(Reason::Short))?;
+        let held = headroom.get(&form.unit).ok_or_else(|| refused(Reason::Missing))?;
+        let left = held.checked_sub(bid.volume.into_inner()).ok_or_else(|| refused(Reason::Short))?;
         Ok(Self { bid, left })
     }
 }

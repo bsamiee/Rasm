@@ -17,19 +17,17 @@ pub enum Payment {
 - `Payment` counts `1 + T + T × R` values, each one a state
 - `paid: bool` beside an `Option` instant and an `Option` refund counts `2 × (1 + T) × (1 + R)`, a paid order with no instant among them
 
-Key sets are an enum deriving `Enum`, and `EnumMap::try_map` builds a table holding a value for every key or names the key its source lacks:
+Key sets are an enum deriving `Enum`, and `EnumMap::try_from_fn` builds a table holding a value for every key or names the key its source lacks:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Enum)]
 pub enum Zone {
     Domestic,
     Continental,
     Overseas,
 }
 
-pub fn tariff(quotes: &HashMap<Zone, Decimal>) -> Result<EnumMap<Zone, Decimal>, TariffError> {
-    EnumMap::from_fn(|zone| quotes.get(&zone)).try_map(|zone, quote| quote.copied().ok_or(TariffError::Unquoted { zone }))
-}
+pub fn tariff(quotes: &BTreeMap<Zone, Decimal>) -> Result<EnumMap<Zone, Decimal>, TariffError> { EnumMap::try_from_fn(|zone| quotes.get(&zone).copied().ok_or(TariffError::Unquoted { zone })) }
 ```
 
 Indexing a built table (`tariff[zone]`) has no absent case, and values no input decides are one `match` over the key with no table.
@@ -90,9 +88,10 @@ impl<const KIND: Kind> FromStr for Handle<KIND> {
     type Err = HandleError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let name = s.strip_prefix(KIND.into_str()).and_then(|rest| rest.strip_prefix(':'));
-        let name = name.ok_or_else(|| HandleError::Kind { expected: KIND, found: s.to_owned() })?;
-        Ok(Self { name: Name::try_new(name)? })
+        match s.split_once(':') {
+            Some((kind, name)) if kind == KIND.into_str() => Ok(Self { name: Name::try_new(name)? }),
+            Some(_) | None => Err(HandleError::Kind { expected: KIND, found: s.to_owned() }),
+        }
     }
 }
 ```

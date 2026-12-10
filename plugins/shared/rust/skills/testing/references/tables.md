@@ -34,7 +34,7 @@ fn size_text_outside_the_grammar_is_refused_by_its_reason(#[case] text: &str, #[
 - `test(/^<module>::<function>::/)` selects a table, and `test(=<module>::<function>::case_2_one_kibibyte)` one row
 - Attributes written before a `#[case]` apply to that row alone, and attributes after the last row to every row
 - `#[case(default)]` and `#[case(default(<expr>))]` give a column a fallback, which a row takes by omitting a trailing value or writing `_`
-- `#[case(opt)]` takes an `Option` column
+- `#[case(opt)]` wraps a row's plain `T` in `Some` for an `Option<T>` column and reads an omitted one as `None`
 - `#[context] context: Context` (`use rstest::Context;`) hands the body its row's name as `context.description`, `Some` inside a `#[case]` row
 - String literals convert through `FromStr` into a column's type (`#[case] at: Timestamp` from `"2026-11-24T10:00:00Z"`)
 - Columns hold functions or closures stating the one change that defines a partition (`fn(Record) -> Record` edits of one base row)
@@ -67,14 +67,14 @@ fn odd_count_in_any_unit_stays_in_that_unit(#[case] count: u64, #[values(Unit::B
 ```rust
 #[rstest]
 fn fixture_text_reads_as_the_bytes_beside_it(#[files("fixtures/sizes/*.size")] input: PathBuf) -> Result<(), Failure> {
-    let (text, want) = (fs_err::read_to_string(&input)?, fs_err::read_to_string(input.with_extension("bytes"))?);
-    let want = want.trim_end().parse::<u64>().map_err(|source| Failure::Count { file: input.with_extension("bytes"), source })?;
-    assert_eq!(parsed(text.trim_end())?, want, "{}", input.display());
+    let file = input.with_extension("bytes");
+    let want = fs_err::read_to_string(&file)?.trim_end().parse::<u64>().map_err(|source| Failure::Count { file, source })?;
+    assert_eq!(parsed(fs_err::read_to_string(&input)?.trim_end())?, want, "{}", input.display());
     Ok(())
 }
 ```
 
-`Failure` holds `io::Error` and `SizeError` through `#[from]` and a `Count` variant naming the file a `ParseIntError` came from, and each test reads `input_<n>_fixtures_sizes_<stem>`, `<stem>` the file's name:
+`Failure` holds `io::Error` and `SizeError` through `#[from]` and a `Count` variant naming the file a `ParseIntError` came from, and each test reads `input_<n>_fixtures_sizes_<name>`, `<name>` the file's name with `_` for its dot:
 - Globs expand at compile time, an empty glob fails the build, and a new file joins once the test file recompiles
 - `#[mode = str]` and `#[mode = bytes]` pass `include_str!` and `include_bytes!` contents, rebuilding the test when a matched file changes
 - `#[exclude("<regex>")]` drops matching paths, dot-prefixed paths stay out unless `#[include_dot_files]`, and directories stay out unless `#[dirs]`

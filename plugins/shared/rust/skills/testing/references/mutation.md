@@ -14,25 +14,24 @@ cap_lints                  = true
 additional_cargo_test_args = ["--no-tests=warn"]
 ```
 
-`<support>` is the workspace's support crate, `<tests>` a folder holding test packages and no support crate, and `<diff>` a file `git diff` wrote:
+`<support>` is the workspace's support crate, and `<tests>` a folder holding test packages and no support crate:
 - `test_package` names each package whose tests run per mutant, and a run without it tests the mutated package's own tests alone
 - `exclude_globs` keeps the `[lib]` and `[[bin]]` targets of test packages out, as every library and binary target of a selected package takes mutants
 - `cap_lints = true` keeps a denied lint from marking a mutant unviable
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
 - Baselines test the mutated package alone whatever `test_package` names
-- `--baseline=skip` takes a green `cargo nextest run -p <package> -p <support>` in place of a baseline
 - Runs copy the tree and leave the source untouched, where `--in-place` edits the checkout
 
 Scope flags select what a run mutates:
 
-| [INDEX] | [SCOPE]              | [FORM]                                                                     |
-| :-----: | :------------------- | :------------------------------------------------------------------------- |
-|  [01]   | Files                | `--file <glob>`, `--exclude <glob>`, merged with config                    |
-|  [02]   | Changed lines        | `--in-diff <diff>`, `<diff>` written by `git diff --default-prefix <base>` |
-|  [03]   | Mutant names         | `--re <regex>`, `--exclude-re <regex>` over names `--list` prints          |
-|  [04]   | Packages mutated     | `-p <package>`, `--workspace`                                              |
-|  [05]   | Parallel copies      | `-j <jobs>`, `--shard <k>/<total>` with `<k>` from 0                       |
-|  [06]   | Last run's survivors | `--iterate`, skipping caught and unviable mutants                          |
+| [INDEX] | [SCOPE]              | [FORM]                                                            |
+| :-----: | :------------------- | :---------------------------------------------------------------- |
+|  [01]   | Files                | `--file <glob>`, `--exclude <glob>`, merged with config           |
+|  [02]   | Changed lines        | `--in-diff <diff>`                                                |
+|  [03]   | Mutant names         | `--re <regex>`, `--exclude-re <regex>` over names `--list` prints |
+|  [04]   | Packages mutated     | `-p <package>`, `--workspace`                                     |
+|  [05]   | Parallel copies      | `-j <jobs>`, `--shard <k>/<total>` with `<k>` from 0              |
+|  [06]   | Last run's survivors | `--iterate`, skipping caught and unviable mutants                 |
 
 - `-E` before `--` is `--exclude-re` and drops mutants, and `-E` after `--` is nextest's filterset selecting the tests each mutant runs
 - `cargo mutants --list` with a run's flags prints the set it tests, and `--list --json` adds each mutant's genre, function, and span
@@ -90,6 +89,5 @@ Its guard separates a line cut at its byte limit from a peer closing before its 
 ## [04]-[PROOF]
 
 One test's caught mutants are those its filtered run fails on, every other test out:
-- `-- -E 'test(/^<module>::<function>(::|$)/)'` filters a run to one function's rows, `(::|$)` leaving out functions with a longer name
-- `-- -E 'test(=<test>)'` filters a run to one row
+- `(::|$)` in a filter over one function leaves out functions with a longer name, and `-- -E 'test(=<test>)'` filters a run to one row
 - Suites catch the same set before and after a deletion when the deleted tests held nothing the rest miss

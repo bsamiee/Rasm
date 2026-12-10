@@ -1,6 +1,6 @@
 # [SUITES]
 
-Test packages hold a workspace's tests, and `cargo nextest` builds every test binary, lists its tests, and runs each test in a process of its own, reading `.config/nextest.toml` at the workspace root.
+Test packages hold a workspace's tests, and `cargo nextest` builds every test binary, lists its tests, and runs each test in a process of its own, reading `.config/nextest.toml` at the workspace root. Doctests run under `cargo test --doc` alone, and a nextest run passes over a broken one.
 
 ## [01]-[PACKAGES]
 
@@ -45,7 +45,6 @@ test = false
 - `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which a library harness (`#![cfg(test)]` in `lib.rs`) lacks
 - Second targets hold a case needing a crate attribute of its own (`#![feature(..)]`, a global allocator) or `harness = false`
 - Second packages hold a feature set of their own
-- Modules name the subject they test
 
 ## [02]-[PROCESSES]
 
@@ -53,11 +52,10 @@ One process per test decides what state a test can share:
 - Statics, `OnceLock` values, and `#[once]` fixtures build once per test, and nothing built in one test reaches another
 - In-process locks between tests order nothing, and a test group serializes tests sharing an outside resource
 - Process environment stays unchanged inside a test, and a value a test sets reaches code as a parameter or a child `Command`'s `env`
-- Doctests stay out of nextest, and `cargo test --doc` runs them where a crate keeps any
 
 ## [03]-[CONFIGURATION]
 
-Profiles state each limit once, and an override names the tests it changes and its reason beside the configuration:
+Profiles state each limit once, and an override names the tests it changes, the measured time behind a raised `slow-timeout` beside it:
 
 ```toml
 nextest-version = { required = "<version>" }
@@ -88,12 +86,10 @@ test-group = "<group>"
 - `default-filter` selects what a plain run takes, and `-E` intersects with it
 - `-P services` runs that profile, which inherits every other key of `default`
 - `fail-fast = false` runs every test after a failure, and a mutant's log then lists each test it fails
-- Overrides state the measured time behind each raised `slow-timeout` beside the configuration
 - `leak-timeout` with `result = "fail"` fails a test whose child outlives it while holding its output
 - `slow-timeout` with `terminate-after` sends a hung test's process group SIGTERM, and its process SIGKILL past the grace period
 - Filters name tests by `package()`, `binary_id(<package>::<target>)`, and `test()` over the whole test name
 - Filters naming an absent package or binary refuse the configuration with exit status 96, and the same filter in `-E` exits 94
-- Removals of a package, binary, or test module delete each override naming it in the same change
 - `test-group` caps how many tests sharing one resource run at once, and `threads-required = "num-test-threads"` runs a test alone
 - Setup scripts (`[scripts.setup.<script>]`, `[[profile.<profile>.scripts]]`) need `experimental = ["setup-scripts"]`
 - Scripts run before the tests their filter matches and pass variables through `$NEXTEST_ENV`
