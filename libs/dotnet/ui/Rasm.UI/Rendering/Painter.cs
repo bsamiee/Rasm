@@ -39,7 +39,7 @@ internal static class Painter {
         internal float Clock => (float)Now.TotalSeconds;
 
         internal Option<SKPoint> PointerAt(LayoutNode layout) =>
-            Hovered.Exists(hovered => hovered == layout.Path) ? from at in Pointer from frame in Scene.Frame(layout.Path) select at - frame.Location : None;
+            from at in Pointer where Hovered.Exists(hovered => hovered == layout.Path) from frame in Scene.Frame(layout.Path) select at - frame.Location;
 
         internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Of(Scene.Outlines, layout, frame, offset).ToOption();
     }
@@ -52,24 +52,25 @@ internal static class Painter {
             Pass pass = new(cache, scene, stateLayers, animations,
                 cache.Moving.Union(stateLayers.Keys.Map(static key => key.Path)).Union(animations.Morphing),
                 mount.Hover, mount.Routing.Pointer, now);
-            Option<(LayoutNode Layer, SKPoint Origin)> shown =
-                from path in popup
-                from layer in scene.Layers.Find(held => held.Path == path)
-                from hosted in mount.Hosted.Find(held => held is Hosted.Popup && held.Path == path)
-                select (layer, hosted.Frame.Location);
+            Option<(LayoutNode Root, SKPoint Origin, Seq<LayoutNode> Layers)> shown = popup.Match(
+                Some: path => from layer in scene.Layers.Find(held => held.Path == path)
+                              from hosted in mount.Hosted.Find(held => held is Hosted.Popup && held.Path == path)
+                              select (layer, hosted.Frame.Location, Seq<LayoutNode>()),
+                None: () => Some((scene.Layout, SKPoint.Empty, scene.Layers.Filter(held => !scene.Popups.Contains(held.Path)))));
             bool Shown(Seq<Key> path) => popup.Match(Some: root => path.StartsWith(root), None: () => !scene.Popups.Exists(root => path.StartsWith(root)));
             cache.Framed(pass);
             using SKAutoCanvasRestore restore = new(canvas);
             canvas.ClipRegion(damage);
             canvas.Clear(SKColors.Transparent);
-            if (popup.IsSome && shown.IsNone) return unit;
-            (LayoutNode root, SKPoint origin) = shown.IfNone((scene.Layout, SKPoint.Empty));
-            canvas.Translate(-origin.X, -origin.Y);
-            DrawNode(canvas, pass, root, new Context(canvas.TotalMatrix, cache.Palettes), root.Frame.Location);
-            scene.Fragments.Filter((plot, _) => Shown(plot)).Iter((plot, fragment) => Fragment(canvas, pass, plot, fragment));
-            animations.Leaving.Filter(left => Shown(left.Last.Path)).Iter(left => Departed(canvas, pass, left));
-            scene.Layers.Filter(held => popup.IsNone && !scene.Popups.Contains(held.Path)).Iter(held => DrawNode(canvas, pass, held, new Context(canvas.TotalMatrix, cache.Palettes), held.Frame.Location));
-            return stateLayers.Filter((key, _) => key.Interaction == Interaction.Focused && Shown(key.Path)).Iter((key, weight) => scene.FocusRing(key.Path).Iter(ring => FocusRing(canvas, pass, ring, weight)));
+            return shown.Iter(held => {
+                canvas.Translate(-held.Origin.X, -held.Origin.Y);
+                Context top = new(canvas.TotalMatrix, cache.Palettes);
+                DrawNode(canvas, pass, held.Root, top, held.Root.Frame.Location);
+                scene.Fragments.Filter((plot, _) => Shown(plot)).Iter((plot, fragment) => Fragment(canvas, pass, plot, fragment));
+                animations.Leaving.Filter(left => Shown(left.Last.Path)).Iter(left => Departed(canvas, pass, left));
+                held.Layers.Iter(layer => DrawNode(canvas, pass, layer, top, layer.Frame.Location));
+                stateLayers.Filter((key, _) => key.Interaction == Interaction.Focused && Shown(key.Path)).Iter((key, weight) => scene.FocusRing(key.Path).Iter(ring => FocusRing(canvas, pass, ring, weight)));
+            });
         });
     }
 
@@ -144,12 +145,9 @@ internal static class Painter {
             : None;
         if (alpha < 1f || filter.IsSome)
             canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Opacity(alpha, filter), Flags = pass.Cache.Layer(style.Cascaded.Blend.IsSome) });
-        if (layout.View.Link.Case is Uri link) {
-            using SKData annotated = canvas.DrawUrlAnnotation(local, link.AbsoluteUri);
-        }
+        if (layout.View.Link.Case is Uri link) canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose();
         bool filled = role && layout.View.Painting.AcceptsBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
-        Seq<(Shadow Shadow, SKColorF Color)> casts = role && !filled ? Shadows(layout.Cascade.Theme, style) : [];
-        if (!casts.IsEmpty) canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Cast(casts), Flags = pass.Cache.Precision });
+        if (role && !filled && Shadows(layout.Cascade.Theme, style) is { IsEmpty: false } casts) canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Cast(casts), Flags = pass.Cache.Precision });
         layout.Switch(
             (Canvas: canvas, Pass: pass, Context: context, Under: layout.Inner.Background),
             box: static (held, box) => Contained(held.Canvas, held.Pass, box, held.Context, held.Under),
@@ -159,7 +157,7 @@ internal static class Painter {
             });
         if (layout.Children.IsEmpty) return;
         Context inner = context with { Plot = pass.Animations.Planes.Find(layout.Path).Map(plane => plane.At(pass.Now).In(layout.Data)) | layout.Plotted(SKPoint.Empty) | context.Plot };
-        Option<SKPaint> fade = from edge in layout.View.Role.IsSome ? Some(layout.Style.Metrics[Metric.EdgeFade]) : None
+        Option<SKPaint> fade = from edge in role ? Some(style.Metrics[Metric.EdgeFade]) : None
                                where edge > 0f
                                from scroll in pass.Scene.Scroller(layout.Path)
                                let hidden = (Before: scroll.Value > 0f, After: scroll.Value < scroll.Overflow.Max)
@@ -176,9 +174,9 @@ internal static class Painter {
     }
 
     private static HashMap<Interaction, float> StateLayers(Pass pass, LayoutNode layout, Context context) =>
-        toHashMap(toSeq(Interaction.Items).Choose(interaction => pass.StateLayers.Find(new InteractionState(layout.Path, interaction)).Map(weight => (interaction, weight)))) switch {
-            var own when own.IsEmpty && layout.View.Role.IsNone => context.StateLayers,
-            var own => own,
+        (toHashMap(toSeq(Interaction.Items).Choose(interaction => pass.StateLayers.Find(new InteractionState(layout.Path, interaction)).Map(weight => (interaction, weight)))), layout.View.Role) switch {
+            ( { IsEmpty: true }, { IsNone: true }) => context.StateLayers,
+            (var own, _) => own,
         };
 
     private static Option<Matrix4x4> Turn(Pass pass, LayoutNode layout) => pass.Animations.Transforms.Find(layout.Path).Map(transform => layout.Turned(transform.At(pass.Now).Matrix, Vector2.Zero)) | layout.Transform;
@@ -213,9 +211,10 @@ internal static class Painter {
         style.Shadows.Choose(shadow => theme.Color(shadow.Color, style).Map(color => (Shadow: shadow, Color: color))).Strict();
 
     private static void Elevated(SKCanvas canvas, Pass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack, Seq<Action<SKCanvas>> fills) {
-        Cast(canvas, pass, layout, frame, stack.Filter(static held => !held.Shadow.Inside), SKClipOperation.Difference);
+        (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
+        Cast(canvas, pass, layout, frame, outside, SKClipOperation.Difference);
         using (new SKAutoCanvasRestore(canvas)) fills.Iter(fill => fill(canvas));
-        Cast(canvas, pass, layout, frame, stack.Filter(static held => held.Shadow.Inside), SKClipOperation.Intersect);
+        Cast(canvas, pass, layout, frame, inside, SKClipOperation.Intersect);
     }
 
     private static void Cast(SKCanvas canvas, Pass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> shadows, SKClipOperation side) {
@@ -225,12 +224,13 @@ internal static class Painter {
         shadows.Iter(held => {
             using SKAutoCanvasRestore moved = new(canvas);
             canvas.Translate(held.Shadow.X, held.Shadow.Y);
-            pass.Outlined(layout, frame, held.Shadow.Inside ? -held.Shadow.Spread : held.Shadow.Spread).Iter(spread => {
-                if (!held.Shadow.Inside) spread.Draw(canvas, pass.Cache.Shadowed(held));
-                else spread.Inset(canvas, Shadow.s_outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
-                    var reach => SKRect.Inflate(frame, reach, reach),
-                }, pass.Cache.Shadowed(held));
-            });
+            _ = held.Shadow switch {
+                { Inside: false, Spread: var spread } => pass.Outlined(layout, frame, spread).Iter(shape => shape.Draw(canvas, pass.Cache.Shadowed(held))),
+                { Inside: true, Spread: var spread } => pass.Outlined(layout, frame, -spread).Iter(shape => {
+                    float reach = Shadow.s_outset([held.Shadow with { Inside = false, Spread = MathF.Abs(spread) }]);
+                    shape.Inset(canvas, SKRect.Inflate(frame, reach, reach), pass.Cache.Shadowed(held));
+                }),
+            };
         });
     }
 
@@ -295,7 +295,7 @@ internal static class Painter {
     private static void Image(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, View.Image image) {
         SKRect content = layout.ContentBox;
         pass.Cache.Frame(layout, image, pass.Now).Iter(source => {
-            SKRect target = image.Fit.Fitted(content, new SKSize(image.Source.Info.Width, image.Source.Info.Height));
+            SKRect target = image.Fit.Fitted(content, image.Source.Info.Size);
             SKRect device = context.Device.MapRect(target);
             SKSamplingOptions sampling = image.Rendering.Sampling(MathF.Min(device.Width / source.Width, device.Height / source.Height));
             bool alphaOnly = source.ColorType is SKColorType.Alpha8 or SKColorType.Alpha16 or SKColorType.AlphaF16;
